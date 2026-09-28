@@ -15,7 +15,8 @@ export default ({ mode }: ConfigEnv): UserConfigExport => {
     VITE_PORT,
     VITE_COMPRESSION,
     VITE_PUBLIC_PATH,
-    VITE_PROXY_TARGET
+    VITE_PROXY_TARGET,
+    VITE_USE_MOCK
   } = wrapperEnv(loadEnv(mode, root));
   return {
     base: VITE_PUBLIC_PATH,
@@ -29,8 +30,15 @@ export default ({ mode }: ConfigEnv): UserConfigExport => {
       port: VITE_PORT,
       host: "0.0.0.0",
       // 本地跨域代理 https://cn.vitejs.dev/config/server-options.html#server-proxy
+      /**
+       * 只转发 `/api` 开头的请求。
+       *
+       * ⚠️ **没有 `rewrite`，`/api` 前缀会原样带给后端** —— 这是对的：
+       * hg_server 的路由就挂在 `/api` 下（`/api/admin/*` 是 B 端、
+       * 其余是 C 端），守卫靠这个前缀区分端。
+       * 在这里把前缀抹掉会让所有请求变成 C 端路径。
+       */
       proxy: {
-        // 把 /api 开头的请求转发到后端服务，避免开发环境跨域
         "/api": {
           target: VITE_PROXY_TARGET,
           changeOrigin: true
@@ -41,7 +49,7 @@ export default ({ mode }: ConfigEnv): UserConfigExport => {
         clientFiles: ["./index.html", "./src/{views,components}/*"]
       }
     },
-    plugins: getPluginsList(VITE_CDN, VITE_COMPRESSION),
+    plugins: getPluginsList(VITE_CDN, VITE_COMPRESSION, VITE_USE_MOCK),
     // https://cn.vitejs.dev/config/dep-optimization-options.html#dep-optimization-options
     optimizeDeps: {
       include,

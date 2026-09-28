@@ -1,13 +1,42 @@
-// 模拟后端动态生成路由
-import { defineFakeRoute } from "vite-plugin-fake-server/client";
 import { system, monitor, permission, frame, tabs } from "@/router/enums";
 
 /**
- * roles：页面级别权限，这里模拟二种 "admin"、"common"
- * admin：管理员角色
- * common：普通角色
+ * 本地静态路由表 —— 菜单的**当前**来源。
+ *
+ * ⚠️ **这是过渡方案，不是终态。**
+ *
+ * 终态是后端下发菜单（`docs/b01-auth.md` 的 `GET /api/admin/auth/me` 返回
+ * `menus` 字段），但菜单树要等后台路由定下来才能生成 —— 现在硬编码一份
+ * 只会是错的。所以 **`menus` 暂不实现**，前端先用这张本地表。
+ *
+ * 换成后端下发时**只需要改 `src/api/routes.ts` 一个文件** ——
+ * `initRouter()` 走的是 `getAsyncRoutes()` 这个接缝，不要绕过它直接
+ * import 本文件。
+ *
+ * ---
+ *
+ * `meta.roles` 用的是**服务端的角色名**（`AdminRole` 枚举），
+ * 不是 vue-pure-admin 模板原来的 `admin` / `common`：
+ *
+ * | 角色 | 含义 |
+ * |---|---|
+ * | `SUPER_ADMIN` | 超管，全部权限 |
+ * | `ADMIN` | 普通管理员，**只有审核权**，没有内容生产权 |
+ * | `CREATOR` | 创作者，只能管自己的作品 |
+ *
+ * 路由守卫（`src/router/index.ts`）与 `filterNoPermissionTree` 都按这个
+ * 数组与登录后存下的 `roles` 求交集，**对不上就整条菜单不出现**。
  */
 
+/** 演示页（iframe / tabs / 权限演示）对三个角色都开放 */
+const ALL_ROLES = ["SUPER_ADMIN", "ADMIN", "CREATOR"];
+
+/**
+ * 系统管理（账号、角色、菜单、部门）—— **仅超管**。
+ *
+ * 对应服务端权限 `account:manage`。给 ADMIN 会破坏职责分离：
+ * ADMIN 有审核权，能改账号就能给自己提权。
+ */
 const systemManagementRouter = {
   path: "/system",
   meta: {
@@ -22,7 +51,7 @@ const systemManagementRouter = {
       meta: {
         icon: "ri:admin-line",
         title: "menus.pureUser",
-        roles: ["admin"]
+        roles: ["SUPER_ADMIN"]
       }
     },
     {
@@ -31,7 +60,7 @@ const systemManagementRouter = {
       meta: {
         icon: "ri:admin-fill",
         title: "menus.pureRole",
-        roles: ["admin"]
+        roles: ["SUPER_ADMIN"]
       }
     },
     {
@@ -40,7 +69,7 @@ const systemManagementRouter = {
       meta: {
         icon: "ep:menu",
         title: "menus.pureSystemMenu",
-        roles: ["admin"]
+        roles: ["SUPER_ADMIN"]
       }
     },
     {
@@ -49,12 +78,18 @@ const systemManagementRouter = {
       meta: {
         icon: "ri:git-branch-line",
         title: "menus.pureDept",
-        roles: ["admin"]
+        roles: ["SUPER_ADMIN"]
       }
     }
   ]
 };
 
+/**
+ * 系统监控（在线用户、登录日志、操作日志、系统日志）—— **仅超管**。
+ *
+ * 对应服务端权限 `system:manage`。操作日志是审计凭证，
+ * 让被审计的角色自己看日志等于把审计作废。
+ */
 const systemMonitorRouter = {
   path: "/monitor",
   meta: {
@@ -70,7 +105,7 @@ const systemMonitorRouter = {
       meta: {
         icon: "ri:user-voice-line",
         title: "menus.pureOnlineUser",
-        roles: ["admin"]
+        roles: ["SUPER_ADMIN"]
       }
     },
     {
@@ -80,7 +115,7 @@ const systemMonitorRouter = {
       meta: {
         icon: "ri:window-line",
         title: "menus.pureLoginLog",
-        roles: ["admin"]
+        roles: ["SUPER_ADMIN"]
       }
     },
     {
@@ -90,7 +125,7 @@ const systemMonitorRouter = {
       meta: {
         icon: "ri:history-fill",
         title: "menus.pureOperationLog",
-        roles: ["admin"]
+        roles: ["SUPER_ADMIN"]
       }
     },
     {
@@ -100,7 +135,7 @@ const systemMonitorRouter = {
       meta: {
         icon: "ri:file-search-line",
         title: "menus.pureSystemLog",
-        roles: ["admin"]
+        roles: ["SUPER_ADMIN"]
       }
     }
   ]
@@ -119,14 +154,14 @@ const permissionRouter = {
       name: "PermissionPage",
       meta: {
         title: "menus.purePermissionPage",
-        roles: ["admin", "common"]
+        roles: ALL_ROLES
       }
     },
     {
       path: "/permission/button",
       meta: {
         title: "menus.purePermissionButton",
-        roles: ["admin", "common"]
+        roles: ALL_ROLES
       },
       children: [
         {
@@ -135,6 +170,11 @@ const permissionRouter = {
           name: "PermissionButtonRouter",
           meta: {
             title: "menus.purePermissionButtonRouter",
+            // ⚠️ 这三个是**按钮级**权限，要和登录后 `/auth/me` 返回的
+            //    `permissions` 对得上才会显示对应按钮。
+            //    服务端目前不发这三个（它们是模板自带的演示值），
+            //    所以这个页面上的按钮**都不会显示** —— 这是预期行为，
+            //    正好可以直观验证「按钮级权限真的在生效」。
             auths: [
               "permission:btn:add",
               "permission:btn:edit",
@@ -176,7 +216,7 @@ const frameRouter = {
             title: "menus.pureColorHuntDoc",
             frameSrc: "https://colorhunt.co/",
             keepAlive: true,
-            roles: ["admin", "common"]
+            roles: ALL_ROLES
           }
         },
         {
@@ -186,7 +226,7 @@ const frameRouter = {
             title: "menus.pureUiGradients",
             frameSrc: "https://uigradients.com/",
             keepAlive: true,
-            roles: ["admin", "common"]
+            roles: ALL_ROLES
           }
         },
         {
@@ -196,7 +236,7 @@ const frameRouter = {
             title: "menus.pureEpDoc",
             frameSrc: "https://element-plus.org/zh-CN/",
             keepAlive: true,
-            roles: ["admin", "common"]
+            roles: ALL_ROLES
           }
         },
         {
@@ -206,7 +246,7 @@ const frameRouter = {
             title: "menus.pureTailwindcssDoc",
             frameSrc: "https://tailwindcss.com/docs/installation",
             keepAlive: true,
-            roles: ["admin", "common"]
+            roles: ALL_ROLES
           }
         },
         {
@@ -216,7 +256,7 @@ const frameRouter = {
             title: "menus.pureVueDoc",
             frameSrc: "https://cn.vuejs.org/",
             keepAlive: true,
-            roles: ["admin", "common"]
+            roles: ALL_ROLES
           }
         },
         {
@@ -226,7 +266,7 @@ const frameRouter = {
             title: "menus.pureViteDoc",
             frameSrc: "https://cn.vitejs.dev/",
             keepAlive: true,
-            roles: ["admin", "common"]
+            roles: ALL_ROLES
           }
         },
         {
@@ -236,7 +276,7 @@ const frameRouter = {
             title: "menus.purePiniaDoc",
             frameSrc: "https://pinia.vuejs.org/zh/index.html",
             keepAlive: true,
-            roles: ["admin", "common"]
+            roles: ALL_ROLES
           }
         },
         {
@@ -246,7 +286,7 @@ const frameRouter = {
             title: "menus.pureRouterDoc",
             frameSrc: "https://router.vuejs.org/zh/",
             keepAlive: true,
-            roles: ["admin", "common"]
+            roles: ALL_ROLES
           }
         }
       ]
@@ -262,7 +302,7 @@ const frameRouter = {
           name: "https://pure-admin.cn/",
           meta: {
             title: "menus.pureExternalLink",
-            roles: ["admin", "common"]
+            roles: ALL_ROLES
           }
         },
         {
@@ -270,7 +310,7 @@ const frameRouter = {
           name: "https://pure-admin-utils.netlify.app/",
           meta: {
             title: "menus.pureUtilsLink",
-            roles: ["admin", "common"]
+            roles: ALL_ROLES
           }
         }
       ]
@@ -291,7 +331,7 @@ const tabsRouter = {
       name: "Tabs",
       meta: {
         title: "menus.pureTabs",
-        roles: ["admin", "common"]
+        roles: ALL_ROLES
       }
     },
     // query 传参模式
@@ -302,7 +342,7 @@ const tabsRouter = {
         // 不在menu菜单中显示
         showLink: false,
         activePath: "/tabs/index",
-        roles: ["admin", "common"]
+        roles: ALL_ROLES
       }
     },
     // params 传参模式
@@ -314,27 +354,16 @@ const tabsRouter = {
         // 不在menu菜单中显示
         showLink: false,
         activePath: "/tabs/index",
-        roles: ["admin", "common"]
+        roles: ALL_ROLES
       }
     }
   ]
 };
 
-export default defineFakeRoute([
-  {
-    url: "/get-async-routes",
-    method: "get",
-    response: () => {
-      return {
-        success: true,
-        data: [
-          systemManagementRouter,
-          systemMonitorRouter,
-          permissionRouter,
-          frameRouter,
-          tabsRouter
-        ]
-      };
-    }
-  }
-]);
+export const localAsyncRoutes = [
+  systemManagementRouter,
+  systemMonitorRouter,
+  permissionRouter,
+  frameRouter,
+  tabsRouter
+];

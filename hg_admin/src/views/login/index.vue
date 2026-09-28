@@ -57,9 +57,22 @@ dataThemeChange(themeMode.value);
 const { title, getDropdownItemStyle, getDropdownItemClass } = useNav();
 const { locale, translationCh, translationEn } = useTranslationLang();
 
+/**
+ * ⚠️ **不要在这里预填密码。**
+ *
+ * 模板原本预填的是演示账号（`admin` / `admin123`）。我们一度把
+ * hg_server seed 的初始超管凭据填了进来方便联调 —— 但那是错的：
+ * 这两行会被**打进生产产物**（`dist/static/js/*.js` 里能直接搜到明文），
+ * 任何人打开后台页面源码就拿到了一组可用的超管账号密码。
+ *
+ * 「上线前记得清空」这种约定靠不住，所以这里干脆不填。
+ * 初始凭据见 `hg_server/prisma/seed.ts`，本地联调时自己敲一次。
+ *
+ * 用户名保留 `admin` 只是省一次输入，它不是秘密。
+ */
 const ruleForm = reactive({
   username: "admin",
-  password: "admin123",
+  password: "",
   verifyCode: ""
 });
 
@@ -82,12 +95,56 @@ const onLogin = async (formEl: FormInstance | undefined) => {
                 .push(getTopMenu(true).path)
                 .then(() => {
                   message(t("login.pureLoginSuccess"), { type: "success" });
+                  /**
+                   * ⚠️ 服务端下发了 `mustChangePassword`（还在用初始密码），
+                   * 但**目前没有「修改密码」页面**，无法强制跳转 ——
+                   * 只能先把风险摆到明面上。
+                   *
+                   * 完整闭环：补一个改密页调 `PUT /api/admin/auth/password`，
+                   * 然后在这里改成强制跳转（见 `hg_admin/docs/server-integration.md`）。
+                   */
+                  if (res.data?.mustChangePassword) {
+                    message(
+                      "当前使用的是初始密码，请尽快修改（修改密码功能尚未开放）",
+                      { type: "warning", duration: 8000 }
+                    );
+                  }
                 })
                 .finally(() => (disabled.value = false));
             });
           } else {
-            message(t("login.pureLoginFail"), { type: "error" });
+            // ⚠️ 优先用**服务端文案**。服务端对不同的失败给了不同的码和
+            //    文案（20101 账号或密码错误 / 20103 账号已被禁用），
+            //    一律弹「登录失败」会让用户完全不知道该改什么。
+            message(res.message || t("login.pureLoginFail"), {
+              type: "error"
+            });
           }
+        })
+        /**
+         * ⚠️ **必须接住 HTTP 层失败**，不能只写 `.then`。
+         *
+         * 服务端对框架级拒绝保留语义化状态码（见 hg_server 的
+         * `s00-common.md` 5.2），这些走的是 axios 的 error 分支，
+         * 不进 `.then`。没有 `.catch` 就是**未处理的 Promise rejection**：
+         * 按钮转一圈恢复原样、页面没有任何提示，用户只会以为「点了没反应」。
+         *
+         * 最常见的两种：
+         *   - **429 限流** —— 登录是 10 次/分钟，连着敲错几次密码就会撞上
+         *   - **连不上后端** —— 本地忘了起 hg_server、或服务挂了
+         */
+        .catch((error: any) => {
+          const body = error?.response?.data;
+          const status = error?.response?.status;
+          let text: string;
+          if (body?.message) {
+            text = `${body.message}（${body.code}）`;
+          } else if (status) {
+            text = `请求失败（HTTP ${status}）`;
+          } else {
+            text = "无法连接服务器，请确认后端已启动";
+          }
+          message(text, { type: "error" });
         })
         .finally(() => (loading.value = false));
     }

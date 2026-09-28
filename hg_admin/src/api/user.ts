@@ -1,7 +1,58 @@
 import { http } from "@/utils/http";
+import { decodeJwtExpires } from "@/utils/auth";
+
+/**
+ * ⚠️ **本文件里的路径都带 `/api` 前缀**，其余业务模块（`system.ts` 等）
+ * 暂时还没有 —— 它们仍由 mock 提供，直连的是裸路径。
+ *
+ * 原因：`vite.config.ts` 的代理只转发 `/api` 开头的请求，而 mock 插件
+ * 拦截的是裸路径。所以**每迁移一个模块，就给它加上 `/api` 前缀并删掉
+ * 对应的 mock 文件**，两边不会互相干扰，可以一个模块一个模块地搬。
+ */
+
+/** 服务端 `AdminVo`（`hg_server/src/modules/admin/auth/admin-auth.service.ts`） */
+type AdminVo = {
+  id: number;
+  username: string;
+  nickname: string;
+  avatar: string | null;
+  role: string;
+};
+
+/**
+ * `GET /api/admin/auth/me` 的返回。
+ *
+ * ⚠️ `menus`（前端动态路由）**服务端暂不返回** —— 见
+ * `hg_server/docs/b01-auth.md`。菜单目前由 `src/router/async-routes.ts`
+ * 的本地静态表提供。
+ */
+type AdminMeVo = AdminVo & {
+  /** 按钮级权限。**超管的通配符已在服务端展开**，前端不用再处理 `*` */
+  permissions: Array<string>;
+  /** 还在用初始密码 —— 服务端由 `passwordChangedAt IS NULL` 推导 */
+  mustChangePassword: boolean;
+};
+
+type LoginVo = {
+  token: string;
+  admin: AdminVo;
+};
 
 export type UserResult = {
   success: boolean;
+  /**
+   * 服务端错误码（`hg_server` 的 `EC`）。
+   *
+   * ⚠️ **失败时才有意义**，成功时为 `0`。登录页据此区分
+   * 「20101 账号或密码错误」和「20103 账号已被禁用」。
+   */
+  code?: number;
+  /** 服务端文案。失败时直接展示给用户，比前端自己编一句更准确 */
+  message?: string;
+  /**
+   * ⚠️ **失败时服务端返回 `data: null`**，所以这里是可空的。
+   * 调用方必须先判 `success` / 判空再解引用。
+   */
   data: {
     /** 头像 */
     avatar: string;
@@ -15,23 +66,19 @@ export type UserResult = {
     permissions: Array<string>;
     /** `token` */
     accessToken: string;
-    /** 用于调用刷新`accessToken`的接口时所需的`token` */
+    /**
+     * 用于调用刷新`accessToken`的接口时所需的`token`。
+     *
+     * ⚠️ **服务端没有后台刷新接口，这里恒为空串** —— 保留字段是因为
+     * `setToken` / `DataInfo` 的类型依赖它。token 失效靠服务端回
+     * `20003` 触发登出，不是靠刷新。
+     */
     refreshToken: string;
-    /** `accessToken`的过期时间（格式'xxxx/xx/xx xx:xx:xx'） */
-    expires: Date;
-  };
-};
-
-export type RefreshTokenResult = {
-  success: boolean;
-  data: {
-    /** `token` */
-    accessToken: string;
-    /** 用于调用刷新`accessToken`的接口时所需的`token` */
-    refreshToken: string;
-    /** `accessToken`的过期时间（格式'xxxx/xx/xx xx:xx:xx'） */
-    expires: Date;
-  };
+    /** `accessToken`的过期时间（**毫秒时间戳**，从 JWT 的 `exp` 解出） */
+    expires: number;
+    /** 服务端下发的标志：还在用初始密码，应引导改密 */
+    mustChangePassword?: boolean;
+  } | null;
 };
 
 export type UserInfo = {
@@ -68,22 +115,138 @@ type ResultTable = {
   };
 };
 
-/** 登录 */
-export const getLogin = (data?: object) => {
-  return http.request<UserResult>("post", "/login", { data });
+/**
+ * 登录。
+ *
+ * 服务端 `POST /api/admin/auth/login` **只返回 token 和账号基本信息**，
+ * 而前端要的 `roles` / `permissions` 在 `/auth/me` 里。所以这里登录成功后
+ * 紧接着拉一次 `/auth/me`，把两边拼成 `setToken` 期望的形状 ——
+ * 这样**登录页和 store 都不用改**。
+ *
+ * 两次调用之间 token 还没进 storage，所以 `/auth/me` 必须显式带
+ * `Authorization` 头（请求拦截器此时拿不到）。
+ */
+export const getLogin = async (data?: object) => {
+  const res = await http.request<{ code: number; data: LoginVo }>(
+    "post",
+    "/api/admin/auth/login",
+    { data }
+  );
+
+  // 登录失败（20101 账号或密码错误 / 20103 账号被禁用）——
+  // 原样返回，登录页按 `success === false` 弹提示
+  if (!res || res.code !== 0 || !res.data?.token) {
+    return res as unknown as UserResult;
+  }
+
+  const { token } = res.data;
+
+  const me = await http.request<{
+    code: number;
+    message?: string;
+    data: AdminMeVo;
+  }>("get", "/api/admin/auth/me", {
+    headers: { Authorization: `Bearer ${token}` }
+  });
+
+  // /auth/me 失败时不能当成登录成功往下走 —— 没有 roles/permissions
+  // 的会话进到路由守卫会被踢去 403，不如在这里就报失败。
+  // 形状与失败路径保持一致（`data: null` + 文案），调用方不用做特殊判断
+  if (!me || me.code !== 0 || !me.data) {
+    return {
+      code: me?.code ?? 500,
+      message: me?.message,
+      success: false,
+      data: null
+    } as unknown as UserResult;
+  }
+
+  return {
+    code: 0,
+    success: true,
+    data: {
+      accessToken: token,
+      refreshToken: "",
+      // ⚠️ 传**毫秒时间戳**。`setToken` 里是 `new Date(data.expires).getTime()`，
+      //    传数字会被当成毫秒正确解析，传日期字符串也行。
+      expires: decodeJwtExpires(token) ?? 0,
+      avatar: me.data.avatar ?? "",
+      username: me.data.username,
+      nickname: me.data.nickname,
+      // 服务端是单角色（`AdminRole` 枚举），前端统一按数组处理
+      roles: [me.data.role],
+      permissions: me.data.permissions ?? [],
+      mustChangePassword: me.data.mustChangePassword
+    }
+  } as unknown as UserResult;
 };
 
-/** 刷新`token` */
-export const refreshTokenApi = (data?: object) => {
-  return http.request<RefreshTokenResult>("post", "/refresh-token", { data });
+/**
+ * 账户设置-个人信息。
+ *
+ * ⚠️ 重新指向 `/auth/me` —— 服务端没有独立的 `/mine` 接口。
+ * `email` / `phone` / `description` 服务端 `admin_user` 表里暂不存，
+ * 恒为空串（个人的**账号资料展示**，不是权限相关字段）。
+ */
+export const getMine = async (data?: object) => {
+  const res = await http.request<{ code: number; data: AdminMeVo }>(
+    "get",
+    "/api/admin/auth/me",
+    { data }
+  );
+
+  /**
+   * ⚠️ **失败时也要返回一个形状完整的 `data`，不能省掉。**
+   *
+   * `src/views/account-settings/index.vue` 的写法是
+   * `getMine().then(res => { userInfo.value = res.data })`，
+   * 模板里直接读 `userInfo.avatar` / `userInfo.nickname`。
+   * 这里若返回一个没有 `data` 的对象，`userInfo.value` 会变成 `undefined`，
+   * 模板渲染时抛 TypeError → **整个页面白屏**。
+   *
+   * 触发的场景很常见：用户在「账户设置」页停留到 token 过期，
+   * `/me` 回 20003 → 拦截器触发登出跳转，**同时**这个页面崩溃。
+   *
+   * 服务端契约要求所有响应都是 `{code, message, data}`，
+   * 所以这里给空对象而不是 `undefined`，让页面至少能正常渲染出空资料。
+   */
+  if (!res || res.code !== 0 || !res.data) {
+    return {
+      code: res?.code ?? 500,
+      success: false,
+      data: {
+        avatar: "",
+        username: "",
+        nickname: "",
+        email: "",
+        phone: "",
+        description: ""
+      }
+    } as UserInfoResult;
+  }
+
+  return {
+    code: 0,
+    success: true,
+    data: {
+      avatar: res.data.avatar ?? "",
+      username: res.data.username,
+      nickname: res.data.nickname,
+      email: "",
+      phone: "",
+      description: ""
+    }
+  } as unknown as UserInfoResult;
 };
 
-/** 账户设置-个人信息 */
-export const getMine = (data?: object) => {
-  return http.request<UserInfoResult>("get", "/mine", { data });
-};
+/*
+ * ⚠️ **没有 `logoutApi`** —— 服务端的 `POST /api/admin/auth/logout`
+ * 是**空实现**（无状态 JWT 无法真正失效），调它只是白跑一次网络。
+ * 登出就是本地清理（见 store 的 `logOut`）。
+ * 等 M2 上了 token 黑名单，这个接口才有真实语义，届时再补。
+ */
 
-/** 账户设置-个人安全日志 */
+/** 账户设置-个人安全日志（服务端未实现，仍由 mock 提供） */
 export const getMineLogs = (data?: object) => {
   return http.request<ResultTable>("get", "/mine-logs", { data });
 };

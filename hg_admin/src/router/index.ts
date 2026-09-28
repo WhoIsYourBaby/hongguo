@@ -1,4 +1,21 @@
-import "@/utils/sso";
+/*
+ * ⚠️ **`import "@/utils/sso"` 已删除。**
+ *
+ * 模板自带的简版单点登录：URL 查询串里同时出现 `username` + `roles` +
+ * `accessToken` 时，它会 `removeToken()` 清掉当前会话，再用 URL 里的值
+ * `setToken()` 建一个新会话。
+ *
+ * 接入真实后端之前，它换掉的只是假数据；现在它会换掉**真实的登录态**：
+ *
+ *   - **登出炸弹**：把带这三个参数的链接发给管理员，他一点就被登出
+ *   - **会话固定**：攻击者用自己账号的 token 构造链接，受害者打开后
+ *     界面显示攻击者指定的用户名，而所有操作都记在攻击者账号名下
+ *   - **角色绕过**：URL 里的 `roles` 是**字符串**，而 `isOneOfArray`
+ *     对「任一侧不是数组」返回 true → 页面级角色过滤整个失效
+ *
+ * 本项目没有单点登录需求。将来真要做，必须是服务端换票
+ * （一次性 code 换 token），不能接受 URL 里直接带 accessToken。
+ */
 import Cookies from "js-cookie";
 import { getConfig } from "@/config";
 import NProgress from "@/utils/progress";

@@ -5,7 +5,13 @@ import { storageLocal, isString, isIncludeAllChildren } from "@pureadmin/utils";
 export interface DataInfo<T> {
   /** token */
   accessToken: string;
-  /** `accessToken`的过期时间（时间戳） */
+  /**
+   * `accessToken`的过期时间。
+   *
+   * 实际存的是**毫秒数**（`decodeJwtExpires` 从 JWT 的 `exp` 解出）。
+   * 泛型参数是模板遗留的：`setToken` 收 `DataInfo<Date>`，但运行时
+   * `new Date(number)` 就是按毫秒解析的，两者等价。
+   */
   expires: T;
   /** 用于调用刷新accessToken的接口时所需的token */
   refreshToken: string;
@@ -45,23 +51,57 @@ export function getToken(): DataInfo<number> {
  * 将`accessToken`、`expires`、`refreshToken`这三条信息放在key值为authorized-token的cookie里（过期自动销毁）
  * 将`avatar`、`username`、`nickname`、`roles`、`permissions`、`refreshToken`、`expires`这七条信息放在key值为`user-info`的localStorage里（利用`multipleTabsKey`当浏览器完全关闭后自动销毁）
  */
-export function setToken(data: DataInfo<Date>) {
+export function setToken(data: DataInfo<Date | number>) {
   let expires = 0;
   const { accessToken, refreshToken } = data;
   const { isRemembered, loginDay } = useUserStoreHook();
-  expires = new Date(data.expires).getTime(); // 如果后端直接设置时间戳，将此处代码改为expires = data.expires，然后把上面的DataInfo<Date>改成DataInfo<number>即可
+  // 本项目（hg_server）给的是**毫秒数**（`decodeJwtExpires` 从 JWT 的 exp 解出），
+  // 模板原本期待日期字符串。两种都收，显式分支而不是靠 `new Date` 的隐式重载 ——
+  // 后者在联合类型下会静默走错分支。
+  expires =
+    typeof data.expires === "number"
+      ? data.expires
+      : new Date(data.expires).getTime();
   const cookieString = JSON.stringify({ accessToken, expires, refreshToken });
 
-  expires > 0
+  /**
+   * ⚠️ **判据是「剩余有效期」，不是「时间戳是否为正数」。**
+   *
+   * 模板写的是 `expires > 0`（时间戳为正）—— 一个**已经过期但仍是正数**
+   * 的时间戳会走第一个分支，算出**负的** cookie 存活天数，js-cookie 直接写一个
+   * 过去的时间 → cookie 当场被删。用户看到的现象是：点了登录、提示「登录成功」、
+   * 立刻被弹回登录页，再登一次还是这样，**形成登录死循环**。
+   *
+   * 客户端时钟比服务端快、或 token 接近过期时都会触发。
+   *
+   * 修法：只有**确实还有剩余有效期**才设置过期时间；否则退化成会话 cookie
+   * （浏览器关闭即失效，但**不会立刻删除**），token 本身是否有效交给服务端判。
+   */
+  const remainingMs = expires - Date.now();
+  const hasRealExpiry = expires > 0 && remainingMs > 0;
+
+  hasRealExpiry
     ? Cookies.set(TokenKey, cookieString, {
-        expires: (expires - Date.now()) / 86400000
+        expires: remainingMs / 86400000
       })
     : Cookies.set(TokenKey, cookieString);
 
+  /**
+   * ⚠️ `multiple-tabs` 的存活时间**不能长于 token**。
+   *
+   * 它是「本浏览器已登录」的标记：守卫看到它 + `user-info` 就认为无需重新登录。
+   * 若它的寿命比 token cookie 长（勾了「记住我」是 7 天，token cookie 却因为
+   * 解不出 `exp` 退化成了会话 cookie），重启浏览器后守卫会认为已登录，
+   * 但 `getToken()` 回退读 localStorage 的 `user-info` —— 那里面**没有
+   * `accessToken`** → 所有请求匿名发出 → 第一个请求就 20003 被踢，
+   * 「记住我」静默失效。
+   *
+   * 所以拿不到真实有效期时，这里也只给会话 cookie，两者保持一致。
+   */
   Cookies.set(
     multipleTabsKey,
     "true",
-    isRemembered
+    isRemembered && hasRealExpiry
       ? {
           expires: loginDay
         }
@@ -126,6 +166,39 @@ export function removeToken() {
 export const formatToken = (token: string): string => {
   return "Bearer " + token;
 };
+
+/**
+ * 从 JWT 里解出**毫秒**级过期时间，解不出来返回 `null`。
+ *
+ * ⚠️ 只做 base64 解码，**不验签** —— 它只用来判断「本地这个 token 大概
+ * 什么时候过期」，以便决定要不要提前提示用户。**真正的鉴权在服务端**，
+ * 前端解出来的值不可信，也绝不能拿它当权限依据。
+ *
+ * 服务端 `JWT_EXPIRES_IN` 默认 7 天，且后台**没有刷新接口**，
+ * 所以这个值只影响「何时提示重新登录」，不影响安全。
+ */
+export function decodeJwtExpires(token: string): number | null {
+  try {
+    const payload = token.split(".")[1];
+    if (!payload) return null;
+    // JWT 用的是 base64url，`atob` 只认标准 base64，要先补回字符集与填充
+    const base64 = payload.replace(/-/g, "+").replace(/_/g, "/");
+    const padded = base64.padEnd(
+      base64.length + ((4 - (base64.length % 4)) % 4),
+      "="
+    );
+    const json = decodeURIComponent(
+      atob(padded)
+        .split("")
+        .map(c => "%" + ("00" + c.charCodeAt(0).toString(16)).slice(-2))
+        .join("")
+    );
+    const exp = JSON.parse(json)?.exp;
+    return typeof exp === "number" ? exp * 1000 : null;
+  } catch {
+    return null;
+  }
+}
 
 /** 是否有按钮级别的权限（根据登录接口返回的`permissions`字段进行判断）*/
 export const hasPerms = (value: string | Array<string>): boolean => {

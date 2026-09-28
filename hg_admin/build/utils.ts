@@ -57,7 +57,10 @@ const wrapperEnv = (envConf: Recordable): ViteEnv => {
     VITE_CDN: false,
     VITE_HIDE_HOME: "false",
     VITE_COMPRESSION: "none",
-    VITE_PROXY_TARGET: "http://localhost:3200"
+    VITE_PROXY_TARGET: "http://localhost:3200",
+    // 默认开启：业务页面还没迁到后端，需要 mock 兜着。
+    // 生产环境的 .env.production 里显式关掉。
+    VITE_USE_MOCK: true
   };
 
   for (const envName of Object.keys(envConf)) {

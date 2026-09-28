@@ -17,7 +17,8 @@ import { vitePluginFakeServer } from "vite-plugin-fake-server";
 
 export function getPluginsList(
   VITE_CDN: boolean,
-  VITE_COMPRESSION: ViteCompression
+  VITE_COMPRESSION: ViteCompression,
+  VITE_USE_MOCK: boolean
 ): PluginOption[] {
   const lifecycle = process.env.npm_lifecycle_event;
   return [
@@ -51,13 +52,27 @@ export function getPluginsList(
      * vite-plugin-router-warn只在开发环境下启用，只处理vue-router文件并且只在服务启动或重启时运行一次，性能消耗可忽略不计
      */
     removeNoMatch(),
-    // mock支持
-    vitePluginFakeServer({
-      logger: false,
-      include: "mock",
-      infixName: false,
-      enableProd: true
-    }),
+    /**
+     * mock 支持 —— **只在显式开启时加载**。
+     *
+     * ⚠️ 模板原本是无条件启用 + `enableProd: true`，意味着
+     * **生产构建里也内嵌了一整套假数据接口**，会拦截真实的网络请求。
+     * 这里改成两道闸：
+     *   1. 由 `VITE_USE_MOCK` 控制（开发默认开、生产默认关）
+     *   2. `enableProd: false` —— 即使误配了 `VITE_USE_MOCK=true` 去打包，
+     *      生产构建也不会把 mock 打进产物
+     *
+     * 已迁移到 hg_server 的接口**必须把对应 mock 文件删掉**，
+     * 否则 mock 会先于代理拦截裸路径，表现为「改了后端但页面没变」。
+     */
+    VITE_USE_MOCK
+      ? vitePluginFakeServer({
+          logger: false,
+          include: "mock",
+          infixName: false,
+          enableProd: false
+        })
+      : (null as any),
     // svg组件化支持
     svgLoader(),
     // 自动按需加载图标

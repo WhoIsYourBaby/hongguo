@@ -2,24 +2,8 @@ import { defineFakeRoute } from "vite-plugin-fake-server/client";
 import { faker } from "@faker-js/faker/locale/zh_CN";
 
 export default defineFakeRoute([
-  // 账户设置-个人信息
-  {
-    url: "/mine",
-    method: "get",
-    response: () => {
-      return {
-        success: true,
-        data: {
-          avatar: "https://avatars.githubusercontent.com/u/44761321",
-          username: "admin",
-          nickname: "小铭",
-          email: "pureadmin@163.com",
-          phone: "15888886789",
-          description: "一个热爱开源的前端工程师"
-        }
-      };
-    }
-  },
+  // ⚠️ `/mine` 已删除 —— `getMine` 现在走 hg_server 的 `/api/admin/auth/me`。
+  //    留着它只会让「改了后端没变化」这类问题多一个排查方向。
   // 账户设置-个人安全日志
   {
     url: "/mine-logs",

@@ -71,6 +71,8 @@ declare global {
     VITE_HIDE_HOME: string;
     VITE_COMPRESSION: ViteCompression;
     VITE_PROXY_TARGET: string;
+    /** 是否启用 mock 接口。已迁移到 hg_server 的模块应关掉 */
+    VITE_USE_MOCK: boolean;
   }
 
   /**
