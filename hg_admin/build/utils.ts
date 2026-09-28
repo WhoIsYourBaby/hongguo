@@ -56,7 +56,8 @@ const wrapperEnv = (envConf: Recordable): ViteEnv => {
     VITE_ROUTER_HISTORY: "",
     VITE_CDN: false,
     VITE_HIDE_HOME: "false",
-    VITE_COMPRESSION: "none"
+    VITE_COMPRESSION: "none",
+    VITE_PROXY_TARGET: "http://localhost:3200"
   };
 
   for (const envName of Object.keys(envConf)) {
