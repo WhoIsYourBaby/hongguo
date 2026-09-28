@@ -1,4 +1,4 @@
-# c01 · AuthModule（toC 认证）
+# c01 · UserAuthModule（toC 认证）
 
 > 前缀 `/api/user/auth` · 目录 `src/modules/user/auth/`
 
@@ -59,7 +59,10 @@
 - `UserAuthGuard` —— 校验 `JWT_SECRET_C` 且 `payload.type === 'user'`
 - `@CurrentUser()` —— 注入当前 `User`
 - `@Public()` —— 跳过鉴权
-- `AuthModule` 导出 `JwtUserService`，供其他模块签发/校验 C 端令牌
+- `UserAuthModule` 导出 `UserAuthService`。**类名带 `User` 前缀**，
+  与 `b01` 的 `AdminAuthModule` 成对 —— 两边是物理隔离的两张表，
+  模块名也必须一眼能区分（不带前缀的 `AuthModule` 会让「这个守卫用哪套密钥」
+  在 import 处无法判断）
 
 ## 五、关键实现要点
 
@@ -107,6 +110,19 @@ MVP **不做 refresh token 表**（schema 里没有这张表）。用：
 - **单一 access token，有效期 7 天**（`JWT_EXPIRES_IN`）
 - `/refresh` 的语义是**续签**：校验旧 token 签名有效（允许已过期 7 天内的宽限）→ 签发新 token
 - `/logout` 为**空实现**（无状态 JWT 无法真正失效），仅作客户端清理的信号
+
+⚠️ **续签有绝对上限：从首次登录算起 30 天**（`MAX_SESSION_MS`）。
+
+只有「7 天宽限」的话，一个泄露的 token 每 ≤14 天刷一次就能**永久维持** ——
+新 token 自身又享有 7 天有效期 + 7 天宽限，循环没有尽头，
+而 `/logout` 是空实现、也没有黑名单，受害者完全无法自救。
+
+实现方式：payload 里的 `ses`（session start）声明承载**首次登录时间**，
+续签时原样带过去，所以刷新 token 不会把上限一起「刷新」。
+超限时 `/refresh` 返回 `20003`，客户端应清本地 token 并跳登录页。
+
+⚠️ **`/refresh` 必须限流**（`THROTTLE.REFRESH`，20 次/分）——
+它是 `@Public()` 且接受过期 token，不限流就是一条免费的无限续期通道。
 
 > 代价：无法主动踢人下线。MVP 可接受；将来要做「封禁立即生效」，
 > 需加 Redis 黑名单（`jti` + TTL），届时 `/logout` 才有真实语义。
@@ -165,7 +181,7 @@ const code = Array.from({ length: 6 },
 | `20002` | 用户名或密码错误 |
 | `20003` | 未登录或登录已过期 |
 | `20004` | 账号已被禁用 |
-| `20005` | 密码强度不足（≥8 位且含字母） |
+| `20005` | 密码强度不足（长度 ≥ 8 且不能全是数字） |
 | `20006` | 操作过于频繁，请稍后再试 |
 | `20007` | 邀请码无效 |
 | `20008` | 注册暂未开放 |

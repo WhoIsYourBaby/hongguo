@@ -34,22 +34,32 @@
 //     "id": 1, "username": "admin", "nickname": "超级管理员",
 //     "role": "SUPER_ADMIN",
 //     "permissions": ["audit:review", "content:write", "account:create", ...],
-//     "menus": [ { "path": "/drama", "name": "短剧管理", "children": [...] } ] } }
+//     "mustChangePassword": true } }
 ```
 
-`menus` 直接喂给 `vue-pure-admin` 的动态路由，避免前端再写一份权限判断。
+⚠️ **`menus`（前端动态路由）暂不返回** —— 菜单树与 `vue-pure-admin`
+的路由表一一对应，要等后台路由定下来才能生成；现在硬编码一份只会是错的。
+**`permissions` 是权威值**，前端先据此自行组织菜单。
+后端路由表确定后再补 `menus`，届时本行随之删除。
+
+⚠️ **`permissions` 下发前必须展开通配符**：`SUPER_ADMIN` 的内部值是 `['*']`，
+原样返回会让前端 `permissions.includes('audit:review')` 全部为 false，
+超管登录后**看不到任何菜单**。
 
 ### 权限矩阵（单一事实来源）
 
 ```ts
 // common/constants/permissions.ts
-const ROLE_PERMISSIONS: Record<AdminRole, string[]> = {
-  SUPER_ADMIN: ['*'],                       // 通配，代码里显式展开
+const ROLE_PERMISSIONS: Record<AdminRole, readonly string[]> = {
+  SUPER_ADMIN: ['*'],                       // 通配，下发给前端前显式展开
 
-  // ⚠️ ADMIN 有审核权，所以绝不能有任何内容写权限 —— 否则「自己传自己审」
   ADMIN: [
     'audit:review',        // 审核剧/集
     'content:read',        // 内容**只读**
+    'category:write',      // ┐
+    'tag:write',           // │ 纯运营配置，不涉及内容生产
+    'banner:write',        // │
+    'hotword:write',       // ┘
     'interaction:manage',  // 评论与举报处置
     'order:read',          // 订单**只读**
     'stats:review',        // 审核维度看板
@@ -64,8 +74,20 @@ const ROLE_PERMISSIONS: Record<AdminRole, string[]> = {
 };
 ```
 
-**`ADMIN` 没有 `content:offline`** —— 上架/下架是**超管专属**。
-（早期草稿误给过 ADMIN 这个权限，与总览权限矩阵冲突，已修正。）
+#### ADMIN 的权限边界 ⚠️
+
+**`ADMIN` 没有 `content:write`、没有 `content:offline`**：
+
+- 前者会让「自己传、自己审」成为可能，审核制度形同虚设
+- 后者是**超管专属** —— 下架是对外可见的重大动作
+
+**分类 / 标签 / 运营位 / 热搜词给了 ADMIN**：这些是纯运营配置，
+不产生内容、不进审核链路，放进 ADMIN 不破坏职责分离。
+（早期草稿只给了 `content:read` + `interaction:manage`，与实现不一致，已修正。）
+
+这条线由 `permissions.spec.ts` 的 `PERMISSIONS_NEVER_FOR_ADMIN` 断言守着 ——
+它列出 ADMIN **绝对不能拥有**的 8 个权限：内容生产（3）、上架下架、
+定价配置、账号管理、用户管理、系统管理。
 
 **各模块接口的 `@RequireRole` 必须与这张表逐一对应** ——
 这张表是给前端渲染菜单用的，真正的拦截在守卫里。两者不一致
@@ -73,6 +95,10 @@ const ROLE_PERMISSIONS: Record<AdminRole, string[]> = {
 
 **权限矩阵写死在代码里，不入库**。三个固定角色没必要做成可视化配置，
 将来真需要再加 `permission` / `role_permission` 两张表，不影响现有结构。
+
+> ⚠️ **下发给前端前必须展开通配符**。`SUPER_ADMIN` 的 `['*']` 若原样返回，
+> 前端的 `permissions.includes('audit:review')` 会全部为 false ——
+> 超管登录后**看不到任何菜单**。`permissionsOf()` 负责展开。
 
 ## 三、涉及数据表
 
@@ -88,7 +114,7 @@ const ROLE_PERMISSIONS: Record<AdminRole, string[]> = {
 - `AdminAuthGuard` —— 校验 `JWT_SECRET_B` 且 `payload.type === 'admin'`
 - `RolesGuard` + `@RequireRole()` —— 角色校验
 - `@CurrentAdmin()` —— 注入当前 `AdminUser`
-- `OperationLogInterceptor` —— 自动记录写操作
+- `OperationLogInterceptor` —— 记录**标注了 `@LogAction()` 的**写操作
 
 ## 五、关键实现要点
 
@@ -137,15 +163,24 @@ seed 建的是 `admin / admin123456`。建议：`GET /me` 当
 | `20103` | 账号已被禁用 |
 | `20104` | 原密码不正确 |
 | `20105` | 新密码不能与原密码相同 |
+| `20106` | 密码强度不足（后台改密用） |
+| `20107` | 改密时账号已不存在（被并发删除） |
+
+> ⚠️ **后两个为什么不在 c01 / b02 的区间里借码**：`00-OVERVIEW`
+> 规定「每个模块独占 100 个码值」。后台前端拿到 C 端的 `20005`
+> 时无法判断这是注册的提示还是改密的提示，两个 App 的错误处理表会互相污染，
+> 且 C 端一次文案调整会波及后台。
 
 ## 七、验收标准
 
-- [ ] 超管登录成功，`/me` 返回完整权限列表和菜单树
+- [ ] 超管登录成功，`/me` 返回**完整权限列表**（`menus` 见第二节的暂缓说明）
 - [ ] 用 **C 端 token** 访问 `/api/admin/auth/me` 返回 `20003`（密钥不同，验签失败）
 - [ ] 用普通管理员的 token 访问超管专属接口返回 `20102`
 - [ ] 把某超管降级为 ADMIN 后，**用他的旧 token** 访问超管接口立即返回 `20102`（验证第 5.2 条）
 - [ ] 禁用某后台账号后，其已登录的会话立即失效（`20103`）
-- [ ] 改密码后旧密码失效，新密码可登录
+- [ ] 改密码后**新密码可登录、旧密码不可登录**
+- [ ] ⚠️ 改密码后**旧 token 仍然有效**（无状态 JWT，见下方说明）—— 这是已知限制，
+      不是 bug。界面上必须向超管明示
 - [ ] `sys_config` / `admin_user` 的所有写操作在 `admin_operation_log` 有记录
 
 ## 八、已定事项
@@ -155,3 +190,4 @@ seed 建的是 `admin / admin123456`。建议：`GET /me` 当
 | 登录失败锁定 | **不做**。只做 IP 限流，不做账号锁定（避免被恶意撞库锁死正常账号） |
 | 多端同时登录 | **允许**。无状态 JWT 天然允许，不额外限制 |
 | 初始超管密码 | `admin / admin123456`，首登提示修改（见 5.5） |
+| **改密/重置后旧 token** | **仍然有效**，直到自然过期（7 天）。无状态 JWT + 无黑名单的必然结果。⚠️ **不要**在界面上暗示「改密码即踢下线」—— 超管会误以为被盗号后改密就安全了。要真正踢人需要 Redis 黑名单（M2） |

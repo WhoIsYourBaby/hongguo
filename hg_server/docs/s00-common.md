@@ -120,13 +120,17 @@ Flutter 端应把这个错误码统一拦截处理。
 ```
 请求
   ↓
+⓪ 非 HTTP 上下文（定时任务等）？ ──是──→ 放行，交给各自的守卫
+  ↓ 否
 ① @Public() ？ ──是──→ 跳过鉴权，直接放行
   ↓ 否
 ② 判定端：路径以 /api/admin 开头 → AdminAuthGuard
           其余                 → UserAuthGuard
   ↓
-③ @OptionalAuth() 且无 Authorization 头 ？ ──是──→ 按匿名注入 null，放行
+③ @OptionalAuth() 且**完全没有** Authorization 头 ？ ──是──→ 按匿名注入 null，放行
   ↓ 否
+③′ **有 Authorization 头但格式错误** → 20003（**不降级为匿名**）
+  ↓
 ④ 解析 JWT（用对应端的密钥）
    失败 → 20003
   ↓
@@ -144,6 +148,88 @@ Flutter 端应把这个错误码统一拦截处理。
   ↓
 控制器
 ```
+
+### 4.1 端判定必须**大小写不敏感** ⚠️
+
+Express 5 的路由默认大小写不敏感 —— `GET /api/Admin/auth/me` 会**正常命中**
+后台控制器。端判定若写成大小写敏感的 `startsWith('/api/admin/')`，
+该请求会被判为「非 B 端」→ `AdminAuthGuard` 直接放行 →
+落到 `UserAuthGuard` 用**C 端密钥**验签 → **任意注册用户的 token 都能执行后台接口**。
+
+这条路径是**实测复现过的**，不是理论风险：
+
+```
+POST /api/Admin/auth/logout
+Authorization: Bearer <普通用户的有效 token>
+→ {"code":0}
+```
+
+所以 `isAdminRequest()` 在比较前统一 `toLowerCase()`。
+**不要**改成依赖「大小写敏感路由」—— 那需要改 Express 配置，
+且守卫的安全性不该寄托在路由配置上。
+
+### 4.1b 端判定必须取**路由器实际匹配的 pathname** ⚠️
+
+**第二条实测复现过的越权路径**，与 4.1 是同一类：守卫与路由器的判定
+依据必须一致，否则两者之间的缝隙就是绕过。
+
+Express 用 `parseUrl(req).pathname` 匹配路由，而 `req.originalUrl`
+**从不被改写**。请求行可以写成 absolute-form（RFC 7230 §5.3.2）：
+
+```http
+POST http://example.com/api/admin/auth/logout HTTP/1.1
+Authorization: Bearer <普通用户的有效 token>
+```
+
+Node 把 `req.url` 原样设为 `http://example.com/api/admin/auth/logout`。
+路由器用 `url.parse()` 取出 pathname `/api/admin/auth/logout`，
+**正常命中后台控制器**；而守卫若比较 `originalUrl`，会认为「这不是 B 端」
+→ 放行 → 落到 `UserAuthGuard` 用 C 端密钥验签 → **C 端 token 通过**。
+
+修复前的实测结果：
+
+```bash
+curl --request-target 'http://example.com/api/admin/auth/logout' \
+     -X POST http://host/ -H "Authorization: Bearer <C 端 token>"
+→ {"code":0,"message":"success","data":{"ok":true}}
+```
+
+**为什么危害比 4.1 更大**：`/logout` 能过是因为它没有 `@CurrentAdmin()` 参数；
+换成任何**不消费 `@CurrentAdmin()` 的后台接口**（列表、详情这类靠路由参数
+驱动的，恰恰是 b03–b08 的主流形态），它就是完全敞开的 —— 而且
+`RolesGuard` 与 `OperationLogInterceptor` 用的是同一个判定，会**一起被跳过**，
+连 `@RequireRole` 都拦不住，审计也不留痕。
+
+**修法**：取 `req.path`。Express 把它定义为 `parseUrl(req).pathname`，
+与路由器**是同一份计算**，两者从此不可能再产生分歧。
+**不要**退回去手写 `originalUrl.split('?')[0]` —— 那只解决了查询串，
+解决不了 scheme+host。
+
+### 4.2 为什么要区分「没带头」和「头格式错」
+
+`@OptionalAuth()` 下：
+
+- **完全没有** `Authorization` 头 → 匿名放行，`@CurrentUser()` 得到 `null`
+- **有头但格式错误**（`Basic xxx`、`Bearer` 无 token、多段）→ **20003 拒绝**
+
+后者若静默降级为匿名，用户带着损坏的 token 打开 App 会看到
+「界面显示已登录、内容全是锁」，产生大量无意义客诉。
+拒绝是明确信号 —— 客户端收到 20003 就刷新 token 或跳登录页。
+
+因此 `parseAuthHeader()` 返回三态（`absent` / `malformed` / `bearer`）。
+
+> 早期还有一个二态的 `extractBearer()`（取不到就返回 `null`），
+> **已删除** —— 留一个宽松版在同一个文件里，迟早有人把它用到鉴权路径上，
+> 那就是「坏 token 静默降级为匿名」。鉴权只允许走三态的那个。
+
+### 4.3 `@CurrentUser()` / `@CurrentAdmin()` 注入的实体**不含 `passwordHash`**
+
+守卫查询时显式 `omit: { passwordHash: true }`。
+
+原因：注入的实体挂在 `req` 上，会流经拦截器、过滤器、日志、错误上报。
+一旦带上 `passwordHash`，任何一处 `console.log(req)` 或异常堆栈快照
+都会把它写进日志系统。需要校验密码的场景（改密、二次验证）
+**自己再查一次**，见 `admin-auth.service.ts` 的 `changePassword()`。
 
 **「回查数据库」是刻意的**：无状态 JWT 的 payload 在签发时就固定了。
 若只信 token，超管被降级为 ADMIN 后，**他的旧 token 在 7 天内仍是超管**；
@@ -185,8 +271,29 @@ export class BizException extends HttpException {
 }
 ```
 
-**HTTP 状态码恒为 200**（业务失败也是 200 + 非 0 code），
-只有未捕获异常才返回 5xx。
+**业务失败恒为 HTTP 200**（200 + 非 0 code），
+**框架级拒绝保留语义化状态码**，未捕获异常返回 5xx：
+
+| 来源 | HTTP | code |
+|---|---|---|
+| `BizException`（业务失败） | **200** | 异常自带的 code |
+| 参数校验失败 | 400 | `10001` |
+| 限流 | **429** | `20006` |
+| 路由 / 方法不存在 | 404 / 405 | `10002` |
+| 框架抛的 401/403 | 200 | `20003` / `20102` |
+| 其余 4xx（413 / 415 / 431 …） | 原样保留 | `10001` |
+| Prisma 已知错误 | **500** | `90002` / `90001` |
+| 未捕获异常 | **500** | `90001` |
+
+⚠️ 保留 429 / 404 而不是统统压成 200 是**刻意的**：
+
+- **429** —— 网关和 CDN 直接按状态码限流，不必解析响应体；客户端也能
+  只凭状态码决定「退避重试」
+- **404** —— 「接口写错了」和「服务挂了」必须可区分。早期实现把 404
+  兜底成 `90001 系统繁忙` + HTTP 200，排查时会去翻服务端日志，
+  而真正的问题在前端路由
+- **5xx** —— 依赖 HTTP 状态码告警的监控才看得到崩溃。全都返回 200
+  的话，服务端在持续 500 而监控一片安静
 
 **`data` 载荷是必需的** —— `s01-upload` 的 `complete` 校验失败时要返回：
 
@@ -201,11 +308,13 @@ export class BizException extends HttpException {
 
 | 捕获到的异常 | 处理 |
 |---|---|
-| `BizException` | 原样输出 `{ code, message, data }` |
-| `ValidationPipe` 抛出的参数校验错误 | 转 `10001`，`data` 带字段级错误明细 |
+| `BizException` | 原样输出 `{ code, message, data }`，HTTP 200。**业务失败不记日志**（是常态） |
+| `ValidationPipe` 抛出的参数校验错误 | 转 `10001`，HTTP 400，`data` 带字段级错误明细 |
+| `ThrottlerException` | 转 `20006`，HTTP 429，记 **warn**（高频，记 error 会被低成本刷爆日志） |
+| 路由 / 方法不存在 | `10002`，HTTP 404 / 405，不记日志 |
 | Prisma `P2002`（唯一冲突） | **不自动转换** —— 各模块必须显式捕获转成业务码（如 `20001` / `20302`）。落到这里说明漏处理了 → 记 `error` 日志 + 返回 `90001` |
 | Prisma 其他错误 | 记 `error` 日志（含完整堆栈）→ 返回 `90002` |
-| 其他未捕获异常 | 记 `error` 日志 → 返回 `90001` |
+| 其他未捕获异常 | 记 `error` 日志 → 返回 `90001`，HTTP **500** |
 
 ⚠️ **生产环境绝不把原始异常信息返回给客户端**（会泄露表结构、SQL、文件路径）。
 
@@ -225,6 +334,7 @@ export class BizException extends HttpException {
 | 码 | 含义 | 归属 |
 |---|---|---|
 | `10001` | 请求参数不合法 | 全局 `ValidationPipe` |
+| `10002` | 接口不存在 / 方法不支持 | 全局异常过滤器（**HTTP 404 / 405**） |
 | `10400-10499` | 上传相关 | `s01-upload` |
 
 ---
@@ -463,28 +573,90 @@ export const ROLE_PERMISSIONS: Record<AdminRole, string[]> = {
 
 ## 十一、环境变量契约
 
-`.env.example` 必须与下表一致。**当前缺 5 个**。
+`.env.example` 必须与下表一致。
 
 | 变量 | 必填 | 说明 |
 |---|---|---|
 | `DATABASE_URL` | ✅ | MySQL 连接串 |
 | `PORT` | ✅ | 服务端口（当前 3200） |
+| `NODE_ENV` | ✅ | **只能是 `development` / `test` / `staging` / `production`** |
+| `TRUST_PROXY_HOPS` | ⚠️ | 反向代理层数。**生产在 Nginx/SLB 之后时必须设为实际跳数（通常 1）** |
 | `JWT_SECRET_C` | ✅ | C 端 JWT 密钥 |
 | `JWT_SECRET_B` | ✅ | B 端 JWT 密钥 |
 | `JWT_EXPIRES_IN` | ✅ | 默认 `7d` |
-| **`PLAYLIST_SECRET`** | ✅ | **播放列表 token 密钥**（`c05` 5.3）。**必须与两个 JWT 密钥都不同** |
-| **`CDN_BASE`** | ✅ | CDN 域名，如 `https://cdn.example.com`（`c05` 5.3） |
-| **`CDN_AUTH_KEY`** | ✅ | CDN TypeD 鉴权密钥（`c05` 5.3）。**仅服务端持有** |
-| **`COS_REGION`** | ✅ | 如 `ap-guangzhou` |
-| **`COS_BUCKET`** | ✅ | 如 `hongguo-media-1300000000` |
+| `PLAYLIST_SECRET` | ✅ | **播放列表 token 密钥**（`c05` 5.3）。**必须与两个 JWT 密钥都不同** |
+| `CDN_BASE` | ✅ | CDN 域名，如 `https://cdn.example.com`（`c05` 5.3） |
+| `CDN_AUTH_KEY` | ✅ | CDN TypeD 鉴权密钥（`c05` 5.3）。**仅服务端持有** |
+| `COS_REGION` | ✅ | 如 `ap-guangzhou` |
+| `COS_BUCKET` | ✅ | 如 `hongguo-media-1300000000` |
 | `COS_SECRET_ID` / `COS_SECRET_KEY` | ✅ | **服务端自己的密钥**（读 m3u8、ListObjects），与 STS 临时凭证不同 |
 | `COS_APP_ID` | ✅ | 用于拼 STS policy 的 resource |
-| `NODE_ENV` | ✅ | 生产环境用于拒绝降级模式启动 |
+| `STS_SECRET_ID` / `STS_SECRET_KEY` | ✅ | 签发给客户端**上传**用的临时凭证（`s01-upload`）。可与 `COS_*` 相同 |
 
-> ⚠️ **`.env.example` 里现有的 `OSS_*` 四个变量已废弃** ——
+**限流阈值覆盖（可选）** —— 见 `src/common/throttle.ts`，留空用代码内默认值：
+
+| 变量 | 默认 | 说明 |
+|---|---|---|
+| `THROTTLE_REGISTER_LIMIT` | 5 | 每小时。**e2e 必须放宽**，否则跑第二遍就命中限流 |
+| `THROTTLE_LOGIN_LIMIT` | 10 | 每分钟 |
+| `THROTTLE_REFRESH_LIMIT` | 20 | 每分钟 |
+| `THROTTLE_ADMIN_LOGIN_LIMIT` | 10 | 每分钟 |
+| `THROTTLE_SEARCH_LIMIT` | 30 | 每分钟 |
+
+> ⚠️ 这些值在**模块加载时**读取一次，必须在进程启动前设好。
+
+> ⚠️ **`.env.example` 里原有的 `OSS_*` 四个变量已废弃** ——
 > 存储从阿里云 OSS 改成了腾讯云 COS。且其中的注释
 > 「对象存储 M2 接入前可留空」**与 `s01` 的定位矛盾** ——
 > COS 直传是 **MVP 必需**，不是 M2。
+
+### 11.0 `NODE_ENV` 是安全开关，不是环境标签 ⚠️
+
+**必须显式设置**，取值必须来自白名单，否则**拒绝启动**（`src/common/env.ts`）。
+不允许「读不到就当 development」的默认值：
+
+它后面挂着一处降级 —— `JwtKeyService` 在缺失密钥时用**硬编码在仓库里的**
+兜底密钥签 token。生产上漏配 `NODE_ENV` 会让它**静默生效**，
+任何人都能用公开的兜底密钥自签一个超管 token。这条路径是**实测复现过的**。
+
+> 守卫的 `payload.type` 校验（`'user'` / `'admin'`）**是无条件的**，
+> 不随环境放宽。早期版本曾有过「development 下跳过 type 校验」的设想，
+> **已废弃** —— 那正好抵消了双密钥的全部收益。
+
+`allowsDevFallback()` 只在 `development` 返回 true —— 注意
+**`test` / `staging` 也不允许兜底**，它们同样必须配齐真实密钥。
+
+### 11.0.1 `TRUST_PROXY_HOPS` 配错的两个方向 ⚠️
+
+`req.ip` 是限流的唯一依据，而它由 Express 的 `trust proxy` 决定。
+两端都会出事，且**症状完全不同**：
+
+| 配置 | 后果 |
+|---|---|
+| **该设没设**（生产在代理后面却留 0） | `req.ip` 恒为代理的 IP → **所有用户被当成同一个人** → 注册 5 次/小时后全站都注册不了 |
+| **设多了**（信任了客户端可伪造的 `X-Forwarded-For`） | 攻击者每次请求换个伪造 IP → **限流被完全绕过** |
+
+**优先用白名单**（`TRUST_PROXY`，取值原样透传给 Express）：
+
+```bash
+TRUST_PROXY="loopback, 10.0.0.0/8"   # 只信任这些来源发的 XFF
+```
+
+白名单是**失败关闭**的：对端不在名单里时 proxy-addr 直接返回 socket 地址，
+伪造的 `X-Forwarded-For` 根本不被采信。
+
+**跳数（`TRUST_PROXY_HOPS`）只在确定代理会覆写 XFF 时才可以**。
+`trust proxy = 1` 的语义是 `req.ip` 取 XFF 的**最右一项** ——
+只要链路上存在任何一条没有 L7 代理替你追加 XFF 的路径
+（L4 SLB 只做 SNAT、安全组配错导致可直连 Node、内网 SSRF、docker host 网络），
+那个值就是客户端自己填的：每个请求换一个随机 IP，
+登录限流、**注册限流（唯一的防刷号手段）**、审计日志的 `ip` 字段全部失效。
+
+> 用 Nginx 时同时配上 `proxy_set_header X-Forwarded-For $remote_addr;`
+> （覆写而非追加），双保险。
+
+默认值：`production` 为 1 跳，其余为 0（直连）。
+见 `bootstrap.ts` 的 `readTrustProxy()`。
 
 ### 11.1 降级模式（本地开发无 COS）
 

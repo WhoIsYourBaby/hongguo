@@ -88,11 +88,10 @@
 export const CONFIG_SCHEMA = {
   default_free_episode_count: { type: 'int',    default: 2,    min: 0, max: 50 },
   default_episode_price_coin: { type: 'int',    default: 8,    min: 1, max: 10000 },
-  coin_per_yuan:              { type: 'int',    default: 10,   min: 1 },
+  coin_per_yuan:              { type: 'int',    default: 10,   min: 1, max: 1000 },
   register_enabled:           { type: 'bool',   default: true },
   comment_enabled:            { type: 'bool',   default: true },
   comment_max_length:         { type: 'int',    default: 1000, min: 10, max: 5000 },
-  platform_name:              { type: 'string', default: '红果短剧' },
 } as const;
 ```
 
@@ -100,6 +99,19 @@ export const CONFIG_SCHEMA = {
 - 读取时自动转成正确类型
 - 写入时校验取值范围（防止运营把免费集数设成 999）
 - 有默认值，库里缺 key 也不会崩
+
+> ⚠️ **`coin_per_yuan` 的 `max: 1000` 是业务红线，不是随手填的边界**。
+> 它是充值汇率（1 元 = N 金币），已拍板为 **1 元 = 10 金币**。
+> 上界给了 100 倍空间以便运营做活动，但**没有上界的话**，
+> 一个误操作（多打两个 0）就能让 1 元换 10000 金币，
+> 直接冲垮单集定价（默认 8 金币）的经济体系。
+> 有界至少能在写入时被 `21501` 拦下。
+
+> ⚠️ **`coerceConfig` 对非法布尔值返回默认值，而不是 `false`**。
+> 「任何非 `'true'` 的字符串都是 false」的写法会让库里一个脏值
+> （`TRUE` / `yes` / 误写的文案）**静默关掉一个功能** ——
+> 对 `register_enabled` 这种默认为 true 的开关就是全站注册不了。
+> 只认 `'true'` / `'1'` / `'false'` / `'0'`，其余一律回落默认值。
 
 **`PUT` 时按 schema 校验**，不合法返回 `21501`。
 
@@ -116,7 +128,7 @@ export const CONFIG_SCHEMA = {
 | `register_enabled` | **`c01-auth` 的注册接口**：为 `false` 时拒绝注册（`20008`） |
 | `comment_enabled` | **`c06-interaction` 的发评论接口**：为 `false` 时拒绝（`20908`） |
 | `comment_max_length` | `c06-interaction` 的评论长度校验 |
-| `platform_name` | ⚠️ **暂无消费方** —— `c01`/`c02` 都没有「启动配置下发」接口。要么补一个 `GET /api/user/config` 统一下发，要么从 `CONFIG_SCHEMA` 里删掉 |
+| ~~`platform_name`~~ | ❌ **已删除** —— 没有任何消费方（`c01`/`c02` 都没有「启动配置下发」接口）。按上面这条规则从 `CONFIG_SCHEMA` 移除了。将来真要做 `GET /api/user/config` 时再加回来，**不要先加配置项再等消费方** |
 
 **后两项（`register_enabled` / `comment_enabled`）是纯风控开关**：
 刷号攻击时一键关注册、出现违规潮时一键关评论。**必须在对应接口里真的读它**，

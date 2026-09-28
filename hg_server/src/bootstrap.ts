@@ -1,0 +1,129 @@
+import type { INestApplication } from '@nestjs/common';
+
+import { GLOBAL_PREFIX } from './common/auth/request-end.js';
+import { isProduction, readAppEnv } from './common/env.js';
+
+/**
+ * ⚠️ 全局补丁：让 `BigInt` 能被 `JSON.stringify`。
+ *
+ * Prisma 的 `BigInt` 字段（如 `drama_episode.videoSize`）序列化时会直接抛
+ * `TypeError: Do not know how to serialize a BigInt` —— 响应变成 500。
+ *
+ * 在本模块的**模块作用域**打补丁：`bootstrap.ts` 被 `main.ts` 与 e2e 同时引入，
+ * 两边都会生效，不会出现「生产好的、测试坏的」。
+ *
+ * 代价：超过 `Number.MAX_SAFE_INTEGER`（约 9×10¹⁵）的值会丢精度。
+ * 本项目的 BigInt 只用于文件字节数，远小于该量级，可接受。
+ */
+// oxlint-disable-next-line no-extend-native
+(BigInt.prototype as unknown as { toJSON: () => number }).toJSON = function (
+  this: bigint,
+): number {
+  return Number(this);
+};
+
+/**
+ * `trust proxy` 的取值。**优先用白名单，跳数只是退化选项**。
+ *
+ * Express 的 `trust proxy` 接受：
+ *   - IP / CIDR 列表（`'loopback, 10.0.0.0/8'`）—— **推荐**
+ *   - 跳数（`1`）—— 只在确定代理会覆写 `X-Forwarded-For` 时才对
+ *   - `false` —— 直连
+ *
+ * ⚠️ **为什么跳数不安全**：`trust proxy = n` 的语义是「从右往左数第 n 跳
+ * 可信」，于是 `req.ip` 取的是 `X-Forwarded-For` 的**最右一项**。
+ * 如果链路上有任何一条路径没有 L7 代理替你追加 XFF
+ * （L4 SLB 只做 SNAT、安全组配错导致可直连 Node、内网 SSRF、
+ * docker host 网络），那个值就是**客户端自己填的** —— 每个请求换一个
+ * 随机 IP，登录限流、注册限流（唯一的防刷号手段）、审计日志的 `ip`
+ * 字段全部失效。
+ *
+ * 白名单则是**失败关闭**的：对端不在名单里时 proxy-addr 直接返回
+ * socket 地址，伪造的 XFF 根本不被采信。
+ *
+ * `TRUST_PROXY` 设了就按它（原样透传给 Express，支持 IP/CIDR/关键字）；
+ * 否则退回 `TRUST_PROXY_HOPS`（默认生产 1 跳、其余直连）。
+ */
+function readTrustProxy(): string | number | boolean {
+  const allowlist = process.env['TRUST_PROXY'];
+  if (allowlist !== undefined && allowlist.trim() !== '') return allowlist.trim();
+
+  const raw = process.env['TRUST_PROXY_HOPS'];
+  if (raw !== undefined) {
+    const n = Number.parseInt(raw, 10);
+    return Number.isNaN(n) || n < 0 ? 0 : n;
+  }
+  return isProduction(readAppEnv()) ? 1 : 0;
+}
+
+/**
+ * 应用级配置。**`main.ts` 与 e2e 测试都必须调用它** ——
+ *
+ * 全局前缀是守卫区分 C/B 端的依据（`isAdminRequest` 判定 `/api/admin`），
+ * 如果测试环境不设前缀，守卫的路径判定就和生产不一致，
+ * 测试会「通过」但线上行为不同。
+ */
+export function configureApp(app: INestApplication): void {
+  const env = readAppEnv();
+
+  app.setGlobalPrefix(GLOBAL_PREFIX);
+
+  // 管理后台跑在不同端口，需要跨域
+  app.enableCors({ origin: true, credentials: true });
+
+  // 让 Prisma 在收到 SIGTERM 时正常断开
+  app.enableShutdownHooks();
+
+  /**
+   * ⚠️ **`trust proxy` 不配会让限流彻底失效**。
+   *
+   * Express 默认不信任代理头，`req.ip` 拿到的是 socket 对端 ——
+   * 挂在 LB/Nginx 后面时**所有用户共享同一个 IP**，
+   * 「注册同 IP 每小时 5 次」会变成「全站每小时 5 次」，
+   * 攻击者单点打满即可锁死全站注册。
+   *
+   * 但也不能无脑信任：`X-Forwarded-For` 是客户端可以自己填的头。
+   * **`trust proxy` 必须精确匹配实际拓扑** —— 多信一跳就等于把
+   * `req.ip` 交给攻击者，靠轮换 XFF 就能绕过全部限流。
+   * 能用白名单（IP/CIDR）就别用跳数，见 `readTrustProxy()` 的说明。
+   */
+  const trustProxy = readTrustProxy();
+  const instance = app.getHttpAdapter().getInstance() as unknown as {
+    set: (key: string, value: unknown) => void;
+  };
+  instance.set('trust proxy', trustProxy);
+
+  if (trustProxy === 0 && isProduction(env)) {
+    // 生产环境没配代理跳数 → 限流按 socket IP 计数，几乎肯定是错的
+    // eslint-disable-next-line no-console
+    console.warn(
+      '[bootstrap] TRUST_PROXY_HOPS 未配置且 NODE_ENV=production。\n' +
+        '  若服务部署在 LB/Nginx 之后，限流会把所有用户算作同一个 IP。\n' +
+        '  请按实际代理层数设置该变量（通常为 1）。',
+    );
+  }
+}
+
+/**
+ * 启动前断言：生产环境不允许带着不完整配置上线。
+ *
+ * 刻意放在**进程启动时**而不是第一次用到时 ——
+ * 宁可起不来，也不要上线后才发现「切片全 403」。
+ */
+export function assertProductionConfig(
+  env: NodeJS.ProcessEnv = process.env,
+): void {
+  if (!isProduction(readAppEnv(env))) return;
+
+  const required: Array<[string, string]> = [
+    ['COS_BUCKET', '对象存储桶。缺失会退化为本地存储，生产环境不可用'],
+    ['CDN_BASE', 'CDN 域名。缺失会导致播放地址拼不出来'],
+    ['CDN_AUTH_KEY', 'CDN 鉴权密钥。缺失会导致所有切片请求 403'],
+  ];
+
+  const missing = required.filter(([k]) => !env[k]);
+  if (missing.length > 0) {
+    const detail = missing.map(([k, why]) => `  - ${k}：${why}`).join('\n');
+    throw new Error(`生产环境缺少必需配置：\n${detail}`);
+  }
+}

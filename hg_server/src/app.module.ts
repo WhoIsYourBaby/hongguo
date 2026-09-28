@@ -1,11 +1,70 @@
 import { Module } from '@nestjs/common';
-import { AppController } from './app.controller.js';
-import { AppService } from './app.service.js';
+import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR, APP_PIPE } from '@nestjs/core';
+import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
+import { ValidationPipe } from '@nestjs/common';
+
 import { PrismaModule } from './prisma/prisma.module.js';
+import { CommonModule } from './common/common.module.js';
+import { AllExceptionsFilter } from './common/filters/all-exceptions.filter.js';
+import { ResponseInterceptor } from './common/interceptors/response.interceptor.js';
+import { OperationLogInterceptor } from './common/interceptors/operation-log.interceptor.js';
+import { UserAuthGuard } from './common/guards/user-auth.guard.js';
+import { AdminAuthGuard } from './common/guards/admin-auth.guard.js';
+import { RolesGuard } from './common/guards/roles.guard.js';
+import { validationExceptionFactory } from './common/dto/validation.factory.js';
+
+// ── C 端模块 ──
+import { UserAuthModule } from './modules/user/auth/auth.module.js';
+
+// ── B 端模块 ──
+import { AdminAuthModule } from './modules/admin/auth/admin-auth.module.js';
 
 @Module({
-  imports: [PrismaModule],
-  controllers: [AppController],
-  providers: [AppService],
+  imports: [
+    PrismaModule,
+    CommonModule,
+
+    // 全局限流兜底。各接口用 @Throttle 收紧（如注册 5 次/小时）
+    ThrottlerModule.forRoot([{ ttl: 60_000, limit: 300 }]),
+
+    // C 端
+    UserAuthModule,
+
+    // B 端
+    AdminAuthModule,
+  ],
+  providers: [
+    // ── 全局管道 ──
+    {
+      provide: APP_PIPE,
+      useValue: new ValidationPipe({
+        whitelist: true, // 剥离未声明的字段
+        forbidNonWhitelisted: false, // 不报错，静默剥离（对客户端更宽容）
+        transform: true, // query 的 "1" → 1
+        transformOptions: { enableImplicitConversion: true },
+        // 默认实现给的是没有字段名的一串文案，客户端只能整体弹 toast。
+        // 契约要求 data 带字段级明细，见 s00-common 5.3
+        exceptionFactory: validationExceptionFactory,
+      }),
+    },
+
+    // ── 全局守卫 ──
+    // ⚠️ **注册顺序即执行顺序**。三个都全局注册，靠路径前缀各管各的：
+    //    UserAuthGuard 只管非 /api/admin 的请求，AdminAuthGuard 只管 /api/admin。
+    //    这样「路径隔离」由结构保证，不靠开发者记得加 @UseGuards。
+    { provide: APP_GUARD, useClass: ThrottlerGuard },
+    { provide: APP_GUARD, useClass: UserAuthGuard },
+    { provide: APP_GUARD, useClass: AdminAuthGuard },
+    { provide: APP_GUARD, useClass: RolesGuard }, // 必须在两个鉴权守卫之后
+
+    // ── 全局拦截器 ──
+    // ⚠️ 顺序有讲究：ResponseInterceptor 在外层，负责包装最终响应；
+    //    OperationLogInterceptor 在内层，看到的是业务原始返回值。
+    { provide: APP_INTERCEPTOR, useClass: ResponseInterceptor },
+    { provide: APP_INTERCEPTOR, useClass: OperationLogInterceptor },
+
+    // ── 全局过滤器 ──
+    { provide: APP_FILTER, useClass: AllExceptionsFilter },
+  ],
 })
 export class AppModule {}

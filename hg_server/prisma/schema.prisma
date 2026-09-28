@@ -190,6 +190,8 @@ model AdminUser {
   createdBy    Int?          @map("created_by")
   createdAt    DateTime      @default(now()) @map("created_at")
   lastLoginAt  DateTime?     @map("last_login_at")
+  /// 首次改密时间。为空表示仍在用初始密码 —— seed 建的超管靠它提示强制改密
+  passwordChangedAt DateTime? @map("password_changed_at")
 
   dramas         Drama[]             @relation("DramaCreator")
   auditLogs      DramaAuditLog[]
