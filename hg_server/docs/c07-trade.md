@@ -1,0 +1,379 @@
+# c07 · TradeModule（toC 交易与钱包）
+
+> 前缀 `/api/user/trade` · 目录 `src/modules/user/trade/`
+> **MVP 用 mock 支付，但订单状态机必须是真的**
+
+## 一、职责边界
+
+**做**：VIP 套餐/金币档位展示、下单、mock 支付、发货、金币账户与流水、单集解锁。
+
+**不做**：
+- ❌ 真实支付渠道（微信/支付宝）—— MVP 用 mock，接口形态为将来预留
+- ❌ 退款（MVP 不做，`CoinLedgerType.REFUND` 枚举保留备用）
+- ❌ 订单管理后台（属于 `b06-trade`）
+- ❌ 播放判定（属于 `c05-play`，本模块只负责**扣费解锁**）
+
+## 二、接口清单
+
+### 商品
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/user/trade/vip-plans` | VIP 套餐列表 |
+| GET | `/api/user/trade/coin-plans` | 金币充值档位 |
+
+### 订单
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| POST | `/api/user/trade/vip-orders` | 创建 VIP 订单 `{ planId }` |
+| POST | `/api/user/trade/coin-orders` | 创建金币订单 `{ planId }` |
+| POST | `/api/user/trade/orders/:orderNo/mock-pay` | **【mock】支付成功** |
+| GET | `/api/user/trade/orders` | 我的订单列表 |
+
+### 钱包
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/user/trade/coin-account` | 金币余额 |
+| GET | `/api/user/trade/coin-ledger` | 金币流水（分页） |
+| POST | `/api/user/trade/unlock` | **用金币解锁单集** `{ episodeId }` |
+
+```jsonc
+// POST /vip-orders      → { "code": 0, "data": { "orderNo": "V20260928153012A1B2", "amountCents": 10000, "status": "CREATED" } }
+// POST /orders/:no/mock-pay → { "code": 0, "data": { "status": "PAID", "vipExpireAt": "2026-10-28T..." } }
+// POST /unlock          → { "code": 0, "data": { "unlocked": true, "coinCost": 8, "balance": 592 } }
+```
+
+## 三、涉及数据表
+
+| 表 | 操作 |
+|---|---|
+| `vip_plan` / `coin_plan` | 只读 |
+| `vip_order` / `coin_order` | 增、改 |
+| `coin_account` | **改**（充值发货 / 解锁扣费）。⚠️ 账户行在 `c01-auth` 注册时已创建，本模块**绝不 `create`**（会撞主键 `P2002`） |
+| `coin_ledger` | 增（只增不改） |
+| `episode_unlock` | 增 |
+| `user` | 改（`vipExpireAt`） |
+| `drama` / `drama_episode` | 只读（取价格） |
+
+## 四、依赖
+
+- `c01-auth`（`UserAuthGuard`）
+- `common/access/can-play.ts`（解锁前判断「是否已经能播」）
+
+---
+
+## 五、关键实现要点
+
+### 5.1 ⚠️ mock 支付 ≠ 跳过订单状态机
+
+**这是本模块最重要的一条。** 错误做法：
+
+```ts
+// ❌ 点一下直接给 VIP —— 接真支付时这一整块要重写
+@Post('buy-vip')
+async buyVip(@CurrentUser() user) {
+  await prisma.user.update({ data: { vipExpireAt: addDays(30) } });
+  return { ok: true };
+}
+```
+
+正确做法：**完整走订单状态机** `CREATED → PAID → 发货`，
+mock 只是把「调起微信支付」换成「一个直接返回成功的接口」。
+
+```
+创建订单              POST /vip-orders          → CREATED
+  ↓
+【mock】触发支付       POST /orders/:no/mock-pay
+  ↓                    （真支付时这里换成：前端调起 SDK，用户付款）
+发货                  fulfillVipOrder(order)   → PAID + 延长 VIP
+```
+
+**关键设计**：把「发货」抽成一个**独立方法**，mock 接口和未来的真实支付回调
+**调用同一个方法**。接真支付时，只需要：
+
+1. 新增 `POST /api/user/trade/pay-callback/wechat`（验签后调 `fulfillVipOrder`）
+2. 把 `POST /orders/:no/mock-pay` 下线
+
+**其余代码一行不用改。**
+
+```ts
+// 发货：mock 和真实回调共用
+private async fulfillVipOrder(orderNo: string, payChannel: PayChannel) { ... }
+```
+
+### 5.2 发货必须幂等，**且与状态推进在同一事务**
+
+支付回调会被重复投递（微信/支付宝都会重试）。同一个 `orderNo` 只能发货一次。
+
+#### ⚠️ 先看一个会丢单的写法
+
+```ts
+// ❌ 错误：状态推进独立提交，发货是另一个操作
+const result = await prisma.vipOrder.updateMany({
+  where: { orderNo, status: 'CREATED' },
+  data: { status: 'PAID', paidAt: new Date(), payChannel },
+});
+if (result.count === 0) return this.findOrder(orderNo);
+await this.extendVip(order.userId, order.days);   // ← 这里抛异常会怎样？
+```
+
+`extendVip` 失败时：订单已经是 `PAID` 了，但 VIP **没延长**。
+回调重试时 `count === 0` 直接 return —— **这一单永远不会补发**。
+用户付了钱，权益没到账，且系统里查不出异常。这是典型的丢单。
+
+「先推进状态再发货」防住了**重复发货**，但没防住**推进成功、发货失败**。
+
+#### ✅ 正确写法：状态推进 + 发货放同一个事务
+
+```ts
+private async fulfillVipOrder(orderNo: string, payChannel: PayChannel) {
+  return prisma.$transaction(async (tx) => {
+    const order = await tx.vipOrder.findUniqueOrThrow({ where: { orderNo } });
+
+    // 1) 条件推进状态：只有 CREATED 才能推进
+    const advanced = await tx.vipOrder.updateMany({
+      where: { orderNo, status: 'CREATED' },
+      data: { status: 'PAID', paidAt: new Date(), payChannel },
+    });
+    if (advanced.count === 0) {
+      return tx.vipOrder.findUniqueOrThrow({ where: { orderNo } });  // 已处理，幂等返回
+    }
+
+    // 2) 发货：延长 VIP —— 必须用 5.3 的原子 SQL
+    //    ⚠️ 不能「读 vipExpireAt → 应用层加天数 → 写回」：
+    //       两台设备并发支付时两个事务会读到同一个旧值，后写覆盖先写，丢天数
+    await tx.$executeRaw`
+      UPDATE user
+         SET vip_expire_at = IF(
+               vip_expire_at IS NOT NULL AND vip_expire_at > NOW(),
+               DATE_ADD(vip_expire_at, INTERVAL ${order.days} DAY),
+               DATE_ADD(NOW(), INTERVAL ${order.days} DAY)
+             )
+       WHERE id = ${order.userId}`;
+
+    // 3) 回读实际生效区间写入订单（供对账用，允许毫秒级偏差）
+    const user = await tx.user.findUniqueOrThrow({ where: { id: order.userId } });
+    const endAt = user.vipExpireAt!;
+    const startAt = new Date(endAt.getTime() - order.days * 86_400_000);
+
+    await tx.vipOrder.update({ where: { orderNo }, data: { startAt, endAt } });
+
+    return { ...order, status: 'PAID', startAt, endAt };
+  });
+}
+```
+
+> **为什么 `startAt` 用减法回推而不是精确记录**：原子 SQL 只返回影响行数，
+> 拿不到「延长前的值」。`startAt` 仅用于对账展示，差值不超过一天不影响任何判定。
+> 真正决定权益的是 `user.vipExpireAt`，它由 SQL 精确维护。
+
+**两个要点缺一不可**：
+
+1. **状态推进用条件更新**（`where: { status: 'CREATED' }` + 检查 `count`）→ 防重复发货
+2. **推进与发货在同一事务** → 发货失败则状态回滚，回调重试时能重新走完整流程
+
+> **金币订单必须用同样的模式**，且必须写清楚：
+> 事务内完成 ①推进订单状态 ②增加 `coin_account.balance` ③写 `coin_ledger`（`type: RECHARGE`）。
+> 三者必须原子 —— 只加钱不写流水会导致对账时对不上，只写流水不加钱是更严重的 bug。
+
+**mock 支付与真实支付共用这个方法**（见 5.1），所以这个事务的严谨性直接决定了
+将来接真支付时会不会丢单。
+
+### 5.3 VIP 续费是**叠加**，不是重置
+
+```ts
+// ✅ 未过期的会员续费，从现有到期时间往后加
+const base = user.vipExpireAt && user.vipExpireAt > now ? user.vipExpireAt : now;
+const newExpireAt = addDays(base, order.days);
+```
+
+写成 `addDays(now, days)` 会让老会员续费时**白白损失剩余天数**，是典型客诉来源。
+
+订单表要记录本次生效区间（`startAt` / `endAt`），便于对账和排查。
+
+#### ⚠️ 并发续费必须防丢天数
+
+上面的写法是**读 → 算 → 写**。两台设备同时支付两笔月卡订单：
+
+```
+请求 A 读到 vipExpireAt = 10-01
+请求 B 读到 vipExpireAt = 10-01        ← 同一个值
+请求 A 写回 10-31
+请求 B 写回 10-31                      ← 覆盖了 A，30 天凭空消失
+```
+
+**两个解法，任选其一**：
+
+**方案 1：SQL 原子叠加（推荐，无需显式锁）**
+
+```ts
+await tx.$executeRaw`
+  UPDATE user
+     SET vip_expire_at = IF(
+           vip_expire_at IS NOT NULL AND vip_expire_at > NOW(),
+           DATE_ADD(vip_expire_at, INTERVAL ${days} DAY),
+           DATE_ADD(NOW(), INTERVAL ${days} DAY)
+         )
+   WHERE id = ${userId}`;
+```
+
+**方案 2：事务内锁行**
+
+```ts
+const [user] = await tx.$queryRaw`
+  SELECT * FROM user WHERE id = ${userId} FOR UPDATE`;
+const base = user.vipExpireAt && user.vipExpireAt > now ? user.vipExpireAt : now;
+await tx.user.update({ where: { id: userId }, data: { vipExpireAt: addDays(base, days) } });
+```
+
+**`b05-user` 的管理员 VIP 补偿必须用同一套原子写法** —— 补偿与用户自助续费
+可能同时发生，同样会丢天数。
+
+### 5.4 ⚠️ 金币扣费必须在一个事务里，且用条件更新防负余额
+
+```ts
+await prisma.$transaction(async (tx) => {
+  // 1) 条件扣款：余额不足时 affectedRows = 0，天然防并发超扣
+  const deducted = await tx.$executeRaw`
+    UPDATE coin_account
+       SET balance = balance - ${price}, total_consumed = total_consumed + ${price}
+     WHERE user_id = ${userId} AND balance >= ${price}`;
+  if (deducted === 0) throw new BizException(21001);   // 余额不足
+
+  // 2) 写流水（含扣款后余额）
+  const account = await tx.coinAccount.findUnique({ where: { userId } });
+  await tx.coinLedger.create({
+    data: { userId, change: -price, balanceAfter: account!.balance,
+            type: 'UNLOCK', refType: 'episode', refId: episodeId },
+  });
+
+  // 3) 写解锁记录
+  await tx.episodeUnlock.create({
+    data: { userId, dramaId, episodeId, unlockType: 'COIN', coinCost: price },
+  });
+});
+```
+
+三个要点：
+
+- **不能先 `findUnique` 查余额再判断**——并发下两个请求都读到 600，
+  都认为够扣，结果余额变成 584 而实际扣了两次。必须用 SQL 层的条件更新。
+- **`episode_unlock` 的 `UNIQUE(userId, episodeId)` 是最后一道兜底**。
+  并发重复解锁时，第二条会抛 `P2002`，整个事务回滚，钱不会白扣。
+  要捕获 `P2002` 转成 `21002`（已解锁）。
+- **流水必须记 `balanceAfter`**，便于事后对账发现漂移。
+
+### 5.5 解锁前必须做三重前置校验
+
+```ts
+// 1) 已经能播的，不要扣钱
+if (canPlay(user, episode, unlockedIds)) {
+  if (episode.isFree) throw new BizException(21003);       // 免费集无需购买
+  if (isVip(user))    throw new BizException(21004);       // 会员无需购买
+  return { unlocked: true, coinCost: 0, balance };          // 已解锁过，幂等返回
+}
+
+// 2) 剧集 + 剧都必须可播（双层，同 c05-play 5.4）
+//    剧集：shelfStatus='ONLINE' && auditStatus='APPROVED' && mediaStatus='READY'
+//    剧  ：shelfStatus='ONLINE' && auditStatus='APPROVED'
+//    任一不满足 → 21005
+//    ⚠️ 只校验剧集级会导致「用户为已下架的剧付费」——资损 + 客诉
+
+// 3) 价格以服务端为准
+const price = drama.episodePriceCoin;   // ← 绝不接受客户端传价格
+```
+
+**绝不能接受客户端传入的价格**——那是把收银台交给用户。
+
+### 5.6 下单时价格必须快照
+
+```ts
+await prisma.vipOrder.create({
+  data: { orderNo, userId, planId, amountCents: plan.priceCents, days: plan.days },
+  //                                 ↑ 快照，不是引用
+});
+```
+
+套餐改价后，历史订单的金额和天数不能跟着变。同理 `coin_order.coinAmount`
+和 `episode_unlock.coinCost` 都是快照。
+
+### 5.7 订单号生成
+
+```ts
+// V + yyyyMMddHHmmss + 4位随机
+const orderNo = `V${dayjs().format('YYYYMMDDHHmmss')}${randomInt(1000, 9999)}`;
+```
+
+`orderNo` 有唯一索引，冲突时重试即可。**不要用自增 id 当订单号**——
+会暴露业务量，且容易被遍历。
+
+### 5.8 订单只能由本人操作
+
+```ts
+const order = await prisma.vipOrder.findFirst({
+  where: { orderNo, userId },        // ← userId 合并进条件
+});
+if (!order) throw new BizException(21006);
+```
+
+否则用户可以拿别人的订单号去支付/查询。
+
+### 5.9 金币永不过期、不可提现、不可转赠
+
+MVP 明确不做这三件事。这避免了资金合规问题。
+
+`coin_ledger` 的四种类型中，**本模块**会产生两种：
+
+| 类型 | 产生方 | 说明 |
+|---|---|---|
+| `RECHARGE` | **`c07-trade`** | 充值到账（发货事务内写入） |
+| `UNLOCK` | **`c07-trade`** | 解锁扣费 |
+| `ADMIN_ADJUST` | `b05-user` | **管理员补偿**（客诉处理），见 `b05-user` 5.2 |
+| `REFUND` | — | 枚举保留，MVP 不产生 |
+
+> ⚠️ 不要把 `ADMIN_ADJUST` 漏掉 —— 管理员补偿**必须**写流水，
+> 否则用户的「金币明细」页会出现「余额莫名增加」的记录缺失，
+> 且对账时无法解释余额差异。
+
+## 六、错误码（本模块占用 `21000-21099`）
+
+| 码 | 含义 |
+|---|---|
+| `21001` | 金币余额不足 |
+| `21002` | 该剧集已解锁，请勿重复购买 |
+| `21003` | 免费剧集无需解锁 |
+| `21004` | 您是会员，可直接观看 |
+| `21005` | 剧集不存在或已下架 |
+| `21006` | 订单不存在或无权访问 |
+| `21007` | 订单状态不允许此操作 |
+| `21008` | 套餐不存在或已下架 |
+| `21009` | 订单金额异常 |
+
+## 七、验收标准
+
+- [ ] 创建订单后状态为 `CREATED`，`coin_account` **未变化**、`user.vipExpireAt` **未变化**
+- [ ] 调 `mock-pay` 后状态变 `PAID`，VIP 到期时间正确延长
+- [ ] **对同一订单连调 3 次 `mock-pay`，VIP 只延长一次**（幂等）
+- [ ] 并发 10 次调同一订单的 `mock-pay`，VIP 只延长一次
+- [ ] 老会员（剩余 10 天）续费 30 天，新到期时间是 **40 天后**，不是 30 天后
+- [ ] 余额 600 时连点 3 次解锁同一集，只扣 **8** 金币，`coin_ledger` 只有 1 条
+- [ ] 并发 10 次解锁同一集，只扣一次钱（`P2002` 生效）
+- [ ] 余额 5 时解锁 8 金币的集，返回 `21001`，余额**不变**
+- [ ] 解锁免费集返回 `21003`，不扣钱
+- [ ] VIP 用户解锁付费集返回 `21004`，不扣钱
+- [ ] 解锁后 `c05-play` 的该集 `canPlay` 立即为 `true`
+- [ ] 用别人的 `orderNo` 调 `mock-pay` 返回 `21006`
+- [ ] 篡改请求体里的价格为 0，实际扣费仍按服务端的 `episodePriceCoin`
+- [ ] `coin_ledger` 每条的 `balanceAfter` 与 `coin_account.balance` 对得上
+- [ ] **在 `extendVip` 里人为抛异常 → 订单状态回滚为 `CREATED`、VIP 未变；再次调用 `mock-pay` 能正常完成发货**（S2 的核心断言）
+- [ ] **金币订单同样：人为让 `coin_ledger` 写入失败 → 余额和订单状态都回滚**
+- [ ] **并发 2 笔续费订单（同一用户）→ 最终 VIP 到期时间是 `原到期 + 60 天`，不是 `+ 30 天`**（防丢天数）
+- [ ] 剧被下架后，用金币解锁该剧的集返回 `21005`，**余额不变**
+- [ ] 充值 60 元后：订单 `PAID`、余额 +600、`coin_ledger` 新增一条 `RECHARGE`，三者一致
+
+## 八、待确认
+
+1. **是否需要「金币充值优惠档」？** `coin_plan.bonusCoin` 字段已预留，MVP 只有一档且 `bonusCoin=0`
+2. **订单是否需要超时关闭？** mock 支付即时成功，暂无必要；接真支付后需加（如 30 分钟未支付自动关闭）
