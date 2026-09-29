@@ -116,7 +116,7 @@ token 失效的路径改为：**服务端回 `20003` → 响应拦截器统一�
   将来若要闭环：补一个改密页（调 `PUT /api/admin/auth/password`），
   然后改成强制跳转。
 
-  > 因此**部署后必须手工改掉 `admin` 的初始密码**，不能指望前端拦着。
+  > 因此**部署后必须手工改掉 `ligun123` 的初始密码**，不能指望前端拦着。
   > ⚠️ **它没有被持久化** —— `setToken` 只存 `accessToken`/`expires`/
   > `roles`/`permissions` 等字段，`mustChangePassword` 出了 `getLogin`
   > 就丢了。将来做强制改密时**必须重新调一次 `/auth/me` 读它**，
@@ -130,7 +130,7 @@ token 失效的路径改为：**服务端回 `20003` → 响应拦截器统一�
 **那是错的** —— 那两行会被打进生产产物，`dist/static/js/*.js` 里能直接
 搜到明文密码，任何人打开页面源码就拿到一组可用的超管账号。
 
-现在只保留用户名 `admin`（不是秘密），密码留空。
+现在只保留用户名（不是秘密），密码留空。
 初始凭据见 `hg_server/prisma/seed.ts`。
 
 ---
@@ -282,8 +282,12 @@ cd hg_admin && pnpm dev
 浏览器打开 `http://localhost:8848`，用 seed 的初始超管登录：
 
 ```
-admin / admin123456
+ligun123 / Ligun5815
 ```
+
+> ⚠️ 早期 seed 建的是 `admin / admin123456`，**该账号已被 `seed` 禁用**
+> （见 `hg_server/prisma/seed.ts` 的 `disableLegacySuperAdmins`）——
+> 旧凭据在跑过旧 seed 的环境里是一条活旁路。
 
 > 登录页**只预填了用户名**，密码需要自己敲 —— 见上文
 > 「不要预填登录凭据」。

@@ -68,10 +68,11 @@ const { locale, translationCh, translationEn } = useTranslationLang();
  * 「上线前记得清空」这种约定靠不住，所以这里干脆不填。
  * 初始凭据见 `hg_server/prisma/seed.ts`，本地联调时自己敲一次。
  *
- * 用户名保留 `admin` 只是省一次输入，它不是秘密。
+ * 用户名保留预填只是省一次输入，它不是秘密。
+ * 当前 seed 的超管是 `ligun123`（见 `hg_server/prisma/seed.ts`）。
  */
 const ruleForm = reactive({
-  username: "admin",
+  username: "ligun123",
   password: "",
   verifyCode: ""
 });
