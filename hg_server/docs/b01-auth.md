@@ -24,15 +24,15 @@
 
 ```jsonc
 // POST /login
-{ "username": "admin", "password": "admin123456" }
+{ "username": "ligun123", "password": "Ligun5815" }
 // → { "code": 0, "data": {
 //     "token": "...",
-//     "admin": { "id": 1, "username": "admin", "nickname": "超级管理员",
+//     "admin": { "id": 1, "username": "ligun123", "nickname": "超级管理员",
 //                "avatar": null, "role": "SUPER_ADMIN" } } }
 
 // GET /me
 // → { "code": 0, "data": {
-//     "id": 1, "username": "admin", "nickname": "超级管理员",
+//     "id": 1, "username": "ligun123", "nickname": "超级管理员",
 //     "avatar": null,          // ← 可空，前端需处理 null
 //     "role": "SUPER_ADMIN",
 //     "permissions": ["audit:review", "content:write", "account:create", ...],
@@ -146,11 +146,13 @@ if (payload.role === 'SUPER_ADMIN') { ... }
 
 ### 5. 初始超管密码必须强制修改
 
-seed 建的是 `admin / admin123456`。建议：`GET /me` 当
-`username === 'admin' && password 未改过` 时返回 `mustChangePassword: true`，
-前端强制跳转改密页。可以在 `admin_user.remark` 里做个标记，或加个字段。
+seed 建的 `ligun123 / Ligun5815` 是初始密码。`GET /me` **已实现**：
+`passwordChangedAt` 为空（即从未改过密）时返回 `mustChangePassword: true`，
+前端据此强制跳转改密页（见 `admin-auth.service.ts` 的 `me()`，字段来自迁移
+`20260928191551_admin_password_changed_at`）。
 
-> 这是 MVP 的务实做法；更严格的做法是首登强制改密 + 密码有效期，属 M2。
+> ⚠️ 这是**纯前端强制** —— 服务端不拦任何接口，只是报一个 boolean，
+> 客户端忽略该 flag 不受任何阻止。更严格的做法是服务端拦截 + 密码有效期，属 M2。
 
 ### 6. 登录失败不要泄露账号是否存在
 
@@ -191,5 +193,5 @@ seed 建的是 `admin / admin123456`。建议：`GET /me` 当
 |---|---|
 | 登录失败锁定 | **不做**。只做 IP 限流，不做账号锁定（避免被恶意撞库锁死正常账号） |
 | 多端同时登录 | **允许**。无状态 JWT 天然允许，不额外限制 |
-| 初始超管密码 | `admin / admin123456`，首登提示修改（见 5.5） |
+| 初始超管密码 | `ligun123 / Ligun5815`，首登提示修改（见 5.5） |
 | **改密/重置后旧 token** | **仍然有效**，直到自然过期（7 天）。无状态 JWT + 无黑名单的必然结果。⚠️ **不要**在界面上暗示「改密码即踢下线」—— 超管会误以为被盗号后改密就安全了。要真正踢人需要 Redis 黑名单（M2） |

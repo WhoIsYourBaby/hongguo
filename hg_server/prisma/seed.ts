@@ -12,8 +12,8 @@ import { createPrismaAdapter } from '../src/prisma/prisma.adapter.js';
 const prisma = new PrismaClient({ adapter: createPrismaAdapter() });
 
 /** 超级管理员初始账号 —— 首次登录后必须改密 */
-const SUPER_ADMIN_USERNAME = 'admin';
-const SUPER_ADMIN_PASSWORD = 'admin123456';
+const SUPER_ADMIN_USERNAME = 'ligun123';
+const SUPER_ADMIN_PASSWORD = 'Ligun5815';
 
 async function seedSysConfig(): Promise<void> {
   const items = [
@@ -60,22 +60,58 @@ async function seedSysConfig(): Promise<void> {
   console.log(`  ✓ sys_config        ${items.length} 条`);
 }
 
-async function seedSuperAdmin(): Promise<void> {
-  const passwordHash = await bcrypt.hash(SUPER_ADMIN_PASSWORD, 10);
+/**
+ * 遗留超管账号 —— 早期 seed 建的是 `admin / admin123456`。
+ *
+ * 换账号后如果不清掉，旧凭据在跑过旧 seed 的环境里仍是一条可用的旁路：
+ * 新 seed 只会「新增」ligun123，不会碰既有的 admin。
+ */
+const LEGACY_SUPER_ADMIN_USERNAMES = ['admin'];
 
-  await prisma.adminUser.upsert({
+async function seedSuperAdmin(): Promise<void> {
+  const existing = await prisma.adminUser.findUnique({
     where: { username: SUPER_ADMIN_USERNAME },
-    update: {},
-    create: {
-      username: SUPER_ADMIN_USERNAME,
-      passwordHash,
-      nickname: '超级管理员',
-      role: 'SUPER_ADMIN',
-      remark: '系统初始化创建',
-    },
   });
 
-  console.log(`  ✓ admin_user        超管 ${SUPER_ADMIN_USERNAME}`);
+  if (existing) {
+    // 刻意不更新任何字段：保护用户已改过的密码。
+    // 代价是 role/status 被改坏时 seed 不会自愈，故日志如实说明「未写入」。
+    console.log(
+      `  = admin_user        超管 ${SUPER_ADMIN_USERNAME} 已存在，保持原样`,
+    );
+  } else {
+    await prisma.adminUser.create({
+      data: {
+        username: SUPER_ADMIN_USERNAME,
+        passwordHash: await bcrypt.hash(SUPER_ADMIN_PASSWORD, 10),
+        nickname: '超级管理员',
+        role: 'SUPER_ADMIN',
+        remark: '系统初始化创建',
+      },
+    });
+    console.log(`  ✓ admin_user        超管 ${SUPER_ADMIN_USERNAME}`);
+  }
+
+  await disableLegacySuperAdmins();
+}
+
+async function disableLegacySuperAdmins(): Promise<void> {
+  for (const username of LEGACY_SUPER_ADMIN_USERNAMES) {
+    if (username === SUPER_ADMIN_USERNAME) continue;
+
+    const legacy = await prisma.adminUser.findUnique({ where: { username } });
+    if (!legacy || legacy.status === 'DISABLED') continue;
+
+    // 引用表（admin_operation_log / drama / drama_audit_log）是 ON DELETE RESTRICT，
+    // 有引用时硬删会报错，所以统一禁用而非删除 —— 效果一致：旧密码登不进去。
+    await prisma.adminUser.update({
+      where: { id: legacy.id },
+      data: { status: 'DISABLED' },
+    });
+    console.log(
+      `  ⚠ admin_user        遗留超管 ${username} 已禁用（不再能登录）`,
+    );
+  }
 }
 
 async function seedCategories(): Promise<void> {
