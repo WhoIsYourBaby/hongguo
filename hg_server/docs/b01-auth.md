@@ -27,11 +27,13 @@
 { "username": "admin", "password": "admin123456" }
 // → { "code": 0, "data": {
 //     "token": "...",
-//     "admin": { "id": 1, "username": "admin", "nickname": "超级管理员", "role": "SUPER_ADMIN" } } }
+//     "admin": { "id": 1, "username": "admin", "nickname": "超级管理员",
+//                "avatar": null, "role": "SUPER_ADMIN" } } }
 
 // GET /me
 // → { "code": 0, "data": {
 //     "id": 1, "username": "admin", "nickname": "超级管理员",
+//     "avatar": null,          // ← 可空，前端需处理 null
 //     "role": "SUPER_ADMIN",
 //     "permissions": ["audit:review", "content:write", "account:create", ...],
 //     "mustChangePassword": true } }

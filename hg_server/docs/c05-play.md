@@ -197,21 +197,50 @@ const allowed = isFree || isVip(user) || unlockedIds.has(episode.id);
 **服务端只代理几 KB 的播放列表，完全不碰视频流。**
 
 ```ts
-async rewritePlaylist(episodeId: number): Promise<string> {
+async rewritePlaylist(episodeId: number, uid: number): Promise<string> {
   const ep = await prisma.dramaEpisode.findUniqueOrThrow({ where: { id: episodeId } });
   const raw = await cos.getObject(ep.videoUrl!);        // 读 COS 里的原始 m3u8
   const dir = path.dirname(ep.videoUrl!);               // "hls/12/88/1790000000000"
 
-  return raw
+  const out = raw
     .split('\n')
     .map((line) => {
       const l = line.trim();
-      if (!l || l.startsWith('#')) return line;          // 标签与空行原样保留
-      return signUrl(`/`);                        // ← 切片行 → 绝对 URL
+
+      // ⚠️ 加密产物的密钥行必须先处理，且**不能**落进下面"标签原样保留"那一支。
+      // 见 s01-upload 6.12：工具写的是占位符 URI="{KEY_URI}"，
+      // 不替换的话播放器会拿到字面量并立刻失败。
+      if (ep.mediaEncrypted && l.startsWith('#EXT-X-KEY')) {
+        const keyToken = signKeyToken(episodeId, uid);
+        return l.replace(
+          'URI="{KEY_URI}"',
+          `URI="${KEY_ENDPOINT}/${episodeId}?token=${keyToken}"`,
+        );
+      }
+
+      if (!l || l.startsWith('#')) return line;          // 其余标签与空行原样保留
+
+      // 切片行 → 带签名的 CDN 绝对 URL
+      // ⚠️ 必须带上 dir 与 l，早期草稿写成 signUrl('/')，
+      // 那会让**每一行都指向同一个地址**（且该地址不存在）。
+      return signUrl(`${dir}/${l}`);
     })
     .join('\n');
+
+  // 漏替换会表现为"播放器拿到 {KEY_URI} 后立刻失败"。
+  // 与其让用户报障，不如在服务端就炸出来 —— 见 s01-upload 6.12。
+  if (out.includes('{')) {
+    throw new Error(`playlist 改写不完整，仍有未替换的占位符: episode=${episodeId}`);
+  }
+  return out;
 }
 ```
+
+> **两处修正**（早期草稿的 bug）：
+> 1. `return signUrl('/')` 丢掉了切片文件名与目录——**每一行都会变成同一个 URL**。
+>    正确写法是 `signUrl(\`${dir}/${l}\`)`。
+> 2. `l.startsWith('#')` 会把 `#EXT-X-KEY` 一起放行，占位符**永远不会被替换**。
+>    必须先单独处理密钥行。
 
 #### 签名函数（腾讯云 CDN TypeD）
 
@@ -432,6 +461,9 @@ await prisma.$transaction([
 | `20801` | 剧集不存在或已下架 |
 | `20802` | 视频文件尚未就绪 |
 | `20803` | 观看历史不存在 |
+| `20804` | 播放列表 token 无效或已过期 |
+| `20805` | 密钥 token 无效或已过期（见 `s01-upload` 6.12） |
+| `20806` | 该集未加密，却请求了密钥端点 |
 
 > **付费拦截不走错误码**，走 `{ code: 0, data: { canPlay: false, paywall: {...} } }`。
 
@@ -444,6 +476,19 @@ await prisma.$transaction([
 - [ ] 用金币解锁某集后，该集 `canPlay: true`（且此后一直为 `true`，与 VIP 无关）
 - [ ] `playUrl` 指向**本服务的播放列表接口**，不是 CDN 地址
 - [ ] **取 `playUrl` 返回的 m3u8 内容，其中每一行切片 URL 都带 `sign=` / `t=` 参数**
+- [ ] 每一行切片 URL 指向**各自不同**的文件（早期草稿的 `signUrl('/')` 会让它们全部相同）
+
+**加密相关（见 `s01-upload` 3.4 / 6.12）**：
+
+- [ ] 加密的集：下发的 m3u8 里 `URI="..."` 已换成密钥端点地址，**不含 `{`**
+- [ ] 未加密的集：下发的 m3u8 里**没有** `EXT-X-KEY` 行
+- [ ] `GET .../play/key/:episodeId` **不带 token 返回 403**
+- [ ] token 过期后返回 `20805`
+- [ ] 对未加密的集请求密钥端点返回 `20806`
+- [ ] 密钥端点返回**恰好 16 字节**裸密钥（`Content-Length: 16`，`application/octet-stream`）
+- [ ] 用返回的 m3u8 + 密钥能**完整播放并拖拽进度**
+- [ ] 把播放列表里的密钥 URL 转给另一个用户：**对方的 token 无效**（密钥端点按用户鉴权）
+- [ ] 重传后，**旧版本仍在播放的会话仍能取到旧密钥**（版本化密钥，见 `s01-upload` 6.12）
 - [ ] **m3u8 里的切片 URL 改为不带签名的裸 CDN 地址后请求，CDN 返回 403**
 - [ ] 把播放列表 token 的有效期改成过期后重放，接口拒绝
 - [ ] 播放列表 token 有效期内，用户 VIP 到期 → 再次请求播放列表被拒（**不能只验签名**）
