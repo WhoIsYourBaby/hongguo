@@ -16,6 +16,9 @@ import { validationExceptionFactory } from './common/dto/validation.factory.js';
 // ── C 端模块 ──
 import { UserAuthModule } from './modules/user/auth/auth.module.js';
 
+// ── 共享模块（C 端与 B 端共用）──
+import { UploadModule } from './modules/upload/upload.module.js';
+
 // ── B 端模块 ──
 import { AdminAuthModule } from './modules/admin/auth/admin-auth.module.js';
 import { AdminAccountModule } from './modules/admin/account/admin-account.module.js';
@@ -30,6 +33,9 @@ import { AdminAccountModule } from './modules/admin/account/admin-account.module
 
     // C 端
     UserAuthModule,
+
+    // 共享
+    UploadModule,
 
     // B 端
     AdminAuthModule,

@@ -63,9 +63,27 @@ src/common/
 │   ├── pagination.dto.ts           PageQueryDto / CursorQueryDto
 │   │                               + pageResult / cursorResult / encode/decodeCursor
 │   └── validation.factory.ts       class-validator 错误树 → `{字段: [文案]}`（递归拍平）
-└── storage/                        ⬜ **施工 `s01-upload` 时新增**
-    └── cos.service.ts              服务端 COS 客户端（读对象 / ListObjects / 写对象）
+└── storage/                        ✅ `s01-upload` 已落地
+    ├── cos.service.ts              服务端 COS 客户端（读 / ListObjects / 写 / 删）
+    │                               ⚠️ **不碰密钥** —— 密钥存 drama_episode.hls_key
+    └── sts.service.ts              STS 临时凭证签发（限定前缀的**只写**权限）
 ```
+
+**`src/modules/upload/`**（`00-OVERVIEW` 第 17 号共享模块，✅ 已落地）：
+
+```
+src/modules/upload/
+├── upload.module.ts               两个 Controller 分端，共用一个 Service
+├── admin-upload.controller.ts     /api/admin/upload/*  （SUPER_ADMIN / CREATOR）
+├── user-upload.controller.ts      /api/user/upload/sts （需登录）
+├── upload.service.ts              init / complete / status / sts
+├── upload-scene.ts                场景白名单（纯数据 + 纯函数）
+├── m3u8.ts                        HLS 解析与校验（纯函数）
+└── dto/upload.dto.ts
+```
+
+> **放在 `modules/upload/` 而不是 `modules/admin/upload/`**：它同时服务两端，
+> 归属任何一侧都会让另一侧反向依赖。
 
 ---
 

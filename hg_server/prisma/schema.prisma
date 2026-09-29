@@ -284,6 +284,14 @@ model DramaEpisode {
   durationMs   Int         @default(0) @map("duration_ms")
   /// m3u8 的相对路径，如 "hls/12/88/index.m3u8"；下发时再拼 CDN 域名与鉴权串
   videoUrl     String?     @map("video_url") @db.VarChar(512)
+  /// 该集**当前版本**的 AES-128 密钥（16 字节裸字节）。
+  ///
+  /// ⚠️ 「是否加密」由本字段派生（`IS NOT NULL`），**不另设布尔字段** ——
+  /// 两个字段会漂移出「标记为加密但没有密钥」这种坏状态。
+  /// 写路径上 s01-upload 校验 #9 已保证「m3u8 有 EXT-X-KEY ⇔ 提交了密钥」。
+  ///
+  /// ⚠️ Prisma 的 `Bytes` 在 MySQL 上默认映射 LONGBLOB，必须显式定长。
+  hlsKey       Bytes?      @map("hls_key") @db.VarBinary(16)
   /// 该集全部切片的字节总和
   videoSize    BigInt?     @map("video_size")
   /// 切片数量，由服务端解析 m3u8 得出

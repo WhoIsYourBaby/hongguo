@@ -131,7 +131,11 @@ export function assertProductionConfig(
     ['CDN_AUTH_KEY', 'CDN 鉴权密钥。缺失会导致所有切片请求 403'],
   ];
 
-  const missing = required.filter(([k]) => !env[k]);
+  // ⚠️ **必须 trim。** 用 `!env[k]` 判空的话，`COS_BUCKET=" "` 能通过启动断言，
+  //    而 `CosService` 在构造时是 `.trim()` 过的、会认为它没配 ——
+  //    于是生产环境**成功启动**，然后所有需要对象存储的接口返回 10414。
+  //    这正是这条断言想避免的状态，判空口径必须与消费方同源。
+  const missing = required.filter(([k]) => (env[k] ?? '').trim() === '');
   if (missing.length > 0) {
     const detail = missing.map(([k, why]) => `  - ${k}：${why}`).join('\n');
     throw new Error(`生产环境缺少必需配置：\n${detail}`);

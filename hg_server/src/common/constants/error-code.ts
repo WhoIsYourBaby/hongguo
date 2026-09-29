@@ -25,13 +25,22 @@ export const EC = {
   SEGMENTS_MISSING: 10406,
   M3U8_INVALID: 10407,
   EPISODE_NOT_FOUND_OR_FORBIDDEN: 10408,
-  EPISODE_ALREADY_ONLINE: 10409,
+  // ⚠️ 10409 已删除，**不要补回来**。它叫「该剧集已上线，不允许重传」，
+  //    而「按上线与否判断能否重传」正是审核绕过漏洞的根源：`shelfStatus=OFFLINE`
+  //    有两种来源，其中一种是「曾过审、被整剧下架联动置离线」，那种绝不能放行。
+  //    留着这个码名会诱导实现者按 shelfStatus 去判。状态违规一律用 10415。
   M3U8_SEGMENT_PATH_NOT_RELATIVE: 10410,
   M3U8_NOT_VOD: 10411,
   M3U8_NO_ENDLIST: 10412,
   M3U8_NO_DURATION: 10413,
   OBJECT_STORAGE_NOT_CONFIGURED: 10414,
   EPISODE_STATE_NOT_UPLOADABLE: 10415,
+  KEY_MATERIAL_REQUIRED: 10416,
+  KEY_MATERIAL_UNEXPECTED: 10417,
+  KEY_URI_NOT_PLACEHOLDER: 10418,
+  KEY_IV_MISMATCH: 10419,
+  KEY_FILE_IN_UPLOAD: 10420,
+  KEY_MATERIAL_INVALID: 10421,
 
   // ── c01-auth 20000-20099 ──
   USERNAME_TAKEN: 20001,
@@ -200,13 +209,21 @@ export const ERROR_MESSAGE: Readonly<Record<number, string>> = {
   [EC.SEGMENTS_MISSING]: '切片文件缺失',
   [EC.M3U8_INVALID]: 'm3u8 文件格式非法',
   [EC.EPISODE_NOT_FOUND_OR_FORBIDDEN]: '剧集不存在或无权访问',
-  [EC.EPISODE_ALREADY_ONLINE]: '该剧集已上线，不允许重传',
   [EC.M3U8_SEGMENT_PATH_NOT_RELATIVE]: 'm3u8 中的切片路径必须是纯文件名',
   [EC.M3U8_NOT_VOD]: 'm3u8 缺少 #EXT-X-PLAYLIST-TYPE:VOD',
   [EC.M3U8_NO_ENDLIST]: 'm3u8 缺少 #EXT-X-ENDLIST',
   [EC.M3U8_NO_DURATION]: '无法从 m3u8 解析出时长',
   [EC.OBJECT_STORAGE_NOT_CONFIGURED]: '对象存储未配置',
   [EC.EPISODE_STATE_NOT_UPLOADABLE]: '当前剧集状态不允许上传',
+  [EC.KEY_MATERIAL_REQUIRED]: 'm3u8 是加密的，但未提供密钥材料',
+  [EC.KEY_MATERIAL_UNEXPECTED]: '未加密的产物不应提交密钥',
+  [EC.KEY_URI_NOT_PLACEHOLDER]: 'EXT-X-KEY 的 URI 必须是占位符 {KEY_URI}',
+  [EC.KEY_IV_MISMATCH]: 'm3u8 里的 IV 与提交的 ivHex 不一致',
+  // ⚠️ 是「**上传清单**」不是「切片目录」—— 本地切片目录里**本来就有**一个
+  //    `<videoId>.key`（工具就是这么设计的），服务端根本看不到它。
+  //    这条检查的是 ListObjects 拿到的 COS 清单。
+  [EC.KEY_FILE_IN_UPLOAD]: '上传清单里出现了 .key 文件（密钥不应上传）',
+  [EC.KEY_MATERIAL_INVALID]: '密钥材料非法（需为标准 base64 的 16 字节）',
 
   [EC.USERNAME_TAKEN]: '用户名已存在',
   [EC.BAD_CREDENTIALS]: '用户名或密码错误',
