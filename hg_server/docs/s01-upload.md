@@ -152,25 +152,56 @@ m3u8 里的 `IV`、提交的 `ivHex`、以及切片确实是加密的。分两�
 
 服务端在 `complete` 时校验前两条；第三条在文件清单里顺带检查。
 
-#### 3.4.5 工具侧的密钥文件（供运维导入）
+#### 3.4.5 ⚠️ 密钥材料怎么到达 `complete`（契约里最容易漏的一跳）
 
-工具除了产出切片目录，还会写出一份 `manifest.json`（切片目录的**兄弟文件**，
-不上传），里面记录：
+**问题**：密钥的原始字节在**创作者本机**（密钥目录里的 `<videoId>.key`），
+而上传动作发生在**浏览器**里。浏览器读不到本机文件系统上的任意路径
+（同源策略），所以密钥不能"自动"跟着切片走。
+
+**解法：`manifest.json` 携带密钥材料，上传端读它。**
+
+工具的 `<集名>.manifest.json`（切片目录的**兄弟文件，不上传**——注意文件名带源视频的名字，不是裸的 `manifest.json`）现在是：
 
 ```jsonc
 {
-  "videoId": "3f2a9c1e-...",   // 同时是密钥文件名：<videoId>.key
-  "keyPath": "/Users/.../keys/3f2a9c1e-....key",
-  "ivHex": "a485cc88cd0517dfd7181cb9ac6de2a5",
+  "videoId": "3f2a9c1e-...",     // 溯源用；COS 里的文件名是 {stamp}.key，不是它
+  "keyPath": "/Users/.../keys/3f2a9c1e-....key",   // 本机路径，仅供溯源
+  "keyBase64": "q0XO7Z2m...",     // ★ 16 字节裸密钥，标准 base64（见下方规范）
+  "ivHex": "a485cc88cd0517dfd7181cb9ac6de2a5",     // 32 位小写裸 hex，无 0x
   "encrypted": true,
   "segmentCount": 18,
-  "segmentDuration": 6,
+  "segmentDuration": 6,           // ⚠️ 这是**目标值**，不是实测值，见下方
   "reencoded": false
   // ...另有 sourcePath / outputDir / createdAt 等溯源字段
 }
 ```
 
-`complete` 的密钥材料就来自它。**`manifest.json` 本身不上传到 COS。**
+上传端在调 `complete` 前读取它，把 `videoId` / `keyBase64` / `ivHex`
+放进请求体的 `key` 对象（见第四节）。
+
+> ⚠️ **`manifest.json` 现在含密钥，是敏感文件。**
+> 它**绝不能**上传到 COS（它是切片目录的兄弟文件，本来就不在集目录里），
+> 也不要贴进聊天或工单。它同时承担"交给服务端登记密钥"的职责，
+> 所以运维拿到它即可完成密钥导入。
+>
+> `keyPath` 保留只是为了溯源——**后端不要拿它当路径用**，
+> 那是创作者本机的绝对路径。
+
+**`keyBase64` 的编码规范（必须钉死，否则验收项无法执行）**：
+
+| 项 | 规定 |
+|---|---|
+| 编码 | **标准 base64**（不是 base64url） |
+| padding | **带 `=`** |
+| 解码后长度 | **恰好 16 字节** |
+| 字段缺失时 | 视为未提供密钥 → 走 6.12 的组合表判 `10416` / `10417` |
+
+**`segmentDuration` 是目标值不是实测值**：工具在 `-c copy` 模式下**达不到**它——
+切片点只能落在源关键帧上。实测源关键帧间隔 8.33 秒时，
+`-hls_time 6` 产出的是 8.33 秒分片与 `#EXT-X-TARGETDURATION:8`。
+后端**不要**把它当"实际分片时长"用；真实时长请用 `durationMs`（从 `#EXTINF` 累加）。
+
+---
 
 ---
 
@@ -210,8 +241,11 @@ m3u8 里的 `IV`、提交的 `ivHex`、以及切片确实是加密的。分两�
 {
   "uploadToken": "eyJhbGciOi...",               // ← 回传 init 给的 token
   "key": {                                       // ← 加密时必填，见 3.4.3
-    "videoId": "3f2a9c1e-...",                   //   manifest.json 里的
-    "keyBase64": "q0XO7Z2m...",                  //   16 字节，base64
+    "videoId": "3f2a9c1e-...",                   //   manifest.json 里的；
+                                                  //   ⚠️ 仅作**溯源**，不参与 COS 路径
+                                                  //   （COS 里是 keys/.../{stamp}.key）
+    "keyBase64": "q0XO7Z2m...",                  //   标准 base64（带 = padding）
+                                                  //   解码后必须恰好 16 字节
     "ivHex": "a485cc88cd0517dfd7181cb9ac6de2a5"  //   必须与 m3u8 里的 IV 一致
   }
 }
@@ -397,6 +431,12 @@ if (ep.auditStatus === 'APPROVED' || ep.auditStatus === 'PENDING') {
 | **9** | **加密一致性**（见 6.12）：m3u8 有 `EXT-X-KEY` ⇔ 请求体带 `key` | `10416` / `10417` |
 | **10** | **`EXT-X-KEY` 的 `URI` 必须是字面量 `{KEY_URI}`**，不能是绝对地址 | `10418` |
 | **11** | **m3u8 里的 `IV` 与提交的 `ivHex` 一致** | `10419` |
+
+> ⚠️ **校验 11 必须做归一化再比**：m3u8 里是 `IV=0x<32 位小写 hex>`
+> （`0x` 由 ffmpeg 自动加），而提交的 `ivHex` 是 **32 位裸 hex、无前缀**
+> （工具侧的 `HlsKey.ivHex` 恒为小写无前缀）。天真实现拿
+> `"0x a485…" == "a485…"` 比会**永远失败**。
+> 规则：**剥离 `0x` 前缀 + 转小写**后逐字符比较，长度必须都是 32。
 | **12** | **文件清单里不得出现 `*.key`**（密钥不该在切片目录里） | `10420` |
 
 > **校验 9–12 是加密相关的**，见 3.4 与 6.12。其中**校验 10 最关键**：
@@ -416,7 +456,7 @@ if (ep.auditStatus === 'APPROVED' || ep.auditStatus === 'PENDING') {
 #### 6.4.1 `complete` 怎么知道该校验哪个前缀 —— `uploadToken`
 
 `init` 每次生成**带时间戳的新前缀**（见 6.7），而本模块**不新增表、不记录上传状态**。
-那 `complete` 收到 `{ episodeId }` 时，服务端怎么知道该 List 哪个目录？
+那 `complete` 收到 `{ uploadToken, key? }` 时，服务端怎么知道该 List 哪个目录？
 
 **解法：`init` 签发一个短时效的 `uploadToken`，客户端在 `complete` 时回传。**
 
@@ -608,7 +648,8 @@ COS 里那份相对路径的 m3u8 **只被服务端读取**。
 ② POST /api/admin/upload/episode/init { episodeId: 88 }
                                                   → 返回 COS 临时凭证 + prefix
 ③ 客户端并发直传整个集目录到 prefix
-④ POST /api/admin/upload/episode/complete { episodeId: 88 }
+④ POST /api/admin/upload/episode/complete
+   { uploadToken, key? }                          ← key 仅加密产物需要（见 3.4.3）
                                                   → 校验通过，mediaStatus = READY
 ⑤ POST /api/admin/content/episodes/submit { ids: [88] }
                                                   → auditStatus = PENDING，进入审核队列
@@ -629,6 +670,10 @@ keys/{dramaId}/{episodeId}/{stamp}.key           ← 密钥（16 字节，绝不
 
 **必须带 `{stamp}`**：见 6.7，重传换前缀后旧版本的切片还要被正在播放的会话
 引用 7 天。如果密钥被就地覆盖，**那些会话会解不开**——这是很容易漏的一点。
+
+**⚠️ 不变量：写密钥用的 `{stamp}` 必须取自 `uploadToken.payload.prefix`**，
+不能另取一次 `Date.now()`。这是 `c05-play` 能由 `videoUrl` 推导出密钥路径的
+**唯一前提**——两者不同源的话，播放时永远读不到密钥。
 
 **为什么放 COS 而不是加一张表**：与 6.7 的版本化方案同构，天然版本化；
 且本模块已有的「不新增表」原则（见第五节）得以保持。密钥路径可由
@@ -766,8 +811,8 @@ res.send(keyBytes);
    - 3.3 的编码建议（720×1280 竖屏、`-profile:v main`、`yuv420p`、`scale` 滤镜）
      只有**重编码模式**才会做；工具默认是 `-c copy`，**原样保留源的分辨率与像素格式**。
      若源片不满足 3.3，必须开重编码，否则部分安卓机可能黑屏。
-   - 3.3 的示例用 `seg_%04d.ts`（4 位），工具产出 `seg_%03d.ts`（3 位）。
-     3.1 说"命名不限"，所以功能上无碍，但建议统一，省得排查时困惑。
+   - ~~分片位数不一致~~ **已统一为 4 位**（`seg_%04d.ts`），
+     工具与本文档 3.3 的参考命令一致。
 2. **一集是否允许包含多个 m3u8（多码率）？** 当前设计只认 `index.m3u8` 单码率。若将来要多码率，需要主播放列表（master playlist）+ 子列表，校验逻辑要改
 3. **切片文件是否要限制单集总大小？**（如 100 MB 上限）防止误传超长视频
 4. **重传时是否要清空旧文件？** 当前不清（见 6.7），浪费存储但实现简单。

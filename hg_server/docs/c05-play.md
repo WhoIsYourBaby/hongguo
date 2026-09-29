@@ -18,6 +18,7 @@
 |---|---|---|---|
 | GET | `/api/user/play/episodes/:id` | **可选登录** | **获取播放凭证**（付费闸门） |
 | GET | `/api/user/play/playlist/:episodeId` | **Token 校验**（非 JWT） | 下发改写后的 m3u8（见 5.3） |
+| GET | `/api/user/play/key/:episodeId` | **Token 校验**（非 JWT） | 下发 16 字节 AES-128 密钥（见 5.3.1） |
 | POST | `/api/user/play/history` | 需登录 | 上报观看进度 |
 | GET | `/api/user/play/history` | 需登录 | 观看历史 |
 | DELETE | `/api/user/play/history/:dramaId` | 需登录 | 删除单条 |
@@ -87,7 +88,7 @@ const next = await prisma.dramaEpisode.findFirst({
 
 | 表 | 操作 |
 |---|---|
-| `drama_episode` | 只读（`videoUrl` / `isFree` / `durationMs` / `mediaStatus`） |
+| `drama_episode` | 只读（`videoUrl` / `isFree` / `durationMs` / `mediaStatus` / **`mediaEncrypted`**） |
 | `drama` | 只读（`episodePriceCoin` / `freeEpisodeCount` / `shelfStatus` / `auditStatus`） |
 | `episode_unlock` | **只读**（判定）；**不写**（见 5.2） |
 | `user` | 只读（`vipExpireAt`） |
@@ -229,8 +230,10 @@ async rewritePlaylist(episodeId: number, uid: number): Promise<string> {
 
   // 漏替换会表现为"播放器拿到 {KEY_URI} 后立刻失败"。
   // 与其让用户报障，不如在服务端就炸出来 —— 见 s01-upload 6.12。
+  // 用业务码而不是裸 Error：裸抛会变成 500，运维在日志里看到的是一次
+  // 服务器错误而不是一条可读的业务失败。
   if (out.includes('{')) {
-    throw new Error(`playlist 改写不完整，仍有未替换的占位符: episode=${episodeId}`);
+    throw new BizException(20807, `播放列表改写不完整: episode=${episodeId}`);
   }
   return out;
 }
@@ -241,6 +244,57 @@ async rewritePlaylist(episodeId: number, uid: number): Promise<string> {
 >    正确写法是 `signUrl(\`${dir}/${l}\`)`。
 > 2. `l.startsWith('#')` 会把 `#EXT-X-KEY` 一起放行，占位符**永远不会被替换**。
 >    必须先单独处理密钥行。
+
+#### 5.3.1 密钥端点（加密产物才需要）
+
+**只有 `mediaEncrypted = true` 的集才用得到**；未加密的集其 m3u8 里没有
+`EXT-X-KEY` 行，端点被请求时返回 `20806`。
+
+```
+GET /api/user/play/key/:episodeId?token=<短时效 JWT>
+```
+
+| 项 | 规定 |
+|---|---|
+| 鉴权 | **Token 校验，非 JWT**（播放器请求不带 `Authorization` 头，同 5.3） |
+| token 载荷 | `{ eid, uid }`，与播放列表 token 同构 |
+| token 密钥 | 复用 `PLAYLIST_SECRET`（同 5.3），**不另立一套** |
+| token TTL | **2 小时**，与播放列表 token 及 CDN 签名一致 |
+| 失败 | token 无效/过期 → `20805`；未加密的集 → `20806` |
+| 响应 | **16 字节裸密钥**，`Content-Type: application/octet-stream`，`Content-Length: 16` |
+| 缓存 | `Cache-Control: no-store`（按用户签发的凭证不能缓存） |
+
+```ts
+async getKey(episodeId: number, token: string): Promise<Buffer> {
+  const payload = jwt.verify(token, PLAYLIST_SECRET) as { eid: number; uid: number };
+  if (payload.eid !== episodeId) throw new BizException(20805);
+
+  const ep = await prisma.dramaEpisode.findUniqueOrThrow({ where: { id: episodeId } });
+  if (!ep.mediaEncrypted) throw new BizException(20806);
+
+  // 路径由 videoUrl 推导 —— 前提是写密钥时用了**同一个 {stamp}**
+  // （见 s01-upload 6.12 的不变量）
+  const stamp = path.basename(path.dirname(ep.videoUrl!));   // "hls/12/88/<stamp>/index.m3u8"
+  const keyPath = `keys/${ep.dramaId}/${episodeId}/${stamp}.key`;
+
+  const buf = await cos.getObject(keyPath);                   // 用服务端密钥读
+  if (buf.length !== 16) {
+    // 长度不对说明导入时就已经坏了，早失败比让播放器解密出乱码好
+    throw new BizException(20806, `密钥长度异常: ${buf.length}`);
+  }
+  return buf;
+}
+```
+
+> ⚠️ **`KEY_ENDPOINT` 是环境变量**，指向本服务的公网地址（如
+> `https://api.example.com/api/user/play/key`），拼上 `/{episodeId}?token=` 才是完整 URI。
+> 它**不在** 6.9 的 COS/CDN 配置表里——那是 CDN 的事，这是本服务的事。
+> 本地开发时指向 `http://localhost:3000/api/user/play/key`。
+
+> **为什么密钥不走 CDN 签名 URL**：CDN 签名（TypeD）无法绑定用户
+> （见上方 TypeD 的说明），而密钥端点能。切片走 CDN 签名、密钥走按用户
+> token，是两层独立防护；密钥若也走 CDN 签名，两层就塌成一层。
+> 详见 `s01-upload` 3.4.1。
 
 #### 签名函数（腾讯云 CDN TypeD）
 
@@ -463,7 +517,8 @@ await prisma.$transaction([
 | `20803` | 观看历史不存在 |
 | `20804` | 播放列表 token 无效或已过期 |
 | `20805` | 密钥 token 无效或已过期（见 `s01-upload` 6.12） |
-| `20806` | 该集未加密，却请求了密钥端点 |
+| `20806` | 该集未加密，却请求了密钥端点（或密钥长度异常） |
+| `20807` | 播放列表改写不完整（残留未替换的占位符） |
 
 > **付费拦截不走错误码**，走 `{ code: 0, data: { canPlay: false, paywall: {...} } }`。
 
