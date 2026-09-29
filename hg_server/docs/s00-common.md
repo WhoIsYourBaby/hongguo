@@ -18,35 +18,53 @@
 
 ```
 src/common/
+├── common.module.ts                @Global。JwtModule 空配置注册 —— 密钥按用途在
+│                                   签发/校验时显式传入，不在这里绑死
+├── env.ts                          运行环境判定。**全项目唯一的 `NODE_ENV` 读取点**
+├── prisma-error.ts                 Prisma 错误识别（按 code 形态判，不用 instanceof）
+├── throttle.ts                     限流阈值，可被环境变量覆盖（e2e 需放宽）
+├── auth/
+│   ├── jwt-key.service.ts          JWT 密钥读取：userSecret / adminSecret / playlistSecret
+│   ├── jwt-payload.ts              各类 token 载荷的类型定义。
+│   │                               ⚠️ 字段名是 **`type`**（不是 `typ`），见 3.2
+│   ├── current-actor.ts            @CurrentUser()/@CurrentAdmin() 注入的实体类型
+│   │                               （不含 passwordHash，类型系统同步排除）
+│   └── request-end.ts              端判定与 pathname 提取；全局前缀常量也在这里
 ├── decorators/
-│   ├── public.decorator.ts          @Public()
-│   ├── optional-auth.decorator.ts   @OptionalAuth()
-│   ├── current-user.decorator.ts    @CurrentUser() / @CurrentAdmin()
-│   ├── require-role.decorator.ts    @RequireRole()
-│   └── log-action.decorator.ts      @LogAction()
+│   ├── auth.decorators.ts          @Public() / @OptionalAuth() / @CurrentUser()
+│   │                               / @CurrentAdmin() —— **四个在同一个文件里**，
+│   │                               没有单独的 public.decorator.ts
+│   ├── require-role.decorator.ts   @RequireRole()
+│   └── log-action.decorator.ts     @LogAction()
 ├── guards/
-│   ├── user-auth.guard.ts           C 端守卫（JWT_SECRET_C）
-│   ├── admin-auth.guard.ts          B 端守卫（JWT_SECRET_B）
-│   └── roles.guard.ts               角色校验（仅 B 端）
+│   ├── user-auth.guard.ts          C 端守卫（JWT_SECRET_C）
+│   ├── admin-auth.guard.ts         B 端守卫（JWT_SECRET_B）
+│   └── roles.guard.ts              角色校验（仅 B 端）
 ├── interceptors/
-│   ├── response.interceptor.ts      统一响应包装
+│   ├── response.interceptor.ts     统一响应包装（**非 JSON 响应要绕开它，见 5.1**）
 │   └── operation-log.interceptor.ts 操作审计
 ├── filters/
-│   └── all-exceptions.filter.ts     全局异常 → 业务错误码
+│   └── all-exceptions.filter.ts    全局异常 → 业务错误码
 ├── exceptions/
-│   └── biz.exception.ts             BizException
+│   └── biz.exception.ts            BizException
 ├── constants/
-│   ├── error-code.ts                错误码常量（全部模块汇总）
-│   └── permissions.ts               ROLE_PERMISSIONS
+│   ├── error-code.ts               `EC`（码值）+ `ERROR_MESSAGE`（文案），
+│   │                               **两者必须一一对应**，由 error-code.spec.ts 守着
+│   ├── permissions.ts              ROLE_PERMISSIONS
+│   └── password-policy.ts          密码策略（c01 与 b01 共用，避免两端强度分叉）
 ├── access/
-│   └── can-play.ts                  **共享纯函数**：付费闸门判定
+│   └── can-play.ts                 **共享纯函数**：付费闸门判定（c03/c05/c07 共用）
 ├── config/
-│   ├── config-schema.ts             CONFIG_SCHEMA（sys_config 的类型与边界）
-│   ├── sys-config.service.ts        配置读取 + 缓存
-│   └── sensitive-word.service.ts    敏感词过滤 + 缓存
-└── dto/
-    ├── page-query.dto.ts            页码分页入参基类
-    └── cursor-query.dto.ts          游标分页入参基类
+│   ├── config-schema.ts            CONFIG_SCHEMA —— **`sys_config` 表**的类型与边界。
+│   │                               ⚠️ 这**不是**环境变量的 schema，两者极易混淆
+│   ├── sys-config.service.ts       配置读取 + 缓存
+│   └── sensitive-word.service.ts   敏感词过滤 + 缓存
+├── dto/
+│   ├── pagination.dto.ts           PageQueryDto / CursorQueryDto
+│   │                               + pageResult / cursorResult / encode/decodeCursor
+│   └── validation.factory.ts       class-validator 错误树 → `{字段: [文案]}`（递归拍平）
+└── storage/                        ⬜ **施工 `s01-upload` 时新增**
+    └── cos.service.ts              服务端 COS 客户端（读对象 / ListObjects / 写对象）
 ```
 
 ---
@@ -57,7 +75,7 @@ src/common/
 
 | 装饰器 | 适用端 | 语义 |
 |---|---|---|
-| `@Public()` | C / B | **完全跳过鉴权**。即使带了 token 也不解析。用于登录、注册、公开配置 |
+| `@Public()` | C / B | **完全跳过鉴权**。即使带了 token 也不解析。用于登录、注册、公开配置，以及**用 query token 自鉴权的接口**（见下方说明） |
 | `@OptionalAuth()` | **仅 C 端** | 尝试解析 token，**允许无 token**。见 3.2 的精确语义 |
 | `@CurrentUser()` | C 端 | 注入当前 `User` 实体；`@OptionalAuth` 下未登录时为 `null` |
 | `@CurrentAdmin()` | B 端 | 注入当前 `AdminUser` 实体。**与 `@CurrentUser` 是两个不同的装饰器** |
@@ -67,6 +85,24 @@ src/common/
 > 早期文档在总览里写「toB 也用 `@CurrentUser` 注入 AdminUser」，那是错的。
 > 分开的原因：C 端 `User` 和 B 端 `AdminUser` 是两张完全不同的表，
 > 类型不同、字段不同，合并成一个装饰器只会让类型标注变成 `User | AdminUser`。
+
+#### ⚠️ 什么时候该用 `@Public()` 而不是 `@OptionalAuth()`
+
+判据是**凭证从哪来**：
+
+| 凭证位置 | 用哪个 | 例子 |
+|---|---|---|
+| `Authorization` 头（可带可不带） | `@OptionalAuth()` | `GET /play/episodes/:id` |
+| **query 参数里的自签 token** | **`@Public()`** | `GET /play/playlist/:id?token=`、`GET /play/key/:id?token=` |
+
+**为什么会漏**：这两类接口在业务上"都是不强制登录"，很容易顺手写
+`@OptionalAuth()`。但 `@OptionalAuth()` 解决的是"请求头里有没有 JWT"，
+而这类接口的 `uid` 来自 query token，**与请求头无关**。
+
+更要注意的是**默认值**：`UserAuthGuard` 对「没有 `Authorization` 头、
+且没标 `@Public()` / `@OptionalAuth()`」的请求**直接抛 `EC.UNAUTHORIZED`**。
+所以漏标的表现是**接口永远返回 `20003`**，根本走不到 token 校验那一步 ——
+而播放器请求 m3u8 时从来不带 `Authorization` 头，于是这条路径 100% 失败。
 
 ### 3.2 ⚠️ `@OptionalAuth()` 的精确语义（**这条不定，C 端四个模块都写不了**）
 
@@ -254,8 +290,62 @@ return { id: 1, nickname: '张三' };
 { "code": 0, "message": "success", "data": { "id": 1, "nickname": "张三" } }
 ```
 
-**已经包过的不要重复包**：拦截器要跳过已经含 `code` 字段的返回值
-（例如文件流、或某些特殊接口）。
+**已经包过的不要重复包**：拦截器要跳过已经同时含 `code` / `message` / `data`
+三个键的返回值（`response.interceptor.ts:19-27`）——这条是为内部转发准备的，
+**不是给文件流用的**，见下。
+
+#### ⚠️ 非 JSON 响应：不能"直接返回 `string` / `Buffer`"
+
+拦截器只有两个跳过条件：返回值是 `StreamableFile`，或是个含
+`code`+`message`+`data` 三键的对象。**`string` 与 `Buffer` 都不在其中**：
+
+| 控制器返回 | 实际下发给客户端 | 结果 |
+|---|---|---|
+| `return '#EXTM3U...'` | `{"code":0,"message":"success","data":"#EXTM3U..."}` | ❌ 播放器解析失败 |
+| `return buf`（`Buffer`） | `{"code":0,...,"data":{"type":"Buffer","data":[...]}}` | ❌ 同上 |
+
+**两种正确写法，任选其一**（`c05-play` 的播放列表与密钥端点用第 ① 种）：
+
+**① `@Res()` 手动写响应** —— 适合小体积、要精确控头的场景：
+
+```ts
+@Get('playlist/:id')
+async playlist(@Param('id') id: number, @Res() res: Response) {
+  const body = await this.play.rewritePlaylist(+id, uid);   // 失败时抛 BizException
+  res.set('Content-Type', 'application/vnd.apple.mpegurl');
+  res.set('Cache-Control', 'no-store');
+  res.send(body);            // ← 原样下发，长度由 Express 自动算
+}
+```
+
+**② `StreamableFile`** —— 框架托管，适合大文件 / 导出：
+
+```ts
+return new StreamableFile(buf, {
+  type: 'application/octet-stream',   // ⚠️ 不写会用默认值，可能不符预期
+  length: buf.length,                 // ← 传 Buffer 时框架会自动补，显式写更清楚
+});
+```
+
+> **两种写法都能带 `Content-Length`。** `StreamableFile` 传 **`Buffer`**（而不是
+> `ReadStream`）时，框架会用 `buffer.length` 补上 `Content-Length`
+> （`@nestjs/common` 的 `streamable-file.js` + `platform-express` 的
+> `applyStreamHeaders`）。**只有传 `ReadStream` 才没有长度**——流的长度本来就未知。
+>
+> ⚠️ 早期文档写的是"`StreamableFile` 不带 `Content-Length`，所以密钥端点只能
+> 用 `@Res()`"，**那是错的**（实测读源码确认：传 Buffer 会带）。
+>
+> **不管用哪种，都不能 `return buf` 或 `return someString`。**
+>
+> 本模块的两个接口体积都很小（16 字节 / 几 KB），且都要精确控制 `Content-Type`
+> 与 `Cache-Control`，所以**推荐 ①**。`StreamableFile` 更适合将来的导出类接口。
+
+> 注入 `@Res()` 后 NestJS 进入**手动模式**：该 handler 的返回值被丢弃
+> （不会二次发送），错误仍照常 `throw BizException`，异常过滤器行为不变。
+>
+> 实测（Express 5）：`res.send()` 之后再被拦截器调 `res.status(200)`
+> **不抛错**，响应原样下发且 `Content-Length` 自动带上（`string` 与 `Buffer`
+> 都一样）。所以这个逃生口是安全的，不需要给拦截器加例外。
 
 ### 5.2 `BizException`
 
@@ -419,7 +509,7 @@ export function canPlay(
 }
 ```
 
-**被 `c03-content`（详情页锁图标）和 `c05-play`（播放闸门）共用。**
+**被 `c03-content`（详情页锁图标）、`c05-play`（播放闸门）、`c07-trade`（解锁前置校验）共用。**
 做成纯函数而非 Service，是为了让两个模块互不依赖、各自查表。
 
 ### 7.2 `SysConfigService`
@@ -554,20 +644,53 @@ export const ROLE_PERMISSIONS: Record<AdminRole, string[]> = {
 
 ## 十、依赖清单
 
-**当前 `package.json` 里没有这些，动工前必须安装。**
+> **2026-09-29 按实际 `package.json` 重写。** 本节原先写着「当前 `package.json`
+> 里没有这些，动工前必须安装」，但实际**只有最后两个没装**。留一份过期的
+> "待安装"清单，会让实现者重复安装、或怀疑环境不完整。
+
+**已装**（`dependencies`）：
 
 | 包 | 用途 | 引用处 |
 |---|---|---|
 | `@nestjs/jwt` | JWT 签发与校验 | `c01` / `b01` / `c05` |
 | `@nestjs/throttler` | 限流（注册、登录、搜索） | `c01` / `c08` |
-| `@nestjs/schedule` | 定时任务（缓存兜底、对账、清理旧切片） | `c04` / `b08` / `s01` |
+| `@nestjs/schedule` | 定时任务 | `c04` / `b08`（**注意 `app.module.ts` 尚未注册 `ScheduleModule`**） |
 | `class-validator` + `class-transformer` | DTO 校验 | 全局 |
-| `cos-nodejs-sdk-v5` | 腾讯云 COS（服务端读取 m3u8） | `s01` |
+| `cos-nodejs-sdk-v5` | 服务端读 COS 对象（读 m3u8、写/读密钥） | `s01` / `c05` |
 | `qcloud-cos-sts` | STS 临时凭证签发 | `s01` |
 | `dayjs` | 日期计算（VIP 天数叠加） | `c07` / `b05` |
+| `@nestjs/common` / `@nestjs/core` / `@nestjs/platform-express` | 框架 | 全局 |
+| `@prisma/client` + `@prisma/adapter-mariadb` | ORM（Prisma 7） | 全局 |
+| `bcryptjs` / `reflect-metadata` / `rxjs` / `dotenv` | — | 全局 |
 
-**已装的**：`@nestjs/common` / `@nestjs/core` / `@nestjs/platform-express` /
-`@prisma/client` / `@prisma/adapter-mariadb` / `bcryptjs` / `reflect-metadata` / `rxjs`
+**⚠️ 未装，施工时按需安装**：
+
+| 包 | 用途 | 何时需要 |
+|---|---|---|
+| `@nestjs/serve-static` | 降级模式下托管 `./storage/` | 只做 `s01` 6.10 的本地降级时才要 |
+| `@types/multer` | `diskStorage` 的类型 | 同上 |
+
+> `s01-upload` 6.10（本地开发降级）要的正是这两个。**本期若不做降级就不用装**——
+> 先决定 6.10 是否在范围内。
+
+### 10.1 测试约定（写新代码前必读）
+
+**测试框架是 vitest，不是 jest**（`npm test` → `vitest run`）。既有 spec 的写法：
+
+```ts
+import { describe, expect, it } from 'vitest';
+
+import { canPlay, isVip } from './can-play.js';   // ⚠️ 相对导入带 .js 后缀
+```
+
+两点容易写错：
+
+- **显式 `import { describe, expect, it } from 'vitest'`**。
+  `vitest.config.ts` 里 `globals: true` 是开着的（全局 `describe`/`it` 也能用），
+  但**既有 spec 一律显式 import** —— 照既有写法走，别混用两种风格。
+  另外不要写 `@jest/globals`，那是 jest 的
+- **相对导入要带 `.js` 后缀**（ESM 解析），即便源文件是 `.ts`。
+  省略后缀会在运行时解析失败
 
 ---
 
@@ -585,6 +708,7 @@ export const ROLE_PERMISSIONS: Record<AdminRole, string[]> = {
 | `JWT_SECRET_B` | ✅ | B 端 JWT 密钥 |
 | `JWT_EXPIRES_IN` | ✅ | 默认 `7d` |
 | `PLAYLIST_SECRET` | ✅ | **播放列表 token 密钥**（`c05` 5.3）。**必须与两个 JWT 密钥都不同** |
+| `PUBLIC_BASE_URL` | ✅ | **本服务的公网基址**，如 `https://api.example.com`（不带尾斜杠、不含路径）。见 11.2 |
 | `CDN_BASE` | ✅ | CDN 域名，如 `https://cdn.example.com`（`c05` 5.3） |
 | `CDN_AUTH_KEY` | ✅ | CDN TypeD 鉴权密钥（`c05` 5.3）。**仅服务端持有** |
 | `COS_REGION` | ✅ | 如 `ap-guangzhou` |
@@ -664,6 +788,40 @@ TRUST_PROXY="loopback, 10.0.0.0/8"   # 只信任这些来源发的 XFF
 `main.ts` 用 `ServeStaticModule` 托管。
 
 **启动时必须断言**：`NODE_ENV === 'production'` 且处于降级模式 → **拒绝启动**。
+
+### 11.2 ⚠️ `PUBLIC_BASE_URL`：本服务的公网基址
+
+**为什么必须有这一个变量**：有两个地方要把**本服务自己的地址**下发给客户端——
+① `c05-play` 的 `playUrl`（播放列表接口的入口）② 写进 m3u8 的密钥端点 URI。
+这两处都不能用 `req.headers.host` 拼：Host 头可伪造，且反向代理后拿到的是内网地址。
+
+```
+PUBLIC_BASE_URL = https://api.example.com
+
+playUrl  = ${PUBLIC_BASE_URL}/api/user/play/playlist/88?token=...
+密钥端点  = ${PUBLIC_BASE_URL}/api/user/play/key/88?token=...
+```
+
+**`KEY_ENDPOINT` 不是环境变量**，它是从 `PUBLIC_BASE_URL` 派生出来的常量：
+
+```ts
+const KEY_ENDPOINT = `${PUBLIC_BASE_URL}/api/user/play/key`;
+```
+
+> 早期草稿把 `KEY_ENDPOINT` 写成独立环境变量（`c05-play.md` 曾如此记载）。
+> 那样会出现两个变量各指一个地址、其中一个配错而另一个正常的情况——
+> 表现为**播放列表能取到、密钥取不到**，且两处代码看起来都对。
+> 收敛成一个基址后这种不一致不可能发生。
+
+**启动断言**：`PUBLIC_BASE_URL` 要加进 `bootstrap.ts` 的
+`assertProductionConfig()` 必填清单（目前只有 `COS_BUCKET` / `CDN_BASE` /
+`CDN_AUTH_KEY` 三项）。
+
+> ⚠️ **漏配的后果是静默的**：本仓库**没有** fail-closed 的环境变量校验
+> （`config-schema.ts` 管的是 `sys_config` 表，不是 env；`env.ts` 只管 `NODE_ENV`）。
+> 少了 `PUBLIC_BASE_URL` 不会拒绝启动，而是把 `undefined/api/user/play/key/88?token=...`
+> 下发给播放器 —— 上传、校验、切片分发**全部照常通过**，只有加密集播不了。
+> 这正是 `s01-upload` 3.4.2 想避免的那类失败，所以它必须进启动断言。
 
 ---
 

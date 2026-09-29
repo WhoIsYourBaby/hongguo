@@ -3,6 +3,59 @@
 > 前缀 `/api/user/play` · 目录 `src/modules/user/play/`
 > **全项目最核心的模块** —— 收银台就在这里
 
+## 零、⚠️ 施工前必须同步的代码资产
+
+### 0.1 `error-code.ts`：补 4 个常量
+
+`src/common/constants/error-code.ts` 的 c05 区间**目前只有 `20801` / `20802` / `20803`**。
+本模块要用 `20804`–`20807`，**码值与文案要成对补进 `EC` 和 `ERROR_MESSAGE`**：
+
+```ts
+// ── EC 对象内，20803 之后 ──
+PLAY_TOKEN_INVALID: 20804,
+KEY_TOKEN_INVALID: 20805,
+NOT_ENCRYPTED: 20806,
+PLAYLIST_REWRITE_FAILED: 20807,
+```
+
+```ts
+// ── ERROR_MESSAGE 内，与上面一一对应 ──
+[EC.PLAY_TOKEN_INVALID]: '播放凭证无效或已过期',
+[EC.KEY_TOKEN_INVALID]: '密钥凭证无效或已过期',
+[EC.NOT_ENCRYPTED]: '该集未加密，无需请求密钥',
+[EC.PLAYLIST_REWRITE_FAILED]: '播放列表改写不完整',
+```
+
+> ⚠️ **两边都要加**，理由同 `s01-upload` 0.2：只加 `EC` 会让客户端收到
+> "操作失败"（`ERROR_MESSAGE[code] ?? '操作失败'`），只加 `ERROR_MESSAGE`
+> 则 `error-code.spec.ts` 的孤儿文案断言会红。
+
+### 0.2 环境变量 `PUBLIC_BASE_URL`
+
+本模块的 `playUrl`、以及要写进 m3u8 的密钥端点 URI，**都要用它**——
+而它**目前不存在于任何地方**（`.env.example`、`s00` 第十一节、
+`bootstrap.ts` 的启动断言里都没有）。
+
+定义、推导方式与"为什么不能用 `req.headers.host`"见 `s00` 11.2。要改三处：
+`.env.example`、`s00` 第十一节的环境变量表、`assertProductionConfig()` 的必填清单。
+
+**`KEY_ENDPOINT` 不是环境变量**，由它派生：
+
+```ts
+const KEY_ENDPOINT = `${PUBLIC_BASE_URL}/api/user/play/key`;
+```
+
+### 0.3 `CosService`（由 `s01-upload` 提供，本模块复用）
+
+本模块要读 COS 上的 `index.m3u8`（5.3）与 `keys/.../{stamp}.key`（5.3.1）。
+**不要自己再起一个 COS 客户端**——用 `s01-upload` 在
+`src/common/storage/cos.service.ts` 建的那个（见 `s01-upload` 0.3），
+它是 `@Global` 导出的，直接注入即可。
+
+> 这也是本模块与 `s01-upload` 之间**唯一的依赖关系**（见第四节）。
+
+---
+
 ## 一、职责边界
 
 **做**：播放凭证下发（含付费闸门判定）、播放地址签名、观看进度上报、观看历史。
@@ -16,9 +69,9 @@
 
 | 方法 | 路径 | 鉴权 | 说明 |
 |---|---|---|---|
-| GET | `/api/user/play/episodes/:id` | **可选登录** | **获取播放凭证**（付费闸门） |
-| GET | `/api/user/play/playlist/:episodeId` | **Token 校验**（非 JWT） | 下发改写后的 m3u8（见 5.3） |
-| GET | `/api/user/play/key/:episodeId` | **Token 校验**（非 JWT） | 下发 16 字节 AES-128 密钥（见 5.3.1） |
+| GET | `/api/user/play/episodes/:id` | **可选登录** `@OptionalAuth()` | **获取播放凭证**（付费闸门） |
+| GET | `/api/user/play/playlist/:episodeId` | **`@Public()` + query token** | 下发改写后的 m3u8（见 5.3） |
+| GET | `/api/user/play/key/:episodeId` | **`@Public()` + query token** | 下发 16 字节 AES-128 密钥（见 5.3.1） |
 | POST | `/api/user/play/history` | 需登录 | 上报观看进度 |
 | GET | `/api/user/play/history` | 需登录 | 观看历史 |
 | DELETE | `/api/user/play/history/:dramaId` | 需登录 | 删除单条 |
@@ -30,6 +83,18 @@
 >
 > **进度上报和观看历史仍然需要登录**（未登录没有历史可存）。
 
+> ⚠️ **两个 token 接口必须显式标 `@Public()`，漏标会永远返回 `20003`。**
+>
+> 播放器（`video_player` / ExoPlayer / hls.js）请求 m3u8 与密钥时
+> **不带 `Authorization` 头**，凭证只能放 query。而 `UserAuthGuard` 对
+> 「没有 `Authorization` 头、且没标 `@Public()` / `@OptionalAuth()`」的请求
+> **直接抛 `EC.UNAUTHORIZED`（20003）**——漏标的话接口永远走不到 token 校验。
+>
+> **为什么不是 `@OptionalAuth()`**：它表达的是"带了 JWT 就解析、没带也放行"，
+> 而这两个接口的 `uid` **只能来自 query token**，与请求头无关。
+> 标成 `@OptionalAuth()` 虽然也能跑，但会把"没带 JWT"和"没带 query token"
+> 两种失败混成一种，排查时分不清。
+
 ### 请求 / 响应
 
 ```jsonc
@@ -40,13 +105,16 @@
 //     "playUrl": "https://api.example.com/api/user/play/playlist/3?token=eyJhbGci...",
 //     "expiresAt": "2026-09-28T18:00:00.000Z",
 //     "canPlay": true,
-//     "nextEpisodeId": 4 } }
+//     "nextEpisodeId": 4,
+//     "paywall": null } }        // ← 可播时也要给 null，不要省略（见下方空值约定）
 
 // 🔒 需要付费
 // → { "code": 0, "data": {
 //     "episodeId": 3, "epNo": 3, "durationMs": 88000,
-//     "playUrl": null,
+//     "playUrl": null,          // ← 见下方「空值必须显式给 null」
 //     "canPlay": false,
+//     "expiresAt": null,        // ← 同上
+//     "nextEpisodeId": 4,       // ← 与能否播放无关，照常给（见计算规则）
 //     "paywall": {
 //       "dramaId": 1, "dramaTitle": "逆袭人生",
 //       "priceCoin": 8, "coinBalance": 600,          // 余额不足时前端引导充值
@@ -55,6 +123,19 @@
 // POST /play/history
 { "dramaId": 1, "episodeId": 3, "progressMs": 42000, "durationMs": 88000 }
 ```
+
+> ⚠️ **空值必须显式给 `null`，不能省略字段。**
+> `s00` 8.1 规定「空值用 `null`，❌ 省略字段」。上面付费墙里的
+> `playUrl` / `expiresAt` 就是 `null`。省略会让客户端无法区分
+> "这个字段在此场景下本来就没有"和"后端漏返回了"，
+> 播放页与"已看完"逻辑都得写防御分支。`vipPlan` 无可用套餐时同理（`null`，
+> 不是省略）。
+
+> **`playUrl` 的基址来自 `PUBLIC_BASE_URL`**（见 `s00` 11.2）：
+> `` `${PUBLIC_BASE_URL}/api/user/play/playlist/${episodeId}?token=${t}` ``
+>
+> **不要用 `req.headers.host` 拼**——Host 头可伪造，且反向代理之后
+> 拿到的是内网地址。本地开发把它设成 `http://localhost:3000`。
 
 **付费墙返回 `code: 0` 而不是错误码** —— 这不是错误，是正常的业务状态。
 用错误码会让 Flutter 端的异常处理流程变得别扭。
@@ -102,9 +183,34 @@ const next = await prisma.dramaEpisode.findFirst({
 
 ## 四、依赖
 
-- `c01-auth`（`UserAuthGuard`）
-- `common/access/can-play.ts`（**与 `c03-content` 共用的纯函数**）
-- `c07-trade` **反向依赖本模块**（解锁后调本模块的判定），单向，无循环
+- `c01-auth`：`UserAuthGuard` / `@Public()` / `@OptionalAuth()`
+- `common/access/can-play.ts`：**与 `c03-content`、`c07-trade` 共用的纯函数**
+- `common/storage/cos.service.ts`：**由 `s01-upload` 提供**（见 0.3），
+  本模块用它读 m3u8 与密钥
+- 数据表：`drama_episode`（含 `mediaEncrypted`）/ `drama` / `episode_unlock` /
+  `play_history` / `user` / `coin_account` / `vip_plan`
+  —— 全部**直接查表**，不注入其它业务模块的 Service
+
+> ⚠️ **本模块与 `c07-trade` 之间没有代码依赖。**
+> 早期草稿写的是"`c07-trade` 反向依赖本模块（解锁后调本模块的判定）"，
+> 但 `c07-trade` 的实现是**直接用共享纯函数 `canPlay` / `isVip` 加自己查表**，
+> 不注入本模块的任何 Service（见 `c07-trade` 第四节）。
+>
+> **所以本模块不要为了"给 c07 用"而导出一个判定 Service** —— 那会成为
+> 没人调用的死代码，还会让人误以为存在模块间调用。判定逻辑的唯一共享形式
+> 就是 `common/access/can-play.ts` 里那个纯函数。
+
+### 对外暴露的方法（**必须是 public**）
+
+| 方法 | 调用方 | 说明 |
+|---|---|---|
+| `rewritePlaylist(episodeId, uid)` | **`b04-audit` 的审核预览**（见 `b04-audit` 6.8） | 审核预览要复用**同一套**改写逻辑，但跳过付费闸门（审核员看的正是未上线的集） |
+
+> ⚠️ **`rewritePlaylist` 不能写成 `private`。** `b04-audit` 6.8 明确要求
+> "与 c05 共享同一个实现，**不要在两个模块各写一份**" —— 它解决的是审核预览时
+> 切片地址取不到的 403 死局。写成 private 会让 `b04` 直接编译失败。
+>
+> **除此之外不要导出别的 Service**：判定走共享纯函数，其余全是本模块内部逻辑。
 
 ---
 
@@ -200,8 +306,18 @@ const allowed = isFree || isVip(user) || unlockedIds.has(episode.id);
 ```ts
 async rewritePlaylist(episodeId: number, uid: number): Promise<string> {
   const ep = await prisma.dramaEpisode.findUniqueOrThrow({ where: { id: episodeId } });
-  const raw = await cos.getObject(ep.videoUrl!);        // 读 COS 里的原始 m3u8
-  const dir = path.dirname(ep.videoUrl!);               // "hls/12/88/1790000000000"
+  const raw = await this.cos.getObject(ep.videoUrl!);   // 读 COS 里的原始 m3u8
+  const dir = path.dirname(ep.videoUrl!);              // "hls/12/88/1790000000000"
+
+  // ⚠️ token 在循环**外面**签一次，两个原因：
+  //   1. 下面的改写用同步的 `.map()`。把 `await` 塞进回调会让回调变成 async，
+  //      于是 `map` 返回的是 `Promise<string>[]` 而不是 `string[]`，
+  //      `join` 出来是 "[object Promise]..." —— 一个很隐蔽的坏法
+  //      （产物看起来"有内容"，但每一行都是废的）。
+  //   2. 同一个 episodeId+uid 签多次没有意义，只是多花 HMAC 开销。
+  const keyToken = ep.mediaEncrypted
+    ? await this.signPlayToken(episodeId, uid)         // 见 5.3.1
+    : null;
 
   const out = raw
     .split('\n')
@@ -212,7 +328,6 @@ async rewritePlaylist(episodeId: number, uid: number): Promise<string> {
       // 见 s01-upload 6.12：工具写的是占位符 URI="{KEY_URI}"，
       // 不替换的话播放器会拿到字面量并立刻失败。
       if (ep.mediaEncrypted && l.startsWith('#EXT-X-KEY')) {
-        const keyToken = signKeyToken(episodeId, uid);
         const replaced = l.replace(
           'URI="{KEY_URI}"',
           `URI="${KEY_ENDPOINT}/${episodeId}?token=${keyToken}"`,
@@ -277,39 +392,81 @@ GET /api/user/play/key/:episodeId?token=<短时效 JWT>
 | 项 | 规定 |
 |---|---|
 | 鉴权 | **Token 校验，非 JWT**（播放器请求不带 `Authorization` 头，同 5.3） |
-| token 载荷 | `{ eid, uid }`，与播放列表 token 同构 |
-| token 密钥 | 复用 `PLAYLIST_SECRET`（同 5.3），**不另立一套** |
+| token 载荷 | `PlaylistJwtPayload`（`{ type: 'playlist', eid, uid }`），**与播放列表 token 完全同构** |
+| token 密钥 | 复用 `playlistSecret`（同 5.3），**不另立一套** |
 | token TTL | **2 小时**，与播放列表 token 及 CDN 签名一致 |
-| 失败 | token 无效/过期 → `20805`；未加密的集 → `20806` |
+| 失败 | token 无效/过期或 `eid` 不匹配 → `20805`；未加密的集 → `20806` |
 | 响应 | **16 字节裸密钥**，`Content-Type: application/octet-stream`，`Content-Length: 16` |
 | 缓存 | `Cache-Control: no-store`（按用户签发的凭证不能缓存） |
 
+**`signKeyToken` 不需要单独实现** —— 它与播放列表 token 是**同一个东西**：
+同一个密钥、同样的载荷、同样的 TTL，只是用途不同（一个给 playlist 接口用，
+一个写进 m3u8 的密钥行）。抽成一个私有方法，两处都调它：
+
 ```ts
-async getKey(episodeId: number, token: string): Promise<Buffer> {
-  const payload = jwt.verify(token, PLAYLIST_SECRET) as { eid: number; uid: number };
-  if (payload.eid !== episodeId) throw new BizException(20805);
+// Service 内，5.3 的播放列表与 5.3.1 的密钥行都调这一个
+private async signPlayToken(episodeId: number, uid: number): Promise<string> {
+  return this.jwt.signAsync(
+    { type: 'playlist', eid: episodeId, uid },
+    { secret: this.keys.playlistSecret, expiresIn: '2h' },
+  );
+}
+```
+
+```ts
+// ── 控制器：⚠️ 必须注入 @Res() 自己写响应，理由见下 ──
+@Public()
+@Get('key/:episodeId')
+async key(
+  @Param('episodeId', ParseIntPipe) episodeId: number,
+  @Query('token') token: string | undefined,   // ← 可选，见 5.3 的说明
+  @Res() res: Response,
+) {
+  const buf = await this.play.getKey(episodeId, token);
+  res.set('Content-Type', 'application/octet-stream');
+  res.set('Cache-Control', 'no-store');
+  res.send(buf);       // ← Content-Length 由 Express 自动算（实测为 16）
+}
+
+// ── Service ──
+async getKey(episodeId: number, token: string | undefined): Promise<Buffer> {
+  // 验签 + type + eid 比对：与播放列表**共用** 5.3 的 verifyPlayToken。
+  // 返回值这里用不到——密钥与该用户是谁无关，凭证有效即可下发。
+  await this.verifyPlayToken(token, episodeId, EC.KEY_TOKEN_INVALID);
 
   const ep = await prisma.dramaEpisode.findUniqueOrThrow({ where: { id: episodeId } });
-  if (!ep.mediaEncrypted) throw new BizException(20806);
+  if (!ep.mediaEncrypted) throw new BizException(EC.NOT_ENCRYPTED);
 
   // 路径由 videoUrl 推导 —— 前提是写密钥时用了**同一个 {stamp}**
   // （见 s01-upload 6.12 的不变量）
   const stamp = path.basename(path.dirname(ep.videoUrl!));   // "hls/12/88/<stamp>/index.m3u8"
   const keyPath = `keys/${ep.dramaId}/${episodeId}/${stamp}.key`;
 
-  const buf = await cos.getObject(keyPath);                   // 用服务端密钥读
+  const buf = await this.cos.getObject(keyPath);              // 用服务端密钥读（0.3）
   if (buf.length !== 16) {
-    // 长度不对说明导入时就已经坏了，早失败比让播放器解密出乱码好
-    throw new BizException(20806, `密钥长度异常: ${buf.length}`);
+    // ⚠️ 这里**刻意不用业务码**：密钥长度不对说明导入时就坏了（或 COS 上的对象
+    //    被改动过），属于服务端侧的数据损坏，客户端无能为力。报 500 让监控
+    //    发现，比让播放器拿着解不开的密钥、在客户端表现为"黑屏"要好。
+    throw new Error(`密钥长度异常：episode=${episodeId} 期望 16 实际 ${buf.length}`);
   }
   return buf;
 }
 ```
 
-> ⚠️ **`KEY_ENDPOINT` 是环境变量**，指向本服务的公网地址（如
-> `https://api.example.com/api/user/play/key`），拼上 `/{episodeId}?token=` 才是完整 URI。
-> 它**不在** 6.9 的 COS/CDN 配置表里——那是 CDN 的事，这是本服务的事。
-> 本地开发时指向 `http://localhost:3000/api/user/play/key`。
+> ⚠️ **这两个接口都不能"直接返回 `string` / `Buffer`"。**
+>
+> 全局 `ResponseInterceptor` 会把控制器返回值包成 `{code, message, data}`，
+> **`string` 与 `Buffer` 都不例外**。直接 `return buf` 的话播放器收到的是
+> `{"code":0,...,"data":{"type":"Buffer","data":[...]}}` —— HLS 立刻失败。
+>
+> 这里用 **`@Res()` 手动写响应**（另一种可行写法是 `StreamableFile`，
+> 两者都能带 `Content-Length`，完整对照见 `s00` 5.1）。
+
+> **`KEY_ENDPOINT` 不是环境变量**，由 `PUBLIC_BASE_URL` 派生：
+> ``const KEY_ENDPOINT = `${PUBLIC_BASE_URL}/api/user/play/key` ``
+> （见 `s00` 11.2 与本文档 0.2）。拼上 `/{episodeId}?token=` 才是完整 URI。
+> 它**不在** COS/CDN 的配置表里——那是 CDN 的事，这是本服务的事。
+> 本地开发把 `PUBLIC_BASE_URL` 设成 `http://localhost:3000` 即可。
 
 > **为什么密钥不走 CDN 签名 URL**：CDN 签名（TypeD）无法绑定用户
 > （见上方 TypeD 的说明），而密钥端点能。切片走 CDN 签名、密钥走按用户
@@ -321,6 +478,12 @@ async getKey(episodeId: number, token: string): Promise<Buffer> {
 官方公式是 `md5(pkey + uri + timestamp)`，**URL 只带 `sign` 和 `t` 两个参数**：
 
 ```ts
+import { createHash } from 'node:crypto';   // ← 用 Node 内置，不要引入 md5 包
+
+function md5(s: string): string {
+  return createHash('md5').update(s).digest('hex');
+}
+
 function signUrl(key: string, ttlSeconds = 7200): string {
   const t = Math.floor(Date.now() / 1000) + ttlSeconds;
   const uri = `/${key}`;                              // 以 / 开头，不含域名
@@ -328,6 +491,9 @@ function signUrl(key: string, ttlSeconds = 7200): string {
   return `${CDN_BASE}${uri}?sign=${sign}&t=${t}`;
 }
 ```
+
+> **`md5` 用 `node:crypto` 的 `createHash`**，不需要装 `md5` / `crypto-js`
+> 之类的包（`package.json` 里也没有）。
 
 > ⚠️ **`rand` 和 `uid` 是 TypeA 的参数，TypeD 没有。**
 > 早期草稿写的是 `md5(SECRET + uri + t + rand + uid)` 并拼上 `?rand=&uid=` ——
@@ -353,20 +519,90 @@ function signUrl(key: string, ttlSeconds = 7200): string {
 
 ```ts
 // 签发（在 /play/episodes/:id 里）
-const token = jwt.sign({ eid: episodeId, uid }, PLAYLIST_SECRET, { expiresIn: '2h' });
+const token = await this.jwt.signAsync(
+  { type: 'playlist', eid: episodeId, uid },                 // 未登录时 uid = 0
+  { secret: this.keys.playlistSecret, expiresIn: '2h' },     // 与 CDN 签名一致
+);
 ```
 
 - **有效期 2 小时**，与 CDN 签名一致
 - 未登录用户 `uid = 0`
+- 载荷类型用**已定义**的 `PlaylistJwtPayload`（`common/auth/jwt-payload.ts`），
+  它包含 `type: 'playlist'`。不要自己另立一个匿名类型
+
+> ⚠️ **调用形式必须照这里写。** 本仓的 `@nestjs/jwt` 是
+> `sign(payload, options)` / `verifyAsync<T>(token, options)`——
+> **第二参是 options 对象，不是密钥字符串**（既有写法见
+> `common/guards/user-auth.guard.ts`）。照 jsonwebtoken 的位置参数式写会
+> **编译不过**；用 `as any` 绕过去则密钥被当成 options、落到错误位置，
+> 运行时 `invalid signature`。
+>
+> 密钥从 `JwtKeyService` 取（`this.keys.playlistSecret`），
+> **不要直接读 `process.env.PLAYLIST_SECRET`**。
 
 ##### ⚠️ 两条硬规则（漏掉任一条都是越权漏洞）
 
 **规则 1：`token.eid` 必须与路径参数 `:episodeId` 相等**
 
 ```ts
-const payload = jwt.verify(token, PLAYLIST_SECRET) as PlaylistPayload;
-if (payload.eid !== episodeId) throw new BizException(20801);   // ← 必须显式比对
+// 一句话完成「验签 + type 校验 + eid 比对」，实现见下
+const payload = await this.verifyPlayToken(token, episodeId, EC.PLAY_TOKEN_INVALID);
 ```
+
+**`verifyPlayToken` 的实现——两个 token 接口共用同一个**：
+
+```ts
+/**
+ * 校验播放凭证：验签 → 查 type → 比对 eid。任一阶段失败都抛同一个码。
+ *
+ * ⚠️ **`verifyAsync` 必须包 try/catch。** token 缺失、过期、签名不对、格式非法时
+ * jsonwebtoken 会抛 `JsonWebTokenError` / `TokenExpiredError`；不接就会冒到
+ * `AllExceptionsFilter` 变成 **HTTP 500 + `90001`** —— 而契约要求这些情况返回
+ * `20804` / `20805`（HTTP 200）。既有写法见 `common/guards/user-auth.guard.ts`，
+ * 那里是同一种 try/catch 结构。
+ */
+private async verifyPlayToken(
+  token: string | undefined,
+  episodeId: number,
+  code: number,                  // 播放列表传 20804，密钥端点传 20805
+): Promise<PlaylistJwtPayload> {
+  // 缺 token 是**最常见**的一种（播放器配错、直接 curl 路径）。
+  // 不给它单独的错误码：客户端对它的处理与"token 过期"完全一样——重新获取凭证。
+  if (!token) throw new BizException(code);
+
+  let payload: PlaylistJwtPayload;
+  try {
+    payload = await this.jwt.verifyAsync<PlaylistJwtPayload>(
+      token,
+      { secret: this.keys.playlistSecret },
+    );
+  } catch {
+    throw new BizException(code);
+  }
+
+  // `type` 是第二道防线：即使两个密钥被配成一样，type 不匹配也会被拒
+  if (payload.type !== 'playlist') throw new BizException(code);
+  if (payload.eid !== episodeId) throw new BizException(code);   // ← 规则 1
+  return payload;
+}
+```
+
+> **三个失败原因收敛到同一个码是刻意的**：对客户端而言"凭证不可用"只有一种
+> 处理——重新走 `/play/episodes/:id` 拿新的。区分"过期"和"签名错"只会让客户端
+> 多写分支而没有实际价值（服务端日志里仍能看到具体原因）。
+>
+> **`20801` 不要用在这里**：它的语义是"这一集不可播"（内容问题），这里是
+> "凭证无效"（鉴权问题）。密钥端点对应 `20805`。
+
+控制器的 `@Query('token')` 要允许缺省：
+
+```ts
+@Query('token') token?: string,   // ← 可选；缺省由 verifyPlayToken 判空后抛业务码
+```
+
+> 若写成必填并配了 DTO 校验，缺 token 会先被 `ValidationPipe` 拦成 `10001`，
+> 客户端拿到"请求参数不合法"而不是"凭证无效"——两者要采取的动作不同
+> （前者是客户端 bug，后者是去刷新凭证）。
 
 **为什么**：播放列表接口的路径是 `/playlist/:episodeId?token=...`，
 如果只验 token 签名、不比对两者的 `episodeId`，那么**拿一个免费集的 token
@@ -398,6 +634,107 @@ const ep = await this.assertPlayable(episodeId, user);
 `s01-upload` 6.6。换 CDN 域名时只改 `CDN_BASE` 环境变量，不用刷全表。
 
 ### 5.4 未上线 / 未过审的集不能播
+
+**这段逻辑被两个地方调用**：获取播放凭证（5.1 的闸门）、以及**下发播放列表前的
+重校验**（5.3 的规则 2）。
+
+它拆成**两件独立的事**：`assertPlayable` 只管**状态**，付费判定交给共享纯函数
+`canPlay`（由调用方组装参数）。**不要把两者揉进同一个方法** —— 两个调用点对
+"不可付费"的处理完全不同（一个要返回付费墙，一个要抛错），揉不进去。
+
+#### `assertPlayable`：只管状态，**不做付费判定**
+
+```ts
+/**
+ * 剧集级 + 剧级的两层状态校验，外加切片就绪判断。
+ * **不含付费判定** —— 那件事由调用方用 `canPlay` 做（见下）。
+ *
+ * 返回 episode 实体：调用方还要用它组装付费墙 / 播放地址。
+ */
+private async assertPlayable(episodeId: number): Promise<DramaEpisode>
+```
+
+**它不需要 `user` 参数**：状态校验与"谁在看"无关。
+
+**失败码**（内部统一抛）：
+
+| 情况 | 码 |
+|---|---|
+| 集不存在 / 未上线 / 未过审 / 剧被下架 | `20801` |
+| 切片未就绪（`mediaStatus !== READY` 或缺 `videoUrl`） | `20802` |
+
+实现就是下面那段双层查询 + `mediaStatus` 判断。
+
+#### 付费判定：调用方组装 `canPlay` 的三个参数
+
+共享纯函数（`common/access/can-play.ts`）的签名：
+
+```ts
+canPlay(
+  user: { vipExpireAt: Date | null } | null,   // null = 未登录
+  episode: { id: number; isFree: boolean },
+  unlockedEpisodeIds: Set<number>,             // ⚠️ 是 Set，不是数组
+  now?: Date,
+): boolean
+```
+
+第三个参数**必须从 `episode_unlock` 表构建**——这一步以前文档里没写：
+
+```ts
+/** 查当前用户已解锁的集 id。未登录返回空 Set。 */
+private async loadUnlockedIds(userId: number | null): Promise<Set<number>> {
+  if (userId === null) return new Set();      // 未登录没有解锁记录
+  const rows = await prisma.episodeUnlock.findMany({
+    where: { userId },
+    select: { episodeId: true },              // 只取 id，别把整行拉回来
+  });
+  return new Set(rows.map((r) => r.episodeId));
+}
+```
+
+> ⚠️ **传数组会炸**：`canPlay` 内部调 `unlockedEpisodeIds.has(...)`，
+> 数组没有 `has` → 运行时 `is not a function` → 500。
+>
+> ⚠️ **不要自己重写一套解锁判定**。"VIP 靠实时校验、金币解锁靠表"这个区分
+> 全在 `canPlay` 里（见 5.2）；各写一份必然漂移，5.2 描述的那个 bug 会复活。
+
+两个调用点的组装方式：
+
+```ts
+// ── GET /play/episodes/:id（凭证接口）──
+const ep = await this.assertPlayable(episodeId);        // 状态不过 → 20801 / 20802
+const unlockedIds = await this.loadUnlockedIds(user?.id ?? null);
+const allowed = canPlay(user, ep, unlockedIds);         // user 可能为 null
+// allowed === false 时**正常返回** canPlay:false + 付费墙（那是业务状态，不是错误）
+
+// ── GET /play/playlist/:episodeId（播放列表接口）──
+const ep = await this.assertPlayable(episodeId);
+const unlockedIds = await this.loadUnlockedIds(user?.id ?? null);
+if (!canPlay(user, ep, unlockedIds)) {
+  // 它只能返回 m3u8，没有表达"付费墙"的余地 → 抛错。
+  // 这条对应验收项「token 有效期内 VIP 到期 → 再次请求播放列表被拒」
+  throw new BizException(EC.PLAY_NOT_AVAILABLE);
+}
+```
+
+**播放列表接口的 `user` 从哪来**——它是 `@Public()`，没有 `@CurrentUser()`：
+
+| 调用点 | user 来源 |
+|---|---|
+| `GET /play/episodes/:id` | `@OptionalAuth()`，守卫注入，可能为 `null` |
+| `GET /play/playlist/:episodeId` | **从 query token 的 `uid` 回查** |
+
+```ts
+const user = payload.uid === 0
+  ? null                                        // 约定值：0 = 未登录，见 5.3
+  : await prisma.user.findUnique({ where: { id: payload.uid } });
+```
+
+> ⚠️ **`uid === 0` 要当成"未登录"，不要拿去查库。** 并且用 `findUnique`
+> 而不是 `findUniqueOrThrow`：用户可能已被删除，那时该按未登录处理，不是 500。
+>
+> **回查而不是信任 token**，是为了让 VIP 到期 / 下架立即生效——token 有 2 小时
+> 有效期，期间状态完全可能变化（这正是 5.3 规则 2 要重跑闸门的原因）。
 
 除了付费判定，还要校验**剧集级 + 剧级**两层状态：
 
@@ -456,7 +793,8 @@ if (now - (this.lastWrite.get(key) ?? 0) < 3000) return;
 this.lastWrite.set(key, now);
 ```
 
-> 该 Map 需要定期清理，否则会内存泄漏（超过 10 万条时清理最旧的一半）。
+> 该 Map 需要定期清理，否则会内存泄漏（超过 10 万条时清理最旧的一半）——
+> 用 5.7 末尾那个模块级的 `sweepOldestHalf()`，两处**共用同一份实现**。
 
 ### 5.6 观看历史是 upsert，每剧一条
 
@@ -470,6 +808,60 @@ await prisma.playHistory.upsert({
   create: { userId, dramaId, episodeId, progressMs, durationMs },
 });
 ```
+
+#### 接口规格
+
+`GET /play/history` **用游标分页**（`s00` 8.2 明确要求）。`CursorQueryDto` /
+`cursorResult` / `encodeCursor` / `decodeCursor` 已在
+`common/dto/pagination.dto.ts` 实现，直接用，不要另写一套：
+
+```jsonc
+// GET /play/history?cursor=<opaque>&limit=20
+// → { "code": 0, "data": {
+//     "list": [                     // ← 字段名是 list，由 cursorResult() 产出
+//       { "dramaId": 1, "dramaTitle": "逆袭人生",
+//         "cover": "https://cdn.example.com/cover/1/a.jpg",   // ← 绝对 URL，同 c03
+//         "episodeId": 3, "epNo": 3,
+//         "progressMs": 42000, "durationMs": 88000,
+//         "updatedAt": "2026-09-29T10:00:00.000Z" }
+//     ],
+//     "nextCursor": "eyJ...",    // ← 没有更多时为 null（不是省略，见 s00 8.1）
+//     "hasMore": false } }
+```
+
+> ⚠️ **顶层字段是 `list` 不是 `items`。** 由 `cursorResult()` 产出
+> （`common/dto/pagination.dto.ts`），全项目 C 端列表接口统一这个形状
+> （`s00` 8.2、`00-OVERVIEW` 第五节）。自己手搓 `items` 会让前端
+> `res.data.list` 全部 `undefined`，且与 `c03` / `c04` / `c06` 不一致。
+
+`POST /play/history` 的入参边界——**这几条必须校验，否则历史页会展示错误的剧**：
+
+| 校验 | 失败码 |
+|---|---|
+| `episodeId` 必须**属于** `dramaId` | `10001` |
+| `progressMs >= 0` | `10001` |
+| `durationMs > 0` | `10001` |
+| `progressMs <= durationMs` | `10001` |
+
+> ⚠️ **进度上报刻意不校验"当前是否可播"。**
+> 5.8 明确「当前集可以看完 / 播放中途不打断」——用户正看着的时候剧被下架，
+> 若上报接口返回 `20801`，客户端**每 5 秒一次**的上报会全部失败，进度直接丢失。
+>
+> 上报是**记录既成事实**，不是获取内容，不需要过闸门。
+> 因此 `assertPlayable` 的调用点只有两个：`GET /play/episodes/:id`
+> 与 `GET /play/playlist/:episodeId`（见 5.4）。
+
+> ⚠️ **`episodeId` 与 `dramaId` 的匹配校验不能省。** `play_history` 的唯一键是
+> `(userId, dramaId)`，`episodeId` 表示"看到哪一集"。不校验的话，客户端传一个
+> 别的剧的 `episodeId` 就能写出「《A 剧》看到《B 剧》第 5 集」这种坏行——
+> 历史页点进去会跳到一个不存在的位置。
+>
+> 校验写法：`prisma.dramaEpisode.findFirst({ where: { id: episodeId, dramaId } })`。
+
+两个 `DELETE` 接口：`DELETE /play/history/:dramaId` 删当前用户在该剧的记录
+（**不存在时也应返回成功，保持幂等**）；`DELETE /play/history` 清空当前用户
+全部历史。两者都**只能操作 `userId = 当前用户` 的行**，`where` 里必须带
+`userId`——只按 `dramaId` 删会删掉所有人的记录。
 
 ### 5.7 `playCount` 累加不要阻塞播放请求
 
@@ -489,8 +881,54 @@ await prisma.$transaction([
 ]);
 ```
 
-**去重**：同一用户反复看同一集不应反复计数。MVP 可用内存 `Set` 去重
-（`userId:episodeId`，TTL 1 小时）；不追求精确。
+**去重**：同一用户反复看同一集不应反复计数。用**与 5.5 同一套**模式
+（值存时间戳 + 超阈值清最旧一半）：
+
+```ts
+// ⚠️ 不要用裸 Set。理由见下方说明。
+private countedAt = new Map<string, number>();   // `userId:episodeId` → 首次计数时间
+
+private static readonly COUNT_TTL_MS = 3600_000;  // 1 小时
+private static readonly SWEEP_THRESHOLD = 100_000;
+
+private shouldCount(userId: number, episodeId: number): boolean {
+  const key = `${userId}:${episodeId}`;
+  const now = Date.now();
+  const prev = this.countedAt.get(key);
+  if (prev !== undefined && now - prev < C05PlayService.COUNT_TTL_MS) return false;
+
+  this.countedAt.set(key, now);
+  if (this.countedAt.size > C05PlayService.SWEEP_THRESHOLD) {
+    sweepOldestHalf(this.countedAt);
+  }
+  return true;
+}
+```
+
+```ts
+/**
+ * 清掉最旧的一半。
+ *
+ * ⚠️ 放在类**外面**（模块级函数）供 5.5 的 `lastWrite` 与上面的 `countedAt`
+ * 共用 —— 同一份清理策略写两遍必然漂移。
+ */
+function sweepOldestHalf(map: Map<string, number>): void {
+  const entries = [...map.entries()].sort((a, b) => a[1] - b[1]);  // 按时间升序
+  for (const [k] of entries.slice(0, entries.length >> 1)) map.delete(k);
+}
+```
+
+> ⚠️ **为什么不能用裸 `Set`**：早期草稿写的是"内存 `Set` 去重
+> （`userId:episodeId`，TTL 1 小时）"——但 **`Set` 没有 TTL**，也没说谁来清。
+>
+> 而播放凭证接口是全项目**最高频**的接口，这个集合的写入量**远大于** 5.5 的
+> `lastWrite` Map（那个同一用户同一剧只留一条，这个每个"用户×集"都留一条）。
+> 进程内存会随 QPS 单调增长，长跑后 OOM。
+>
+> 两处的清理逻辑抽成一个共用的小工具更好——同一份需求写两遍必然漂移。
+>
+> **去重不追求精确**：进程重启后计数重新开始，可以接受——`playCount` 是
+> 展示用的热度指标，不是计费依据。
 
 ### 5.8 会员到期 / 内容下架的**瞬间**语义（必须向客户端明确）
 
@@ -537,9 +975,24 @@ await prisma.$transaction([
 | `20803` | 观看历史不存在 |
 | `20804` | 播放列表 token 无效或已过期 |
 | `20805` | 密钥 token 无效或已过期（见 `s01-upload` 6.12） |
-| `20806` | 该集未加密，却请求了密钥端点（或密钥长度异常） |
+| `20806` | 该集未加密，却被请求了密钥端点 |
 | `20807` | 播放列表改写不完整：残留未替换的占位符，或密钥行根本没被改写（产物里是写死的绝对地址） |
 
+> ⚠️ **`20804`–`20807` 的常量名与文案见 0.1** —— 要成对补进 `EC` 与
+> `ERROR_MESSAGE`，否则客户端只会收到"操作失败"。
+>
+> **密钥长度异常不在这里**：它抛裸 `Error`（→ 500），因为那是服务端侧的数据
+> 损坏，客户端无能为力。见 5.3.1 代码里的说明。
+>
+> ⚠️ **`20803` 目前没有使用点，建议删除。**
+> 它声明的是"观看历史不存在"，但 5.6 里两个 `DELETE` 接口的设计是**幂等**的
+> （记录不存在也返回成功），没有任何接口会抛它。
+>
+> 按与 `s01-upload` 删除 `10409` / `10414` **同一个标准**（声明了却无触发点，
+> 会让客户端以为存在这种情况），建议连同 `error-code.ts` 里对应的 `EC` 与
+> `ERROR_MESSAGE` 条目一起删掉。若将来加"查询单条观看进度"的接口，
+> 再按那时的需要重新定义。
+>
 > **付费拦截不走错误码**，走 `{ code: 0, data: { canPlay: false, paywall: {...} } }`。
 
 ## 七、验收标准
@@ -560,16 +1013,22 @@ await prisma.$transaction([
       请求播放列表应返回 `20807` 而**不是**静默下发那个地址
       —— 这条专测"替换没发生"，`{` 检查抓不住它
 - [ ] 未加密的集：下发的 m3u8 里**没有** `EXT-X-KEY` 行
-- [ ] `GET .../play/key/:episodeId` **不带 token 返回 403**
+- [ ] `GET .../play/key/:episodeId` **不带 token** → `20805`
+      （**HTTP 200，不是 403**——本项目「业务失败恒为 200」，框架级 403 会被
+      过滤器压成 code `20102`，见 `s00` 5.2。验收脚本判 `code`，不判 HTTP 状态码）
 - [ ] token 过期后返回 `20805`
+- [ ] **播放列表与密钥端点都不带 `Authorization` 头也能正常工作**（证明标了
+      `@Public()`）——漏标的话会返回 `20003`，且**永远走不到 token 校验**
 - [ ] 对未加密的集请求密钥端点返回 `20806`
 - [ ] 密钥端点返回**恰好 16 字节**裸密钥（`Content-Length: 16`，`application/octet-stream`）
 - [ ] 用返回的 m3u8 + 密钥能**完整播放并拖拽进度**
 - [ ] 把播放列表里的密钥 URL 转给另一个用户：**对方的 token 无效**（密钥端点按用户鉴权）
 - [ ] 重传后，**旧版本仍在播放的会话仍能取到旧密钥**（版本化密钥，见 `s01-upload` 6.12）
 - [ ] **m3u8 里的切片 URL 改为不带签名的裸 CDN 地址后请求，CDN 返回 403**
-- [ ] 把播放列表 token 的有效期改成过期后重放，接口拒绝
-- [ ] 播放列表 token 有效期内，用户 VIP 到期 → 再次请求播放列表被拒（**不能只验签名**）
+- [ ] 把播放列表 token 的有效期改成过期后重放 → `20804`
+      （**不是 `20801`**：凭证无效属鉴权问题，内容不可播才是 20801）
+- [ ] 播放列表 token 有效期内，用户 VIP 到期 → 再次请求播放列表被拒
+      （**不能只验签名**，见 5.3 规则 2 与 5.4 的失败码表）
 - [ ] 播放列表响应头为 `Cache-Control: no-store`
 - [ ] `mediaStatus` 非 `READY` 的集返回 `20802`
 - [ ] **剧被下架后（剧级 `shelfStatus=OFFLINE`），即使剧集行仍为 `ONLINE`，播放接口也返回 `20801`**（5.4 的双保险）

@@ -4,6 +4,94 @@
 > 存储：**腾讯云对象存储（COS）**
 > **服务端不做转码** —— 切片由创作者用离线工具生成
 
+## 零、⚠️ 施工前必须同步的代码资产
+
+**这一节列的不是"本模块的代码"，而是"本模块开工前必须先落到主干上的东西"。**
+不先做这三件，下面的实现会编译不过。
+
+### 0.1 Prisma 迁移：加 `drama_episode.mediaEncrypted`
+
+本模块要**写**这个字段（见 6.12），`c05-play` 要**读**它（决定要不要改写
+`EXT-X-KEY` 行），但**当前 `prisma/schema.prisma` 的 `DramaEpisode` 里没有它**。
+
+在 `model DramaEpisode` 里、紧挨 `mediaStatus` 加（语义相邻）：
+
+```prisma
+/// 该集切片是否做了 AES-128 加密。由 s01-upload 的 complete 依据
+/// 「m3u8 里有没有 EXT-X-KEY」写入；c05-play 据此决定是否改写密钥行
+mediaEncrypted Boolean @default(false) @map("media_encrypted")
+```
+
+迁移流程**照 `00-OVERVIEW` 第八节走**（远程 MySQL 账号没有全局 CREATE 权限，
+`prisma migrate dev` 用不了）：
+
+```bash
+# 1. 生成迁移 SQL（时间戳自取）
+npx prisma migrate diff --from-config-datasource \
+  --to-schema prisma/schema.prisma --script \
+  -o prisma/migrations/$(date +%Y%m%d%H%M%S)_add_media_encrypted/migration.sql
+
+# 2. 应用
+npx prisma migrate deploy
+
+# 3. 重新生成客户端
+npm run db:generate
+```
+
+**为什么默认值是 `false` 而不是 `true`**：默认 `false` = "未加密"。万一
+`complete` 漏写了这个字段，`c05-play` 就不会去改写 `EXT-X-KEY` 行，播放器拿到
+字面量 `{KEY_URI}` 会**立刻失败**——**响亮的失败**。若默认 `true`，漏写会让
+未加密的集被当成加密的，`c05-play` 去找一个不存在的密钥，错误离原因更远。
+**不要为了"看起来更安全"改成 `true`。**
+
+> 存量数据都是未加密的，`false` 对它们是正确值。
+
+### 0.2 `error-code.ts`：补 5 个常量
+
+`src/common/constants/error-code.ts` 的 s01 区间**目前止于 `10415`**。
+本模块要用 `10416`–`10420`，**码值与文案要成对补进 `EC` 和 `ERROR_MESSAGE`**：
+
+```ts
+// ── src/common/constants/error-code.ts，EC 对象内、10415 之后 ──
+KEY_MATERIAL_REQUIRED: 10416,
+KEY_MATERIAL_UNEXPECTED: 10417,
+KEY_URI_NOT_PLACEHOLDER: 10418,
+KEY_IV_MISMATCH: 10419,
+KEY_FILE_IN_SEGMENT_DIR: 10420,
+```
+
+```ts
+// ── ERROR_MESSAGE 内，与上面一一对应 ──
+[EC.KEY_MATERIAL_REQUIRED]: 'm3u8 是加密的，但未提供密钥材料',
+[EC.KEY_MATERIAL_UNEXPECTED]: '未加密的产物不应提交密钥',
+[EC.KEY_URI_NOT_PLACEHOLDER]: 'EXT-X-KEY 的 URI 必须是占位符 {KEY_URI}',
+[EC.KEY_IV_MISMATCH]: 'm3u8 里的 IV 与提交的 ivHex 不一致',
+[EC.KEY_FILE_IN_SEGMENT_DIR]: '切片目录里不允许出现 .key 文件',
+```
+
+> ⚠️ **两边都要加。** 只加 `EC`，`BizException` 能编译，但
+> `ERROR_MESSAGE[code] ?? '操作失败'` 会让客户端收到"操作失败"；
+> 只加 `ERROR_MESSAGE`，则 `error-code.spec.ts` 的「孤儿文案」断言会红
+> （`EC` 与 `ERROR_MESSAGE` 必须一一对应，spec 还校验区间归属）。
+
+### 0.3 `CosService`：本模块新建，`c05-play` 复用
+
+本模块要「用服务端自己的密钥读 m3u8 / `ListObjects` / 写 `keys/` 对象」（见 6.1、6.4、6.12），
+`c05-play` 也要读 m3u8 与密钥。**两处不要各起一个 COS 客户端**——那样会变成
+两份 SDK 初始化、两份错误处理、两份桶配置，迟早漂移。
+
+在 `src/common/storage/cos.service.ts` 新建（目录规划见 `s00` 第二节），
+由 `@Global` 的 `CommonModule` 导出。两个模块直接注入即可，
+**`c05-play` 不需要 import 本模块**。
+
+至少暴露：`getObject(key): Promise<Buffer>` / `listObjects(prefix)` /
+`putObject(key, buf)`。无 `COS_BUCKET` 时的降级行为见 6.10。
+
+> 放 `common/` 而不是 `modules/shared/`：它是跨端基础设施（C 端播放要读、
+> B 端上传要写），与 `common/config/sys-config.service.ts` 同级同性质。
+
+---
+
 ## 一、职责边界
 
 **做**：签发 COS 临时凭证、按「集」接收整目录切片、校验切片完整性、解析 m3u8。
@@ -294,6 +382,75 @@ m3u8 里的 `IV`、提交的 `ivHex`、以及切片确实是加密的。分两�
 
 用户头像（`user_avatar`）**本期不实现**，见 `c02-account` 5.1。
 
+### ⚠️ `10401` / `10402` 是**声明式**校验，不是强制（`10403` 才是真的强制）
+
+**这条必须说清，否则实现者会以为服务端能拦住超限文件——它拦不住。**
+
+本模块走客户端直传 COS（见 6.1、6.2）：**文件不流经 NestJS**，
+签发凭证时服务端只看到客户端自报的元数据，无法在字节层面执法。
+
+| 码 | 触发点 | 能挡住什么 |
+|---|---|---|
+| `10403` | `scene` 不在表中，或调用者角色不允许该 scene | **真正的越权**——只依赖请求体，不需要看到文件，所以是强制的 |
+| `10401` | 请求里的 `contentType` 不在该 scene 的允许列表 | 只在客户端**如实申报**时有效 |
+| `10402` | 请求里的 `size` 超过该 scene 上限 | 同上 |
+
+所以**两个 `/sts` 接口**的请求体要带 `contentType` 与 `size` 两个声明字段。
+**`episode/init` 不带**——它签发的是**整个目录**的上传凭证，客户端要传
+m3u8 + 多个 ts，**没有单一的 `size` 或 `contentType` 可声明**；
+`episode_video` 的类型约束（m3u8 / ts）只能在 `complete` 时按实际文件清单校验
+（见 6.4 的校验 1–7）。
+
+**恶意客户端可以谎报这两个字段直接传** —— 签发阶段服务端看不到字节，拿不到事实。
+
+**要真正强制大小，本期没有做。** `episode_video` 的大小上限在 scene 表里是
+"—"（即不限），`cover` / `feedback` 的 5 MB 也只有声明式校验。如果将来要做，
+唯一有效的点在 `complete`：那时 `ListObjects` 拿得到真实对象大小，可以在这里判
+（见第九节待办 3）。
+
+> 因此验收标准里**不要**写「传一个超限文件被拒」——那样测的是客户端有没有
+> 如实申报，不是服务端有没有拦住。
+
+### `POST /admin/upload/sts` 与 `POST /user/upload/sts`
+
+两端的通用凭证接口。**响应形状与 `episode/init` 的 `credentials` 保持一致**——
+三处字段名必须一样，否则前端要写三套解析。
+
+```jsonc
+// 请求（两端同形）
+{
+  "scene": "drama_cover",
+  "contentType": "image/jpeg",     // ← 声明字段，见上
+  "size": 1048576                  // ← 字节
+}
+// → { "code": 0, "data": {
+//     "prefix": "cover/42/",                        // ← 见 scene 表的「写入前缀」
+//     "region": "ap-guangzhou",
+//     "bucket": "hongguo-media-1300000000",
+//     "credentials": {
+//       "tmpSecretId": "...", "tmpSecretKey": "...", "sessionToken": "...",
+//       "expiredTime": 1790000000                    // 30 分钟
+//     },
+//     "publicUrl": null            // 该场景有公开访问域名时给出，否则 null
+//   } }
+```
+
+### `GET /admin/upload/episode/:id/status`
+
+```jsonc
+// → { "code": 0, "data": {
+//     "episodeId": 88,
+//     "mediaStatus": "READY",       // PENDING | UPLOADING | READY | INVALID
+//     "mediaEncrypted": true,       // ← 见 0.1 与 6.12
+//     "segmentCount": 18,
+//     "durationMs": 108000,
+//     "videoSize": 15728640,
+//     "updatedAt": "2026-09-29T10:00:00.000Z"
+//   } }
+```
+
+权限与归属校验同 `init`（不属于当前创作者 → `10408`）。
+
 ## 五、涉及数据表
 
 | 表 | 操作 |
@@ -306,6 +463,9 @@ m3u8 里的 `IV`、提交的 `ivHex`、以及切片确实是加密的。分两�
 >
 > 也**不新增表**。上传状态由 `init` 签发的 `uploadToken` 承载（见 6.4.1），
 > 校验时通过 COS 的 `ListObjects` 获取实际文件列表，服务端不保存上传进度。
+>
+> ⚠️ **`mediaEncrypted` 目前不在 schema 里**，要先做 0.1 的迁移。
+> 除此之外本模块**不引入任何 schema 变更**（密钥存 COS 而不是加表，见 6.12）。
 
 ---
 
@@ -452,13 +612,13 @@ if (ep.auditStatus === 'APPROVED' || ep.auditStatus === 'PENDING') {
 | **9** | **加密一致性**（见 6.12）：m3u8 有 `EXT-X-KEY` ⇔ 请求体带 `key` | `10416` / `10417` |
 | **10** | **`EXT-X-KEY` 的 `URI` 必须是字面量 `{KEY_URI}`**，不能是绝对地址 | `10418` |
 | **11** | **m3u8 里的 `IV` 与提交的 `ivHex` 一致** | `10419` |
+| **12** | **文件清单里不得出现 `*.key`**（密钥不该在切片目录里） | `10420` |
 
 > ⚠️ **校验 11 必须做归一化再比**：m3u8 里是 `IV=0x<32 位小写 hex>`
 > （`0x` 由 ffmpeg 自动加），而提交的 `ivHex` 是 **32 位裸 hex、无前缀**
 > （工具侧的 `HlsKey.ivHex` 恒为小写无前缀）。天真实现拿
 > `"0x a485…" == "a485…"` 比会**永远失败**。
 > 规则：**剥离 `0x` 前缀 + 转小写**后逐字符比较，长度必须都是 32。
-| **12** | **文件清单里不得出现 `*.key`**（密钥不该在切片目录里） | `10420` |
 
 > **校验 9–12 是加密相关的**，见 3.4 与 6.12。其中**校验 10 最关键**：
 > 如果工具版本不匹配、把绝对地址写进了 `URI=`，`c05-play` 的替换会失配，
@@ -482,18 +642,36 @@ if (ep.auditStatus === 'APPROVED' || ep.auditStatus === 'PENDING') {
 **解法：`init` 签发一个短时效的 `uploadToken`，客户端在 `complete` 时回传。**
 
 ```ts
-// init 里签发（复用 B 端 JWT 密钥，payload 形状区分开）
-const uploadToken = jwt.sign(
-  { typ: 'upload', eid: episodeId, prefix, uid: admin.id },
-  process.env.JWT_SECRET_B,
-  { expiresIn: '2h' },        // 比 STS 凭证（30 分钟）长，留出上传时间
+// init 里签发。载荷类型用 common/auth/jwt-payload.ts 里**已定义**的 UploadJwtPayload
+const uploadToken = await this.jwt.signAsync(
+  { type: 'upload', eid: episodeId, prefix, uid: admin.id },
+  { secret: this.keys.adminSecret, expiresIn: '2h' },  // 比 STS 凭证（30 分钟）长，留出上传时间
 );
 
 // complete 里校验并取出 prefix
-const payload = jwt.verify(uploadToken, process.env.JWT_SECRET_B) as UploadPayload;
-if (payload.typ !== 'upload') throw new BizException(10404);
+const payload = await this.jwt.verifyAsync<UploadJwtPayload>(
+  uploadToken,
+  { secret: this.keys.adminSecret },
+);
+if (payload.type !== 'upload') throw new BizException(EC.UPLOAD_SESSION_INVALID);
 const prefix = payload.prefix;      // ← 服务端说了算，不信客户端传的路径
 ```
+
+> ⚠️ **调用形式必须照这里写，两个坑：**
+>
+> 1. **本仓的 `@nestjs/jwt` 签名是 `sign(payload, options)` /
+>    `verifyAsync<T>(token, options)`——第二参是 options 对象，不是密钥字符串。**
+>    既有写法见 `common/guards/user-auth.guard.ts`。照 jsonwebtoken 的位置参数式写
+>    （`jwt.verify(token, secret)`）**编译不过**；用 `as any` 绕过去则密钥会被
+>    当成 options、落到错误位置，运行时报 `invalid signature`。
+> 2. **载荷字段是 `type` 不是 `typ`。** `UploadJwtPayload` 已在
+>    `common/auth/jwt-payload.ts` 定义好（注释里就写着「上传会话 token
+>    （`s01-upload` 6.4.1）」）。`type` 是第二道防线：即使两个密钥被配成一样，
+>    `type` 不匹配也会被拒——同文件里的 `PlaylistJwtPayload` / `PreviewJwtPayload`
+>    都带它。
+>
+> 密钥从 `JwtKeyService` 取（`this.keys.adminSecret`），**不要直接读
+> `process.env.JWT_SECRET_B`**——该服务负责"生产环境不允许用兜底密钥"的断言。
 
 **为什么不让客户端直接传 `prefix` 字符串：**
 
@@ -593,10 +771,28 @@ videoUrl = `${prefix}index.m3u8`
 > 将来若需要「从路径看出是第几版」（排查问题、统计重传率），
 > 再加 `media_version` 字段不迟。
 
-**旧版本目录不立即删**（可能有正在播放的会话引用它），由定时任务
-在 7 天后清理。
+**旧版本目录不立即删**（可能有正在播放的会话引用它）。
 
-**已上线的集不允许重传**（见 `b03-content` 5.1 硬规则 4）。
+> ⚠️ **本期不做清理 —— 这是明确的取舍，不是遗漏。**
+>
+> 原设计写的是「由定时任务在 7 天后清理」，但它一直没有规格：
+> 全仓**没有注册 `ScheduleModule`**（`app.module.ts` 里没有），
+> 任务的触发方式、枚举范围、失败重试、幂等、开关**全都没写**。
+> 而这里最危险的一点是：**一旦误删仍被 `videoUrl` 引用的那个版本，
+> 正在播放的会话会立刻断掉** —— 正是 6.12 花大篇幅要防的事故。
+>
+> 与其让实现者自创一套没有失败处理的清理逻辑，不如明确不做：
+> **旧版本永久保留，存储只增不减。** 待办见第九节。
+> 密钥同理（见 6.12）—— 切片还在就绝不能删对应的密钥。
+
+**重传的前提是 6.3 的组合表判定为可传**：判据是
+`auditStatus ∈ {DRAFT, REJECTED}`，**不是 `shelfStatus`**。
+
+> 措辞上也不要写成"已上线的集不允许重传"。`shelfStatus = OFFLINE`
+> 有两种来源，其中「曾过审、因整剧下架被联动置离线」的那一种
+> **绝对不能放行** —— 那是 6.3 用整节描述的绕过审核攻击路径。
+> 另外 `b03-content` 5.1 硬规则 4 约束的是**创作者在后台能不能重传**，
+> 本模块的 `init` 是**独立的第二道**，两者都要有。
 
 ### 6.8 上传并发数要限制
 
@@ -648,6 +844,15 @@ COS 里那份相对路径的 m3u8 **只被服务端读取**。
 
 **降级代码必须与生产路径隔离**，且**生产环境若检测到降级模式必须拒绝启动**。
 
+> ⚠️ **做这一节需要先装两个包**：`@nestjs/serve-static` 与 `@types/multer`
+> —— 它们**目前不在 `package.json` 里**（见 `s00` 第十节的「未装」表）。
+> 其余依赖都已就绪。
+>
+> **因此先决定「本节是否在本期范围内」**：不做降级就不必装，
+> 也不必写这条隔离路径。若暂时不做，请在第九节记为待办，
+> 不要留一段"看起来能用"的半成品 —— 降级模式出问题时的表现
+> （文件写到了本地而不是 COS）比直接报错更难排查。
+
 ### 6.11 与 `b03-content` 的职责分工（**不能重叠**）
 
 两个模块都能"碰"剧集，边界必须清晰：
@@ -689,8 +894,9 @@ hls/{dramaId}/{episodeId}/{stamp}/seg_*.ts
 keys/{dramaId}/{episodeId}/{stamp}.key           ← 密钥（16 字节，绝不进 CDN 路径）
 ```
 
-**必须带 `{stamp}`**：见 6.7，重传换前缀后旧版本的切片还要被正在播放的会话
-引用 7 天。如果密钥被就地覆盖，**那些会话会解不开**——这是很容易漏的一点。
+**必须带 `{stamp}`**：见 6.7，重传换前缀后旧版本的切片**永久保留**（本期不做
+清理），正在播放的会话随时可能还在引用它。如果密钥被就地覆盖，
+**那些会话会立刻解不开**——这是很容易漏的一点。
 
 **⚠️ 不变量：写密钥用的 `{stamp}` 必须取自 `uploadToken.payload.prefix`**，
 不能另取一次 `Date.now()`。这是 `c05-play` 能由 `videoUrl` 推导出密钥路径的
@@ -725,6 +931,14 @@ if (l.startsWith('#EXT-X-KEY')) {
 }
 ```
 
+> ⚠️ **`KEY_ENDPOINT` 不是环境变量**，它由 `PUBLIC_BASE_URL` 派生：
+> ``const KEY_ENDPOINT = `${PUBLIC_BASE_URL}/api/user/play/key` ``
+> （环境变量定义见 `s00` 11.2）。
+>
+> 早期草稿把它写成**独立**环境变量。那样会存在两个变量各指一个地址、
+> 其中一个配错而另一个正常的情况——表现为「播放列表能取到、密钥取不到」，
+> 而两处代码看起来都对。收敛成一个基址后，这种不一致不可能发生。
+
 ```ts
 // c05-play 新增：GET /api/user/play/key/:episodeId?token=...
 // 校验 token（短时效、绑定 uid）→ 读 COS 的 keys/{dramaId}/{episodeId}/{stamp}.key
@@ -753,8 +967,14 @@ res.send(keyBytes);
 | 无 `EXT-X-KEY` | 不带 `key` | ✅ 正常（不加密是允许的，见工具侧的可选开关） |
 
 `drama_episode` 需要记录"这一集到底加没加密"，供 `c05-play` 决定要不要
-改写 `EXT-X-KEY` 行。**用一个布尔字段**（如 `mediaEncrypted`），
-不要靠"m3u8 里有没有那行"在播放期现判——那要求 `c05-play` 每次都解析。
+改写 `EXT-X-KEY` 行。
+
+**字段名就是 `mediaEncrypted`**（不是"如 `mediaEncrypted`"这种待定说法——
+`c05-play` 已经直接引用 `ep.mediaEncrypted` 了）。定义与迁移见 **0.1**。
+默认 `false`，理由见那一节。
+
+不要靠"m3u8 里有没有那行"在播放期现判——那要求 `c05-play` 每次请求都解析一遍
+播放列表，而它本来只需要读一个布尔字段。
 
 ---
 
@@ -770,18 +990,26 @@ res.send(keyBytes);
 | `10406` | 切片文件缺失（`data.missing` 返回列表） |
 | `10407` | m3u8 文件格式非法 |
 | `10408` | 剧集不存在或无权访问 |
-| `10409` | 该剧集已上线，不允许重传 |
 | `10410` | m3u8 中的切片路径必须是纯文件名 |
 | `10411` | m3u8 缺少 `#EXT-X-PLAYLIST-TYPE:VOD` |
 | `10412` | m3u8 缺少 `#EXT-X-ENDLIST` |
 | `10413` | 无法从 m3u8 解析出时长 |
-| `10414` | 对象存储未配置 |
 | `10415` | 当前剧集状态不允许上传（见 6.3 的组合表） |
 | `10416` | m3u8 是加密的，但请求体未提供密钥材料（见 6.12） |
 | `10417` | 请求体提供了密钥，但 m3u8 未加密（不符） |
 | `10418` | `EXT-X-KEY` 的 URI 不是占位符 `{KEY_URI}`（工具版本不匹配或配置错误） |
 | `10419` | m3u8 里的 IV 与提交的 `ivHex` 不一致 |
 | `10420` | 切片目录里出现了 `*.key` 文件（密钥不该在那里，见 3.4.1） |
+
+> ⚠️ **`10416`–`10420` 的常量名与文案见 0.2**，要成对补进
+> `EC` 与 `ERROR_MESSAGE`，否则客户端只会收到"操作失败"。
+
+**两个已删除的码，以及为什么删：**
+
+| 原码 | 为何删除 |
+|---|---|
+| ~~`10409`~~「该剧集已上线，不允许重传」 | **它的名字本身就是个陷阱。** 6.3 用整节论证了"按上线与否判断"是错的（`shelfStatus=OFFLINE` 有两种来源，其中一种是"曾过审、被整剧下架联动置离线"，那种**绝不能放行重传**）。留着这个码名，会诱导实现者按 `shelfStatus` 去判——那正是绕过审核漏洞的根源。状态违规**一律用 `10415`** |
+| ~~`10414`~~「对象存储未配置」 | **不可达。** 有 COS → 正常；无 COS → 走 6.10 降级模式（`init` 返回本地地址，不报错）；生产无 COS → `assertProductionConfig()` 在**启动时**就拒绝。保留一个永不触发的码，会让人以为运行期有兜底，从而放松那条启动断言 |
 
 ## 八、验收标准
 
@@ -818,7 +1046,10 @@ res.send(keyBytes);
 - [ ] 往切片目录里塞一个 `x.key` 一起上传 → `10420`
 - [ ] 提交长度不是 16 字节的密钥 → 被拒（并在错误信息里说明期望长度）
 - [ ] 控制台看不到任何 `keys/` 前缀的文件被 CDN 直出
-- [ ] 播放时 `GET .../play/key/:episodeId?token=` **不带 token 返回 403**
+- [ ] 播放时 `GET /api/user/play/key/:episodeId` **不带 token** → `20805`
+      （**HTTP 200，不是 403**——本项目的契约是"业务失败恒为 200"，
+      框架级 401/403 会被过滤器压成 code `20003`/`20102`，见 `s00` 5.2。
+      验收脚本要判 `code`，不要判 HTTP 状态码）
 - [ ] 播放时密钥端点返回的**恰好是 16 字节**（`Content-Length: 16`）
 - [ ] 重传后旧版本仍在播放的会话**仍能取到旧密钥**（版本化密钥生效，见 6.12）
 - [ ] 生产环境误配降级模式时，服务启动失败
@@ -840,8 +1071,30 @@ res.send(keyBytes);
 2. **一集是否允许包含多个 m3u8（多码率）？** 当前设计只认 `index.m3u8` 单码率。若将来要多码率，需要主播放列表（master playlist）+ 子列表，校验逻辑要改
 3. **切片文件是否要限制单集总大小？**（如 100 MB 上限）防止误传超长视频
 4. **重传时是否要清空旧文件？** 当前不清（见 6.7），浪费存储但实现简单。
-   **密钥同理**（见 6.12）——旧版本的密钥必须跟着旧切片一起保留到清理任务运行时，
+   **密钥同理**（见 6.12）——旧版本的密钥必须跟着旧切片一起保留，
    否则正在播放的会话会中途解不开。
 5. **密钥存 COS 还是加表？**（见 6.12）MVP 取 COS 独立前缀方案，
    理由是零 schema 迁移、版本化语义天然成立。若将来播放路径的延迟成为瓶颈
    （每次播放列表请求要多一次对象存储往返），再考虑迁到表。
+6. **⬜ 旧版本切片与密钥的清理任务（本期明确不做，待办）**
+
+   6.7 与 6.12 原先都承诺"由定时任务在 7 天后清理"。**本期不做**，
+   理由见 6.7 的说明（`ScheduleModule` 未注册、任务无规格、
+   误删在用版本会中断正在播放的会话）。
+
+   **后果**：存储只增不减。重传次数越多，`hls/` 与 `keys/` 下的历史版本越积越多。
+
+   **将来要做时，规格至少要包含**：
+   - 触发方式与频率；开关（能否单独关闭）
+   - 枚举范围：按 `hls/{dramaId}/{episodeId}/` 列出 `{stamp}` 目录
+   - **安全条件（最关键）**：`stamp` 不等于任何**仍被引用**的版本 ——
+     至少要排除 `drama_episode.videoUrl` 当前指向的那个
+   - 密钥必须与切片**同批次**清理：先删切片后删密钥，中间崩溃会留下孤儿密钥
+     （无害）；反过来则会让还没删掉的切片播不了（有害）
+   - 失败处理与幂等：部分删除失败怎么办、重跑是否安全
+   - 清理前是否需要先确认没有活跃播放会话（以及怎么确认）
+7. **⬜ 6.10 的本地降级模式是否在本期范围内？**
+
+   要做就得先装 `@nestjs/serve-static` 与 `@types/multer`（见 6.10 的说明），
+   并写一条与生产路径隔离的本地写入路径。**不做也完全可以**（本地开发时
+   直接配一个测试桶通常更省事）。请拍板。

@@ -222,10 +222,20 @@ HTTP 状态码：
 | 2 | `account` | 个人资料、设备上报、意见反馈 | auth | `c02-account.md` |
 | 3 | `content` | 剧/集/分类/标签/榜单 查询、详情 | auth | `c03-content.md` |
 | 4 | `feed` | 推荐流 | content | `c04-feed.md` |
-| 5 | `play` | **播放地址 + 付费闸门 + 观看历史** | content, trade | `c05-play.md` |
+| 5 | `play` | **播放地址 + 付费闸门 + 观看历史** | content（查表）, common/storage | `c05-play.md` |
 | 6 | `interaction` | 收藏、点赞、评论、举报 | content | `c06-interaction.md` |
 | 7 | `trade` | VIP 订单、金币订单、mock 支付、钱包 | auth | `c07-trade.md` |
 | 8 | `search` | 搜索、热搜、历史 | content | `c08-search.md` |
+
+> ⚠️ **`play` 的依赖是"查表 + 共享纯函数"，不是模块间调用。**
+> 它直接查 `drama` / `drama_episode` / `episode_unlock` 等表，**不注入
+> `c03-content` 的 Service**；付费判定走 `common/access/can-play.ts` 的纯函数
+> （与 `c03` / `c07` 共用）；读 COS 走 `s01-upload` 提供的
+> `common/storage/cos.service.ts`。详见 `c05-play` 第四节。
+>
+> 早期这一行写的是 `content, trade` —— `c07-trade` **不注入本模块**，
+> 两边共用的是纯函数。另：`play` 对 `b04-audit` 有一个**反向**暴露
+> （`rewritePlaylist` 必须 public），见 `c05-play` 第四节。
 
 ### toB（前缀 `/api/admin`）
 

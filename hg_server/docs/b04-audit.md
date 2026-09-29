@@ -299,11 +299,11 @@ where: { id: { in: ids }, auditStatus: 'PENDING' },   // ← 只有仍是待审�
 ```
 ① GET /api/admin/audit/episodes/:id/preview
      → 校验管理员身份 + 该集属于待审状态
-     → 签发 adminPreview token（含 eid + adminId + typ:'preview'）
+     → 签发 adminPreview token（含 eid + adminId + type:'preview'）
      → 返回 { playUrl: "/api/admin/audit/playlist/:id?token=..." }
 
 ② GET /api/admin/audit/playlist/:id?token=...
-     → 验 token：typ 必须是 'preview'，eid 必须等于路径参数
+     → 验 token：type 必须是 'preview'，eid 必须等于路径参数
      → **跳过 canPlay 判定**（管理员不受付费墙限制）
      → 但**仍校验该集可播**（mediaStatus = READY）
      → 调用与 c05 同一个 rewritePlaylist() 改写并返回
@@ -319,7 +319,7 @@ where: { id: { in: ids }, auditStatus: 'PENDING' },   // ← 只有仍是待审�
 
 | 约束 | 原因 |
 |---|---|
-| token 里带 `typ: 'preview'` | 防止 C 端播放列表 token 拿来调审核接口（反之亦然） |
+| token 里带 `type: 'preview'` | 防止 C 端播放列表 token 拿来调审核接口（反之亦然） |
 | `eid` 必须等于路径参数 | 同 `c05-play` 5.3 规则 1，防拿 A 的 token 取 B |
 | **有效期 5 分钟**（不是 2 小时） | 审核预览是一次性的，缩短泄露窗口 |
 | 仅 `SUPER_ADMIN` / `ADMIN` 可调 | `CREATOR` 不能审自己的剧 |
