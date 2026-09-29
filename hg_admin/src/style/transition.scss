@@ -15,6 +15,33 @@
   transition: all 0.5s;
 }
 
+/**
+ * 离场页脱离文档流。
+ *
+ * ⚠️ 与 `src/layout/components/lay-content/index.vue` 里「`<Transition>` 不用
+ * `mode="out-in"`」是**配套**的，改一边就要连另一边一起看：那个 `mode` 就是
+ * 「打开某个页面后其它页面全打不开、必须刷新」的成因（原因写在那个文件里）。
+ *
+ * 去掉 out-in 之后进出场是同时进行的，两个页面会同时留在文档流里 —— 内容区
+ * 会短暂变成「两页上下叠在一起」的高度（实测 `.grow` 会从 2788px 撑到 2900px），
+ * 滚动条跟着跳。`position: absolute` 让离场页覆盖原位、不参与布局；
+ * `left/right: 0` 是为了保住宽度（留 `auto` 的话绝对定位会按内容收缩）。
+ * 与下面 breadcrumb 的 leave-active 同理。
+ *
+ * 包含块是 `.el-scrollbar__view`（`lay-content` 的 `:view-style` 里显式给的
+ * `position: relative`）—— **必须是滚动内容那一层**：`.el-scrollbar` 自己是
+ * `position: relative`，但滚动发生在内层 `.el-scrollbar__wrap`，拿它当包含块的话，
+ * 页面滚动过再切页时离场页会跳回顶部（静态位置按未滚动算），宽度也会多算一条滚动条。
+ *
+ * 这个类名由 `lay-content` 的 `leaveActiveClass` 显式拼上，所以三种过渡名
+ * （`fade-transform` / `fade` / animate.css）都覆盖得到。
+ */
+.page-leave-float {
+  position: absolute;
+  right: 0;
+  left: 0;
+}
+
 .fade-transform-enter-from {
   opacity: 0;
   transform: translateX(-30px);
