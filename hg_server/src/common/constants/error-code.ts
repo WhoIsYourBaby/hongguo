@@ -72,6 +72,21 @@ export const EC = {
   ADMIN_NOT_FOUND: 20303,
   SUPER_ADMIN_CREATION_FORBIDDEN: 20304,
   ADMIN_ACCOUNT_DISABLED: 20305,
+  /**
+   * 密码强度不足。
+   *
+   * ⚠️ **不复用 c01 的 `20005` 或 b01 的 `20106`** —— 每个模块独占 100 个码值，
+   * 跨区间借码会让两个 App 的错误处理表互相污染（同 `20106` 的说明）。
+   */
+  ACCOUNT_WEAK_PASSWORD: 20306,
+  /**
+   * 不允许操作超级管理员账号。
+   *
+   * 与 `SUPER_ADMIN_CREATION_FORBIDDEN`（不允许**创建**）成对 ——
+   * 两者合起来才封死超管铸造：不能创建，也不能通过重置密码/禁用
+   * 去接管一个已存在的超管。
+   */
+  SUPER_ADMIN_OPERATION_FORBIDDEN: 20307,
 
   // ── b03-content 20400-20499 ──
   DRAMA_NOT_FOUND_OR_FORBIDDEN: 20401,
@@ -221,6 +236,8 @@ export const ERROR_MESSAGE: Readonly<Record<number, string>> = {
   [EC.ADMIN_NOT_FOUND]: '账号不存在',
   [EC.SUPER_ADMIN_CREATION_FORBIDDEN]: '不允许创建超级管理员账号',
   [EC.ADMIN_ACCOUNT_DISABLED]: '该账号已被禁用',
+  [EC.ACCOUNT_WEAK_PASSWORD]: '密码强度不足',
+  [EC.SUPER_ADMIN_OPERATION_FORBIDDEN]: '不允许操作超级管理员账号',
 
   [EC.DRAMA_NOT_FOUND_OR_FORBIDDEN]: '剧不存在或无权访问',
   [EC.DRAMA_NEEDS_EPISODE]: '至少需要 1 集才能提交审核',

@@ -18,6 +18,7 @@ import { UserAuthModule } from './modules/user/auth/auth.module.js';
 
 // ── B 端模块 ──
 import { AdminAuthModule } from './modules/admin/auth/admin-auth.module.js';
+import { AdminAccountModule } from './modules/admin/account/admin-account.module.js';
 
 @Module({
   imports: [
@@ -32,6 +33,7 @@ import { AdminAuthModule } from './modules/admin/auth/admin-auth.module.js';
 
     // B 端
     AdminAuthModule,
+    AdminAccountModule,
   ],
   providers: [
     // ── 全局管道 ──

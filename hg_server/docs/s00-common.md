@@ -466,7 +466,7 @@ URL 字符串，可读性差、且无法区分同路径的不同语义。**显�
 | `adminUserId` | `@CurrentAdmin()` |
 | `action` / `targetType` / `targetId` | `@LogAction()` 配置 + 路由参数 |
 | `ip` | `req.ip` |
-| `detail` | `{ body: <脱敏后的请求体> }` |
+| `detail` | `{ success: boolean, body: <脱敏后的请求体> }` |
 
 ### 6.3 ⚠️ 三条硬约束
 
@@ -482,7 +482,7 @@ URL 字符串，可读性差、且无法区分同路径的不同语义。**显�
 
 | action | 归属 |
 |---|---|
-| `CREATE_CREATOR` / `CREATE_ADMIN` / `RESET_PASSWORD` / `TOGGLE_STATUS` | `b02-account` |
+| `CREATE_CREATOR` / `CREATE_ADMIN` / `UPDATE_CREATOR` / `UPDATE_ADMIN` / `RESET_PASSWORD` / `TOGGLE_STATUS` | `b02-account` |
 | `AUDIT_REVIEW`（通过/驳回同一个动作码，`action` 记在 `detail` 里） | `b04-audit` |
 | `DRAMA_OFFLINE` / `DRAMA_ONLINE` | `b03-content` |
 | `REPORT_HANDLE` / `COMMENT_HIDE` | `b07-interaction` |
