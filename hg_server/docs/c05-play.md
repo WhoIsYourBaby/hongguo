@@ -213,10 +213,19 @@ async rewritePlaylist(episodeId: number, uid: number): Promise<string> {
       // 不替换的话播放器会拿到字面量并立刻失败。
       if (ep.mediaEncrypted && l.startsWith('#EXT-X-KEY')) {
         const keyToken = signKeyToken(episodeId, uid);
-        return l.replace(
+        const replaced = l.replace(
           'URI="{KEY_URI}"',
           `URI="${KEY_ENDPOINT}/${episodeId}?token=${keyToken}"`,
         );
+        // ⚠️ 必须断言"替换**确实发生了**"，不能只靠下面那条 `{` 检查。
+        // 若工具写的是绝对地址（占位符没写上，例如用了旧版工具），
+        // replace 是一次 no-op，产物里没有 `{`，`{` 检查会**静默通过**，
+        // 那个旧地址就被原样下发给播放器 —— 表现为"取密钥失败"，
+        // 排查时完全看不出是改写层的问题。见 s01-upload 校验 10（10418）。
+        if (replaced === l) {
+          throw new BizException(20807, `密钥行未改写: episode=${episodeId}`);
+        }
+        return replaced;
       }
 
       if (!l || l.startsWith('#')) return line;          // 其余标签与空行原样保留
@@ -232,6 +241,10 @@ async rewritePlaylist(episodeId: number, uid: number): Promise<string> {
   // 与其让用户报障，不如在服务端就炸出来 —— 见 s01-upload 6.12。
   // 用业务码而不是裸 Error：裸抛会变成 500，运维在日志里看到的是一次
   // 服务器错误而不是一条可读的业务失败。
+  //
+  // ⚠️ 这条检查是**兜底，不是充分条件**：它只能抓住"占位符原样残留"，
+  // 抓不住"密钥行是绝对地址但根本没被替换"（那种产物里没有 `{`）。
+  // 后者的守卫在上面密钥行分支的 `replaced === l` 断言。
   if (out.includes('{')) {
     throw new BizException(20807, `播放列表改写不完整: episode=${episodeId}`);
   }
@@ -244,6 +257,13 @@ async rewritePlaylist(episodeId: number, uid: number): Promise<string> {
 >    正确写法是 `signUrl(\`${dir}/${l}\`)`。
 > 2. `l.startsWith('#')` 会把 `#EXT-X-KEY` 一起放行，占位符**永远不会被替换**。
 >    必须先单独处理密钥行。
+>
+> **一处加固**（2026-09-29 契约复审）：密钥行的 `replaced === l` 断言。
+> 实测把 `URI="{KEY_URI}"` 换成 `URI="https://old-cdn.example.com/..."`（模拟
+> 旧版工具写死地址的产物）后，`{` 检查**不抛异常**，旧地址被原样下发。
+> 也就是说 `{` 检查与散文里"改了没生效就会被抓到"的说法不等价——
+> 两者互补，缺一不可。主要仍靠 `s01-upload` 校验 10（`10418`）在
+> `complete` 时拦下绝对地址，这里是第二道。
 
 #### 5.3.1 密钥端点（加密产物才需要）
 
@@ -518,7 +538,7 @@ await prisma.$transaction([
 | `20804` | 播放列表 token 无效或已过期 |
 | `20805` | 密钥 token 无效或已过期（见 `s01-upload` 6.12） |
 | `20806` | 该集未加密，却请求了密钥端点（或密钥长度异常） |
-| `20807` | 播放列表改写不完整（残留未替换的占位符） |
+| `20807` | 播放列表改写不完整：残留未替换的占位符，或密钥行根本没被改写（产物里是写死的绝对地址） |
 
 > **付费拦截不走错误码**，走 `{ code: 0, data: { canPlay: false, paywall: {...} } }`。
 
@@ -536,6 +556,9 @@ await prisma.$transaction([
 **加密相关（见 `s01-upload` 3.4 / 6.12）**：
 
 - [ ] 加密的集：下发的 m3u8 里 `URI="..."` 已换成密钥端点地址，**不含 `{`**
+- [ ] **把 COS 里的 m3u8 临时改成写死绝对地址的密钥行**（模拟旧版工具），
+      请求播放列表应返回 `20807` 而**不是**静默下发那个地址
+      —— 这条专测"替换没发生"，`{` 检查抓不住它
 - [ ] 未加密的集：下发的 m3u8 里**没有** `EXT-X-KEY` 行
 - [ ] `GET .../play/key/:episodeId` **不带 token 返回 403**
 - [ ] token 过期后返回 `20805`
