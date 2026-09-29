@@ -62,6 +62,9 @@ panel:
   pureHiddenFooter: Hidden Footer
   pureMultiTagsCache: MultiTags Cache
 menus:
+  pureAccount: Accounts
+  pureCreators: Creators
+  pureAdmins: Admins
   pureHome: Home
   pureLogin: Login
   pureEmpty: Empty Page

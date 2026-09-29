@@ -276,7 +276,7 @@ export function useUser(tableRef: Ref, treeRef: Ref) {
     dataList.value = data.list;
     pagination.total = data.total;
     pagination.pageSize = data.pageSize;
-    pagination.currentPage = data.currentPage;
+    pagination.currentPage = data.page; // ← 服务端字段是 page，不是 currentPage
 
     setTimeout(() => {
       loading.value = false;

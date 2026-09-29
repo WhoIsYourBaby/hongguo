@@ -240,6 +240,53 @@ token 失效的路径改为：**服务端回 `20003` → 响应拦截器统一�
 
 5. `npx vue-tsc --noEmit` + `npx vite build` 验证。
 
+### ⚠️ 分页字段名：一律用服务端的 `page`，不要用 `currentPage`
+
+**这是迁移时最容易踩、且踩了不报错的坑。**
+
+vue-pure-admin 的模板（以及它自带的 mock）返回的分页字段是 `currentPage`：
+
+```jsonc
+// 模板 mock 的形状
+{ "list": [...], "total": 137, "pageSize": 20, "currentPage": 1 }
+```
+
+而**服务端的 `pageResult()` 返回的是 `page`**：
+
+```jsonc
+// hg_server/src/common/dto/pagination.dto.ts
+{ "list": [...], "total": 137, "page": 1, "pageSize": 20 }
+```
+
+页面里写 `pagination.currentPage = data.currentPage` 的话，迁移到真实接口后
+`data.currentPage` 是 `undefined` → 分页器被赋成 `undefined` →
+**永远停在第一页，翻页请求也发不出去，而且不报任何错**。
+
+**已全量统一（2026-09-29）**：
+
+| 位置 | 处理 |
+|---|---|
+| `mock/system.ts`（6 处）、`mock/mine.ts`（1 处） | 响应字段改成 `page` —— **让 mock 与真实后端同形** |
+| `src/api/system.ts`、`src/api/user.ts` 的 `ResultTable` 类型 | `currentPage?: number` → `page?: number` |
+| 7 个消费页面（`system/user`、`system/role`、`monitor/*`、`account-settings/SecurityLog`） | 读 `data.page` |
+
+> **为什么连 mock 一起改**：不改的话，那些还在用 mock 的页面一旦迁到真实接口
+> 就会静默失效。把 mock 改成与服务端同形之后，「迁移」这件事就只剩换路径，
+> 不会顺带踩一个看不见的坑。
+
+⚠️ **不要顺手全项目替换 `currentPage`。** 它有两个完全不同的身份：
+
+| 身份 | 例子 | 该不该动 |
+|---|---|---|
+| **服务端响应字段** | `data.currentPage`（来自接口） | ❌ 已全改成 `page` |
+| **element-plus 分页组件自己的状态** | `pagination.currentPage`、`v-model:current-page` | ✅ **保持不动**，那是 EP 的 API |
+
+同理 `src/views/table/**`、`views/able/pdf.vue`、`ReIcon/Select.vue` 里的
+`currentPage` 都是纯前端 UI 状态，与服务端无关。
+
+**写新页面时**：请求参数用 `page` / `pageSize`（`PageQueryDto`），
+响应读 `data.page` / `data.pageSize` / `data.total` / `data.list`。
+
 ### 路径前缀的现状
 
 `src/api/user.ts` 里的路径**带 `/api` 前缀**，其余 api 模块（`system.ts`

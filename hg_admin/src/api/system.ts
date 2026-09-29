@@ -14,8 +14,15 @@ type ResultTable = {
     total?: number;
     /** 每页显示条目个数 */
     pageSize?: number;
-    /** 当前页数 */
-    currentPage?: number;
+    /**
+     * 当前页码。
+     *
+     * ⚠️ **服务端返回的字段名是 `page`，不是 `currentPage`**（见
+     * `docs/server-integration.md` 的「分页字段名」一节）。
+     * 这里必须跟着服务端走，否则迁移到真实接口后分页器会永远停在第一页，
+     * 而且**不报任何错**。
+     */
+    page?: number;
   };
 };
 

@@ -1,4 +1,11 @@
-import { system, monitor, permission, frame, tabs } from "@/router/enums";
+import {
+  account,
+  system,
+  monitor,
+  permission,
+  frame,
+  tabs
+} from "@/router/enums";
 
 /**
  * 本地静态路由表 —— 菜单的**当前**来源。
@@ -360,7 +367,50 @@ const tabsRouter = {
   ]
 };
 
+/**
+ * 后台账号管理（`b02-account`）。
+ *
+ * ⚠️ **仅超管可见**（`roles: ["SUPER_ADMIN"]`），与服务端的
+ * `@RequireRole(SUPER_ADMIN)` 对齐。
+ *
+ * ⚠️ 这只是**菜单可见性**，不是安全边界 —— 服务端才是。
+ * 直接输 URL 仍会被拒（`20102`），页面要给出可读提示而不是白屏。
+ *
+ * `rank: account`（= 1）让它排在 `home`(0) 之后、全部演示模块之前。
+ */
+const accountRouter = {
+  path: "/account",
+  meta: {
+    icon: "ri:user-settings-line",
+    title: "menus.pureAccount",
+    rank: account
+  },
+  children: [
+    {
+      path: "/account/creators",
+      component: "account/creators/index",
+      name: "AccountCreators",
+      meta: {
+        icon: "ri:video-line",
+        title: "menus.pureCreators",
+        roles: ["SUPER_ADMIN"]
+      }
+    },
+    {
+      path: "/account/admins",
+      component: "account/admins/index",
+      name: "AccountAdmins",
+      meta: {
+        icon: "ri:admin-line",
+        title: "menus.pureAdmins",
+        roles: ["SUPER_ADMIN"]
+      }
+    }
+  ]
+};
+
 export const localAsyncRoutes = [
+  accountRouter,
   systemManagementRouter,
   systemMonitorRouter,
   permissionRouter,
