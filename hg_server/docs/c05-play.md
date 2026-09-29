@@ -47,7 +47,9 @@ const KEY_ENDPOINT = `${PUBLIC_BASE_URL}/api/user/play/key`;
 
 ### 0.3 `CosService`（由 `s01-upload` 提供，本模块复用）
 
-本模块要读 COS 上的 `index.m3u8`（5.3）与 `keys/.../{stamp}.key`（5.3.1）。
+本模块要读 COS 上的 `index.m3u8`（5.3）—— **只要读这一个东西**。
+密钥不在 COS 上（它存 `drama_episode.hlsKey`，见 5.3.1 与 `s01-upload` 6.12），
+直接读数据库列即可，不需要对象存储往返。
 **不要自己再起一个 COS 客户端**——用 `s01-upload` 在
 `src/common/storage/cos.service.ts` 建的那个（见 `s01-upload` 0.3），
 它是 `@Global` 导出的，直接注入即可。
@@ -169,7 +171,7 @@ const next = await prisma.dramaEpisode.findFirst({
 
 | 表 | 操作 |
 |---|---|
-| `drama_episode` | 只读（`videoUrl` / `isFree` / `durationMs` / `mediaStatus` / **`mediaEncrypted`**） |
+| `drama_episode` | 只读（`videoUrl` / `isFree` / `durationMs` / `mediaStatus` / **`hlsKey`**） |
 | `drama` | 只读（`episodePriceCoin` / `freeEpisodeCount` / `shelfStatus` / `auditStatus`） |
 | `episode_unlock` | **只读**（判定）；**不写**（见 5.2） |
 | `user` | 只读（`vipExpireAt`） |
@@ -186,8 +188,8 @@ const next = await prisma.dramaEpisode.findFirst({
 - `c01-auth`：`UserAuthGuard` / `@Public()` / `@OptionalAuth()`
 - `common/access/can-play.ts`：**与 `c03-content`、`c07-trade` 共用的纯函数**
 - `common/storage/cos.service.ts`：**由 `s01-upload` 提供**（见 0.3），
-  本模块用它读 m3u8 与密钥
-- 数据表：`drama_episode`（含 `mediaEncrypted`）/ `drama` / `episode_unlock` /
+  本模块用它读 m3u8（**不读密钥** —— 密钥在 `drama_episode.hlsKey` 列里）
+- 数据表：`drama_episode`（含 `hlsKey`）/ `drama` / `episode_unlock` /
   `play_history` / `user` / `coin_account` / `vip_plan`
   —— 全部**直接查表**，不注入其它业务模块的 Service
 
@@ -315,7 +317,7 @@ async rewritePlaylist(episodeId: number, uid: number): Promise<string> {
   //      `join` 出来是 "[object Promise]..." —— 一个很隐蔽的坏法
   //      （产物看起来"有内容"，但每一行都是废的）。
   //   2. 同一个 episodeId+uid 签多次没有意义，只是多花 HMAC 开销。
-  const keyToken = ep.mediaEncrypted
+  const keyToken = ep.hlsKey != null                   // ← 「是否加密」由密钥派生
     ? await this.signPlayToken(episodeId, uid)         // 见 5.3.1
     : null;
 
@@ -327,7 +329,7 @@ async rewritePlaylist(episodeId: number, uid: number): Promise<string> {
       // ⚠️ 加密产物的密钥行必须先处理，且**不能**落进下面"标签原样保留"那一支。
       // 见 s01-upload 6.12：工具写的是占位符 URI="{KEY_URI}"，
       // 不替换的话播放器会拿到字面量并立刻失败。
-      if (ep.mediaEncrypted && l.startsWith('#EXT-X-KEY')) {
+      if (ep.hlsKey != null && l.startsWith('#EXT-X-KEY')) {
         const replaced = l.replace(
           'URI="{KEY_URI}"',
           `URI="${KEY_ENDPOINT}/${episodeId}?token=${keyToken}"`,
@@ -382,7 +384,8 @@ async rewritePlaylist(episodeId: number, uid: number): Promise<string> {
 
 #### 5.3.1 密钥端点（加密产物才需要）
 
-**只有 `mediaEncrypted = true` 的集才用得到**；未加密的集其 m3u8 里没有
+**只有 `hlsKey != null` 的集才用得到**（「是否加密」没有独立布尔字段，
+由密钥派生 —— 见 `s01-upload` 0.1）；未加密的集其 m3u8 里没有
 `EXT-X-KEY` 行，端点被请求时返回 `20806`。
 
 ```
@@ -434,19 +437,31 @@ async getKey(episodeId: number, token: string | undefined): Promise<Buffer> {
   // 返回值这里用不到——密钥与该用户是谁无关，凭证有效即可下发。
   await this.verifyPlayToken(token, episodeId, EC.KEY_TOKEN_INVALID);
 
-  const ep = await prisma.dramaEpisode.findUniqueOrThrow({ where: { id: episodeId } });
-  if (!ep.mediaEncrypted) throw new BizException(EC.NOT_ENCRYPTED);
+  // ⚠️ **必须复用 5.2 的 assertPlayable，不能直接 findUnique。**
+  //    密钥 token 的有效期是 2 小时，远长于一次下架操作 —— 若这里不重校验状态，
+  //    一集在会话中途被下架后，**播放列表拿不到了，密钥却还能拿到**。
+  //    下架是处置违规内容的唯一手段，漏在下发链路的任何一环都是合规事故。
+  //    顺带：findUniqueOrThrow 在剧集被删时抛 P2025 → 500，而这里应当是 20801。
+  const ep = await this.assertPlayable(episodeId);   // 状态不过 → 20801 / 20802
 
-  // 路径由 videoUrl 推导 —— 前提是写密钥时用了**同一个 {stamp}**
-  // （见 s01-upload 6.12 的不变量）
-  const stamp = path.basename(path.dirname(ep.videoUrl!));   // "hls/12/88/<stamp>/index.m3u8"
-  const keyPath = `keys/${ep.dramaId}/${episodeId}/${stamp}.key`;
+  // ⚠️ 这里**没有任何路径推导**。早期设计要从 videoUrl 反推
+  //    keys/{dramaId}/{episodeId}/{stamp}.key，于是"写密钥用的 {stamp} 必须与
+  //    切片同源"成了一条跨模块不变量 —— 两处对不上时谁也不报错，
+  //    只有观众播放时花屏。密钥在 drama_episode 行内，与 videoUrl 同一行，
+  //    结构上不可能版本错配（见 s01-upload 0.1、6.12）。
+  const key = ep.hlsKey;                             // Prisma Bytes → Uint8Array
+  if (key == null) throw new BizException(EC.NOT_ENCRYPTED);
 
-  const buf = await this.cos.getObject(keyPath);              // 用服务端密钥读（0.3）
+  // ⚠️ **必须 Buffer.from()。** Prisma 的 Bytes 列出来是 `Uint8Array`，
+  //    而它不是 Buffer 实例：Express 的 `res.send(uint8array)` 会走
+  //    「对象 → res.json()」那一支，播放器收到的是
+  //    `{"0":18,"1":205,...}` —— 一个"成功返回了但完全不能用"的响应。
+  //    （这正是本模块反复强调"别让拦截器包 Buffer"的同一个坑的另一面。）
+  const buf = Buffer.from(key);
   if (buf.length !== 16) {
-    // ⚠️ 这里**刻意不用业务码**：密钥长度不对说明导入时就坏了（或 COS 上的对象
-    //    被改动过），属于服务端侧的数据损坏，客户端无能为力。报 500 让监控
-    //    发现，比让播放器拿着解不开的密钥、在客户端表现为"黑屏"要好。
+    // ⚠️ 这里**刻意不用业务码**：密钥长度不对说明写入时就坏了，属于服务端侧的
+    //    数据损坏，客户端无能为力。报 500 让监控发现，比让播放器拿着解不开的
+    //    密钥、在客户端表现为"黑屏"要好。
     throw new Error(`密钥长度异常：episode=${episodeId} 期望 16 实际 ${buf.length}`);
   }
   return buf;
@@ -975,7 +990,7 @@ function sweepOldestHalf(map: Map<string, number>): void {
 | `20803` | 观看历史不存在 |
 | `20804` | 播放列表 token 无效或已过期 |
 | `20805` | 密钥 token 无效或已过期（见 `s01-upload` 6.12） |
-| `20806` | 该集未加密，却被请求了密钥端点 |
+| `20806` | 该集未加密（`hlsKey IS NULL`），却被请求了密钥端点 |
 | `20807` | 播放列表改写不完整：残留未替换的占位符，或密钥行根本没被改写（产物里是写死的绝对地址） |
 
 > ⚠️ **`20804`–`20807` 的常量名与文案见 0.1** —— 要成对补进 `EC` 与
@@ -1023,7 +1038,15 @@ function sweepOldestHalf(map: Map<string, number>): void {
 - [ ] 密钥端点返回**恰好 16 字节**裸密钥（`Content-Length: 16`，`application/octet-stream`）
 - [ ] 用返回的 m3u8 + 密钥能**完整播放并拖拽进度**
 - [ ] 把播放列表里的密钥 URL 转给另一个用户：**对方的 token 无效**（密钥端点按用户鉴权）
-- [ ] 重传后，**旧版本仍在播放的会话仍能取到旧密钥**（版本化密钥，见 `s01-upload` 6.12）
+- [ ] 加密的集：`drama_episode.hlsKey` 非空，且取到的密钥**与上传时提交的一致**
+- [ ] 未加密的集：`hlsKey` 为空（不是"空 buffer"、不是全零 16 字节）
+- [ ] **密钥端点响应体是 16 字节裸二进制**：`curl -s .../key/88?token=... | xxd`
+      首字节不是 `{`。**若看到 `{"0":18,...}` 说明 `Buffer.from()` 漏了**
+      （Prisma 的 Bytes 是 `Uint8Array`，Express 会把它当对象 JSON 序列化）
+- [ ] **下架联动**：会话中途把该集下架 → 播放列表与**密钥端点都**返回 `20801`
+      （2 小时的 token 仍在有效期内，所以这条只能靠端点自己重校验，
+      见 5.3.1 的 `assertPlayable`）
+- [ ] 剧集被删除后携旧 token 请求密钥端点 → `20801`，**不是 500**
 - [ ] **m3u8 里的切片 URL 改为不带签名的裸 CDN 地址后请求，CDN 返回 403**
 - [ ] 把播放列表 token 的有效期改成过期后重放 → `20804`
       （**不是 `20801`**：凭证无效属鉴权问题，内容不可播才是 20801）

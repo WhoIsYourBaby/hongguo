@@ -656,7 +656,7 @@ export const ROLE_PERMISSIONS: Record<AdminRole, string[]> = {
 | `@nestjs/throttler` | 限流（注册、登录、搜索） | `c01` / `c08` |
 | `@nestjs/schedule` | 定时任务 | `c04` / `b08`（**注意 `app.module.ts` 尚未注册 `ScheduleModule`**） |
 | `class-validator` + `class-transformer` | DTO 校验 | 全局 |
-| `cos-nodejs-sdk-v5` | 服务端读 COS 对象（读 m3u8、写/读密钥） | `s01` / `c05` |
+| `cos-nodejs-sdk-v5` | 服务端读 COS 对象（读 m3u8、列对象、删泄漏的 `.key`） | `s01` / `c05` |
 | `qcloud-cos-sts` | STS 临时凭证签发 | `s01` |
 | `dayjs` | 日期计算（VIP 天数叠加） | `c07` / `b05` |
 | `@nestjs/common` / `@nestjs/core` / `@nestjs/platform-express` | 框架 | 全局 |
@@ -713,7 +713,7 @@ import { canPlay, isVip } from './can-play.js';   // ⚠️ 相对导入带 .js 
 | `CDN_AUTH_KEY` | ✅ | CDN TypeD 鉴权密钥（`c05` 5.3）。**仅服务端持有** |
 | `COS_REGION` | ✅ | 如 `ap-guangzhou` |
 | `COS_BUCKET` | ✅ | 如 `hongguo-media-1300000000` |
-| `COS_SECRET_ID` / `COS_SECRET_KEY` | ✅ | **服务端自己的密钥**（读 m3u8、ListObjects），与 STS 临时凭证不同 |
+| `COS_SECRET_ID` / `COS_SECRET_KEY` | ✅ | **服务端自己的密钥**（读 m3u8、ListObjects），与 STS 临时凭证不同。**切片密钥不经它读写** —— 密钥存 `drama_episode.hls_key`，见 `s01` 0.1 |
 | `COS_APP_ID` | ✅ | 用于拼 STS policy 的 resource |
 | `STS_SECRET_ID` / `STS_SECRET_KEY` | ✅ | 签发给客户端**上传**用的临时凭证（`s01-upload`）。可与 `COS_*` 相同 |
 
@@ -828,8 +828,13 @@ const KEY_ENDPOINT = `${PUBLIC_BASE_URL}/api/user/play/key`;
 > 收敛成一个基址后这种不一致不可能发生。
 
 **启动断言**：`PUBLIC_BASE_URL` 要加进 `bootstrap.ts` 的
-`assertProductionConfig()` 必填清单（目前只有 `COS_BUCKET` / `CDN_BASE` /
-`CDN_AUTH_KEY` 三项）。
+`assertProductionConfig()` 必填清单。上传模块落地后该清单已扩到九项
+（`COS_BUCKET` / `COS_REGION` / `COS_APP_ID` / `COS_SECRET_ID` /
+`COS_SECRET_KEY` / `STS_SECRET_ID` / `STS_SECRET_KEY` / `CDN_BASE` /
+`CDN_AUTH_KEY`），见 `s01-upload` 第八节最后一条验收。
+
+> ⚠️ 这些变量之所以**全部**进必填清单，是因为本期**没有**本地降级模式
+> （`s01-upload` 6.10）：缺任一项不是"少个功能"，而是上传模块整个不可用。
 
 > ⚠️ **漏配的后果是静默的**：本仓库**没有** fail-closed 的环境变量校验
 > （`config-schema.ts` 管的是 `sys_config` 表，不是 env；`env.ts` 只管 `NODE_ENV`）。

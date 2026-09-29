@@ -116,7 +116,17 @@ export function assertProductionConfig(
   if (!isProduction(readAppEnv(env))) return;
 
   const required: Array<[string, string]> = [
-    ['COS_BUCKET', '对象存储桶。缺失会退化为本地存储，生产环境不可用'],
+    // ⚠️ 这里**没有"缺失就退化成本地存储"这一项**。
+    //    本地降级模式本期不做（见 docs/s01-upload.md 6.10），
+    //    所以 COS 配不齐时不是"少个功能"，而是上传模块整个不可用
+    //    （接口一律返回 10414）。生产环境宁可起不来。
+    ['COS_BUCKET', '对象存储桶。缺失时上传模块全部接口返回 10414'],
+    ['COS_REGION', 'COS 地域。缺失时 SDK 无法构造桶域名'],
+    ['COS_APP_ID', 'COS APPID。缺失时拼不出 STS 的 Resource 前缀'],
+    ['COS_SECRET_ID', '服务端 COS 密钥。缺失时读不了 m3u8、列不了对象'],
+    ['COS_SECRET_KEY', '服务端 COS 密钥。缺失时读不了 m3u8、列不了对象'],
+    ['STS_SECRET_ID', '签发上传临时凭证用的密钥。缺失时 init 无法签发'],
+    ['STS_SECRET_KEY', '签发上传临时凭证用的密钥。缺失时 init 无法签发'],
     ['CDN_BASE', 'CDN 域名。缺失会导致播放地址拼不出来'],
     ['CDN_AUTH_KEY', 'CDN 鉴权密钥。缺失会导致所有切片请求 403'],
   ];
