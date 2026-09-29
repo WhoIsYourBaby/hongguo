@@ -663,15 +663,15 @@ export const ROLE_PERMISSIONS: Record<AdminRole, string[]> = {
 | `@prisma/client` + `@prisma/adapter-mariadb` | ORM（Prisma 7） | 全局 |
 | `bcryptjs` / `reflect-metadata` / `rxjs` / `dotenv` | — | 全局 |
 
-**⚠️ 未装，施工时按需安装**：
+**⚠️ 未装，本期也不需要**：
 
 | 包 | 用途 | 何时需要 |
 |---|---|---|
-| `@nestjs/serve-static` | 降级模式下托管 `./storage/` | 只做 `s01` 6.10 的本地降级时才要 |
+| `@nestjs/serve-static` | 降级模式下托管 `./storage/` | 只在做本地降级时才要 |
 | `@types/multer` | `diskStorage` 的类型 | 同上 |
 
-> `s01-upload` 6.10（本地开发降级）要的正是这两个。**本期若不做降级就不用装**——
-> 先决定 6.10 是否在范围内。
+> 这两个是 `s01-upload` 6.10（本地开发降级）用的。**该降级模式本期不做**
+> （见 11.1），所以**不用安装**。将来要做时再装。
 
 ### 10.1 测试约定（写新代码前必读）
 
@@ -782,12 +782,26 @@ TRUST_PROXY="loopback, 10.0.0.0/8"   # 只信任这些来源发的 XFF
 默认值：`production` 为 1 跳，其余为 0（直连）。
 见 `bootstrap.ts` 的 `readTrustProxy()`。
 
-### 11.1 降级模式（本地开发无 COS）
+### 11.1 降级模式（本地开发无 COS）—— **本期不做**
 
-`COS_BUCKET` 为空时进入降级模式：文件写本地 `./storage/`，
-`main.ts` 用 `ServeStaticModule` 托管。
-
-**启动时必须断言**：`NODE_ENV === 'production'` 且处于降级模式 → **拒绝启动**。
+> **已定：本期不实现本地降级模式。**
+>
+> `COS_BUCKET` 为空时**没有**"写到本地"的退路。需要 COS 的接口
+> （`s01-upload` 的 `init`/`complete`、`c05-play` 的读 m3u8 与密钥）
+> 在未配置时直接返回 `10414`「对象存储未配置」。
+>
+> **为什么不做**：降级路径要额外装 `@nestjs/serve-static` 与 `@types/multer`，
+> 还要维护一条与生产隔离的本地写入分支。而它的失败方式——文件写到了本地
+> 而不是 COS——**比直接报错更难排查**。本地开发直接配一个测试桶更省事。
+>
+> **原始设计（将来若要做）**，保留备查：
+> - `init` 返回指向本地 `POST /api/admin/upload/local-dev` 的地址
+> - 该接口用 multer 的 `diskStorage` 写入 `./storage/hls/{dramaId}/{episodeId}/`
+> - `main.ts` 用 `ServeStaticModule` 托管该目录
+> - `complete` 的校验逻辑完全复用，只把 `ListObjects` 换成 `fs.readdir`
+> - **生产环境检测到降级模式必须拒绝启动**
+>
+> 这与 `s01-upload` 6.10 是同一件事，改动时两处要同步。
 
 ### 11.2 ⚠️ `PUBLIC_BASE_URL`：本服务的公网基址
 
