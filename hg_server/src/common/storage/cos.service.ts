@@ -239,6 +239,36 @@ export class CosService {
     );
   }
 
+  /**
+   * 只取对象的元信息（**不下载内容**）。对象不存在时返回 `null`。
+   *
+   * ⚠️ 存在的理由：`b03-content` 的 `20403 请先上传封面` 需要一个
+   * 「这个对象真的存在吗」的判断，而封面图**没有 complete 步骤** ——
+   * 服务端手里没有任何「已上传」的记录，只能问 COS。
+   *
+   * **不能用 `tryGetObject` 代替**：那会把整个对象读下来，
+   * 而封面是图片、可能几 MB —— 只为判一个存在性就把它读进内存是浪费，
+   * 且在批量校验时会被放大。
+   */
+  async headObject(key: string): Promise<{ size: number } | null> {
+    const cos = this.assertConfigured();
+
+    try {
+      const data = await new Promise<COS.HeadObjectResult>((resolve, reject) => {
+        cos.headObject(
+          { Bucket: this.bucket, Region: this.region, Key: key },
+          (err, res) => (err ? reject(toError(err)) : resolve(res)),
+        );
+      });
+      return { size: Number(data.headers?.['content-length'] ?? 0) };
+    } catch (e) {
+      // ⚠️ 用 `isHeadNotFound` 而不是 `isNoSuchKey` —— 两者对 HEAD 的
+      //    实际返回码不同（见该函数的说明，已实测）
+      if (isHeadNotFound(e)) return null;
+      throw e;
+    }
+  }
+
   /** 写入对象。**上传链路用不到它**（客户端直传），密钥导入等运维场景用 */
   async putObject(
     key: string,
@@ -287,22 +317,50 @@ function readEnv(env: NodeJS.ProcessEnv, name: string): string {
 
 /**
  * COS SDK 的错误是普通对象（不是 Error 实例），直接抛出去会丢掉堆栈。
- * 这里转成 Error 并**保留原始 code**，好让 `isNoSuchKey` 还能识别。
+ * 这里转成 Error。
+ *
+ * ⚠️ **`code` 与 `statusCode` 都要保留。** 早期只复制了 `code` ——
+ * 而 `headObject` 探测一个不存在的对象时，COS 返回的是
+ * `{ code: '404', statusCode: 404 }`（**`code` 就是字符串 `'404'`**，
+ * 不是 `getObject` 那样的 `NoSuchKey`）。丢掉 `statusCode` 会让
+ * 「对象不存在」的判定永远不成立，封面校验会把 404 当成服务端错误。
  */
-function toError(err: unknown): Error & { code?: string } {
+function toError(err: unknown): Error & { code?: string; statusCode?: number } {
   if (err instanceof Error) return err as Error & { code?: string };
   const e = err as { code?: string; message?: string; statusCode?: number };
   const wrapped = new Error(
     `COS 请求失败：${e?.code ?? '未知错误'} ${e?.message ?? ''}`.trim(),
-  ) as Error & { code?: string };
+  ) as Error & { code?: string; statusCode?: number };
   wrapped.code = e?.code;
+  wrapped.statusCode = e?.statusCode;
   return wrapped;
 }
 
-/** 对象不存在。COS 用 `NoSuchKey`；`getBucket` 不会产生它 */
+/**
+ * 对象不存在（**`getObject` 用**）。
+ *
+ * ⚠️ **只认 `NoSuchKey`，不认 `statusCode === 404`** —— 那个 404 也可能是
+ * 桶不存在，那属于配置错误，不该被当成「文件没传」吞掉。
+ * 实测：`getObject` 对不存在的 key 返回 `{code:'NoSuchKey', statusCode:404}`。
+ */
 function isNoSuchKey(e: unknown): boolean {
-  const code = (e as { code?: unknown })?.code;
-  if (typeof code !== 'string') return false;
-  // 404 也可能是桶不存在，那属于配置错误，不该被当成"文件没传"吞掉
-  return code === 'NoSuchKey';
+  return (e as { code?: unknown })?.code === 'NoSuchKey';
+}
+
+/**
+ * 对象不存在（**`headObject` 专用**）。
+ *
+ * ⚠️ HEAD 请求没有响应体，COS 拿不到 `<Code>NoSuchKey</Code>`，
+ * 只能返回泛化的 `{ code: '404', statusCode: 404 }`（**实测**）。
+ * 这与 `getObject` 的行为**不一样**，所以不能共用同一个判定。
+ *
+ * 代价：桶名配错时同样是 404，会被当成「对象不存在」。
+ * 接受它 —— 反过来的话，「封面还没传」这个**正常状态**会表现成服务端错误，
+ * 而桶配错是启动期就该发现的（`CosService` 构造时告警 +
+ * `assertProductionConfig` 在生产直接拒绝启动）。
+ */
+function isHeadNotFound(e: unknown): boolean {
+  if (isNoSuchKey(e)) return true;
+  if ((e as { statusCode?: unknown })?.statusCode === 404) return true;
+  return (e as { code?: unknown })?.code === '404';
 }

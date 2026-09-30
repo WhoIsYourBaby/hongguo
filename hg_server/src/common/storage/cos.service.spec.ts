@@ -23,6 +23,7 @@ import { EC } from '../constants/error-code.js';
 //    处理，这里用工厂函数避免引用外部变量（vitest 的提升规则）
 const calls = {
   getObject: [] as Array<Record<string, unknown>>,
+  headObject: [] as Array<Record<string, unknown>>,
   getBucket: [] as Array<Record<string, unknown>>,
   putObject: [] as Array<Record<string, unknown>>,
   deleteObject: [] as Array<Record<string, unknown>>,
@@ -33,6 +34,7 @@ type Cb<T> = (err: unknown, data: T) => void;
 /** 由各用例设置的应答器 */
 let handlers: {
   getObject?: (params: Record<string, unknown>) => Promise<unknown> | unknown;
+  headObject?: (params: Record<string, unknown>) => Promise<unknown> | unknown;
   getBucket?: (params: Record<string, unknown>) => Promise<unknown> | unknown;
   putObject?: (params: Record<string, unknown>) => Promise<unknown> | unknown;
   deleteObject?: (params: Record<string, unknown>) => Promise<unknown> | unknown;
@@ -66,6 +68,9 @@ vi.mock('cos-nodejs-sdk-v5', () => ({
     }
     deleteObject(p: Record<string, unknown>, cb: Cb<unknown>) {
       invoke('deleteObject', p, cb);
+    }
+    headObject(p: Record<string, unknown>, cb: Cb<unknown>) {
+      invoke('headObject', p, cb);
     }
   },
 }));
@@ -108,6 +113,7 @@ function page(
 
 beforeEach(() => {
   calls.getObject = [];
+  calls.headObject = [];
   calls.getBucket = [];
   calls.putObject = [];
   calls.deleteObject = [];
@@ -287,6 +293,78 @@ describe('CosService.getObject / tryGetObject', () => {
     };
     const svc = new CosService();
     await expect(svc.getObject('k')).rejects.toThrow(/AccessDenied/);
+  });
+});
+
+describe('⚠️ CosService.headObject（封面存在性校验用）', () => {
+  /**
+   * ⚠️ **`headObject` 与 `getObject` 的「不存在」判定不一样，这里钉住它。**
+   *
+   * 实测（打真实 COS）：
+   *   · `getObject` 对不存在的 key → `{ code: 'NoSuchKey', statusCode: 404 }`
+   *   · `headObject` 对不存在的 key → `{ code: '404',      statusCode: 404 }`
+   *
+   * HEAD 没有响应体，COS 拿不到 `<Code>NoSuchKey</Code>`，只能返回泛化的 404。
+   * 照抄 `getObject` 的判定会让封面校验把 404 当成服务端错误（500）。
+   */
+  it('⚠️ `{ code: "404" }` → 返回 null（HEAD 的真实形态）', async () => {
+    handlers.headObject = () => {
+      throw { code: '404', name: '404', message: 'Not Found', statusCode: 404 };
+    };
+    const svc = new CosService();
+    expect(await svc.headObject('cover/1/nope.jpg')).toBeNull();
+  });
+
+  it('⚠️ 只有 `statusCode: 404`（没有 code）→ 也返回 null', async () => {
+    // 这条钉住 `toError` 必须保留 statusCode —— 早期它只复制 code，
+    // 于是这个判定永远不成立
+    handlers.headObject = () => {
+      throw { statusCode: 404, message: 'Not Found' };
+    };
+    const svc = new CosService();
+    expect(await svc.headObject('cover/1/nope.jpg')).toBeNull();
+  });
+
+  it('⚠️ 只给 `code: "NoSuchKey"`（**没有 statusCode**）也认', async () => {
+    // ⚠️ 这里**刻意不带 `statusCode`** —— 带了的话 `statusCode === 404`
+    //    那条分支会先命中，这条用例就**钉不住 `isNoSuchKey`**
+    //    （变异掉它仍然全绿）。这是本项目第二次踩到的「假守卫」。
+    handlers.headObject = () => {
+      throw { code: 'NoSuchKey' };
+    };
+    const svc = new CosService();
+    expect(await svc.headObject('k')).toBeNull();
+  });
+
+  it('⚠️ 其它错误**不能**被吞成 null（403 是权限问题，不是文件不存在）', async () => {
+    handlers.headObject = () => {
+      throw { code: 'AccessDenied', message: 'denied', statusCode: 403 };
+    };
+    const svc = new CosService();
+    await expect(svc.headObject('k')).rejects.toThrow(/AccessDenied/);
+  });
+
+  it('对象存在 → 返回 size（从 content-length 读）', async () => {
+    handlers.headObject = () => ({
+      statusCode: 200,
+      headers: { 'content-length': '20480' },
+    });
+    const svc = new CosService();
+    expect(await svc.headObject('cover/1/a.jpg')).toEqual({ size: 20480 });
+  });
+
+  it('⚠️ **不下载内容** —— 只发 head 请求（封面可能几 MB）', async () => {
+    handlers.headObject = () => ({ statusCode: 200, headers: {} });
+    const svc = new CosService();
+    await svc.headObject('cover/1/a.jpg');
+    expect(calls.headObject).toHaveLength(1);
+    expect(calls.getObject).toHaveLength(0);
+  });
+
+  it('未配置 COS → 10414（与其它方法一致）', async () => {
+    clearEnv();
+    const svc = new CosService();
+    await expect(svc.headObject('k')).rejects.toBeInstanceOf(BizException);
   });
 });
 
