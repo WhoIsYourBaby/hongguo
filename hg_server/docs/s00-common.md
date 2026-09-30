@@ -156,7 +156,8 @@ Flutter 端应把这个错误码统一拦截处理。
 **`AdminRole` 只有三个值**：`SUPER_ADMIN` / `ADMIN` / `CREATOR`。
 文档里写的 `SUPER_ADMIN / CREATOR` 就对应上面的多角色写法。
 
-⚠️ **`ADMIN` 不在 `b03-content` 和 `s01-upload` 的任何写接口里** ——
+⚠️ **`ADMIN` 不在 `b03-content` / `s01-upload` 的「内容生产」写接口里** ——
+建剧、加集、传片、编辑、提交/撤回审核、上下架，一律不含 ADMIN。
 见总览权限矩阵的职责分离说明（ADMIN 有审核权，不能同时有内容生产权）。
 
 ### 3.4 「ADMIN+」的含义
@@ -164,8 +165,19 @@ Flutter 端应把这个错误码统一拦截处理。
 文档里出现的 `ADMIN+` 指「**`SUPER_ADMIN` 或 `ADMIN`**」，即
 `@RequireRole(AdminRole.SUPER_ADMIN, AdminRole.ADMIN)`。
 
-用在纯运营配置类接口（分类 / 标签 / 运营位 / 热搜词）——
-这类不涉及内容生产，不破坏审核的职责分离。
+用在**纯运营配置**类接口 —— 这类不产生内容，不破坏审核的职责分离：
+
+| 权限串 | 接口 |
+|---|---|
+| `category:write` / `tag:write` / `banner:write` / `hotword:write` | 分类 / 标签 / 运营位 / 热搜词 |
+| **`drama:sort`** | **剧的推荐加权**（`PUT /dramas/:id/sort`） |
+
+> ⚠️ **`drama:sort` 归 ADMIN 是产品决策（2026-09-30），不是疏漏。**
+> 它看着像内容字段（`drama` 表上的一列），实际是**流量分配权** ——
+> `c04-feed` 的推荐流打分公式里它是唯一的人工项（`+ w5 × 人工加权(sort)`）。
+> 所以它与 `banner` 同类，而不是与 `title` / `cover` 同类。
+> **创作者不在此列**：给自己加曝光等于自我推广，且字段一旦对创作者开放，
+> 所有人都会拉满、权重失效。
 
 ---
 

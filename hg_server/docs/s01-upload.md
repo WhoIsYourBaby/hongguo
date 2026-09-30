@@ -579,7 +579,7 @@ m3u8 + 多个 ts，**没有单一的 `size` 或 `contentType` 可声明**；
 | 表 | 操作 |
 |---|---|
 | `drama_episode` | **只读**（校验归属与状态）、改（`videoUrl` / `mediaStatus` / `durationMs` / `videoSize` / `segmentCount` / **`hlsKey`**，见 6.12） |
-| `drama` | 改（`cover`）、只读（校验归属与状态） |
+| `drama` | **只读**（校验归属与状态）。⚠️ **本模块从不写 `drama`** —— `cover` 的值由客户端上传后自己拼 `cover/{adminId}/{文件名}` 交给 `b03-content`（见 `b03-content` 5.3.1），本模块只负责签发那个前缀的凭证 |
 
 > ⚠️ **本模块不创建任何剧集记录** —— 那是 `b03-content` 的
 > `POST /dramas/:id/episodes` 的职责（见 6.11）。本模块**只对已存在的剧集签发凭证**。

@@ -105,7 +105,9 @@ async review(dto: ReviewDto, auditor: AdminUser) {
     // 1) 条件化捞出：只有仍是 PENDING 的才处理（防重复审）
     const eps = await tx.dramaEpisode.findMany({
       where: { id: { in: dto.episodeIds }, auditStatus: 'PENDING' },
-      select: { id: true, dramaId: true },
+      // ⚠️ `approvedAt` 必须 select 出来 —— 下面 approve 分支要写
+      //    `approvedAt: ep.approvedAt ?? new Date()`（见 b03-content 0.1.1）
+      select: { id: true, dramaId: true, approvedAt: true },
     });
     const skipped = dto.episodeIds.length - eps.length;
     if (eps.length === 0) throw new BizException(20502);   // 全部已被他人处理
@@ -121,14 +123,29 @@ async review(dto: ReviewDto, auditor: AdminUser) {
       if (notReady > 0) throw new BizException(20504);
     }
 
-    // 3) 批量改集
+    // 3) 改集
     const approve = dto.action === 'approve';
-    await tx.dramaEpisode.updateMany({
-      where: { id: { in: ids } },
-      data: approve
-        ? { auditStatus: 'APPROVED', shelfStatus: 'ONLINE', auditRemark: null }
-        : { auditStatus: 'REJECTED', shelfStatus: 'OFFLINE', auditRemark: dto.remark },
-    });
+    if (approve) {
+      // ⚠️ **逐集写**，不能用 updateMany —— 要写 `approvedAt`。
+      //    它是 `drama_episode` 上「这一集播出过」这个事实的唯一载体，
+      //    而 b03 的删除保护（5.12 链①）依赖它。
+      //    用 `?? new Date()` 而不是 `new Date()`：字段语义是「**首次**通过」，
+      //    重复通过不能刷新它（会被刷新的时间戳撑不起「历史事实」这个角色）。
+      for (const ep of eps) {
+        await tx.dramaEpisode.update({
+          where: { id: ep.id },
+          data: {
+            auditStatus: 'APPROVED', shelfStatus: 'ONLINE', auditRemark: null,
+            approvedAt: ep.approvedAt ?? new Date(),
+          },
+        });
+      }
+    } else {
+      await tx.dramaEpisode.updateMany({
+        where: { id: { in: ids } },
+        data: { auditStatus: 'REJECTED', shelfStatus: 'OFFLINE', auditRemark: dto.remark },
+      });
+    }
 
     // 4) 逐集写审核日志
     await tx.dramaAuditLog.createMany({
