@@ -482,9 +482,18 @@ export class UploadService {
    * 能不能传片（`s01-upload` 6.3 的组合表）。
    *
    * ⚠️ **判据是 `auditStatus`，不是 `shelfStatus`。** 这是本模块最容易写错、
-   * 后果最严重的地方 —— `shelfStatus = OFFLINE` 有两种来源，
-   * 其中「曾过审、因整剧下架被联动置离线」的那种**绝不能放行**，
-   * 否则「下架 → 重传 → 重新上架」就是一条完整的绕过审核路径。
+   * 后果最严重的地方 —— `shelfStatus = OFFLINE` 有**三种**来源：
+   *
+   *   ① 从未过审的增量集（`DRAFT`）→ 放行
+   *   ② 曾过审、因整剧下架被联动置离线（`APPROVED`）→ **绝不能放行**
+   *      （否则「下架 → 重传 → 重新上架」是一条完整的绕过审核路径）
+   *   ③ 曾过审、被举报下架（`REJECTED`，b07 的 `OFFLINE_EPISODE`）→ **放行**
+   *      —— 产品决策 2026-09-30：集已离线、用户看不到，创作者需要一个
+   *      自纠错通道，改完必须重审才能上线。见 `b03-content.md` 5.1。
+   *      （③ 之所以安全：集不是 `APPROVED`，5.10 的重新上架恢复不了它。）
+   *
+   * 后两种在 `shelfStatus` 上完全一样、在 `auditStatus` 上不同 —— 这就是
+   * 判据必须落在 `auditStatus` 的原因。
    */
   private assertUploadable(
     episodeAudit: AuditStatus,

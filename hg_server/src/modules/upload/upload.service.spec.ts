@@ -6,7 +6,6 @@ import {
   AdminRole,
   AuditStatus,
   MediaStatus,
-  ShelfStatus,
 } from '../../generated/prisma/enums.js';
 import { UploadService } from './upload.service.js';
 import { KEY_URI_PLACEHOLDER } from './m3u8.js';
@@ -300,7 +299,7 @@ describe('initEpisodeUpload', () => {
       // 这是整条攻击路径的关键一步：剧被下架后集被联动置 OFFLINE，
       // 但 auditStatus 还是 APPROVED。按 shelfStatus 判会放行，
       // 于是"下架 → 重传 → 重新上架"就能让未审核内容上线。
-      const { service } = makeService({
+      const { service, findFirst, update } = makeService({
         episode: episode({
           auditStatus: AuditStatus.APPROVED,
           mediaStatus: MediaStatus.READY,
@@ -311,8 +310,17 @@ describe('initEpisodeUpload', () => {
         service.initEpisodeUpload(CREATOR, { episodeId: EPISODE_ID }),
         EC.EPISODE_STATE_NOT_UPLOADABLE,
       );
-      // 顺带钉住：判据里**没有** ShelfStatus 这个入参
-      expect(ShelfStatus.OFFLINE).toBe('OFFLINE');
+      // 拒绝发生在**任何写操作之前**（与 complete 的 0/0b 同一个要求）
+      expect(update).not.toHaveBeenCalled();
+
+      // ⚠️ 真正钉住「判据不读 shelfStatus」的方式是**看查了什么列**：
+      //    这条断言在有人给 select 加上 shelfStatus 并据此分支时会红。
+      //    （早期这里写的是 `expect(ShelfStatus.OFFLINE).toBe('OFFLINE')` ——
+      //     恒真，永远不可能失败，是个假守卫。）
+      const args = findFirst.mock.calls[0]![0] as {
+        select: Record<string, unknown>;
+      };
+      expect(Object.keys(args.select)).not.toContain('shelfStatus');
     });
 
     it('集 PENDING（在审核）→ 10415（先撤回）', async () => {

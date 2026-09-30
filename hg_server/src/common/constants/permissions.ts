@@ -19,6 +19,17 @@ export const PERM = {
   CATEGORY_WRITE: 'category:write',
   TAG_WRITE: 'tag:write',
   BANNER_WRITE: 'banner:write',
+  /**
+   * 剧的**推荐加权**（`drama.sort`）。
+   *
+   * ⚠️ 它**不是内容字段，是流量分配权** —— `c04-feed` 的推荐流打分公式里
+   * 它是唯一的人工项（`+ w5 × 人工加权(sort)`）。所以它和 `BANNER_WRITE`
+   * 是同一类（运营配置），与 `CATEGORY_WRITE` / `TAG_WRITE` 一起归 ADMIN。
+   *
+   * 产品决策（2026-09-30）：**ADMIN + 超管**。日常编排交给 ADMIN，
+   * 与运营位保持一致的分工。
+   */
+  DRAMA_SORT: 'drama:sort',
   HOTWORD_WRITE: 'hotword:write',
   INTERACTION_MANAGE: 'interaction:manage',
   ORDER_READ: 'order:read',
@@ -74,6 +85,7 @@ export const ROLE_PERMISSIONS: Record<AdminRole, readonly string[]> = {
     PERM.CATEGORY_WRITE,
     PERM.TAG_WRITE,
     PERM.BANNER_WRITE,
+    PERM.DRAMA_SORT,
     PERM.HOTWORD_WRITE,
     PERM.INTERACTION_MANAGE,
     PERM.ORDER_READ,
