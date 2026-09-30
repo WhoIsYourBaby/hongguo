@@ -194,8 +194,16 @@ describe('AdminContent (e2e)', { timeout: 30_000, hookTimeout: 30_000 }, () => {
       where: { dramaId: { in: dramaIds } },
     });
     await prisma.dramaTag.deleteMany({ where: { dramaId: { in: dramaIds } } });
+    // ⚠️ **两个条件都要** —— `drama_audit_log` 除了 `dramaId` 还有
+    //    `auditorId` 指向 `admin_user`（RESTRICT）。只按 `dramaId` 删的话，
+    //    「测试管理员审核了**不属于本文件**的剧」留下的那些日志会活下来，
+    //    把下面的 `adminUser.deleteMany` 卡在 `P2003` —— 而 `afterAll` 是
+    //    一串无保护的 `await`，一失败就跳过后续全部清理。
+    //    （实测：每跑一轮 e2e 就留下 4 个管理员账号。）
     await prisma.dramaAuditLog.deleteMany({
-      where: { dramaId: { in: dramaIds } },
+      where: {
+        OR: [{ dramaId: { in: dramaIds } }, { auditorId: { in: adminIds } }],
+      },
     });
     await prisma.drama.deleteMany({ where: { id: { in: dramaIds } } });
     await prisma.adminUser.deleteMany({ where: { id: { in: adminIds } } });

@@ -225,6 +225,15 @@ describe('AdminTaxonomy (e2e)', { timeout: 30_000, hookTimeout: 30_000 }, () => 
     // ⚠️ 顺序：引用方先删 —— `drama_tag.tag_id` 与 `drama.category_id` 都不允许
     //    在还被引用时删掉被引用方
     await prisma.dramaTag.deleteMany({ where: { dramaId: { in: dramaIds } } });
+    // ⚠️ `drama_audit_log` 有**两个**指向外的外键：`dramaId`（RESTRICT）和
+    //    `auditorId` → `admin_user`（RESTRICT）。漏删的话下面的
+    //    `adminUser.deleteMany` 会撞 `P2003`，而 `afterAll` 一旦在某步抛错
+    //    就会**跳过后续全部清理** —— 每轮留下几个管理员账号。
+    await prisma.dramaAuditLog.deleteMany({
+      where: {
+        OR: [{ dramaId: { in: dramaIds } }, { auditorId: { in: adminIds } }],
+      },
+    });
     await prisma.drama.deleteMany({ where: { id: { in: dramaIds } } });
     await prisma.banner.deleteMany({ where: { id: { in: bannerIds } } });
     await prisma.tag.deleteMany({ where: { id: { in: tagIds } } });
