@@ -6,12 +6,16 @@ import type { CurrentAdminEntity } from '../../../common/auth/current-actor.js';
 import { SysConfigService } from '../../../common/config/sys-config.service.js';
 import { CosService } from '../../../common/storage/cos.service.js';
 import { PrismaService } from '../../../prisma/prisma.service.js';
+import { Prisma } from '../../../generated/prisma/client.js';
 import {
   isNotFound,
   isUniqueViolation,
   retryOnConflict,
 } from '../../../common/prisma-error.js';
-import { pageResult, type PageResult } from '../../../common/dto/pagination.dto.js';
+import {
+  pageResult,
+  type PageResult,
+} from '../../../common/dto/pagination.dto.js';
 import { AdminRole } from '../../../generated/prisma/enums.js';
 import type {
   AuditStatus,
@@ -19,18 +23,34 @@ import type {
   MediaStatus,
   ShelfStatus,
 } from '../../../generated/prisma/enums.js';
-import { DramaStatusService, type Tx } from './drama-status.service.js';
+import {
+  DramaStatusService,
+  type DramaStatusVo,
+  type Tx,
+} from './drama-status.service.js';
 import type {
   CreateDramaDto,
   CreateEpisodeDto,
   ListDramasDto,
   ListEpisodesDto,
+  ReorderEpisodesDto,
+  SubmitEpisodesDto,
   UpdateDramaDto,
   UpdateEpisodeDto,
+  UpdateFinishDto,
+  UpdateFreeEpisodesDto,
+  UpdateShelfDto,
+  UpdateSortDto,
 } from './dto/content.dto.js';
 
 /** `epNo` 分配的并发重试次数。3 个以上并发创建时一次预算不够（见 5.14） */
 const EPNO_MAX_ATTEMPTS = 3;
+
+/**
+ * `reorder` 的整体偏移量。取一个远超任何真实集数的值 ——
+ * 正常路径下 `epNo ≤ 剧集数`，不可能撞上偏移后的区间。
+ */
+const EPNO_OFFSET = 100_000;
 
 export interface DramaVo {
   id: number;
@@ -83,6 +103,14 @@ export interface EpisodeVo {
   playCount: number;
   createdAt: Date;
   updatedAt: Date;
+}
+
+/** `POST /episodes/submit` 的返回，与 `b04-audit` 的 `review` 同形 */
+export interface SubmitEpisodesVo {
+  /** 实际推进到 `PENDING` 的集数 */
+  processed: number;
+  /** 被跳过的（已经是 `APPROVED` / `PENDING`，幂等） */
+  skipped: number;
 }
 
 /**
@@ -171,7 +199,9 @@ export class AdminContentService {
    * 否则会出现「审的是 A 版本，上线的是 B 版本」）；在架（`APPROVED + ONLINE`）
    * 与下架中（`APPROVED + OFFLINE`）都要先撤回。
    */
-  private assertDramaContentEditable(drama: { auditStatus: AuditStatus }): void {
+  private assertDramaContentEditable(drama: {
+    auditStatus: AuditStatus;
+  }): void {
     if (drama.auditStatus !== 'DRAFT' && drama.auditStatus !== 'REJECTED') {
       throw new BizException(
         EC.DRAMA_STATE_FORBIDS_OPERATION,
@@ -265,12 +295,11 @@ export class AdminContentService {
     }
     const unique = [...new Set(tagIds ?? [])];
     if (unique.length > 0) {
-      const found = await this.prisma.tag.count({ where: { id: { in: unique } } });
+      const found = await this.prisma.tag.count({
+        where: { id: { in: unique } },
+      });
       if (found !== unique.length) {
-        throw new BizException(
-          EC.DRAMA_TAXONOMY_INVALID,
-          '有标签不存在',
-        );
+        throw new BizException(EC.DRAMA_TAXONOMY_INVALID, '有标签不存在');
       }
     }
   }
@@ -305,11 +334,17 @@ export class AdminContentService {
     }
     // 创作者只能写自己的目录；超管本就能操作所有剧，允许任意前缀
     if (admin.role === AdminRole.CREATOR && Number(m[1]) !== admin.id) {
-      throw new BizException(EC.DRAMA_COVER_REQUIRED, '封面前缀必须是自己的目录');
+      throw new BizException(
+        EC.DRAMA_COVER_REQUIRED,
+        '封面前缀必须是自己的目录',
+      );
     }
 
     if (!(await this.cos.headObject(cover))) {
-      throw new BizException(EC.DRAMA_COVER_REQUIRED, `封面文件不存在：${cover}`);
+      throw new BizException(
+        EC.DRAMA_COVER_REQUIRED,
+        `封面文件不存在：${cover}`,
+      );
     }
   }
 
@@ -694,7 +729,9 @@ export class AdminContentService {
       // ⑤ 清理。刚数过是空的，所以下面几步是**防御性**的
       //    （防「校验与写入之间」有并发写入），不是清场。
       //    顺序不能反：`comment_like` 引用 `comment`
-      await tx.commentLike.deleteMany({ where: { comment: { episodeId: id } } });
+      await tx.commentLike.deleteMany({
+        where: { comment: { episodeId: id } },
+      });
       await tx.comment.deleteMany({ where: { episodeId: id } });
       await tx.userLike.deleteMany({ where: { episodeId: id } });
 
@@ -715,6 +752,568 @@ export class AdminContentService {
       //    定价又被硬规则 2 永久锁死。**删一集不该产生不可逆的副作用。**
       await this.dramaStatus.recompute(tx, dramaId, { allowPublish: false });
     });
+  }
+
+  // ══════════════════════════ 状态流转（批 2）══════════════════════════
+
+  /**
+   * 提交审核。`POST /dramas/:id/submit`。
+   *
+   * **六项前置校验**（见 5.4）。其中 `20404`（切片就绪）尤其重要 ——
+   * 不校验的话会出现「审核通过但用户点开播不了」，这类问题在线上极难排查。
+   *
+   * ⚠️ **必须同步把剧集置为 `PENDING`**。只改剧不改集的话，审核队列里
+   * **根本看不到这些集** —— 审核员看到一部「待审的剧」，点进去发现所有集
+   * 都还是 `DRAFT`，无从下手。
+   */
+  async submitDrama(
+    admin: CurrentAdminEntity,
+    id: number,
+  ): Promise<DramaStatusVo> {
+    const drama = await this.loadOwnedDrama(admin, id);
+
+    // 只有草稿/被驳回的剧可以提交（在架的不必提交、审核中的重复提交无意义）
+    if (drama.auditStatus !== 'DRAFT' && drama.auditStatus !== 'REJECTED') {
+      throw new BizException(
+        EC.DRAMA_STATE_FORBIDS_OPERATION,
+        `当前状态（${drama.auditStatus}）不允许提交审核`,
+      );
+    }
+
+    // ── 六项前置 ──
+    //
+    // ⚠️ **分母是现算的**，不读 `drama.totalEpisodes` —— 那个列的默认值是 0，
+    //    按字面比较 `2 <= 0` 会让**新建的剧第一次提交就返回 20406，永远提交不了**。
+    //    它是派生列，拿它当校验依据就是把「派生列有没有同步」变成提交的前置条件。
+    const [total, episodes] = await Promise.all([
+      this.prisma.dramaEpisode.count({ where: { dramaId: id } }),
+      this.prisma.dramaEpisode.findMany({
+        where: { dramaId: id },
+        select: {
+          id: true,
+          mediaStatus: true,
+          videoUrl: true,
+          auditStatus: true,
+        },
+      }),
+    ]);
+
+    if (total === 0) throw new BizException(EC.DRAMA_NEEDS_EPISODE);
+    await this.assertCoverUsable(admin, drama.cover);
+    if (drama.cover === '') throw new BizException(EC.DRAMA_COVER_REQUIRED);
+
+    // 切片就绪：`mediaStatus === READY` **且** `videoUrl` 非空
+    const notReady = episodes.filter(
+      (e) => e.mediaStatus !== 'READY' || !e.videoUrl,
+    );
+    if (notReady.length > 0) {
+      throw new BizException(
+        EC.EPISODE_MEDIA_NOT_READY,
+        `有 ${notReady.length} 集的切片文件尚未就绪`,
+        {
+          episodeIds: notReady.map((e) => e.id),
+          // ⚠️ 带上状态：客户端据此区分「还没传」（`PENDING`，跳去上传）
+          //    与「传坏了」（`INVALID`，要重新 init 换前缀再传）
+          mediaStatus: [...new Set(notReady.map((e) => e.mediaStatus))],
+        },
+      );
+    }
+
+    if (drama.episodePriceCoin <= 0) {
+      throw new BizException(EC.DRAMA_PRICE_REQUIRED);
+    }
+    // ⚠️ 边界是 `≤` 而不是 `<` —— 用 `<` 的话「只有 2 集的剧配免费 2 集」会被拒
+    if (drama.freeEpisodeCount > total) {
+      throw new BizException(EC.FREE_EPISODES_EXCEED_TOTAL);
+    }
+    if (drama.categoryId === null) {
+      throw new BizException(EC.DRAMA_CATEGORY_REQUIRED);
+    }
+
+    // ⚠️ **只推进「刚才校验过的那批 id」。**
+    //
+    //    六项校验在事务外，而校验里夹着 `assertCoverUsable`（一次 COS HEAD 往返，
+    //    几十毫秒）。并发发起「提交」与「新增集」时，新集会在校验之后、写入之前
+    //    落库 —— 只按 `{dramaId, auditStatus}` 匹配的话，那个**还没传切片的新集**
+    //    会被一起扫进 `PENDING`，审核员点通过必定命中 `20504`，
+    //    而创作者删不掉它（剧已 `PENDING`），只能整剧撤回。
+    //    这恰好击穿了 `20404` 这道校验存在的意义。
+    const submittableIds = episodes
+      .filter((e) => e.auditStatus === 'DRAFT' || e.auditStatus === 'REJECTED')
+      .map((e) => e.id);
+
+    return this.prisma.$transaction(async (tx) => {
+      // ⚠️ 两个条件都要留：`id: { in: submittableIds }` 保证**只动校验过的**，
+      //    `auditStatus: { in: [...] }` 保证并发下的幂等
+      //    （已 `APPROVED` 的集不能被打回、已 `PENDING` 的不动）
+      await tx.dramaEpisode.updateMany({
+        where: {
+          id: { in: submittableIds },
+          auditStatus: { in: ['DRAFT', 'REJECTED'] },
+        },
+        data: { auditStatus: 'PENDING', auditRemark: null },
+      });
+
+      // ⚠️ **`allowPublish: true`** —— 提交是创作者的**显式发布意图**，
+      //    而这一刻刚跑完上面六项前置。这是唯一允许上线的两条路之一（见 5.15）
+      const status = await this.dramaStatus.recompute(tx, id, {
+        allowPublish: true,
+      });
+
+      // ⚠️ 这里的 `admin` 是**创作者**，不是审核员 ——
+      //    `drama_audit_log.auditorId` 的语义是「**操作者**」（见 5.4 的说明）
+      await tx.dramaAuditLog.create({
+        data: {
+          dramaId: id,
+          auditorId: admin.id,
+          action: 'PENDING',
+          remark: '创作者提交',
+        },
+      });
+
+      return status;
+    });
+  }
+
+  /**
+   * 撤回审核。`POST /dramas/:id/withdraw`。
+   *
+   * ⚠️ **这是唯一「显式设置剧状态」的例外**（见 5.5）——
+   * 它**不调 `recompute`**。理由：`recompute` 的定位是「审核动作后派生剧状态」，
+   * 而撤回是创作者**主动要求回到草稿态**的直接意图，不是一个派生结果。
+   *
+   * 而且靠 `recompute` 根本退不回去：已上线过的剧会被分支 ① 早退。
+   */
+  async withdrawDrama(admin: CurrentAdminEntity, id: number): Promise<void> {
+    const drama = await this.loadOwnedDrama(admin, id);
+
+    // ⚠️ 三种前置，**不能只枚举 PENDING 与 APPROVED+OFFLINE**。
+    //    漏掉 `REJECTED + OFFLINE` 会让「下架重审被驳回」变成死胡同：
+    //    那时集被锁定（要改先撤回）、删不掉、重新提交只会再被驳回一次
+    //    —— 整部剧作废。见 5.5 的说明。
+    const retractable =
+      drama.shelfStatus === 'OFFLINE' &&
+      (drama.auditStatus === 'PENDING' ||
+        drama.auditStatus === 'APPROVED' ||
+        drama.auditStatus === 'REJECTED');
+    if (!retractable) {
+      throw new BizException(EC.DRAMA_NOT_RETRACTABLE);
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      // 1) 剧集一起回到 DRAFT + OFFLINE
+      //    ⚠️ **不动 `approvedAt`** —— 那是「这一集播出过」的既成事实，
+      //       只写一次、永不回退。撤回不改变历史。
+      await tx.dramaEpisode.updateMany({
+        where: { dramaId: id },
+        data: {
+          auditStatus: 'DRAFT',
+          shelfStatus: 'OFFLINE',
+          auditRemark: null,
+        },
+      });
+
+      // 2) ⚠️ 剧状态**显式**置 DRAFT —— 不能只依赖 recompute
+      //    （已上线过的剧会被分支 ① 早退，剧状态不会变）
+      await tx.drama.update({
+        where: { id },
+        data: {
+          auditStatus: 'DRAFT',
+          shelfStatus: 'OFFLINE',
+          auditRemark: null,
+        },
+      });
+
+      // ⚠️ 副作用：`publishedAt` **不清空** —— 这是对的，
+      //    硬规则 2 的定价锁定正是靠它判断「这部剧曾经上线过」
+      await tx.dramaAuditLog.create({
+        data: {
+          dramaId: id,
+          auditorId: admin.id,
+          action: 'DRAFT',
+          remark: '创作者撤回',
+        },
+      });
+    });
+  }
+
+  /**
+   * 上下架。**仅超管**。`PUT /dramas/:id/shelf`。
+   *
+   * ⚠️ **必须联动剧集。** 只改 `drama.shelfStatus` 的话剧集仍是 `ONLINE`，
+   * 而 `c05-play` 的播放闸门只校验**剧集级**状态 —— **下架后内容照播**。
+   * 下架是处置违规内容的唯一手段，失效即合规事故。
+   */
+  async updateShelf(
+    admin: CurrentAdminEntity,
+    id: number,
+    dto: UpdateShelfDto,
+  ): Promise<DramaVo> {
+    const drama = await this.loadOwnedDrama(admin, id);
+
+    // ⚠️ 两个方向都要求 `auditStatus === 'APPROVED'`：
+    //    · 重新上架：否则会出现「剧 ONLINE 但 auditStatus 是 DRAFT」的错位状态，
+    //      `c03` / `c05` 的 `APPROVED` 条件会挡住它 —— 用户看到一部
+    //      「在架但打不开」的剧
+    //    · 下架：未过审的剧本来就不在线，下架是无意义操作
+    if (drama.auditStatus !== 'APPROVED') {
+      throw new BizException(
+        EC.DRAMA_STATE_FORBIDS_OPERATION,
+        `当前状态（${drama.auditStatus}）不允许上下架`,
+      );
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      if (dto.shelfStatus === 'OFFLINE') {
+        // 下架：剧 + 全部在线集一起置离线
+        const row = await tx.drama.update({
+          where: { id },
+          data: { shelfStatus: 'OFFLINE' },
+        });
+        const offlined = await tx.dramaEpisode.updateMany({
+          where: { dramaId: id, shelfStatus: 'ONLINE' },
+          data: { shelfStatus: 'OFFLINE' },
+        });
+        // ⚠️ **日志由 Service 写，控制器上不标 `@LogAction`。**
+        //    原因见方法尾部的说明 —— 动作名要按方向区分，而 `@LogAction`
+        //    只接受静态字面量，写不出 `DRAMA_ONLINE` / `DRAMA_OFFLINE` 两个名字。
+        await this.writeShelfLog(tx, admin, id, 'OFFLINE', offlined.count);
+        return toDramaVo(row);
+      }
+
+      // 重新上架：**只恢复 `auditStatus = 'APPROVED'` 的集**。
+      // ⚠️ 判据是 `auditStatus` 而不是 `approvedAt`（见 5.10 的对照表）——
+      //    被举报下架的集是 `REJECTED`，就该被排除在外；
+      //    用 `approvedAt` 会把违规集一起恢复上线，举报处置形同虚设。
+      //
+      // ⚠️ **但「一集都恢复不了」时必须拒绝。** 否则会造出
+      //    「剧 `ONLINE`、零个 `ONLINE` 的集」—— `c03`/`c05` 按剧级
+      //    `APPROVED + ONLINE` 展示，列表里有这部剧、点进去一部可播的都没有。
+      //    `recompute` 分支 ⑤ 的 `approved > 0` 守卫防的正是这个状态，
+      //    而本接口是绕过它的那扇门。
+      const restorable = await tx.dramaEpisode.count({
+        where: { dramaId: id, auditStatus: 'APPROVED' },
+      });
+      if (restorable === 0) {
+        throw new BizException(
+          EC.DRAMA_STATE_FORBIDS_OPERATION,
+          '该剧没有可上架的集（全部未过审或被举报下架）',
+        );
+      }
+
+      const row = await tx.drama.update({
+        where: { id },
+        data: { shelfStatus: 'ONLINE' },
+      });
+      const onlined = await tx.dramaEpisode.updateMany({
+        where: { dramaId: id, auditStatus: 'APPROVED' },
+        data: { shelfStatus: 'ONLINE' },
+      });
+      await this.writeShelfLog(tx, admin, id, 'ONLINE', onlined.count);
+      return toDramaVo(row);
+    });
+  }
+
+  /**
+   * 推荐加权。**ADMIN + 超管**（`drama:sort`）。
+   *
+   * ⚠️ 它**不是内容字段，是流量分配权** —— `c04-feed` 的推荐流打分公式里
+   * 它是唯一的人工项。所以它**不受可编辑性矩阵约束**：
+   * 改它不影响「审的是 A 版本还是 B 版本」，`PENDING` 期间也能调。
+   * 但**创作者必须排除**（给自己加曝光 = 自我推广），
+   * 由控制器的 `@RequireRole(SUPER_ADMIN, ADMIN)` 保证。
+   */
+  async updateSort(
+    admin: CurrentAdminEntity,
+    id: number,
+    dto: UpdateSortDto,
+  ): Promise<DramaVo> {
+    await this.loadOwnedDrama(admin, id);
+    const row = await this.writeOrNotFound(() =>
+      this.prisma.drama.update({ where: { id }, data: { sort: dto.sort } }),
+    );
+    return toDramaVo(row);
+  }
+
+  /** 标记完结 / 连载中。**任何状态都可改，双向**（不影响任何鉴权判定） */
+  async updateFinish(
+    admin: CurrentAdminEntity,
+    id: number,
+    dto: UpdateFinishDto,
+  ): Promise<DramaVo> {
+    await this.loadOwnedDrama(admin, id);
+    const row = await this.writeOrNotFound(() =>
+      this.prisma.drama.update({
+        where: { id },
+        data: { finishStatus: dto.finishStatus },
+      }),
+    );
+    return toDramaVo(row);
+  }
+
+  /**
+   * 调整免费集数。**仅超管**（转化率杠杆，见 5.1 硬规则 3）。
+   *
+   * ⚠️ 改完**必须重跑 `isFree` 同步** —— 否则「改了配置但剧集标记没变」，
+   * 而 `c05-play` 的 `canPlay` 第一优先级就是 `episode.isFree`，C 端无法自愈。
+   */
+  async updateFreeEpisodes(
+    admin: CurrentAdminEntity,
+    id: number,
+    dto: UpdateFreeEpisodesDto,
+  ): Promise<DramaVo> {
+    const drama = await this.loadOwnedDrama(admin, id);
+
+    // ⚠️ 分母**现算**（同 `submit` 的 20406）—— 派生列不可信
+    const total = await this.prisma.dramaEpisode.count({
+      where: { dramaId: id },
+    });
+    if (dto.freeEpisodeCount > total) {
+      throw new BizException(EC.FREE_EPISODES_EXCEED_TOTAL);
+    }
+
+    const row = await this.writeOrNotFound(() =>
+      this.prisma.$transaction(async (tx) => {
+        const updated = await tx.drama.update({
+          where: { id },
+          data: { freeEpisodeCount: dto.freeEpisodeCount },
+        });
+        await this.syncFreeFlags(tx, id, dto.freeEpisodeCount);
+        return updated;
+      }),
+    );
+
+    // ⚠️ **这一条必须由 Service 写，不能靠拦截器。**
+    //
+    //    `s00-common` §6.3 第 3 条：拦截器只有请求体、**拿不到变更前的值**，
+    //    所以「改价 / 调金币 / 改配置」这类需要 before/after 的操作
+    //    必须由 Service 显式写一条带完整 `detail` 的日志。
+    //    免费集数正是这类 —— 它是转化率杠杆，上线后改小会让
+    //    「昨天能免费看的用户今天要付费」，是客诉与退款的源头。
+    //    只记一个 `after` 的话，事后根本判断不出「改没改过、改了多少」。
+    //
+    //    因此控制器上**不标 `@LogAction`**（否则会写出两条语义不同的日志）。
+    await this.prisma.adminOperationLog.create({
+      data: {
+        adminUserId: admin.id,
+        action: 'FREE_EPISODES',
+        targetType: 'drama',
+        targetId: id,
+        detail: {
+          before: drama.freeEpisodeCount,
+          after: dto.freeEpisodeCount,
+        },
+      },
+    });
+
+    return toDramaVo(row);
+  }
+
+  /**
+   * 增量集提交审核（批量）。`POST /episodes/submit`。
+   *
+   * ⚠️ **归属校验是整体的** —— 任一 id 不属于调用者可操作的剧就整体拒绝，
+   * 不能「逐个查、跳过查不到的」：那会让「A 提交时混进 B 的集」变成一个
+   * **静默的部分成功**。
+   */
+  async submitEpisodes(
+    admin: CurrentAdminEntity,
+    dto: SubmitEpisodesDto,
+  ): Promise<SubmitEpisodesVo> {
+    const ids = [...new Set(dto.ids)];
+
+    const eps = await this.prisma.dramaEpisode.findMany({
+      where: {
+        id: { in: ids },
+        drama: admin.role === AdminRole.CREATOR ? { creatorId: admin.id } : {},
+      },
+      select: {
+        id: true,
+        dramaId: true,
+        auditStatus: true,
+        mediaStatus: true,
+        drama: { select: { auditStatus: true, shelfStatus: true } },
+      },
+    });
+
+    // ⚠️ 条数对不上就是有越权 id（或不存在），**整体拒绝**
+    if (eps.length !== ids.length) {
+      throw new BizException(EC.ADMIN_EPISODE_NOT_FOUND_OR_FORBIDDEN);
+    }
+
+    // ⚠️ 要求剧必须**在架**：提交后集是 `PENDING`，而 `b04` 的
+    //    「全局待审增量集」队列要求 `drama.shelfStatus = ONLINE`。
+    //    剧不在线时提交，这一集**审核员在任何入口都看不到**
+    //    （剧级队列要求剧 `PENDING`，也不匹配），而创作者又删不掉它 ——
+    //    唯一的"撤回"是剧级的，会把整部剧打回 `DRAFT` 逼他重审全剧。
+    //
+    //    ⚠️ **必须逐个剧校验，不能只看 `eps[0]`。** 同一个创作者名下可以有多部剧
+    //    （A 在架、B 是草稿），批量提交时 id 可以**跨剧**。只看第一条的话，
+    //    B 的集会被推进 `PENDING` 而 B 剧不在线 —— 正是上面描述的那个死胡同，
+    //    而且 `recompute` 还会把 B 剧拖成 `PENDING`。
+    for (const drama of new Map(
+      eps.map((e) => [e.dramaId, e.drama]),
+    ).values()) {
+      if (drama.auditStatus !== 'APPROVED' || drama.shelfStatus !== 'ONLINE') {
+        throw new BizException(
+          EC.DRAMA_STATE_FORBIDS_OPERATION,
+          '剧必须处于在架状态才能提交增量集',
+        );
+      }
+    }
+
+    // ⚠️ 只处理 `DRAFT` / `REJECTED`；`APPROVED` / `PENDING` 的**跳过**（幂等）
+    const target = eps.filter(
+      (e) => e.auditStatus === 'DRAFT' || e.auditStatus === 'REJECTED',
+    );
+
+    // 切片未就绪的**报错**（不是跳过）—— 让创作者补传，
+    // 而不是提交上去以后审核员点通过才命中 20504
+    const notReady = target.filter((e) => e.mediaStatus !== 'READY');
+    if (notReady.length > 0) {
+      throw new BizException(EC.EPISODE_MEDIA_NOT_UPLOADED);
+    }
+
+    if (target.length === 0) {
+      return { processed: 0, skipped: eps.length };
+    }
+
+    const targetIds = target.map((e) => e.id);
+    const dramaIds = [...new Set(target.map((e) => e.dramaId))];
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.dramaEpisode.updateMany({
+        where: {
+          id: { in: targetIds },
+          auditStatus: { in: ['DRAFT', 'REJECTED'] },
+        },
+        data: { auditStatus: 'PENDING', auditRemark: null },
+      });
+      await tx.dramaAuditLog.createMany({
+        // ⚠️ **每条日志用它自己的 `dramaId`**，不能用 `dramaIds[0]` ——
+        //    跨剧批量时那会把 B 剧的提交记到 A 剧头上，事后追责必错
+        data: target.map((e) => ({
+          dramaId: e.dramaId,
+          episodeId: e.id,
+          auditorId: admin.id,
+          action: 'PENDING',
+          remark: '创作者提交',
+        })),
+      });
+      // 剧已上线 → `recompute` 分支 ① 早退，剧状态不变（见 5.15 的调用点表）。
+      // ⚠️ `allowPublish: false` —— 本接口是**内容编辑**（新增集的提交），
+      //    按 5.15 的通用规则只允许把剧状态往下推。传 `true` 虽然今天无害
+      //    （正常路径下剧必 `APPROVED` → 分支 ① 早退），但那是依赖巧合
+      for (const dramaId of dramaIds) {
+        await this.dramaStatus.recompute(tx, dramaId, { allowPublish: false });
+      }
+    });
+
+    return {
+      processed: targetIds.length,
+      skipped: eps.length - targetIds.length,
+    };
+  }
+
+  /**
+   * 剧集重排。`PUT /dramas/:id/episodes/reorder`。
+   *
+   * ⚠️ 三个坑（见 5.8）：
+   * 1. **写回时只按 `id` 定位 = 跨租户写** —— 混入别人的 `episodeId` 会
+   *    静默改掉别人的顺序，或撞 `P2002` 报 500
+   * 2. **不校验 id 集合完整性** —— 只传一部分的话，其余集永久留在 `epNo`
+   *    的偏移区间里，而 `isFree` 按 `epNo` 判，它们从此永远非免费
+   * 3. **`epNo` 变了 `isFree` 没跟着变** —— 免费窗口留在旧的前 N 集
+   */
+  async reorderEpisodes(
+    admin: CurrentAdminEntity,
+    dramaId: number,
+    dto: ReorderEpisodesDto,
+  ): Promise<void> {
+    const drama = await this.loadOwnedDrama(admin, dramaId);
+    const orderedIds = dto.episodeIds;
+
+    // 矩阵：重排只在 DRAFT / REJECTED 允许（在架 🔒 / 下架中 🔒 先撤回）
+    this.assertDramaContentEditable(drama);
+
+    // ⚠️ **整个事务要能被重试。** 两个不同排列的并发重排，会在写回循环里
+    //    以**相反顺序**加行锁 → 死锁（`P2034`）。实测 5 并发 × 3 轮，
+    //    15 次里 10~11 次直接 500。死锁是并发下的正常现象，正确做法是重试。
+    await retryOnConflict(() =>
+      this.prisma.$transaction(async (tx) => {
+        // ① 必须是本剧剧集的一个**排列**
+        const own = await tx.dramaEpisode.findMany({
+          where: { dramaId },
+          select: { id: true },
+        });
+        const ownSet = new Set(own.map((e) => e.id));
+        const uniq = new Set(orderedIds);
+        if (
+          uniq.size !== orderedIds.length || // 有重复
+          orderedIds.length !== ownSet.size || // 少了或多了
+          orderedIds.some((epId) => !ownSet.has(epId)) // 混进了别人的
+        ) {
+          throw new BizException(EC.DRAMA_STATE_FORBIDS_OPERATION);
+        }
+
+        // ② 先整体挪到一个**不会被占用的区间**。
+        //
+        // ⚠️ **这一步不能省** —— 实测（把下面那条 CASE 单独跑）会撞
+        //    `Duplicate entry '<dramaId>-<epNo>'`：MySQL 在一条 UPDATE 内部
+        //    是**逐行**检查唯一索引的，把第 1 集改成 2 时第 2 集还占着 2。
+        //    「一条 CASE 写完」必须配一次前置偏移。
+        //
+        //    代价只有一条语句（所有行同增一个常量，目标区间与源区间不重叠，
+        //    所以这一步本身不会撞唯一键）。
+        await tx.dramaEpisode.updateMany({
+          where: { dramaId },
+          data: { epNo: { increment: EPNO_OFFSET } },
+        });
+
+        // ③ 按目标顺序**一条 SQL 写完**。
+        //
+        // ⚠️ **不能像早期实现那样「先整体偏移 + 再逐个写回」。**
+        //    `ep_no` 上有 `UNIQUE(drama_id, ep_no)`，N 条独立的 UPDATE
+        //    每条都在移动唯一索引里的条目 —— 两个并发事务若以**不同的用户顺序**
+        //    写回，就会以相反顺序加索引锁 → 死锁。
+        //    实测 5 并发 × 3 轮，15 次里 10~11 次直接 `90002` + HTTP 500。
+        //
+        //    改成「一次偏移 + 一条 CASE」之后：
+        //    · 从 N+1 条语句降到 **2 条** —— 每条都是对全集的一次性操作，
+        //      锁的获取顺序由 MySQL 按索引决定，不再依赖用户给的顺序
+        //    · 100 集从 101 次往返降到 2 次
+        //    （剩下的死锁概率由外层 `retryOnConflict` 兜底 —— 它现在
+        //      也认 `P2034` 写冲突）
+        //    用 `Prisma.sql` 的片段拼接而不是拼字符串 —— 值与占位符
+        //    由 Prisma 一一绑定，读代码的人也不会误以为这里有注入面
+        const cases = Prisma.join(
+          orderedIds.map(
+            (epId, i) => Prisma.sql`WHEN ${epId} THEN ${i + 1}`,
+          ),
+          ' ',
+        );
+        const affected = await tx.$executeRaw(
+          Prisma.sql`
+            UPDATE drama_episode
+               SET ep_no = CASE id ${cases} END
+             WHERE drama_id = ${dramaId}
+               AND id IN (${Prisma.join(orderedIds)})
+          `,
+        );
+        // ⚠️ 受影响行数必须等于集数 —— 少一行说明有 id 不属于本剧
+        //    （上面的排列校验与这里之间隔着 await，纵深防御）
+        if (affected !== orderedIds.length) {
+          throw new BizException(EC.DRAMA_STATE_FORBIDS_OPERATION);
+        }
+
+        // ④ **重跑 `isFree` 同步** —— `epNo` 全变了，免费窗口必须跟着移
+        await this.syncFreeFlags(tx, dramaId, drama.freeEpisodeCount);
+
+        // ⑤ ⚠️ **`allowPublish: false`** —— `epNo` 与剧状态无关，
+        //    重排不该产生任何发布副作用
+        await this.dramaStatus.recompute(tx, dramaId, { allowPublish: false });
+      }),
+    );
   }
 
   // ══════════════════════════ 供批 2 / b04 复用 ══════════════════════════
@@ -742,6 +1341,35 @@ export class AdminContentService {
     await tx.dramaEpisode.updateMany({
       where: { dramaId, epNo: { gt: freeCount } },
       data: { isFree: false },
+    });
+  }
+
+  /**
+   * 上下架的审计日志。
+   *
+   * ⚠️ **动作名按方向分两个**（`DRAMA_ONLINE` / `DRAMA_OFFLINE`），
+   * 而不是一个 `DRAMA_SHELF` —— `s00-common` §6.4 的高危操作清单里
+   * 登记的就是这两个名字。合成一个的话，按登记名去检索审计**一条都查不到**，
+   * 而这种可检索性正是它被列进高危清单的原因（下架会引发创作者申诉）。
+   *
+   * `detail` 带上**联动了多少个集**：只改剧不改集是曾经出过的严重漏洞
+   * （下架后内容照播），记下这个数字，事后一眼能看出当时联动生效没有。
+   */
+  private async writeShelfLog(
+    tx: Tx,
+    admin: CurrentAdminEntity,
+    dramaId: number,
+    direction: 'ONLINE' | 'OFFLINE',
+    affectedEpisodes: number,
+  ): Promise<void> {
+    await tx.adminOperationLog.create({
+      data: {
+        adminUserId: admin.id,
+        action: direction === 'ONLINE' ? 'DRAMA_ONLINE' : 'DRAMA_OFFLINE',
+        targetType: 'drama',
+        targetId: dramaId,
+        detail: { shelfStatus: direction, affectedEpisodes },
+      },
     });
   }
 

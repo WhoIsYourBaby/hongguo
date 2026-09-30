@@ -79,6 +79,11 @@ export function isForeignKeyViolation(e: unknown): e is PrismaKnownError {
   return isPrismaError(e, 'P2003');
 }
 
+/** 事务因写冲突/死锁被回滚。**重试是安全的** —— 事务已整体回滚，没有半成品 */
+export function isWriteConflict(e: unknown): e is PrismaKnownError {
+  return isPrismaError(e, 'P2034');
+}
+
 /**
  * 从事务里安全地重试。
  *
@@ -86,7 +91,18 @@ export function isForeignKeyViolation(e: unknown): e is PrismaKnownError {
  * 不能在同一个 `tx` 回调里 catch 后重试，必须**重开整个事务**。
  * 本函数就是干这个的。
  *
- * 典型场景：`b03-content` 5.14 分配 `epNo` 时撞 `UNIQUE(dramaId, epNo)`。
+ * 重试两类错误：
+ *
+ * | 码 | 含义 | 典型场景 |
+ * |---|---|---|
+ * | `P2002` | 唯一约束冲突 | `b03-content` 5.14 分配 `epNo` 撞 `UNIQUE(dramaId, epNo)` |
+ * | **`P2034`** | **写冲突 / 死锁** | `b03-content` 5.8 的 `reorder`：两个不同排列的并发事务在写回循环里以**相反顺序**加行锁 |
+ *
+ * ⚠️ **`P2034` 这一支不能省。** 实测（`b03-content` 批 2）：同一剧 8 集、
+ * 5 个并发 `reorder` × 3 轮 = 15 次里 **10~11 次返回 `90002` + HTTP 500**。
+ * 数据是自洽的（事务整体回滚），但用户侧成功率只有约 1/3，
+ * 而报错文案是「数据库操作异常」—— 运营看到这个只会当成系统故障。
+ * 死锁是**并发下的正常现象**，正确做法就是重试，不是报错。
  */
 export async function retryOnConflict<T>(
   fn: () => Promise<T>,
@@ -97,7 +113,7 @@ export async function retryOnConflict<T>(
     try {
       return await fn();
     } catch (e) {
-      if (!isUniqueViolation(e)) throw e;
+      if (!isUniqueViolation(e) && !isWriteConflict(e)) throw e;
       lastError = e;
     }
   }

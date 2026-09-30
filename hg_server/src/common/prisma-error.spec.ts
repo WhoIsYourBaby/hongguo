@@ -168,3 +168,50 @@ describe('retryOnConflict', () => {
     expect(calls).toBe(2);
   });
 });
+
+describe('retryOnConflict 的重试范围', () => {
+  it('P2002（唯一冲突）→ 重试', async () => {
+    let n = 0;
+    const r = await retryOnConflict(async () => {
+      n++;
+      if (n < 2) throw { code: 'P2002', message: 'dup' };
+      return 'ok';
+    });
+    expect(r).toBe('ok');
+    expect(n).toBe(2);
+  });
+
+  it('⚠️ **P2034（写冲突/死锁）→ 也要重试**', async () => {
+    // ⚠️ 这一支曾经缺失，后果实测过：`b03-content` 的 `reorder`
+    //    在 5 并发 × 3 轮下，15 次里 **10~11 次返回 90002 + HTTP 500**。
+    //    死锁是并发下的正常现象，正确做法就是重试 —— 而不是告诉用户
+    //    「数据库操作异常」。
+    let n = 0;
+    const r = await retryOnConflict(async () => {
+      n++;
+      if (n < 2) throw { code: 'P2034', message: 'deadlock' };
+      return 'ok';
+    });
+    expect(r).toBe('ok');
+    expect(n).toBe(2);
+  });
+
+  it('重试耗尽后把最后一次的原样抛出（调用方自己转业务码）', async () => {
+    await expect(
+      retryOnConflict(async () => {
+        throw { code: 'P2034', message: 'deadlock' };
+      }),
+    ).rejects.toMatchObject({ code: 'P2034' });
+  });
+
+  it('⚠️ 其它错误**不重试**（立刻抛，不浪费预算）', async () => {
+    let n = 0;
+    await expect(
+      retryOnConflict(async () => {
+        n++;
+        throw { code: 'P2025', message: 'not found' };
+      }),
+    ).rejects.toMatchObject({ code: 'P2025' });
+    expect(n).toBe(1);
+  });
+});

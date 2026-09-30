@@ -40,6 +40,8 @@ interface FakeDrama {
   shelfStatus: ShelfStatus;
   publishedAt: Date | null;
   freeEpisodeCount: number;
+  episodePriceCoin: number;
+  categoryId: number | null;
   cover: string;
   title: string;
 }
@@ -50,7 +52,16 @@ interface FakeEpisode {
   epNo: number;
   auditStatus: AuditStatus;
   approvedAt: Date | null;
-  drama: { id: number; auditStatus: AuditStatus; freeEpisodeCount: number };
+  mediaStatus: string;
+  videoUrl: string | null;
+  shelfStatus: ShelfStatus;
+  isFree: boolean;
+  drama: {
+    id: number;
+    auditStatus: AuditStatus;
+    shelfStatus: ShelfStatus;
+    freeEpisodeCount: number;
+  };
 }
 
 function dramaRow(over: Partial<FakeDrama> = {}): FakeDrama {
@@ -61,7 +72,9 @@ function dramaRow(over: Partial<FakeDrama> = {}): FakeDrama {
     shelfStatus: 'OFFLINE',
     publishedAt: null,
     freeEpisodeCount: 2,
-    cover: '',
+    episodePriceCoin: 8,
+    categoryId: 1,
+    cover: 'cover/42/a.jpg',
     title: '逆袭人生',
     ...over,
   };
@@ -74,7 +87,16 @@ function episodeRow(over: Partial<FakeEpisode> = {}): FakeEpisode {
     epNo: 1,
     auditStatus: 'DRAFT',
     approvedAt: null,
-    drama: { id: 12, auditStatus: 'DRAFT', freeEpisodeCount: 2 },
+    mediaStatus: 'READY',
+    videoUrl: 'hls/12/88/1/index.m3u8',
+    shelfStatus: 'OFFLINE',
+    isFree: false,
+    drama: {
+      id: 12,
+      auditStatus: 'DRAFT',
+      shelfStatus: 'OFFLINE',
+      freeEpisodeCount: 2,
+    },
     ...over,
   };
 }
@@ -82,6 +104,10 @@ function episodeRow(over: Partial<FakeEpisode> = {}): FakeEpisode {
 function makeService(opts: {
   drama?: FakeDrama | null;
   episode?: FakeEpisode | null;
+  /** `findMany` 返回的剧集列表（`submit` / `episodes/submit` / `reorder` 用） */
+  episodeList?: FakeEpisode[];
+  /** `dramaEpisode.count()` 的返回值；不给则按 `episodeList` 的长度 */
+  totalEpisodes?: number;
   /** 用户数据计数；键是表名 */
   userData?: Partial<Record<string, number>>;
   headObject?: { size: number } | null;
@@ -90,13 +116,19 @@ function makeService(opts: {
   const drama = opts.drama === undefined ? dramaRow() : opts.drama;
   const episode = opts.episode === undefined ? episodeRow() : opts.episode;
 
-  const dramaUpdate = vi.fn(async () => drama);
+  // ⚠️ 必须**应用 `data`** 再返回 —— `recompute` 的返回值就是 update 的结果，
+  //    不合并的话「提交后剧变 PENDING」这类断言永远看不到变化
+  const dramaUpdate = vi.fn(
+    async (args: { data?: Record<string, unknown> } = {}) => ({
+      ...(drama ?? dramaRow()),
+      ...args.data,
+    }),
+  );
   const dramaDelete = vi.fn(async () => drama);
   const episodeUpdate = vi.fn(async () => ({
     ...(episode ?? episodeRow()),
     title: '新标题',
   }));
-  const updateMany = vi.fn(async () => ({ count: 1 }));
   const episodeDelete = vi.fn(async () => episode);
   const create = vi.fn(async (args: { data: Record<string, unknown> }) => ({
     ...dramaRow(),
@@ -110,6 +142,86 @@ function makeService(opts: {
   const counter = (name: string) =>
     vi.fn(async () => opts.userData?.[name] ?? 0);
 
+  const epList = opts.episodeList ?? (episode ? [episode] : []);
+  const total = opts.totalEpisodes ?? epList.length;
+
+  /**
+   * ⚠️ 必须**按 `where.auditStatus` 真的过滤** —— `recompute` 靠四个状态的
+   * 计数分支，忽略 where 的话四个计数会全等于总数（永远走分支 ②）。
+   * 没带 `auditStatus` 的调用（`submit` 数总数）返回 `total`。
+   */
+  const epCount = vi.fn(
+    async (args: { where?: { auditStatus?: unknown } } = {}) => {
+      const want = args.where?.auditStatus;
+      if (want === undefined) return total;
+      if (typeof want === 'string') {
+        return epList.filter((e) => e.auditStatus === want).length;
+      }
+      const inList = (want as { in?: AuditStatus[] }).in ?? [];
+      return epList.filter((e) => inList.includes(e.auditStatus)).length;
+    },
+  );
+  /**
+   * ⚠️ **`updateMany` 必须真的改到 `epList`**，否则 `submit` 之后
+   * `recompute` 读到的还是旧状态（它靠四个状态的计数分支）。
+   * 只做 `{count: 1}` 的话，「提交后剧变 PENDING」这类断言永远看不到变化，
+   * 而那是 `submit` 最核心的行为。
+   */
+  const updateManyEp = vi.fn(
+    async (
+      args: {
+        where?: Record<string, unknown>;
+        data?: Record<string, unknown>;
+      } = {},
+    ) => {
+      const where = args.where ?? {};
+      const data = args.data ?? {};
+
+      const matches = epList.filter((e) => {
+        const wid = where['id'];
+        if (typeof wid === 'number' && e.id !== wid) return false;
+        // ⚠️ `submit` 收窄成 `id: { in: [...] }` 之后要认这个形状 ——
+        //    不认的话它匹配不到任何集，「提交后剧变 PENDING」会静默失效
+        if (wid && typeof wid === 'object' && 'in' in wid) {
+          if (!(wid as { in: number[] }).in.includes(e.id)) return false;
+        }
+        if (where['dramaId'] !== undefined && e.dramaId !== where['dramaId']) {
+          return false;
+        }
+        const w = where['auditStatus'];
+        if (typeof w === 'string' && e.auditStatus !== w) return false;
+        if (w && typeof w === 'object' && 'in' in w) {
+          const list = (w as { in: AuditStatus[] }).in;
+          if (!list.includes(e.auditStatus)) return false;
+        }
+        const sw = where['shelfStatus'];
+        if (typeof sw === 'string' && e.shelfStatus !== sw) return false;
+        return true;
+      });
+
+      for (const e of matches) {
+        if (typeof data['auditStatus'] === 'string') {
+          e.auditStatus = data['auditStatus'] as AuditStatus;
+        }
+        if (typeof data['shelfStatus'] === 'string') {
+          e.shelfStatus = data['shelfStatus'] as ShelfStatus;
+        }
+        if (typeof data['isFree'] === 'boolean') e.isFree = data['isFree'];
+        const epNo = data['epNo'];
+        if (epNo && typeof epNo === 'object' && 'increment' in epNo) {
+          e.epNo += (epNo as { increment: number }).increment;
+        } else if (typeof epNo === 'number') {
+          e.epNo = epNo;
+        }
+      }
+      return { count: matches.length };
+    },
+  );
+  const auditLogCreate = vi.fn(async () => ({}));
+  const opLogCreate = vi.fn(async () => ({}));
+  const auditLogCreateMany = vi.fn(async () => ({ count: 0 }));
+  const epFindMany = vi.fn(async () => epList);
+
   const tx = {
     drama: {
       update: dramaUpdate,
@@ -118,22 +230,35 @@ function makeService(opts: {
       findUniqueOrThrow: vi.fn(async () => drama ?? dramaRow()),
     },
     category: { count: vi.fn(async () => 1) },
-    tag: { count: vi.fn(async (a: { where: { id: { in: number[] } } }) =>
-      a.where.id.in.length,
-    ) },
+    tag: {
+      count: vi.fn(async (a: { where: { id: { in: number[] } } }) =>
+        a.where.id.in.length,
+      ),
+    },
+    // ⚠️ `reorder` 现在用一条 `CASE` 的 `$executeRaw` 写回。
+    //    返回的「受影响行数」必须等于集数，否则会被判成 id 不属于本剧 ——
+    //    这里按 `orderedIds.length` 返回，让正常路径通过
+    $executeRaw: vi.fn(async () => epList.length),
     dramaEpisode: {
       update: episodeUpdate,
-      updateMany,
+      updateMany: updateManyEp,
       delete: episodeDelete,
       deleteMany: vi.fn(async () => ({ count: 0 })),
       create: epCreate,
-      count: vi.fn(async () => 0),
+      count: epCount,
+      findMany: epFindMany,
       aggregate: vi.fn(async () => ({ _max: { epNo: 3 } })),
       findUniqueOrThrow: vi.fn(async () => episode ?? episodeRow()),
       findFirst: vi.fn(async () => ({ auditRemark: null })),
     },
     dramaTag: { deleteMany: vi.fn(), createMany: vi.fn() },
-    dramaAuditLog: { deleteMany: vi.fn() },
+    dramaAuditLog: {
+      deleteMany: vi.fn(),
+      create: auditLogCreate,
+      createMany: auditLogCreateMany,
+    },
+    // ⚠️ `shelf` 的审计日志在**事务内**由 Service 写（动作名按方向分）
+    adminOperationLog: { create: opLogCreate },
     commentLike: { deleteMany: vi.fn() },
     comment: { deleteMany: vi.fn(), count: counter('comment') },
     userLike: { deleteMany: vi.fn(), count: counter('userLike') },
@@ -153,11 +278,11 @@ function makeService(opts: {
     },
     dramaEpisode: {
       findFirst: vi.fn(async () => episode),
-      findMany: vi.fn(async () => (episode ? [episode] : [])),
-      count: vi.fn(async () => (episode ? 1 : 0)),
+      findMany: epFindMany,
+      count: epCount,
       create: epCreate,
       update: episodeUpdate,
-      updateMany,
+      updateMany: updateManyEp,
       delete: episodeDelete,
       aggregate: vi.fn(async () => ({ _max: { epNo: 3 } })),
       findUniqueOrThrow: vi.fn(async () => episode ?? episodeRow()),
@@ -167,7 +292,11 @@ function makeService(opts: {
       deleteMany: vi.fn(),
       createMany: vi.fn(),
     },
-    dramaAuditLog: { deleteMany: vi.fn() },
+    dramaAuditLog: {
+      deleteMany: vi.fn(),
+      create: auditLogCreate,
+      createMany: auditLogCreateMany,
+    },
     commentLike: { deleteMany: vi.fn() },
     comment: { deleteMany: vi.fn(), count: counter('comment') },
     userLike: { deleteMany: vi.fn(), count: counter('userLike') },
@@ -180,6 +309,10 @@ function makeService(opts: {
         a.where.id.in.length,
       ),
     },
+    // ⚠️ **必须有这个 stub** —— 没有的话「不写日志」那条断言会靠
+    //    `TypeError: Cannot read properties of undefined` 变红，
+    //    而不是靠断言。一旦有人为别的用例补上它，守卫会**无声蒸发**
+    adminOperationLog: { create: opLogCreate, deleteMany: vi.fn() },
     $transaction: vi.fn(async (fn: unknown) =>
       typeof fn === 'function' ? (fn as (t: Tx) => Promise<unknown>)(tx) : fn,
     ),
@@ -213,9 +346,12 @@ function makeService(opts: {
     cos,
     dramaUpdate,
     episodeUpdate,
-    updateMany,
+    updateMany: updateManyEp,
     episodeDelete,
     epCreate,
+    epFindMany,
+    auditLogCreate,
+    auditLogCreateMany,
   };
 }
 
@@ -819,6 +955,614 @@ describe('⚠️ epNo 分配冲突（5.14）', () => {
     );
     expect(e).toBeInstanceOf(Error);
     expect(e).not.toBeInstanceOf(BizException);
+  });
+});
+
+// ══════════════════════════ 状态流转（批 2）══════════════════════════
+
+describe('submit（5.4）', () => {
+  const OK = () =>
+    makeService({
+      drama: dramaRow({ auditStatus: 'DRAFT', publishedAt: null }),
+      episodeList: [episodeRow(), episodeRow({ id: 89, epNo: 2 })],
+    });
+
+  it('六项前置全过 → 剧变 PENDING', async () => {
+    const { service } = OK();
+    const r = await service.submitDrama(CREATOR, 12);
+    expect(r.auditStatus).toBe('PENDING');
+  });
+
+  it.each([
+    ['20402 一集都没有', { episodeList: [], totalEpisodes: 0 }, EC.DRAMA_NEEDS_EPISODE],
+    ['20403 封面为空', { drama: dramaRow({ cover: '' }) }, EC.DRAMA_COVER_REQUIRED],
+    ['20407 没有分类', { drama: dramaRow({ categoryId: null }) }, EC.DRAMA_CATEGORY_REQUIRED],
+    ['20405 定价为 0', { drama: dramaRow({ episodePriceCoin: 0 }) }, EC.DRAMA_PRICE_REQUIRED],
+    ['20406 免费集数超总数', { drama: dramaRow({ freeEpisodeCount: 9 }) }, EC.FREE_EPISODES_EXCEED_TOTAL],
+  ] as const)('%s', async (_, override, code) => {
+    // ⚠️ 基础夹具要有 **2 集**且 `freeEpisodeCount = 2` —— 只有 1 集的话
+    //    `2 > 1` 会让 `20406` 先触发，测的就不是目标那条了
+    const base = {
+      drama: dramaRow({ auditStatus: 'DRAFT', publishedAt: null }),
+      episodeList: [episodeRow(), episodeRow({ id: 89, epNo: 2 })],
+    };
+    const { service } = makeService({ ...base, ...override });
+    await expectBiz(service.submitDrama(CREATOR, 12), code);
+  });
+
+  it('⚠️ 20404 切片未就绪 → 带上 `data.episodeIds`', async () => {
+    // 不带的话客户端只知道「有集没传好」，不知道是哪几集
+    const { service } = makeService({
+      drama: dramaRow({ auditStatus: 'DRAFT' }),
+      episodeList: [
+        episodeRow({ id: 88 }),
+        episodeRow({ id: 89, mediaStatus: 'PENDING', videoUrl: null }),
+      ],
+    });
+    const e = await expectBiz(service.submitDrama(CREATOR, 12), EC.EPISODE_MEDIA_NOT_READY);
+    // ⚠️ `mediaStatus` 不能少 —— 客户端靠它区分「还没传」（PENDING，跳去上传）
+    //    与「传坏了」（INVALID，要重新 init 换前缀再传）
+    expect(e.data).toEqual({ episodeIds: [89], mediaStatus: ['PENDING'] });
+  });
+
+  it('⚠️ `videoUrl` 有但 `mediaStatus != READY` → 也算未就绪', async () => {
+    // 两个条件都要判：只判一个会让「上传到一半」的集混进审核队列
+    const { service } = makeService({
+      drama: dramaRow({ auditStatus: 'DRAFT' }),
+      episodeList: [episodeRow({ mediaStatus: 'UPLOADING' })],
+    });
+    await expectBiz(service.submitDrama(CREATOR, 12), EC.EPISODE_MEDIA_NOT_READY);
+  });
+
+  it('⚠️ `20406` 的分母是**现算**的，不读 `totalEpisodes`', async () => {
+    // `total_episodes` 默认 0，按字面比较 `2 <= 0` 会让新剧永远提交不了。
+    // 这里让派生列停在 0、实际有 2 集 → 必须放行
+    const { service } = makeService({
+      drama: dramaRow({ auditStatus: 'DRAFT', freeEpisodeCount: 2, totalEpisodes: 0 } as never),
+      episodeList: [episodeRow(), episodeRow({ id: 89, epNo: 2 })],
+      totalEpisodes: 2,
+    });
+    await expect(service.submitDrama(CREATOR, 12)).resolves.toBeDefined();
+  });
+
+  it('⚠️ 边界 `≤`：只有 2 集的剧配免费 2 集 → 放行', async () => {
+    const { service } = makeService({
+      drama: dramaRow({ auditStatus: 'DRAFT', freeEpisodeCount: 2 }),
+      episodeList: [episodeRow(), episodeRow({ id: 89, epNo: 2 })],
+    });
+    await expect(service.submitDrama(CREATOR, 12)).resolves.toBeDefined();
+  });
+
+  it('⚠️ **必须同步把剧集置 PENDING**（只改剧的话审核队列看不到）', async () => {
+    const { service, updateMany } = OK();
+    await service.submitDrama(CREATOR, 12);
+    const args = updateMany.mock.calls[0]![0] as {
+      where: Record<string, unknown>;
+      data: Record<string, unknown>;
+    };
+    expect(args.data['auditStatus']).toBe('PENDING');
+    // ⚠️ 条件必须是 `in: [DRAFT, REJECTED]`：已 APPROVED 的不能被打回、PENDING 的要幂等
+    expect(args.where['auditStatus']).toEqual({ in: ['DRAFT', 'REJECTED'] });
+  });
+
+  it('⚠️ 传 `allowPublish: true` —— 全部集已过审时提交会**直接上线**', async () => {
+    // 这是 `allowPublish` 允许上线的两条路之一（另一条是 b04 的审核通过）。
+    // 改 `false` 的话剧会永远停在 REJECTED，而创作者没有任何出路。
+    const { service } = makeService({
+      drama: dramaRow({
+        auditStatus: 'REJECTED',
+        freeEpisodeCount: 1,
+        cover: 'cover/42/a.jpg',
+      }),
+      // `updateMany` 不真的改库，所以 recompute 读到的仍是 APPROVED
+      episodeList: [episodeRow({ auditStatus: 'APPROVED' })],
+      totalEpisodes: 1,
+    });
+    const r = await service.submitDrama(CREATOR, 12);
+    expect(r.auditStatus).toBe('APPROVED');
+    expect(r.shelfStatus).toBe('ONLINE');
+  });
+
+  it('⚠️ 免费集数 0 也合法（全收费）', async () => {
+    const { service } = makeService({
+      drama: dramaRow({ auditStatus: 'DRAFT', freeEpisodeCount: 0 }),
+      episodeList: [episodeRow()],
+      totalEpisodes: 1,
+    });
+    await expect(service.submitDrama(CREATOR, 12)).resolves.toBeDefined();
+  });
+
+  it('⚠️ 写 `drama_audit_log`，`auditorId` 是**创作者**', async () => {
+    const { service, auditLogCreate } = OK();
+    await service.submitDrama(CREATOR, 12);
+    const data = (auditLogCreate.mock.calls[0]![0] as { data: Record<string, unknown> })
+      .data;
+    expect(data['auditorId']).toBe(CREATOR_ID);
+    expect(data['action']).toBe('PENDING');
+  });
+
+  it.each(['PENDING', 'APPROVED'] as const)('剧 %s 时提交 → 20410', async (status) => {
+    const { service } = makeService({
+      drama: dramaRow({ auditStatus: status }),
+      episodeList: [episodeRow()],
+    });
+    await expectBiz(service.submitDrama(CREATOR, 12), EC.DRAMA_STATE_FORBIDS_OPERATION);
+  });
+});
+
+describe('withdraw（5.5）', () => {
+  it.each([
+    ['PENDING', 'OFFLINE'],
+    ['APPROVED', 'OFFLINE'],
+    ['REJECTED', 'OFFLINE'],
+  ] as const)('剧 %s + %s → 可撤回', async (auditStatus, shelfStatus) => {
+    const { service } = makeService({
+      drama: dramaRow({ auditStatus, shelfStatus }),
+    });
+    await expect(service.withdrawDrama(CREATOR, 12)).resolves.toBeUndefined();
+  });
+
+  it('⚠️ `APPROVED + ONLINE` → `20412`（要先下架）', async () => {
+    const { service } = makeService({
+      drama: dramaRow({ auditStatus: 'APPROVED', shelfStatus: 'ONLINE' }),
+    });
+    await expectBiz(service.withdrawDrama(CREATOR, 12), EC.DRAMA_NOT_RETRACTABLE);
+  });
+
+  it('⚠️ `DRAFT` → `20412`（本来就是草稿，没什么可撤）', async () => {
+    const { service } = makeService({ drama: dramaRow({ auditStatus: 'DRAFT' }) });
+    await expectBiz(service.withdrawDrama(CREATOR, 12), EC.DRAMA_NOT_RETRACTABLE);
+  });
+
+  it('⚠️ **显式设置剧状态，不调 `recompute`**', async () => {
+    // 已上线过的剧会被 recompute 分支 ① 早退，靠它根本退不回 DRAFT
+    const { service, dramaUpdate } = makeService({
+      drama: dramaRow({ auditStatus: 'APPROVED', shelfStatus: 'OFFLINE' }),
+    });
+    await service.withdrawDrama(CREATOR, 12);
+    const data = (dramaUpdate.mock.calls[0]![0] as { data: Record<string, unknown> })
+      .data;
+    expect(data['auditStatus']).toBe('DRAFT');
+    expect(data['shelfStatus']).toBe('OFFLINE');
+  });
+
+  it('⚠️ 剧集一起回到 `DRAFT + OFFLINE`（只改剧会让审核员看到错状态）', async () => {
+    const { service, updateMany } = makeService({
+      drama: dramaRow({ auditStatus: 'PENDING' }),
+    });
+    await service.withdrawDrama(CREATOR, 12);
+    const data = (updateMany.mock.calls[0]![0] as { data: Record<string, unknown> })
+      .data;
+    expect(data['auditStatus']).toBe('DRAFT');
+    expect(data['shelfStatus']).toBe('OFFLINE');
+  });
+
+  it('⚠️ **不动 `approvedAt`** —— 那是既成事实，撤回不改变历史', async () => {
+    const { service, updateMany } = makeService({
+      drama: dramaRow({ auditStatus: 'APPROVED', shelfStatus: 'OFFLINE' }),
+    });
+    await service.withdrawDrama(CREATOR, 12);
+    const data = (updateMany.mock.calls[0]![0] as { data: Record<string, unknown> })
+      .data;
+    expect(data).not.toHaveProperty('approvedAt');
+  });
+
+  it('⚠️ **不清 `publishedAt`**（定价锁定靠它判断「曾经上线过」）', async () => {
+    const { service, dramaUpdate } = makeService({
+      drama: dramaRow({
+        auditStatus: 'APPROVED',
+        shelfStatus: 'OFFLINE',
+        publishedAt: new Date('2026-01-01'),
+      }),
+    });
+    await service.withdrawDrama(CREATOR, 12);
+    const data = (dramaUpdate.mock.calls[0]![0] as { data: Record<string, unknown> })
+      .data;
+    expect(data).not.toHaveProperty('publishedAt');
+  });
+});
+
+describe('shelf 上下架（5.10）', () => {
+  it('⚠️ 下架必须**联动剧集**（否则下架后内容照播）', async () => {
+    const { service, updateMany } = makeService({
+      drama: dramaRow({ auditStatus: 'APPROVED', shelfStatus: 'ONLINE' }),
+    });
+    await service.updateShelf(SUPER, 12, { shelfStatus: 'OFFLINE' });
+
+    const args = updateMany.mock.calls[0]![0] as {
+      where: Record<string, unknown>;
+      data: Record<string, unknown>;
+    };
+    expect(args.data['shelfStatus']).toBe('OFFLINE');
+    expect(args.where['shelfStatus']).toBe('ONLINE'); // 只动在线的
+    // ⚠️ `dramaId` 也要断言 —— 只断 `data`/`shelfStatus` 的话，
+    //    把 `dramaId` 改错（如改成常量）单测**照样全绿**，只有 e2e 抓得住
+    expect(args.where['dramaId']).toBe(12);
+  });
+
+  it('⚠️ 重新上架**只恢复 `auditStatus = APPROVED` 的集**', async () => {
+    // 用 `approvedAt` 会把被举报下架的违规集一起恢复上线 —— 举报处置形同虚设
+    const { service, updateMany } = makeService({
+      drama: dramaRow({ auditStatus: 'APPROVED', shelfStatus: 'OFFLINE' }),
+      // ⚠️ 必须有一集 `APPROVED` —— 上架前会数「有几集能恢复」，
+      //    一集都没有时直接拒绝（防「剧 ONLINE、零个 ONLINE 集」）
+      episodeList: [episodeRow({ auditStatus: 'APPROVED' })],
+    });
+    await service.updateShelf(SUPER, 12, { shelfStatus: 'ONLINE' });
+    const where = (updateMany.mock.calls[0]![0] as { where: Record<string, unknown> })
+      .where;
+    expect(where['auditStatus']).toBe('APPROVED');
+    expect(where).not.toHaveProperty('approvedAt');
+  });
+
+  it('⚠️ **没有可恢复的集时上架被拒**（防「剧 ONLINE、零个 ONLINE 集」）', async () => {
+    // 唯一一集被举报下架（`REJECTED`）→ 上架后剧在架、却一部可播的都没有，
+    // 而 c03/c05 按剧级 `APPROVED + ONLINE` 展示 —— 列表里有、点进去空。
+    // `recompute` 分支 ⑤ 的 `approved > 0` 守卫防的正是这个状态，
+    // 而 shelf 是绕过它的那扇门。
+    const { service } = makeService({
+      drama: dramaRow({ auditStatus: 'APPROVED', shelfStatus: 'OFFLINE' }),
+      episodeList: [
+        episodeRow({ auditStatus: 'REJECTED', approvedAt: new Date() }),
+      ],
+    });
+    await expectBiz(
+      service.updateShelf(SUPER, 12, { shelfStatus: 'ONLINE' }),
+      EC.DRAMA_STATE_FORBIDS_OPERATION,
+    );
+  });
+
+  it.each(['DRAFT', 'PENDING', 'REJECTED'] as const)(
+    '⚠️ 剧 %s 时上下架 → 20410（防「在架但打不开」）',
+    async (auditStatus) => {
+      const { service } = makeService({ drama: dramaRow({ auditStatus }) });
+      await expectBiz(
+        service.updateShelf(SUPER, 12, { shelfStatus: 'ONLINE' }),
+        EC.DRAMA_STATE_FORBIDS_OPERATION,
+      );
+    },
+  );
+
+  it('⚠️ 下架写**恰好一条** `DRAMA_OFFLINE`，且带上联动集数', async () => {
+    // ⚠️ 这条以前是**假守卫**（`expect(service).toBeDefined()` —— 恒真），
+    //    而且假 harness 里根本没有 `adminOperationLog`，变异只能靠
+    //    `TypeError` 变红。现在断言的是真行为。
+    //
+    //    `.toHaveBeenCalledTimes(1)` 是关键的一半：控制器上**不标**
+    //    `@LogAction`（动作名要按方向分，而它只接受静态字面量），
+    //    若哪天有人两处都写，就会变成两条 —— 这条会红。
+    const { service, tx } = makeService({
+      drama: dramaRow({ auditStatus: 'APPROVED', shelfStatus: 'ONLINE' }),
+      episodeList: [episodeRow({ shelfStatus: 'ONLINE' })],
+    });
+    await service.updateShelf(SUPER, 12, { shelfStatus: 'OFFLINE' });
+
+    const create = (tx as unknown as {
+      adminOperationLog: { create: ReturnType<typeof vi.fn> };
+    }).adminOperationLog.create;
+    expect(create).toHaveBeenCalledTimes(1);
+    const data = (create.mock.calls[0]![0] as { data: Record<string, unknown> })
+      .data;
+    expect(data['action']).toBe('DRAMA_OFFLINE');
+    expect(data['targetId']).toBe(12);
+  });
+
+  it('⚠️ 上架写 `DRAMA_ONLINE`（动作名按方向分，与 s00 登记的一致）', async () => {
+    const { service, tx } = makeService({
+      drama: dramaRow({ auditStatus: 'APPROVED', shelfStatus: 'OFFLINE' }),
+      episodeList: [episodeRow({ auditStatus: 'APPROVED' })],
+    });
+    await service.updateShelf(SUPER, 12, { shelfStatus: 'ONLINE' });
+    const create = (tx as unknown as {
+      adminOperationLog: { create: ReturnType<typeof vi.fn> };
+    }).adminOperationLog.create;
+    expect(
+      (create.mock.calls[0]![0] as { data: Record<string, unknown> }).data['action'],
+    ).toBe('DRAMA_ONLINE');
+  });
+});
+
+describe('sort / finish / free-episodes', () => {
+  it('sort 写库', async () => {
+    const { service, dramaUpdate } = makeService();
+    await service.updateSort(ADMIN as never, 12, { sort: 99 });
+    expect((dramaUpdate.mock.calls[0]![0] as { data: Record<string, unknown> }).data).toEqual({
+      sort: 99,
+    });
+  });
+
+  it('⚠️ sort **不受可编辑性矩阵约束**（它是运营配置，不是内容字段）', async () => {
+    const { service } = makeService({
+      drama: dramaRow({ auditStatus: 'PENDING' }),
+    });
+    await expect(
+      service.updateSort(ADMIN as never, 12, { sort: 1 }),
+    ).resolves.toBeDefined();
+  });
+
+  it('finish 双向可改，任何状态都行', async () => {
+    for (const auditStatus of ['DRAFT', 'PENDING', 'APPROVED'] as const) {
+      const { service, dramaUpdate } = makeService({ drama: dramaRow({ auditStatus }) });
+      await service.updateFinish(CREATOR, 12, { finishStatus: 'FINISHED' });
+      expect(
+        (dramaUpdate.mock.calls[0]![0] as { data: Record<string, unknown> }).data,
+      ).toEqual({ finishStatus: 'FINISHED' });
+    }
+  });
+
+  it('⚠️ free-episodes 改完**必须重跑 `isFree` 同步**', async () => {
+    const { service, updateMany } = makeService({
+      drama: dramaRow({ auditStatus: 'APPROVED' }),
+      totalEpisodes: 10,
+    });
+    await service.updateFreeEpisodes(SUPER, 12, { freeEpisodeCount: 3 });
+    expect(updateMany).toHaveBeenCalledTimes(2);
+  });
+
+  it('⚠️ free-episodes 的审计日志带 **before/after**（不是只有 after）', async () => {
+    // ⚠️ `s00-common` §6.3 第 3 条：拦截器拿不到变更前的值，所以钱相关的
+    //    操作必须由 Service 显式写 before/after。只记 `after` 的话，
+    //    事后判断不出「改没改过、改了多少」—— 而免费集数是转化率杠杆，
+    //    「昨天能免费看今天要付费」是客诉与退款的源头。
+    const { service, prisma } = makeService({
+      drama: dramaRow({ auditStatus: 'APPROVED', freeEpisodeCount: 2 }),
+      totalEpisodes: 10,
+    });
+    await service.updateFreeEpisodes(SUPER, 12, { freeEpisodeCount: 5 });
+
+    const create = (
+      prisma as unknown as {
+        adminOperationLog: { create: ReturnType<typeof vi.fn> };
+      }
+    ).adminOperationLog.create;
+    expect(create).toHaveBeenCalledTimes(1);
+    const data = (create.mock.calls[0]![0] as { data: Record<string, unknown> })
+      .data;
+    expect(data['action']).toBe('FREE_EPISODES');
+    expect(data['detail']).toEqual({ before: 2, after: 5 });
+  });
+
+  it('⚠️ free-episodes 上限**现算**（不读派生列）', async () => {
+    const { service } = makeService({
+      drama: dramaRow({ auditStatus: 'APPROVED' }),
+      totalEpisodes: 3,
+    });
+    await expectBiz(
+      service.updateFreeEpisodes(SUPER, 12, { freeEpisodeCount: 99 }),
+      EC.FREE_EPISODES_EXCEED_TOTAL,
+    );
+  });
+
+  it('⚠️ free-episodes 正好等于总集数 → 放行（边界 `≤`）', async () => {
+    const { service } = makeService({
+      drama: dramaRow({ auditStatus: 'APPROVED' }),
+      totalEpisodes: 3,
+    });
+    await expect(
+      service.updateFreeEpisodes(SUPER, 12, { freeEpisodeCount: 3 }),
+    ).resolves.toBeDefined();
+  });
+});
+
+describe('episodes/submit（批量，5.6）', () => {
+  const online = () =>
+    episodeRow({
+      drama: {
+        id: 12,
+        auditStatus: 'APPROVED',
+        shelfStatus: 'ONLINE',
+        freeEpisodeCount: 2,
+      },
+    });
+
+  it('⚠️ **归属是整体的**：混入别人的集 → 整体 20416', async () => {
+    // 不能「跳过查不到的」—— 那会让越权混入变成静默的部分成功
+    const { service } = makeService({ episodeList: [online()] }); // 只查到 1 条，请求 2 个
+    await expectBiz(
+      service.submitEpisodes(CREATOR, { ids: [88, 999] }),
+      EC.ADMIN_EPISODE_NOT_FOUND_OR_FORBIDDEN,
+    );
+  });
+
+  it('⚠️ **跨剧批量：任一剧不在架 → 整体 20410**（只看 `eps[0]` 的话会漏）', async () => {
+    // ⚠️ **这是 Critical 的守卫。** 同一个创作者名下可以有多部剧
+    //    （A 在架、B 是草稿），批量提交时 id 可以跨剧。早期实现只看
+    //    `eps[0]` 的剧状态 —— B 的集会被推进 `PENDING` 而 B 剧不在线，
+    //    此时审核员在 b04 的两个队列里**都看不到它**，创作者也删不掉它，
+    //    唯一出路是把 A 剧一起撤回。而且 `recompute` 还会把 B 剧拖成 `PENDING`。
+    const onlineDrama = {
+      id: 12,
+      auditStatus: 'APPROVED' as const,
+      shelfStatus: 'ONLINE' as const,
+      freeEpisodeCount: 2,
+    };
+    const draftDrama = {
+      id: 99,
+      auditStatus: 'DRAFT' as const,
+      shelfStatus: 'OFFLINE' as const,
+      freeEpisodeCount: 2,
+    };
+    const { service } = makeService({
+      episodeList: [
+        episodeRow({ id: 88, dramaId: 12, drama: onlineDrama }),
+        episodeRow({ id: 89, dramaId: 99, drama: draftDrama }),
+      ],
+    });
+    // 第一条是「好剧」的集 —— 只看它的话会放行
+    await expectBiz(
+      service.submitEpisodes(CREATOR, { ids: [88, 89] }),
+      EC.DRAMA_STATE_FORBIDS_OPERATION,
+    );
+  });
+
+  it('⚠️ **跨剧批量：每条审计日志用它自己的 `dramaId`**', async () => {
+    // 早期实现写的是 `dramaIds[0]` —— 会把 B 剧的提交记到 A 剧头上，事后追责必错。
+    // ⚠️ 必须是**两部都在架的剧**：同一部剧的两条日志用 `dramaIds[0]` 也会对，
+    //    那样这条用例就钉不住它（我第一次就是这么写的，变异存活）。
+    const online = (id: number) => ({
+      id,
+      auditStatus: 'APPROVED' as const,
+      shelfStatus: 'ONLINE' as const,
+      freeEpisodeCount: 2,
+    });
+    const { service, auditLogCreateMany } = makeService({
+      episodeList: [
+        episodeRow({ id: 88, dramaId: 12, drama: online(12) }),
+        episodeRow({ id: 89, dramaId: 99, drama: online(99) }),
+      ],
+    });
+    await service.submitEpisodes(CREATOR, { ids: [88, 89] });
+
+    const rows = (
+      auditLogCreateMany.mock.calls[0]![0] as { data: Array<{ dramaId: number }> }
+    ).data;
+    expect(rows.map((r) => r.dramaId)).toEqual([12, 99]);
+  });
+
+  it('⚠️ 剧不在架 → 20410（否则审核员在任何入口都看不到这些集）', async () => {
+    const { service } = makeService({
+      episodeList: [
+        episodeRow({
+          drama: {
+            id: 12,
+            auditStatus: 'APPROVED',
+            shelfStatus: 'OFFLINE',
+            freeEpisodeCount: 2,
+          },
+        }),
+      ],
+    });
+    await expectBiz(
+      service.submitEpisodes(CREATOR, { ids: [88] }),
+      EC.DRAMA_STATE_FORBIDS_OPERATION,
+    );
+  });
+
+  it('⚠️ 切片未就绪 → **报错而不是跳过**', async () => {
+    const { service } = makeService({
+      episodeList: [episodeRow({ ...online(), mediaStatus: 'PENDING' })],
+    });
+    await expectBiz(
+      service.submitEpisodes(CREATOR, { ids: [88] }),
+      EC.EPISODE_MEDIA_NOT_UPLOADED,
+    );
+  });
+
+  it('⚠️ `APPROVED` / `PENDING` 的集**跳过**（幂等），计入 `skipped`', async () => {
+    const { service } = makeService({
+      episodeList: [
+        episodeRow({ id: 88, auditStatus: 'APPROVED', drama: online().drama }),
+        episodeRow({ id: 89, auditStatus: 'PENDING', drama: online().drama }),
+        episodeRow({ id: 90, auditStatus: 'DRAFT', drama: online().drama }),
+      ],
+    });
+    const r = await service.submitEpisodes(CREATOR, { ids: [88, 89, 90] });
+    expect(r).toEqual({ processed: 1, skipped: 2 });
+  });
+
+  it('全部都已处理 → `{ processed: 0, skipped: n }`，不报错', async () => {
+    const { service } = makeService({
+      episodeList: [
+        episodeRow({ id: 88, auditStatus: 'APPROVED', drama: online().drama }),
+      ],
+    });
+    expect(await service.submitEpisodes(CREATOR, { ids: [88] })).toEqual({
+      processed: 0,
+      skipped: 1,
+    });
+  });
+});
+
+describe('reorder（5.8 的三个坑）', () => {
+  const three = () => [
+    episodeRow({ id: 88, epNo: 1 }),
+    episodeRow({ id: 89, epNo: 2 }),
+    episodeRow({ id: 90, epNo: 3 }),
+  ];
+
+  it('⚠️ 坑 1：混入**别的剧**的 episodeId → 20410', async () => {
+    const { service } = makeService({
+      drama: dramaRow({ auditStatus: 'DRAFT' }),
+      episodeList: three(),
+    });
+    await expectBiz(
+      service.reorderEpisodes(CREATOR, 12, { episodeIds: [88, 89, 999] }),
+      EC.DRAMA_STATE_FORBIDS_OPERATION,
+    );
+  });
+
+  it('⚠️ 坑 2：**少了** id → 20410（否则其余集永久留在偏移区间）', async () => {
+    const { service } = makeService({
+      drama: dramaRow({ auditStatus: 'DRAFT' }),
+      episodeList: three(),
+    });
+    await expectBiz(
+      service.reorderEpisodes(CREATOR, 12, { episodeIds: [88, 89] }),
+      EC.DRAMA_STATE_FORBIDS_OPERATION,
+    );
+  });
+
+  it('⚠️ 坑 2：**有重复** id → 20410', async () => {
+    // ⚠️ 这一条**只有重复检查能拦住**：`[88,88]` 的长度**等于**本剧集数（2），
+    //    且每个元素都在本剧里 —— 「数量对不对」「有没有混进别人的」两条都放过它，
+    //    靠的是 `uniq.size !== orderedIds.length`。
+    //    （`[88,88,89,90]` 那种写法会被「数量不符」先拦住，钉不住这一条。）
+    const { service } = makeService({
+      drama: dramaRow({ auditStatus: 'DRAFT' }),
+      episodeList: [episodeRow({ id: 88 }), episodeRow({ id: 89 })],
+    });
+    await expectBiz(
+      service.reorderEpisodes(CREATOR, 12, { episodeIds: [88, 88] }),
+      EC.DRAMA_STATE_FORBIDS_OPERATION,
+    );
+  });
+
+  it('合法排列 → 成功', async () => {
+    const { service } = makeService({
+      drama: dramaRow({ auditStatus: 'DRAFT' }),
+      episodeList: three(),
+    });
+    await expect(
+      service.reorderEpisodes(CREATOR, 12, { episodeIds: [90, 88, 89] }),
+    ).resolves.toBeUndefined();
+  });
+
+  it('⚠️ 坑 3：**重跑 `isFree` 同步**（`epNo` 全变了）', async () => {
+    const { service, updateMany } = makeService({
+      drama: dramaRow({ auditStatus: 'DRAFT', freeEpisodeCount: 1 }),
+      episodeList: three(),
+    });
+    await service.reorderEpisodes(CREATOR, 12, { episodeIds: [90, 88, 89] });
+    // 2 次写回 epNo + 2 次 isFree 同步
+    const isFreeCalls = updateMany.mock.calls.filter((c) =>
+      'isFree' in ((c[0] as { data: Record<string, unknown> }).data ?? {}),
+    );
+    expect(isFreeCalls).toHaveLength(2);
+  });
+
+  it('⚠️ 写回的 `where` 里**带 `dramaId`**（纵深防御）', async () => {
+    const { service, updateMany } = makeService({
+      drama: dramaRow({ auditStatus: 'DRAFT' }),
+      episodeList: three(),
+    });
+    await service.reorderEpisodes(CREATOR, 12, { episodeIds: [90, 88, 89] });
+    const writeBacks = updateMany.mock.calls.filter(
+      (c) => 'epNo' in ((c[0] as { data: Record<string, unknown> }).data ?? {}),
+    );
+    for (const c of writeBacks) {
+      expect((c[0] as { where: Record<string, unknown> }).where['dramaId']).toBe(12);
+    }
+  });
+
+  it.each(['APPROVED', 'PENDING'] as const)('⚠️ 剧 %s 时重排 → 20410', async (auditStatus) => {
+    const { service } = makeService({
+      drama: dramaRow({ auditStatus }),
+      episodeList: three(),
+    });
+    await expectBiz(
+      service.reorderEpisodes(CREATOR, 12, { episodeIds: [88, 89, 90] }),
+      EC.DRAMA_STATE_FORBIDS_OPERATION,
+    );
   });
 });
 

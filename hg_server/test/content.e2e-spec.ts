@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { AppModule } from '../src/app.module.js';
 import { configureApp } from '../src/bootstrap.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
+import { CosService } from '../src/common/storage/cos.service.js';
 
 /**
  * b03-content 批 1 的 e2e（剧 / 剧集 CRUD）。
@@ -24,12 +25,38 @@ import { PrismaService } from '../src/prisma/prisma.service.js';
  *
  * 用例自带账号与剧集，不依赖 `npm run seed`。
  */
-describe('AdminContent (e2e)', () => {
+// ⚠️ 本 spec 连的是**远程** MySQL，一个用例动辄十几次往返 —— 5s 会掐断
+//    进行中的请求，而**掐断留下的数据库行锁会把 `afterAll` 也堵死**。
+//    只给这个文件放宽，不动全局配置（见 `vitest.config.e2e.ts` 的说明）。
+describe('AdminContent (e2e)', { timeout: 30_000, hookTimeout: 30_000 }, () => {
   let app: INestApplication;
   let prisma: PrismaService;
+  let cos: CosService;
 
+  /** 本用例上传到 COS 的封面键，跑完清理 */
+  const uploadedCovers: string[] = [];
+
+  /**
+   * 造一个**真实存在**的封面对象。
+   *
+   * ⚠️ 必须真的传上去 —— `20403` 的判据是「问 COS 这个对象在不在」，
+   * 随便填一个路径会被判成「封面不存在」，那条用例就测不到它想测的东西。
+   */
   const suffix = Date.now().toString(36);
   const password = 'e2ePass123';
+
+  /**
+   * 造一个**真实存在**的封面对象，返回它的桶内相对路径。
+   *
+   * ⚠️ 必须真的传上去 —— `20403` 的判据是「问 COS 这个对象在不在」，
+   * 随便填一个路径会被判成「封面不存在」，那些用例就测不到它们想测的东西。
+   */
+  async function makeCover(): Promise<string> {
+    const key = `cover/${creatorAId}/e2e-${suffix}-${uploadedCovers.length}.jpg`;
+    await cos.putObject(key, Buffer.from('fake-image-bytes'), 'image/jpeg');
+    uploadedCovers.push(key);
+    return key;
+  }
 
   const API = '/api/admin/content';
 
@@ -80,12 +107,17 @@ describe('AdminContent (e2e)', () => {
       auditStatus?: 'DRAFT' | 'PENDING' | 'APPROVED' | 'REJECTED';
       shelfStatus?: 'ONLINE' | 'OFFLINE';
       publishedAt?: Date | null;
+      cover?: string;
+      categoryId?: number | null;
+      freeEpisodeCount?: number;
     } = {},
   ): Promise<number> {
     const d = await prisma.drama.create({
       data: {
         title: `E2E 剧 ${suffix}`,
-        cover: '',
+        cover: over.cover ?? '',
+        categoryId: over.categoryId ?? null,
+        freeEpisodeCount: over.freeEpisodeCount ?? 2,
         creatorId,
         auditStatus: over.auditStatus ?? 'DRAFT',
         shelfStatus: over.shelfStatus ?? 'OFFLINE',
@@ -102,7 +134,10 @@ describe('AdminContent (e2e)', () => {
     over: {
       approvedAt?: Date | null;
       auditStatus?: 'DRAFT' | 'PENDING' | 'APPROVED' | 'REJECTED';
+      shelfStatus?: 'ONLINE' | 'OFFLINE';
+      mediaStatus?: 'PENDING' | 'UPLOADING' | 'READY' | 'INVALID';
       epNo?: number;
+      videoUrl?: string | null;
     } = {},
   ): Promise<number> {
     const ep = await prisma.dramaEpisode.create({
@@ -110,6 +145,9 @@ describe('AdminContent (e2e)', () => {
         dramaId,
         epNo: over.epNo ?? 1,
         auditStatus: over.auditStatus ?? 'DRAFT',
+        shelfStatus: over.shelfStatus ?? 'OFFLINE',
+        mediaStatus: over.mediaStatus ?? 'PENDING',
+        videoUrl: over.videoUrl === undefined ? null : over.videoUrl,
         approvedAt: over.approvedAt ?? null,
       },
     });
@@ -126,6 +164,7 @@ describe('AdminContent (e2e)', () => {
     await app.listen(0);
 
     prisma = app.get(PrismaService);
+    cos = app.get(CosService);
 
     const sup = await makeAccount('SUPER_ADMIN', 'super');
     const adm = await makeAccount('ADMIN', 'admin');
@@ -143,6 +182,10 @@ describe('AdminContent (e2e)', () => {
   });
 
   afterAll(async () => {
+    // 先清 COS 上造的封面（不删会污染桶）
+    for (const key of uploadedCovers) {
+      await cos.deleteObject(key).catch(() => undefined);
+    }
     // ⚠️ 顺序：日志 → 剧集 → 剧 → 管理员（外键都是 Restrict）
     await prisma.adminOperationLog.deleteMany({
       where: { adminUserId: { in: adminIds } },
@@ -175,6 +218,14 @@ describe('AdminContent (e2e)', () => {
         ['post', `${API}/dramas/${dramaAId}/episodes`, { title: 'x' }],
         ['put', `${API}/episodes/1`, { title: 'x' }],
         ['delete', `${API}/episodes/1`],
+        // ── 批 2 ──
+        ['post', `${API}/dramas/${dramaAId}/submit`],
+        ['post', `${API}/dramas/${dramaAId}/withdraw`],
+        ['put', `${API}/dramas/${dramaAId}/shelf`, { shelfStatus: 'OFFLINE' }],
+        ['put', `${API}/dramas/${dramaAId}/finish`, { finishStatus: 'FINISHED' }],
+        ['put', `${API}/dramas/${dramaAId}/free-episodes`, { freeEpisodeCount: 0 }],
+        ['post', `${API}/episodes/submit`, { ids: [1] }],
+        ['put', `${API}/dramas/${dramaAId}/episodes/reorder`, { episodeIds: [1] }],
       ];
 
       for (const [method, path, body] of probes) {
@@ -184,6 +235,30 @@ describe('AdminContent (e2e)', () => {
           .send(body ?? {});
         expect(res.body.code, `${method.toUpperCase()} ${path}`).toBe(20102);
       }
+    });
+
+    /**
+     * ⚠️ **`sort` 是本模块唯一给 ADMIN 的写接口**，也是 `RolesGuard`
+     * fail-open 之下唯一能拦住**创作者**的地方 —— 所以两个方向都要测。
+     *
+     * 它在 `c04-feed` 的推荐流打分里是人工加权项：创作者自己调等于
+     * 给自己加曝光，且字段一旦对创作者开放，所有人都会拉满、权重失效。
+     */
+    it('⚠️ ADMIN 调 `sort` → **成功**（它属运营配置，不属内容生产）', async () => {
+      const res = await request(app.getHttpServer())
+        .put(`${API}/dramas/${dramaAId}/sort`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ sort: 42 });
+      expect(res.body.code).toBe(0);
+      expect(res.body.data.sort).toBe(42);
+    });
+
+    it('⚠️ **CREATOR 调 `sort` → 20102**（不许给自己刷曝光）', async () => {
+      const res = await request(app.getHttpServer())
+        .put(`${API}/dramas/${dramaAId}/sort`)
+        .set('Authorization', `Bearer ${creatorAToken}`)
+        .send({ sort: 9999 });
+      expect(res.body.code).toBe(20102);
     });
 
     it('ADMIN **可以**读列表与详情（内容只读是允许的）', async () => {
@@ -496,6 +571,285 @@ describe('AdminContent (e2e)', () => {
     });
   });
 
+  // ══════════════════════════ 状态流转（批 2）══════════════════════════
+
+  describe('withdraw（5.5）', () => {
+    it('⚠️ `PENDING` 的剧可撤回 → **剧与集都回到 DRAFT**', async () => {
+      const id = await seedDrama(creatorAId, { auditStatus: 'PENDING' });
+      const epId = await seedEpisode(id, { auditStatus: 'PENDING' });
+
+      const res = await request(app.getHttpServer())
+        .post(`${API}/dramas/${id}/withdraw`)
+        .set('Authorization', `Bearer ${creatorAToken}`);
+      expect(res.body.code).toBe(0);
+
+      const drama = await prisma.drama.findUniqueOrThrow({ where: { id } });
+      const ep = await prisma.dramaEpisode.findUniqueOrThrow({
+        where: { id: epId },
+      });
+      expect(drama.auditStatus).toBe('DRAFT');
+      // ⚠️ 只改剧不改集的话，重新提审时审核员看到的集状态是错的
+      expect(ep.auditStatus).toBe('DRAFT');
+      expect(ep.shelfStatus).toBe('OFFLINE');
+    });
+
+    it('⚠️ `APPROVED + ONLINE` → `20412`（要先下架）', async () => {
+      const id = await seedDrama(creatorAId, {
+        auditStatus: 'APPROVED',
+        shelfStatus: 'ONLINE',
+      });
+      const res = await request(app.getHttpServer())
+        .post(`${API}/dramas/${id}/withdraw`)
+        .set('Authorization', `Bearer ${creatorAToken}`);
+      expect(res.body.code).toBe(20412);
+    });
+
+    it('⚠️ **`REJECTED + OFFLINE` 也能撤回**（重审被驳后的唯一出路）', async () => {
+      // 漏掉这条会让「下架重审被驳回」变成死胡同：集被锁定改不了、
+      // 删不掉、重新提交只会再被驳回一次 —— 整部剧作废
+      const id = await seedDrama(creatorAId, {
+        auditStatus: 'REJECTED',
+        shelfStatus: 'OFFLINE',
+        publishedAt: new Date(),
+      });
+      const res = await request(app.getHttpServer())
+        .post(`${API}/dramas/${id}/withdraw`)
+        .set('Authorization', `Bearer ${creatorAToken}`);
+      expect(res.body.code).toBe(0);
+    });
+
+    it('⚠️ 撤回**不清 `publishedAt`**（定价锁定靠它判断「曾经上线过」）', async () => {
+      const when = new Date('2026-01-01T00:00:00Z');
+      const id = await seedDrama(creatorAId, {
+        auditStatus: 'APPROVED',
+        shelfStatus: 'OFFLINE',
+        publishedAt: when,
+      });
+      await request(app.getHttpServer())
+        .post(`${API}/dramas/${id}/withdraw`)
+        .set('Authorization', `Bearer ${creatorAToken}`);
+
+      const after = await prisma.drama.findUniqueOrThrow({ where: { id } });
+      expect(after.publishedAt?.toISOString()).toBe(when.toISOString());
+    });
+  });
+
+  describe('shelf 上下架（5.10）', () => {
+    it('⚠️ **下架必须联动剧集**（否则下架后内容照播）', async () => {
+      const id = await seedDrama(creatorAId, {
+        auditStatus: 'APPROVED',
+        shelfStatus: 'ONLINE',
+      });
+      const epId = await seedEpisode(id, {
+        auditStatus: 'APPROVED',
+        shelfStatus: 'ONLINE',
+      });
+
+      const res = await request(app.getHttpServer())
+        .put(`${API}/dramas/${id}/shelf`)
+        .set('Authorization', `Bearer ${superToken}`)
+        .send({ shelfStatus: 'OFFLINE' });
+      expect(res.body.code).toBe(0);
+
+      const ep = await prisma.dramaEpisode.findUniqueOrThrow({
+        where: { id: epId },
+      });
+      expect(ep.shelfStatus).toBe('OFFLINE');
+    });
+
+    it('⚠️ 重新上架**只恢复 `auditStatus = APPROVED` 的集**', async () => {
+      // 用 `approvedAt` 判会把被举报下架的违规集一起恢复上线
+      const id = await seedDrama(creatorAId, {
+        auditStatus: 'APPROVED',
+        shelfStatus: 'OFFLINE',
+      });
+      const good = await seedEpisode(id, {
+        epNo: 1,
+        auditStatus: 'APPROVED',
+        approvedAt: new Date(),
+        shelfStatus: 'OFFLINE',
+      });
+      // 被举报处置过的集：`approvedAt` 非空，但 `auditStatus` 是 REJECTED
+      const reported = await seedEpisode(id, {
+        epNo: 2,
+        auditStatus: 'REJECTED',
+        approvedAt: new Date(),
+        shelfStatus: 'OFFLINE',
+      });
+
+      await request(app.getHttpServer())
+        .put(`${API}/dramas/${id}/shelf`)
+        .set('Authorization', `Bearer ${superToken}`)
+        .send({ shelfStatus: 'ONLINE' });
+
+      const goodEp = await prisma.dramaEpisode.findUniqueOrThrow({ where: { id: good } });
+      const badEp = await prisma.dramaEpisode.findUniqueOrThrow({ where: { id: reported } });
+      expect(goodEp.shelfStatus).toBe('ONLINE');
+      expect(badEp.shelfStatus).toBe('OFFLINE'); // ← 举报处置没有被推翻
+    });
+
+    it('⚠️ 未过审的剧不能上架 → `20410`（防「在架但打不开」）', async () => {
+      const id = await seedDrama(creatorAId, { auditStatus: 'DRAFT' });
+      const res = await request(app.getHttpServer())
+        .put(`${API}/dramas/${id}/shelf`)
+        .set('Authorization', `Bearer ${superToken}`)
+        .send({ shelfStatus: 'ONLINE' });
+      expect(res.body.code).toBe(20410);
+    });
+  });
+
+  describe('reorder（5.8 的三个坑）', () => {
+    async function threeEpisodes(dramaId: number) {
+      return [
+        await seedEpisode(dramaId, { epNo: 1 }),
+        await seedEpisode(dramaId, { epNo: 2 }),
+        await seedEpisode(dramaId, { epNo: 3 }),
+      ];
+    }
+
+    it('合法重排 → `epNo` 按新顺序写回', async () => {
+      const id = await seedDrama(creatorAId);
+      const [a, b, c] = await threeEpisodes(id);
+
+      const res = await request(app.getHttpServer())
+        .put(`${API}/dramas/${id}/episodes/reorder`)
+        .set('Authorization', `Bearer ${creatorAToken}`)
+        .send({ episodeIds: [c, a, b] });
+      expect(res.body.code).toBe(0);
+
+      const rows = await prisma.dramaEpisode.findMany({
+        where: { dramaId: id },
+        orderBy: { epNo: 'asc' },
+        select: { id: true, epNo: true },
+      });
+      expect(rows.map((r) => r.id)).toEqual([c, a, b]);
+      expect(rows.map((r) => r.epNo)).toEqual([1, 2, 3]);
+    });
+
+    it('⚠️ 坑 1：混入**别的剧**的 episodeId → `20410`，且别人的顺序没变', async () => {
+      const mine = await seedDrama(creatorAId);
+      const [a] = await threeEpisodes(mine);
+      const other = await seedDrama(creatorBId);
+      const [otherEp] = await threeEpisodes(other);
+
+      const res = await request(app.getHttpServer())
+        .put(`${API}/dramas/${mine}/episodes/reorder`)
+        .set('Authorization', `Bearer ${creatorAToken}`)
+        .send({ episodeIds: [a, otherEp] });
+      expect(res.body.code).toBe(20410);
+
+      // ⚠️ 关键：**别人的集顺序没被改**
+      const after = await prisma.dramaEpisode.findUniqueOrThrow({
+        where: { id: otherEp },
+      });
+      expect(after.epNo).toBe(1);
+    });
+
+    it('⚠️ 坑 2：id 少了一个 → `20410`（否则其余集永久留在偏移区间）', async () => {
+      const id = await seedDrama(creatorAId);
+      const [a, b] = await threeEpisodes(id);
+
+      const res = await request(app.getHttpServer())
+        .put(`${API}/dramas/${id}/episodes/reorder`)
+        .set('Authorization', `Bearer ${creatorAToken}`)
+        .send({ episodeIds: [a, b] }); // 少了第三个
+      expect(res.body.code).toBe(20410);
+    });
+
+    it('⚠️ 坑 3：重排后 `isFree` 跟着 `epNo` 走', async () => {
+      const id = await seedDrama(creatorAId, { freeEpisodeCount: 1 });
+      const [a, b, c] = await threeEpisodes(id);
+
+      const res = await request(app.getHttpServer())
+        .put(`${API}/dramas/${id}/episodes/reorder`)
+        .set('Authorization', `Bearer ${creatorAToken}`)
+        .send({ episodeIds: [c, a, b] });
+      expect(res.body.code).toBe(0);
+
+      const rows = await prisma.dramaEpisode.findMany({
+        where: { dramaId: id },
+        orderBy: { epNo: 'asc' },
+        select: { id: true, isFree: true },
+      });
+      // 免费窗口是「第 1 集」—— 重排后应该是 `c` 免费，而不是原来的 `a`
+      expect(rows.map((r) => [r.id, r.isFree])).toEqual([
+        [c, true],
+        [a, false],
+        [b, false],
+      ]);
+    });
+
+    it('⚠️ 在架的剧不能重排 → `20410`', async () => {
+      const id = await seedDrama(creatorAId, {
+        auditStatus: 'APPROVED',
+        shelfStatus: 'ONLINE',
+      });
+      const eps = await threeEpisodes(id);
+      const res = await request(app.getHttpServer())
+        .put(`${API}/dramas/${id}/episodes/reorder`)
+        .set('Authorization', `Bearer ${creatorAToken}`)
+        .send({ episodeIds: eps });
+      expect(res.body.code).toBe(20410);
+    });
+  });
+
+  describe('episodes/submit（增量集）', () => {
+    it('⚠️ 剧不在架时提交增量集 → `20410`', async () => {
+      const id = await seedDrama(creatorAId, {
+        auditStatus: 'APPROVED',
+        shelfStatus: 'OFFLINE',
+      });
+      const epId = await seedEpisode(id, { auditStatus: 'DRAFT' });
+
+      const res = await request(app.getHttpServer())
+        .post(`${API}/episodes/submit`)
+        .set('Authorization', `Bearer ${creatorAToken}`)
+        .send({ ids: [epId] });
+      // 剧不在线时提交，审核员在任何入口都看不到这一集
+      expect(res.body.code).toBe(20410);
+    });
+
+    it('⚠️ 混入别人的集 → 整体 `20416`，自己的也没被推进', async () => {
+      const mine = await seedDrama(creatorAId, {
+        auditStatus: 'APPROVED',
+        shelfStatus: 'ONLINE',
+      });
+      const myEp = await seedEpisode(mine, { auditStatus: 'DRAFT' });
+      const other = await seedDrama(creatorBId, {
+        auditStatus: 'APPROVED',
+        shelfStatus: 'ONLINE',
+      });
+      const otherEp = await seedEpisode(other, { auditStatus: 'DRAFT' });
+
+      const res = await request(app.getHttpServer())
+        .post(`${API}/episodes/submit`)
+        .set('Authorization', `Bearer ${creatorAToken}`)
+        .send({ ids: [myEp, otherEp] });
+      expect(res.body.code).toBe(20416);
+
+      const after = await prisma.dramaEpisode.findUniqueOrThrow({
+        where: { id: myEp },
+      });
+      expect(after.auditStatus).toBe('DRAFT'); // 不能被部分推进
+    });
+
+    it('⚠️ 切片未就绪 → `20414`（报错而不是跳过）', async () => {
+      const id = await seedDrama(creatorAId, {
+        auditStatus: 'APPROVED',
+        shelfStatus: 'ONLINE',
+      });
+      const epId = await seedEpisode(id, {
+        auditStatus: 'DRAFT',
+        mediaStatus: 'PENDING',
+      });
+      const res = await request(app.getHttpServer())
+        .post(`${API}/episodes/submit`)
+        .set('Authorization', `Bearer ${creatorAToken}`)
+        .send({ ids: [epId] });
+      expect(res.body.code).toBe(20414);
+    });
+  });
+
   // ══════════════════════════ 删除 ══════════════════════════
 
   describe('删除（5.9 / 5.12）', () => {
@@ -603,6 +957,62 @@ describe('AdminContent (e2e)', () => {
       expect(after.shelfStatus).toBe('OFFLINE');
       // ⚠️ 关键：`publishedAt` 必须还是 null —— 一旦落库定价就永久锁死
       expect(after.publishedAt).toBeNull();
+    });
+
+    /**
+     * ⚠️ **这一条是 `allowPublish` 的另一半** —— 上面的删除用例证明
+     * 「删集不能让剧上线」，这条证明「提交可以让剧上线」。
+     * 两者合起来才是「上线必须经过显式发布意图」。
+     */
+    it('⚠️ **重新 submit 能让剧上线**（删集后的唯一出路，且跑完整六项前置）', async () => {
+      const cover = await makeCover();
+      const id = await seedDrama(creatorAId, {
+        auditStatus: 'REJECTED',
+        cover,
+        // ⚠️ 只有 1 集，`freeEpisodeCount` 必须 ≤ 1 —— 默认值 2 会先撞 `20406`
+        freeEpisodeCount: 1,
+        categoryId: null, // 故意留空，先撞 20407
+      });
+      await seedEpisode(id, {
+        epNo: 1,
+        auditStatus: 'APPROVED',
+        approvedAt: new Date(),
+        mediaStatus: 'READY',
+        videoUrl: 'hls/1/1/x/index.m3u8',
+      });
+
+      const submit = () =>
+        request(app.getHttpServer())
+          .post(`${API}/dramas/${id}/submit`)
+          .set('Authorization', `Bearer ${creatorAToken}`);
+
+      // ① 没分类 → 20407（证明提交**真的**跑了六项前置，不是空转）
+      expect((await submit()).body.code).toBe(20407);
+
+      // ② 补上分类 → 全部集已过审 → **直接上线**
+      await prisma.drama.update({ where: { id }, data: { categoryId: 1 } });
+      const ok = await submit();
+      expect(ok.body.code).toBe(0);
+      expect(ok.body.data.auditStatus).toBe('APPROVED');
+      expect(ok.body.data.shelfStatus).toBe('ONLINE');
+      expect(ok.body.data.publishedAt).not.toBeNull();
+    });
+
+    it('⚠️ 提交会跑「切片就绪」校验 → 20404 且带 `data.episodeIds`', async () => {
+      const cover = await makeCover();
+      const id = await seedDrama(creatorAId, {
+        cover,
+        categoryId: 1,
+        freeEpisodeCount: 1,
+      });
+      await seedEpisode(id, { epNo: 1, mediaStatus: 'PENDING' }); // 没传片
+
+      const res = await request(app.getHttpServer())
+        .post(`${API}/dramas/${id}/submit`)
+        .set('Authorization', `Bearer ${creatorAToken}`);
+
+      expect(res.body.code).toBe(20404);
+      expect(res.body.data.episodeIds).toHaveLength(1);
     });
 
     it('⚠️ 删集**不会**删掉 `drama_audit_log`（外键 SET NULL，日志要保留）', async () => {

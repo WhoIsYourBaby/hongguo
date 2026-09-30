@@ -1,11 +1,13 @@
 import { Type } from 'class-transformer';
 import {
+  ArrayNotEmpty,
   IsArray,
   IsEnum,
   IsInt,
   IsOptional,
   IsString,
   Length,
+  Max,
   MaxLength,
   Min,
 } from 'class-validator';
@@ -192,4 +194,81 @@ export class ListEpisodesDto extends PageQueryDto {
   @IsOptional()
   @IsEnum(AuditStatus)
   auditStatus?: AuditStatus;
+}
+
+// ────────────────────────── 状态流转（批 2）──────────────────────────
+
+/**
+ * 上下架。**仅超管**。
+ *
+ * ⚠️ 服务端会**联动剧集**：只改 `drama.shelfStatus` 的话剧集仍是 `ONLINE`，
+ * 而 `c05-play` 的播放闸门只校验剧集级状态 —— **下架后内容照播**。
+ * 下架是处置违规内容的唯一手段，失效即合规事故（见 5.10）。
+ */
+export class UpdateShelfDto {
+  @IsEnum(ShelfStatus)
+  shelfStatus!: ShelfStatus;
+}
+
+/**
+ * 推荐加权。**ADMIN + 超管**（`drama:sort`），创作者不可（自我推广）。
+ *
+ * ⚠️ **必须带上界。** `drama.sort` 在 MySQL 里是 32 位有符号 `Int`，
+ * 传 `3000000000` 会由数据库抛错 → 全局过滤器统一压成 `90002`
+ * 「数据库操作异常」+ HTTP 500，运营只会以为"没保存成功"。
+ * 负值则会让 `c04-feed` 的打分被反向拉低。
+ *
+ * 区间取 ±9999 —— 它是**相对权重**，没有量纲，四位数字够任何编排场景用。
+ */
+export class UpdateSortDto {
+  @IsInt()
+  @Min(-9999)
+  @Max(9999)
+  sort!: number;
+}
+
+/** 标记完结 / 连载中。**任何状态都可改，双向**（不影响任何鉴权判定） */
+export class UpdateFinishDto {
+  @IsEnum(FinishStatus)
+  finishStatus!: FinishStatus;
+}
+
+/**
+ * 调整免费集数。**仅超管**（转化率杠杆，见 5.1 硬规则 3）。
+ *
+ * ⚠️ 上限是**现算**的 `totalEpisodes`，不读派生列 —— 见 5.4 的 `20406` 说明。
+ */
+export class UpdateFreeEpisodesDto {
+  @IsInt()
+  @Min(0)
+  freeEpisodeCount!: number;
+}
+
+/**
+ * 增量集提交审核（批量）。
+ *
+ * ⚠️ 形状与 `s01-upload` §四 ⑤ 已写死的一致 —— 那边的上传流程结束就是调它。
+ *
+ * ⚠️ 归属校验是**整体**的：任一 id 不属于调用者可操作的剧就整体拒绝（`20416`），
+ * 不能「跳过查不到的」—— 那会让「A 提交时混进 B 的集」变成静默的部分成功。
+ */
+export class SubmitEpisodesDto {
+  @IsArray()
+  @ArrayNotEmpty()
+  @IsInt({ each: true })
+  ids!: number[];
+}
+
+/**
+ * 剧集重排。
+ *
+ * ⚠️ 必须是**本剧全部剧集的一个排列** —— 少了、多了、有重复、混进别人的，
+ * 一律 `20410`。只传一部分的话，其余集会永久留在 `epNo` 的偏移区间里，
+ * 而 `isFree` 是按 `epNo` 判的（见 5.8）。
+ */
+export class ReorderEpisodesDto {
+  @IsArray()
+  @ArrayNotEmpty()
+  @IsInt({ each: true })
+  episodeIds!: number[];
 }
