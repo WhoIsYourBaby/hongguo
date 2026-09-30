@@ -118,6 +118,52 @@ await prisma.$transaction(async (tx) => {
 **权限**：`OFFLINE_DRAMA` 复用 `b03-content` 5.10 的下架逻辑（剧 + 全部在线集 → `OFFLINE`），
 **仅 `SUPER_ADMIN` 可选**。`ADMIN` 对剧集举报只能选 `OFFLINE_EPISODE` 或 `REJECT`。
 
+---
+
+### ⚠️ 上线本模块前的数据前置：回填 `approved_at`
+
+`drama_episode.approved_at`（「这一集播出过」，见 `b03-content` 0.1）在迁移里是用
+**当前审核状态**反推回填的：
+
+```sql
+UPDATE drama_episode SET approved_at = updated_at
+WHERE audit_status = 'APPROVED' AND approved_at IS NULL;
+```
+
+**本模块恰好会打破这个前提** —— `OFFLINE_EPISODE` 把一个**已播出**的集
+`audit_status` 改成 `REJECTED`，那类行会被上面的 `WHERE` **整类跳过**，
+`approved_at` 留 NULL → 被 `b03` 判定为「从未播出过」。
+
+**实际影响有限**：`b03` 的删集判定链还有第 ④ 条「零用户数据」，
+而指向 `drama_episode` 的用户数据表恰好就是它数的四张
+（`episode_unlock` / `play_history` / `comment` / `user_like`）——
+所以**有用户数据的集一定被拦住**。漏过去的只有
+「**播过、但一次都没被人看过**」的集（举报本身可以落在这种集上，
+因为 `c06` 的举报创建不校验目标可见性）。后果是**举报处置的证据可被删除**。
+
+**为什么现在没有影响**：`b04`（`approved_at` 的唯一写入端）尚未实现，
+库里也没有「b04 之前就过审」的历史行。**本模块上线后**才会出现这种行。
+
+#### ⚠️ 部署本模块时，必须在同一次迁移里做一次回填
+
+用**比 `audit_status` 可靠得多的信号** —— `drama_audit_log` 记着每一次
+「通过」的**事件**，不受后续状态改写影响：
+
+```sql
+UPDATE drama_episode e
+   SET approved_at = COALESCE(
+         (SELECT MAX(l.created_at) FROM drama_audit_log l
+           WHERE l.episode_id = e.id AND l.action = 'APPROVED'),
+         e.updated_at)
+ WHERE e.approved_at IS NULL
+   AND EXISTS (SELECT 1 FROM drama_audit_log l
+                WHERE l.episode_id = e.id AND l.action = 'APPROVED');
+```
+
+> `drama_audit_log.episode_id` 对 `drama_episode` 是 **SET NULL**
+> （`20260928160501_init/migration.sql:455`），所以删过集的行会取不到 ——
+> 那些集已经不在了，不影响。
+
 两者都**必须写 `admin_operation_log`**。
 
 ## 三、涉及数据表

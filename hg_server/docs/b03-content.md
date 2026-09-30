@@ -131,12 +131,24 @@ if (episodeAudit ∈ {APPROVED, PENDING}) → 10415           // ②
 // ── b03-content 区间，20415 之后 ──
 ADMIN_EPISODE_NOT_FOUND_OR_FORBIDDEN: 20416,
 EPISODE_HAS_USER_DATA: 20417,
+DRAMA_TAXONOMY_INVALID: 20418,
 ```
 
 ```ts
 [EC.ADMIN_EPISODE_NOT_FOUND_OR_FORBIDDEN]: '剧集不存在或无权访问',
 [EC.EPISODE_HAS_USER_DATA]: '该剧集已有用户数据（解锁/观看/评论），只能下架不能删除',
+[EC.DRAMA_TAXONOMY_INVALID]: '分类或标签不存在',
 ```
+
+> **`20418` 是把 500 转成业务码的必需步骤**：`drama.category_id` 与
+> `drama_tag.tag_id` 都是必填外键，**插入不存在的 id 会撞 `P2003`**
+> → 全局过滤器映射成 `90002` + HTTP 500。
+>
+> ⚠️ 别被 `category_id` 的 **`SET NULL`** 误导 —— 那说的是**删除方向**
+> （删分类时把剧的分类清空），**插入时外键照样要存在**。
+>
+> 尤其要紧：分类/标签的写接口在**批 3**、`tag` 表当前是空的 ——
+> 不校验的话，今天任何非空 `tagIds` 都必然 500。
 
 > ⚠️ **`20416` 的常量名不能叫 `EPISODE_NOT_FOUND_OR_FORBIDDEN`** ——
 > 那个名字**已经被 s01 占了**（`error-code.ts:27`，值 `10408`，
@@ -318,6 +330,27 @@ EPISODE_HAS_USER_DATA: 20417,
 > **「下架中」= `APPROVED + OFFLINE`**（超管下架后的状态）。
 > 这是「上线后想改内容」的唯一合法入口。
 
+> ### ⚠️ 钱组的两条判据是**合取**，不是二选一
+>
+> 「内容字段」（`title` / `cover` / `categoryId` / `tagIds`…）与「钱字段」
+> （`episodePriceCoin` / `freeEpisodeCount`）分组只是**为了用不同的错误码**，
+> 不代表判据互斥。**每一组都必须先过 `auditStatus ∈ {DRAFT, REJECTED}`**：
+>
+> | 字段 | 判据 |
+> |---|---|
+> | 内容字段 | `auditStatus ∈ {DRAFT, REJECTED}` → 否则 `20410` |
+> | `episodePriceCoin` | 同上 **且** `publishedAt IS NULL` → 否则 **`20411`** |
+> | `freeEpisodeCount` | 同上 **且** `publishedAt IS NULL` → 否则 **`20410`** |
+>
+> ⚠️ **把它当成互斥的两条判据会开一个不可逆的口子**：
+> `PENDING` 且从未上线过的剧 `publishedAt` 为 null，钱组就完全不受锁 ——
+> 创作者能在**审核期间**把定价改成 0。一旦这版被通过，`publishedAt` 落库，
+> 定价立刻被硬规则 2 永久锁死，**平台没有任何接口能改回来**（`free-episodes`
+> 只管免费集数）。这违背硬规则 1「`PENDING` 状态全字段锁定」。
+>
+> ⚠️ **免费集数被拒时报 `20410` 而不是 `20411`** —— `20411` 的文案是
+> 「定价已锁定」，与「这个字段只能走超管接口」是两回事，客户端按码分支会走错。
+>
 > ⚠️ **矩阵的 `DRAFT` 列有两格不适用 —— 它们是「曾经上线过」的剧撤回后的样子。**
 > 撤回会把剧置回 `DRAFT`，但那时 `publishedAt` 仍然非空，钱的两格必须继续锁：
 >
@@ -1216,7 +1249,10 @@ await prisma.$transaction(async (tx) => {
   await tx.dramaEpisode.delete({ where: { id } });
 
   await this.refreshTotalEpisodes(tx, dramaId);   // 见 5.13
-  await this.dramaStatus.recompute(tx, dramaId);  // 见 5.15 的调用点表
+  // ⚠️ **`allowPublish: false`** —— 删集绝不能让剧上线，
+  //    否则「删掉最后一个被驳回的集」会让一部从未通过的剧自动发布，
+  //    而 §5.4 的六项前置一道都没跑。见 5.15「上线必须经过审核」。
+  await this.dramaStatus.recompute(tx, dramaId, { allowPublish: false });
 });
 ```
 
@@ -1322,6 +1358,16 @@ async createEpisode(dramaId: number, data: CreateEpisodeDto) {
 **本模块导出 `DramaStatusService`，供自己与 `b04-audit` 共用。**
 
 ```ts
+/**
+ * ⚠️ **`allowPublish` 必填、无默认值** —— 每个调用点都必须显式声明意图。
+ * 「剧能不能在这一刻上线」后果不可逆（`publishedAt` 一落库定价就永久锁死），
+ * 所以忘了传应该是**编译错误**，不是线上事故。
+ */
+export interface RecomputeOptions {
+  /** 本次调用是否允许把剧推到 ONLINE（即是否允许写 `publishedAt`） */
+  allowPublish: boolean;
+}
+
 /** 只含状态字段 —— ⚠️ 不要用 `Promise<Drama>`：分支 ①/⑥ 会把查出来的行原样返回，
  *  而那时 select 里没有的字段是 undefined，JSON 序列化会把它们**整个丢掉**，
  *  b04 的 review 响应就会出现「字段时有时无」。 */
@@ -1337,7 +1383,11 @@ export interface DramaStatusVo {
 @Injectable()
 export class DramaStatusService {
   /** 幂等。可在任意改变剧集 `auditStatus`、或改变该剧集集合的操作后调用 */
-  async recompute(tx: Tx, dramaId: number): Promise<DramaStatusVo>;
+  async recompute(
+    tx: Tx,
+    dramaId: number,
+    opts: RecomputeOptions,
+  ): Promise<DramaStatusVo>;
 }
 ```
 
@@ -1407,8 +1457,10 @@ async recompute(tx: Tx, dramaId: number): Promise<DramaStatusVo> {
               auditRemark: ep?.auditRemark ?? null } });   // 供列表页展示
   }
 
-  // ⑤ 全部通过且有内容 → **上线**（首次上线，或下架重审后的重新上线）
-  if (approved > 0) {
+  // ⑤ 全部通过且有内容 **且本次调用允许发布** → 上线
+  //
+  // ⚠️ `opts.allowPublish` 这一道不能省 —— 见下方「上线必须经审核」
+  if (approved > 0 && opts.allowPublish) {
     return tx.drama.update({ where: { id: dramaId },
       data: {
         auditStatus: 'APPROVED', shelfStatus: 'ONLINE', auditRemark: null,
@@ -1424,6 +1476,38 @@ async recompute(tx: Tx, dramaId: number): Promise<DramaStatusVo> {
   return drama;
 }
 ```
+
+#### ⚠️ 上线必须经过审核（2026-09-30 产品决策）
+
+**「上线」只能由「提交审核 / 审核通过」这类显式发布意图触发，不能是内容编辑的副作用。**
+
+反例（`deleteEpisode` 曾经会触发）：
+
+```
+① 剧有 E1(已过审)、E2(被驳回)，剧是 REJECTED，publishedAt = null
+② 创作者删掉 E2（合法：它没播出过、无用户数据）
+③ 计数变成 approved=1、其余全 0 → 分支 ⑤ 命中 → **剧自动上线**
+   → 而 §5.4 的六项提交前置（封面/切片/定价/分类…）一道都没跑
+   → publishedAt 落库 → 定价被硬规则 2 **永久锁死**
+```
+
+**删一集不该产生不可逆的副作用。**
+
+所以 `recompute` 的 `allowPublish` 由调用点显式声明：
+
+| 调用方 | `allowPublish` | 为什么 |
+|---|---|---|
+| `b04-audit` 的 `review`（通过） | **`true`** | 这就是审核，是唯一的显式发布意图 |
+| `b03` 的 `POST /dramas/:id/submit` | **`true`** | 创作者显式请求发布；**且这一刻会跑完整的六项前置校验** |
+| `b03` 的新增集 / 删除集 | **`false`** | 内容编辑只允许把剧状态**往下推**，永远不往上 |
+
+> ⚠️ **传 `false` 而分支 ⑤ 本来会命中时，剧状态不动**（走分支 ⑥）——
+> 它会停在 `REJECTED` 且所有集已过审。**这不是死锁**：
+> 创作者重新 `POST /dramas/:id/submit` 即可上线，而那一次会跑完整校验。
+> （`submit` 对全 `APPROVED` 的剧是空操作，但 `recompute` 仍会执行且允许发布。）
+
+> ⚠️ **`allowPublish` 是必填参数，没有默认值** —— 忘了传是编译错误。
+> 如果给它一个默认值，「删除集忘了传」就会静默地自动上线。
 
 #### 各分支的触发场景（对照表）
 
@@ -1446,17 +1530,17 @@ async recompute(tx: Tx, dramaId: number): Promise<DramaStatusVo> {
 
 #### 谁调用它
 
-| 调用方 | 时机 |
-|---|---|
-| `b03-content` `POST /dramas/:id/submit` | 集置 `PENDING` 后 |
+| 调用方 | 时机 | `allowPublish` |
+|---|---|---|
+| `b03-content` `POST /dramas/:id/submit` | 集置 `PENDING` 后 | **`true`** |
 | `b03-content` `POST /episodes/submit` | 增量集置 `PENDING` 后（已上线剧走分支 ①，无变化） |
 | `b03-content` `PUT /dramas/:id/free-episodes` | ❌ 不调 —— 它只改 `isFree`，不碰 `auditStatus` 也不改集集合 |
-| `b03-content` `PUT /dramas/:id/episodes/reorder` | `epNo` 变了（见 5.8 步骤 ⑤）。⚠️ 它**不改 `auditStatus` 也不改集集合**，所以通用规则覆盖不到它 —— 列在这里是显式的例外 |
-| `b03-content` `POST /dramas/:id/episodes`（新增集） | 防御性：只有**从未上线过**的剧会被分支 ③ 影响；已上线剧（`publishedAt` 非空 + `APPROVED`）恒走分支 ① |
-| `b03-content` `DELETE /episodes/:id`（删集） | 同上：防御性。对已上线剧是 no-op |
-| `b04-audit` `POST /audit/review` | 批量改集后 |
-| **`b07-interaction` `OFFLINE_EPISODE`（举报下架）** | ❌ **不调** —— 见下方 ⚠️ |
-| **`b03-content` `POST /dramas/:id/withdraw`** | ❌ **不调用** —— 它显式设置剧状态，见 5.5 的说明 |
+| `b03-content` `PUT /dramas/:id/episodes/reorder` | `epNo` 变了（见 5.8 步骤 ⑤）。⚠️ 它**不改 `auditStatus` 也不改集集合**，所以通用规则覆盖不到它 —— 列在这里是显式的例外 | **`false`** |
+| `b03-content` `POST /dramas/:id/episodes`（新增集） | 防御性：只有**从未上线过**的剧会被分支 ③ 影响；已上线剧（`publishedAt` 非空 + `APPROVED`）恒走分支 ① | **`false`** |
+| `b03-content` `DELETE /episodes/:id`（删集） | ⚠️ **这条能真的命中分支 ⑤**（见上方「上线必须经过审核」），必须传 `false` | **`false`** |
+| `b04-audit` `POST /audit/review` | 批量改集后 | **`true`** |
+| **`b07-interaction` `OFFLINE_EPISODE`（举报下架）** | ❌ **不调** —— 见下方 ⚠️ | — |
+| **`b03-content` `POST /dramas/:id/withdraw`** | ❌ **不调用** —— 它显式设置剧状态，见 5.5 的说明 | — |
 
 **漏掉任何一处调用，剧状态就会和集状态漂移。**
 
@@ -1594,6 +1678,7 @@ before/after 的操作**由 Service 显式写带完整 detail 的日志**。
 | `20415` | 剧集序号分配冲突，请重试（⚠️ 必须由 `retryOnConflict` 的 catch 转出来，否则实际返回 500 —— 见 5.14） |
 | `20416` | 剧集不存在或无权访问（**新增**，见 0.2。与 `10408` 不是同一个码：`10408` 是上传侧，本码是内容管理侧） |
 | `20417` | 该剧集已有用户数据（解锁/观看/评论），只能下架不能删除（**新增**，见 0.2） |
+| `20418` | 分类或标签不存在（**新增**，见 0.2。不校验会撞外键 → 90002 + HTTP 500） |
 
 ## 七、验收标准
 
@@ -1653,6 +1738,9 @@ before/after 的操作**由 Service 显式写带完整 detail 的日志**。
 - [ ] **举报下架不触发 `recompute`**：处置后剧状态**不变**（允许短暂漂移，见 5.15）
       —— 断言 `drama.auditRemark` **没有**被写成「举报处置：…」
 - [ ] 剧从 `REJECTED` 重新提交后，`drama.auditRemark` 被清空（不显示过期的驳回理由）
+- [ ] **⚠️ 删掉「最后一个被驳回的集」后剧上不了线**：剧仍是 `REJECTED` + `OFFLINE`，
+      且 `publishedAt` **仍为 `null`**（删集不得产生不可逆副作用，见 5.15）
+- [ ] 上一条之后重新 `submit` → 剧上线（**这是唯一出路，且会跑完整六项前置**）
 
 ### 提交审核
 
