@@ -304,6 +304,16 @@ model DramaEpisode {
   auditStatus  AuditStatus @default(PENDING) @map("audit_status")
   /// 该集的驳回理由。审核单元是剧集，所以理由必须逐集存，创作者才能知道改哪一集
   auditRemark  String?     @map("audit_remark") @db.VarChar(512)
+  /// 该集**首次审核通过**的时间。只写一次，此后永不修改、永不回退。
+  ///
+  /// ⚠️ 存在的理由：`auditStatus` 会被举报处置改写（`OFFLINE_EPISODE` → `REJECTED`），
+  /// 于是「这一集曾经播出过」这个事实在 `auditStatus` 上**丢失了**。一个被举报下架、
+  /// 有用户付费和观看记录的集，会变得和「从未过审的增量集」一模一样。
+  ///
+  /// ⚠️ **它只用于「删除」保护，不用于「能否换片」。**
+  /// 换片的判据是集的 `auditStatus`（见 b03-content 5.1），而删除没有审核兜底
+  /// （用户付费拿到的集会直接消失），所以一律拒绝。**两个问题的答案故意不同。**
+  approvedAt   DateTime?   @map("approved_at")
   shelfStatus  ShelfStatus @default(OFFLINE) @map("shelf_status")
   likeCount    Int         @default(0) @map("like_count")
   commentCount Int         @default(0) @map("comment_count")

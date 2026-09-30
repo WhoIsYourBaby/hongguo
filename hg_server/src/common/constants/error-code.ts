@@ -113,6 +113,17 @@ export const EC = {
   EPISODE_ALREADY_APPROVED: 20413,
   EPISODE_MEDIA_NOT_UPLOADED: 20414,
   EPISODE_NO_CONFLICT: 20415,
+  // ⚠️ 常量名**不能**叫 `EPISODE_NOT_FOUND_OR_FORBIDDEN` —— 那个名字已被 s01 占用
+  //    （值为 10408，文案恰好也是「剧集不存在或无权访问」）。同名会触发 TS1117
+  //    （对象字面量里重复的属性名），且就算复用它，后台接口会返回 10408
+  //    而不是 b03 断言的 20416。两个码语义不同：
+  //    `10408` 是**上传侧**的（`episode/init` 的归属），本码是**内容管理侧**的。
+  ADMIN_EPISODE_NOT_FOUND_OR_FORBIDDEN: 20416,
+  EPISODE_HAS_USER_DATA: 20417,
+  // 分类 / 标签的 id 不存在。**不校验就会撞外键 → P2003 → 90002 + HTTP 500**，
+  // 而「分类/标签写接口在批 3、`tag` 表当前是空的」意味着任何非空 tagIds
+  // 今天都必然 500。这是把 500 转成可读业务错误的必需步骤。
+  DRAMA_TAXONOMY_INVALID: 20418,
 
   // ── b04-audit 20500-20599 ──
   AUDIT_REMARK_REQUIRED: 20501,
@@ -271,6 +282,12 @@ export const ERROR_MESSAGE: Readonly<Record<number, string>> = {
   [EC.EPISODE_ALREADY_APPROVED]: '该剧集已过审，不允许修改或删除',
   [EC.EPISODE_MEDIA_NOT_UPLOADED]: '该剧集尚未上传切片文件',
   [EC.EPISODE_NO_CONFLICT]: '剧集序号分配冲突，请重试',
+  [EC.ADMIN_EPISODE_NOT_FOUND_OR_FORBIDDEN]: '剧集不存在或无权访问',
+  // ⚠️ 文案说的是「用户数据」不是「付费」—— 判据是解锁/观看/评论/点赞**任一**存在，
+  //    不是只有付费记录（剧级的 20409 同理）
+  [EC.EPISODE_HAS_USER_DATA]:
+    '该剧集已有用户数据（解锁/观看/评论），只能下架不能删除',
+  [EC.DRAMA_TAXONOMY_INVALID]: '分类或标签不存在',
 
   [EC.AUDIT_REMARK_REQUIRED]: '驳回时必须填写理由',
   [EC.AUDIT_ALREADY_HANDLED]: '该内容已被其他管理员处理',
