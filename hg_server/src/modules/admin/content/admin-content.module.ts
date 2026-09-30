@@ -1,7 +1,11 @@
 import { Module } from '@nestjs/common';
 
+import { AdminBannerController } from './admin-banner.controller.js';
+import { AdminBannerService } from './admin-banner.service.js';
 import { AdminContentController } from './admin-content.controller.js';
 import { AdminContentService } from './admin-content.service.js';
+import { AdminTaxonomyController } from './admin-taxonomy.controller.js';
+import { AdminTaxonomyService } from './admin-taxonomy.service.js';
 import { DramaStatusService } from './drama-status.service.js';
 
 /**
@@ -15,8 +19,17 @@ import { DramaStatusService } from './drama-status.service.js';
  * 无需在此 import。
  */
 @Module({
-  controllers: [AdminContentController],
-  providers: [AdminContentService, DramaStatusService],
+  controllers: [
+    AdminContentController,
+    AdminTaxonomyController,
+    AdminBannerController,
+  ],
+  providers: [
+    AdminContentService,
+    AdminTaxonomyService,
+    AdminBannerService,
+    DramaStatusService,
+  ],
   exports: [AdminContentService, DramaStatusService],
 })
 export class AdminContentModule {}

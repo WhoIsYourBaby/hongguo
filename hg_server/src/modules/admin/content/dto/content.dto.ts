@@ -12,6 +12,7 @@ import {
   Min,
 } from 'class-validator';
 
+import { IsOptionalButNotNull } from '../../../../common/dto/optional.decorator.js';
 import { PageQueryDto } from '../../../../common/dto/pagination.dto.js';
 import {
   AuditStatus,
@@ -47,7 +48,7 @@ export class CreateDramaDto {
    * ⚠️ 可选，且为空时显式落 `''` —— `drama.cover` 是 NOT NULL，
    * 但创作者可以先建草稿、后传封面。提交审核时才强制要求（`20403`）。
    */
-  @IsOptional()
+  @IsOptionalButNotNull()
   @IsString()
   @MaxLength(512)
   cover?: string;
@@ -71,13 +72,13 @@ export class CreateDramaDto {
   /**
    * 单集售价（金币）。不传则取 `sys_config` 的 `default_episode_price_coin`（默认 8）。
    */
-  @IsOptional()
+  @IsOptionalButNotNull()
   @IsInt()
   @Min(1)
   episodePriceCoin?: number;
 
   /** 免费试看集数。不传则取 `sys_config` 的 `default_free_episode_count`（默认 2） */
-  @IsOptional()
+  @IsOptionalButNotNull()
   @IsInt()
   @Min(0)
   freeEpisodeCount?: number;
@@ -95,12 +96,12 @@ export class CreateDramaDto {
  * | `freeEpisodeCount` | 同上 **且** `publishedAt IS NULL`（否则 `20410`，只能走超管接口） |
  */
 export class UpdateDramaDto {
-  @IsOptional()
+  @IsOptionalButNotNull()
   @IsString()
   @Length(1, 128, { message: '标题长度需在 1–128 字符之间' })
   title?: string;
 
-  @IsOptional()
+  @IsOptionalButNotNull()
   @IsString()
   @MaxLength(512)
   cover?: string;
@@ -120,12 +121,12 @@ export class UpdateDramaDto {
   @IsInt({ each: true })
   tagIds?: number[];
 
-  @IsOptional()
+  @IsOptionalButNotNull()
   @IsInt()
   @Min(1)
   episodePriceCoin?: number;
 
-  @IsOptional()
+  @IsOptionalButNotNull()
   @IsInt()
   @Min(0)
   freeEpisodeCount?: number;

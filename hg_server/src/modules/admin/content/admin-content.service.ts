@@ -562,6 +562,20 @@ export class AdminContentService {
         throw new BizException(EC.DRAMA_HAS_USER_DATA);
       }
 
+      // ⚠️ **指向本剧的运营位要降级，否则会留下死链。**
+      //
+      //    `banner.linkValue` 对剧是**弱引用**（存的是 id 字符串，没有外键），
+      //    剧被删掉后那条 banner 还在，`linkType` 仍是 `DRAMA` ——
+      //    C 端用户点进去是空白页，而管理端列表看起来一切正常。
+      //
+      //    这里**不拒绝删除**（剧该删还是要删），而是把它降级成
+      //    「纯图片 banner」：图还在、位还在、只是不再跳转。
+      //    这比留下一个必然 404 的跳转要好。
+      await tx.banner.updateMany({
+        where: { linkType: 'DRAMA', linkValue: String(id) },
+        data: { linkType: 'NONE', linkValue: null },
+      });
+
       // 此时只剩自己与从属的创作数据，可安全清理。
       // ⚠️ `drama_audit_log → drama` 是 **RESTRICT**（实测 `migration.sql:452`），
       //    必须显式删，否则 delete 会撞 500。

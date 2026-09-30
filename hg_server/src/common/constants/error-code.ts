@@ -123,7 +123,27 @@ export const EC = {
   // 分类 / 标签的 id 不存在。**不校验就会撞外键 → P2003 → 90002 + HTTP 500**，
   // 而「分类/标签写接口在批 3、`tag` 表当前是空的」意味着任何非空 tagIds
   // 今天都必然 500。这是把 500 转成可读业务错误的必需步骤。
+  // ⚠️ 本码有**两个**消费点，不只是剧的写入侧：
+  //    ① `POST/PUT /dramas` 的 `categoryId` / `tagIds` 外键前置校验
+  //    ② taxonomy CRUD 自己的「分类 / 标签不存在」（`PUT/DELETE /categories/:id`）
+  //    两者的语义完全一致（分类或标签不存在），复用同一个码让客户端只需处理一处。
   DRAMA_TAXONOMY_INVALID: 20418,
+  // 分类 / 标签重名。**不能靠数据库的 unique 约束**：
+  // `tag.name` 有 `@unique`，撞了是 P2002 → `90001` + HTTP 500；
+  // `category.name` **一个约束都没有** —— 两个同名分类在 C 端就是两个
+  // 一模一样的 tab，用户无法分辨。所以查重必须在 Service 显式做。
+  TAXONOMY_NAME_DUPLICATED: 20419,
+  BANNER_NOT_FOUND: 20420,
+  // 运营位的跳转配置不合法：`linkType` 与 `linkValue` 不匹配。
+  // 典型是 `linkType = DRAMA` 却填了一个不存在的剧 id → C 端点进去空白页。
+  BANNER_LINK_INVALID: 20421,
+  // 运营位的时间窗非法（`endAt` 不晚于 `startAt`）—— 那样的 banner 永远不会展示
+  BANNER_TIME_RANGE_INVALID: 20422,
+  // 运营位的图片不可用（桶内路径格式不对，或对象不存在）。
+  // ⚠️ **不要复用通用的 `10001`** —— 那个码在 DTO 校验失败时是 HTTP 400、
+  //    在 Service 里抛时是 HTTP 200，按状态码分派的客户端会走错分支；
+  //    而且它跨了模块段（b03 拥有 20400-20499）。
+  BANNER_IMAGE_INVALID: 20423,
 
   // ── b04-audit 20500-20599 ──
   AUDIT_REMARK_REQUIRED: 20501,
@@ -288,6 +308,11 @@ export const ERROR_MESSAGE: Readonly<Record<number, string>> = {
   [EC.EPISODE_HAS_USER_DATA]:
     '该剧集已有用户数据（解锁/观看/评论），只能下架不能删除',
   [EC.DRAMA_TAXONOMY_INVALID]: '分类或标签不存在',
+  [EC.TAXONOMY_NAME_DUPLICATED]: '名称已存在',
+  [EC.BANNER_NOT_FOUND]: '运营位不存在',
+  [EC.BANNER_LINK_INVALID]: '跳转配置不合法',
+  [EC.BANNER_TIME_RANGE_INVALID]: '结束时间必须晚于开始时间',
+  [EC.BANNER_IMAGE_INVALID]: '运营位图片不可用（请先上传到 banner/ 目录）',
 
   [EC.AUDIT_REMARK_REQUIRED]: '驳回时必须填写理由',
   [EC.AUDIT_ALREADY_HANDLED]: '该内容已被其他管理员处理',

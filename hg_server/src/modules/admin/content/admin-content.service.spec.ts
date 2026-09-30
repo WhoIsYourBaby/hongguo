@@ -222,6 +222,11 @@ function makeService(opts: {
   const auditLogCreateMany = vi.fn(async () => ({ count: 0 }));
   const epFindMany = vi.fn(async () => epList);
 
+  // 删剧时降级运营位的调用记录（见 `banner: { updateMany }` 的 stub）
+
+  const bannerUpdateMany = vi.fn(async () => ({ count: 0 }));
+
+
   const tx = {
     drama: {
       update: dramaUpdate,
@@ -252,6 +257,10 @@ function makeService(opts: {
       findFirst: vi.fn(async () => ({ auditRemark: null })),
     },
     dramaTag: { deleteMany: vi.fn(), createMany: vi.fn() },
+    // ⚠️ 删剧时要**降级**指向它的运营位（`banner.linkValue` 对剧是弱引用，
+    //    不降级就留下死链）。少了这个 stub，`deleteDrama` 会抛
+    //    `TypeError` —— 那正是这 4 条用例存在的意义
+    banner: { updateMany: bannerUpdateMany },
     dramaAuditLog: {
       deleteMany: vi.fn(),
       create: auditLogCreate,
@@ -711,6 +720,37 @@ describe('删除剧（5.9）', () => {
     expect(tx.dramaTag.deleteMany).toHaveBeenCalled();
     expect(tx.dramaEpisode.deleteMany).toHaveBeenCalled();
     expect(tx.drama.delete).toHaveBeenCalledWith({ where: { id: 12 } });
+  });
+
+  it('⚠️ 删剧时**降级指向它的运营位** —— 否则 C 端点进去是空白页', async () => {
+    // ⚠️ `banner.linkValue` 对剧是**弱引用**（存的是 id 字符串，没有外键）：
+    //    剧删了那条 banner 还在、`linkType` 仍是 `DRAMA`，C 端用户点进去
+    //    是空白页，而**管理端列表看起来一切正常** —— 典型的静默失效。
+    //
+    //    这里不拒绝删剧（该删还是要删），而是把它降级成「纯图片 banner」：
+    //    图还在、位还在、只是不再跳转。
+    const { service, tx } = makeService();
+    await service.deleteDrama(CREATOR, 12);
+
+    expect(tx.banner.updateMany).toHaveBeenCalledWith({
+      where: { linkType: 'DRAMA', linkValue: '12' },
+      data: { linkType: 'NONE', linkValue: null },
+    });
+  });
+
+  it('⚠️ 降级只动**指向本剧**的运营位（`linkValue` 是**字符串**，不能写成数字）', async () => {
+    // 库里 `link_value` 是 `VARCHAR`，写成数字 12 永远匹配不上 ——
+    // 而失败是静默的（updateMany 返回 count: 0，不报错）
+    const { service, tx } = makeService();
+    await service.deleteDrama(CREATOR, 12);
+
+    const where = (
+      tx.banner.updateMany as unknown as {
+        mock: { calls: Array<[{ where: { linkValue: unknown } }]> };
+      }
+    ).mock.calls[0]![0].where;
+    expect(typeof where.linkValue).toBe('string');
+    expect(where.linkValue).not.toBe(12);
   });
 });
 

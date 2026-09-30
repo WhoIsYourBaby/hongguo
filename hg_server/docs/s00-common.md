@@ -636,6 +636,55 @@ Prisma 的 `BigInt` 字段（如 `drama_episode.videoSize`）**`JSON.stringify` 
 
 ---
 
+### 8.5 ⚠️ 部分更新 DTO 的 `null` 语义（`@IsOptional()` 不够用）
+
+**表单清空后按 `null` 序列化是最常见的客户端行为** ——
+`JSON.stringify` 一个 `{ title: null }` 的表单状态就会发出来。
+
+而 class-validator 的 `@IsOptional()` 语义是
+「值为 `null` **或** `undefined` 时**跳过全部校验**」，
+于是 `null` 会一路穿透到 Prisma，NOT NULL 列收到它后抛
+`PrismaClientValidationError` —— **它没有 `code`**，不是 `PrismaKnownError`，
+`isPrismaError` 返回 false，全局过滤器认不出，
+兜底成 **`90001`「系统异常」+ HTTP 500**。
+
+客户端拿到的是「系统坏了」，而正确答案是「这个字段不能为空」。
+
+**约定**：部分更新 DTO 里，凡对应 `schema.prisma` 中 **NOT NULL 列**的字段，
+一律用 `IsOptionalButNotNull()`（`src/common/dto/optional.decorator.ts`）：
+
+```ts
+export class UpdateCategoryDto {
+  // ✅ NOT NULL 列：不传跳过，传 null 报 10001
+  @IsOptionalButNotNull()
+  @IsString()
+  name?: string;
+
+  // ✅ 可空列：null 是「清空」的表达方式，必须放行
+  @IsOptional()
+  @IsString()
+  icon?: string;
+}
+```
+
+| 请求体 | `@IsOptional()` | `IsOptionalButNotNull()` |
+|---|---|---|
+| 不传该字段 | 跳过 ✓ | 跳过 ✓ |
+| `{ "name": null }` | **跳过 → `null` 进 Prisma → 500** ✗ | `@IsString()` 失败 → `10001` + 字段级明细 ✓ |
+| `{ "name": "x" }` | 校验 ✓ | 校验 ✓ |
+
+⚠️ **判断依据只有一条：去 `schema.prisma` 看那一列有没有 `?`。**
+可空列（`description` / `icon` / `categoryId` / `linkValue` / `startAt` …）
+的 `null` 是有意义的，不要改成 `IsOptionalButNotNull`，否则「清空」这个
+操作就没有表达方式了。
+
+⚠️ **不要在 Service 里用 `!= null` 静默忽略** —— 那会让客户端以为清空了、
+实际没变，是更难查的**静默失败**。
+
+**回归守卫**：`src/common/dto/optional.decorator.spec.ts` 用一个
+`[DTO 类, 字段名, 是否可空]` 的表逐字段钉住，新增字段忘了用对装饰器
+会在那里被发现。
+
 ## 九、权限字符串
 
 `common/constants/permissions.ts` —— **单一事实来源**。
@@ -721,6 +770,38 @@ import { canPlay, isVip } from './can-play.js';   // ⚠️ 相对导入带 .js 
   另外不要写 `@jest/globals`，那是 jest 的
 - **相对导入要带 `.js` 后缀**（ESM 解析），即便源文件是 `.ts`。
   省略后缀会在运行时解析失败
+
+#### ⚠️ e2e 造数据的铁律：**先登记，后断言**
+
+e2e 会往真实数据库写数据，靠 `afterAll` 按 id 列表清理。所以：
+
+```ts
+const res = await request(server).post(url).send(body);
+const id = track(createdIds, res);   // ✅ 先登记
+expect(res.body.code).toBe(0);       // ✅ 后断言
+```
+
+**顺序反过来会造成跨轮的数据污染。** 请求发出去之后，那一行**可能已经建好了**；
+此时断言失败会抛错，`createdIds.push(...)` **不执行**，`afterAll` 就不知道
+要清理它 —— 实测两轮失败的运行在共享库里留下了 **22 个分类 + 6 个标签
++ 6 个运营位**，而后续所有运行都在这堆脏数据上跑。
+
+`track(list, res)` 的安全写法（读不到 id 也不抛，交给后面的断言去报错）：
+
+```ts
+function track(list: number[], res: { body?: { data?: { id?: unknown } } }): number {
+  const id = res.body?.data?.id;
+  if (typeof id === 'number') list.push(id);
+  return id as number;
+}
+```
+
+同理，**用 `prisma.xxx.create` 直接造数据时也要立刻登记**（那种路径没有断言，
+反而安全）。
+
+⚠️ `afterAll` 里的清理步骤**按外键顺序**排列（引用方先删），
+某一步失败会跳过后续所有步骤 —— 所以清理条件要尽量宽松到不会失败，
+例如 `deleteMany({ where: { id: { in: ids } } })` 对不存在的 id 是静默成功的。
 
 ---
 

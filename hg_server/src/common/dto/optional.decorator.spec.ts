@@ -1,0 +1,141 @@
+import { plainToInstance } from 'class-transformer';
+import { validate } from 'class-validator';
+import { describe, expect, it } from 'vitest';
+import { IsOptional, IsString } from 'class-validator';
+
+import { IsOptionalButNotNull } from './optional.decorator.js';
+import {
+  CreateDramaDto,
+  UpdateDramaDto,
+} from '../../modules/admin/content/dto/content.dto.js';
+import {
+  CreateCategoryDto,
+  CreateTagDto,
+  UpdateCategoryDto,
+  UpdateTagDto,
+} from '../../modules/admin/content/dto/taxonomy.dto.js';
+import {
+  CreateBannerDto,
+  UpdateBannerDto,
+} from '../../modules/admin/content/dto/banner.dto.js';
+
+/**
+ * `IsOptionalButNotNull` 的语义，以及它在各 DTO 上的**实际应用**。
+ *
+ * ⚠️ **第二组用例是回归守卫，不是装饰器的自测。**
+ *
+ * `@IsOptional()` 与 `@IsOptionalButNotNull()` 只差一个词，抄错不会编译失败、
+ * 也不会让任何一条既有用例变红 —— 直到线上有人清空表单（客户端把空字段
+ * 序列化成 `null`）时，NOT NULL 列收到 `null` → Prisma 抛
+ * `PrismaClientValidationError`（**它没有 `code`**）→ 全局过滤器兜底成
+ * `90001` + **HTTP 500**。
+ *
+ * 所以这里逐个字段钉住：**凡是 `schema.prisma` 里 NOT NULL 的列，
+ * 它的 DTO 字段就必须拒绝 `null`**。加到 DTO 里的新字段如果忘了用对装饰器，
+ * 补一条到这里即可被发现。
+ */
+
+class ProbeDto {
+  @IsOptionalButNotNull()
+  @IsString()
+  name?: string;
+
+  @IsOptional()
+  @IsString()
+  note?: string;
+}
+
+/** 跑一遍真实的 transform + validate（与 `ValidationPipe` 同一条路径） */
+async function errorsOf(
+  cls: new () => object,
+  body: Record<string, unknown>,
+): Promise<string[]> {
+  const instance = plainToInstance(cls, body);
+  const errors = await validate(instance, { whitelist: true });
+  return errors.map((e) => e.property);
+}
+
+describe('IsOptionalButNotNull', () => {
+  it('不传该字段 → 跳过（部分更新的常态）', async () => {
+    expect(await errorsOf(ProbeDto, {})).toEqual([]);
+  });
+
+  it('显式传 `undefined` → 跳过', async () => {
+    // JSON 里没有 undefined，但内部调用（Service 之间）会有
+    expect(await errorsOf(ProbeDto, { name: undefined })).toEqual([]);
+  });
+
+  it('⚠️ **显式传 `null` → 报错**（`@IsOptional()` 会放行，这是两者的分界）', async () => {
+    expect(await errorsOf(ProbeDto, { name: null })).toEqual(['name']);
+  });
+
+  it('传了合法值 → 通过', async () => {
+    expect(await errorsOf(ProbeDto, { name: 'x' })).toEqual([]);
+  });
+
+  it('空字符串仍会走到 `@IsString`（长度由各 DTO 的 `@Length` 判）', async () => {
+    expect(await errorsOf(ProbeDto, { name: '' })).toEqual([]);
+  });
+
+  it('对照组：可空字段上的 `@IsOptional()` **放行** `null`', async () => {
+    // 可空列的 `null` 是有意义的（清空描述 / 图标 / 跳转），必须放行
+    expect(await errorsOf(ProbeDto, { note: null })).toEqual([]);
+  });
+});
+
+describe('⚠️ 各 DTO 的 NOT NULL 列都拒绝 `null`（回归守卫）', () => {
+  /** `[DTO 类, 字段名, 该列在 schema 里是否可空]` */
+  const cases: Array<[new () => object, string, boolean]> = [
+    // ── b03 批 3：taxonomy ──
+    [CreateCategoryDto, 'name', false],
+    [UpdateCategoryDto, 'name', false],
+    [UpdateCategoryDto, 'sort', false],
+    [UpdateCategoryDto, 'status', false],
+    [UpdateCategoryDto, 'icon', true],
+    [CreateTagDto, 'name', false],
+    [UpdateTagDto, 'name', false],
+    [UpdateTagDto, 'sort', false],
+    [UpdateTagDto, 'status', false],
+    // ── b03 批 3：banner ──
+    [CreateBannerDto, 'title', false],
+    [CreateBannerDto, 'image', false],
+    [CreateBannerDto, 'position', false],
+    [CreateBannerDto, 'linkType', false],
+    [CreateBannerDto, 'sort', false],
+    [CreateBannerDto, 'status', false],
+    [CreateBannerDto, 'linkValue', true],
+    [CreateBannerDto, 'startAt', true],
+    [UpdateBannerDto, 'title', false],
+    [UpdateBannerDto, 'image', false],
+    [UpdateBannerDto, 'position', false],
+    [UpdateBannerDto, 'linkType', false],
+    [UpdateBannerDto, 'sort', false],
+    [UpdateBannerDto, 'status', false],
+    [UpdateBannerDto, 'linkValue', true],
+    [UpdateBannerDto, 'endAt', true],
+    // ── b03 既有：drama（`UpdateDramaDto` 的 null 会直接写进 NOT NULL 列）──
+    [UpdateDramaDto, 'title', false],
+    [UpdateDramaDto, 'cover', false],
+    [UpdateDramaDto, 'episodePriceCoin', false],
+    [UpdateDramaDto, 'freeEpisodeCount', false],
+    [UpdateDramaDto, 'description', true],
+    [UpdateDramaDto, 'categoryId', true],
+    [CreateDramaDto, 'title', false],
+    [CreateDramaDto, 'cover', false],
+    [CreateDramaDto, 'episodePriceCoin', false],
+    [CreateDramaDto, 'freeEpisodeCount', false],
+  ];
+
+  it.each(cases)(
+    '%s.%s（%s）',
+    async (cls, field, nullable) => {
+      const fields = await errorsOf(cls, { [field]: null });
+      if (nullable) {
+        // 可空列：`null` 必须放行 —— 它是「清空」的表达方式
+        expect(fields, `${field} 是可空列，不该拒绝 null`).not.toContain(field);
+      } else {
+        expect(fields, `${field} 是 NOT NULL 列，必须拒绝 null`).toContain(field);
+      }
+    },
+  );
+});
