@@ -110,9 +110,19 @@ function makeService(
   };
 }
 
+/**
+ * 断言抛出的业务码。
+ *
+ * ⚠️ **只调用被测函数一次** —— 写成两条 `await expect(fn()).rejects.…`
+ * 会把它跑两遍。对这些纯校验函数无害，但换成有副作用的函数就会骗人。
+ */
 async function expectCode(fn: () => Promise<unknown>, code: number): Promise<void> {
-  await expect(fn()).rejects.toBeInstanceOf(BizException);
-  await expect(fn()).rejects.toMatchObject({ code });
+  const error = await fn().then(
+    () => null,
+    (e: unknown) => e,
+  );
+  expect(error, '应当抛错').toBeInstanceOf(BizException);
+  expect(error).toMatchObject({ code });
 }
 
 /** 一个合法的创建入参 */
@@ -231,14 +241,31 @@ describe('AdminBannerService', () => {
       expect(create).not.toHaveBeenCalled();
     });
 
-    it('⚠️ 归一化后**刚好不超**的链接仍然放行（边界是 `<=`）', async () => {
-      // 只挡超长的，不能误伤 —— 否则长链接全被拒
+    it('⚠️ 归一化后**恰好 512** 字符 → 放行（边界是 `<=`，不是 `<`）', async () => {
+      // ⚠️ 必须**顶着边界**测。写一个 414 字符的输入再断言
+      //    `length <= 512` 是恒真的 —— 把 `>` 改成 `>=`（上限悄悄变成 511）
+      //    也照样全绿，等于没有守卫。
       const { service, create } = makeService();
-      const ok = `https://e.com/${'a'.repeat(400)}`;
+      const ok = `https://e.com/${'a'.repeat(498)}`; // 14 + 498 = 恰好 512
+      expect(ok.length).toBe(512);
+
       await service.createBanner({ ...BASE, linkType: 'URL', linkValue: ok });
 
       const data = (create.mock.calls[0]![0] as { data: Record<string, unknown> }).data;
-      expect((data['linkValue'] as string).length).toBeLessThanOrEqual(512);
+      expect(data['linkValue']).toBe(ok);
+      expect((data['linkValue'] as string).length).toBe(512);
+    });
+
+    it('⚠️ 归一化后 **513** 字符 → `20421`（边界另一侧）', async () => {
+      const { service, create } = makeService();
+      const tooLong = `https://e.com/${'a'.repeat(499)}`; // 14 + 499 = 513
+      expect(tooLong.length).toBe(513);
+
+      await expectCode(
+        () => service.createBanner({ ...BASE, linkType: 'URL', linkValue: tooLong }),
+        EC.BANNER_LINK_INVALID,
+      );
+      expect(create).not.toHaveBeenCalled();
     });
 
     it('不传 `linkType` → 默认 `NONE`，`linkValue` 落 null', async () => {

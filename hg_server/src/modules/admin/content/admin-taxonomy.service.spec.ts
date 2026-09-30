@@ -120,6 +120,10 @@ function makeService(
     return tagRow();
   });
 
+  /** 事务内的调用顺序（删分类必须「先锁行 → 再数引用 → 后删除」） */
+  const calls: string[] = [];
+  const txRef: { current: Record<string, unknown> | null } = { current: null };
+
   const prisma = {
     category: {
       findMany: vi.fn(async () => opts.categories ?? []),
@@ -145,10 +149,39 @@ function makeService(
     dramaTag: {
       count: vi.fn(async () => opts.dramaUsingTag ?? 0),
     },
+    // ⚠️ 删分类走**交互式事务**（先 `SELECT ... FOR UPDATE` 锁行再数引用，
+    //    见 `deleteCategory` 的注释），所以这个 mock 必须把同一个 tx
+    //    透传给回调，否则测不到真实的删除路径
+    $transaction: vi.fn(
+      async (fn: (t: unknown) => Promise<unknown>) => {
+        const tx = {
+          $queryRaw: vi.fn(async () => {
+            calls.push('lock');
+            return [{ id: opts.category?.id ?? 1 }];
+          }),
+          category: {
+            delete: vi.fn(async (args: unknown) => {
+              calls.push('delete');
+              return categoryDelete(args);
+            }),
+          },
+          drama: {
+            count: vi.fn(async () => {
+              calls.push('count');
+              return opts.dramaUsingCategory ?? 0;
+            }),
+          },
+        };
+        txRef.current = tx as unknown as Record<string, unknown>;
+        return fn(tx);
+      },
+    ),
   } as unknown as PrismaService;
 
   return {
     service: new AdminTaxonomyService(prisma),
+    calls,
+    txRef,
     categoryCreate,
     categoryUpdate,
     categoryDelete,
@@ -158,10 +191,19 @@ function makeService(
   };
 }
 
-/** 断言抛出的业务码 */
+/**
+ * 断言抛出的业务码。
+ *
+ * ⚠️ **只调用被测函数一次** —— 写成两条 `await expect(fn()).rejects.…`
+ * 会把它跑两遍。对这些纯校验函数无害，但换成有副作用的函数就会骗人。
+ */
 async function expectCode(fn: () => Promise<unknown>, code: number): Promise<void> {
-  await expect(fn()).rejects.toBeInstanceOf(BizException);
-  await expect(fn()).rejects.toMatchObject({ code });
+  const error = await fn().then(
+    () => null,
+    (e: unknown) => e,
+  );
+  expect(error, '应当抛错').toBeInstanceOf(BizException);
+  expect(error).toMatchObject({ code });
 }
 
 describe('AdminTaxonomyService', () => {
@@ -178,6 +220,37 @@ describe('AdminTaxonomyService', () => {
       });
 
       await expectCode(() => service.deleteCategory(1), EC.CATEGORY_IN_USE);
+      expect(categoryDelete).not.toHaveBeenCalled();
+    });
+
+    it('⚠️ 删分类的顺序必须是「**先锁行 → 再数引用 → 后删除**」', async () => {
+      // ⚠️ 这三步**必须在同一个事务里、且顺序不能换**。
+      //
+      //    分成两次独立往返有一个**静默丢数据**的窗口：A 删一个"当前无引用"
+      //    的分类，B 同时把该分类挂到一部 DRAFT 剧上 —— A 的 `count` 读到 0，
+      //    B 先提交，A 的 `DELETE` 随后执行；`category_id` 是 `SET NULL`，
+      //    删除**成功**，那部剧的分类被静默清空（之后它提交不了审核 20407），
+      //    而运营看不到任何线索。
+      //
+      //    ⚠️ 这条只能钉住**结构**，钉不住竞态本身 —— 单测的 mock 不还原
+      //    InnoDB 的锁语义。但它能挡住"把锁删掉""把顺序调换"这类回归。
+      const { service, calls } = makeService({
+        category: categoryRow(),
+        dramaUsingCategory: 0,
+      });
+
+      await service.deleteCategory(1);
+      expect(calls).toEqual(['lock', 'count', 'delete']);
+    });
+
+    it('⚠️ 有引用时**不许走到删除**（锁了行也要拦住）', async () => {
+      const { service, calls, categoryDelete } = makeService({
+        category: categoryRow(),
+        dramaUsingCategory: 2,
+      });
+
+      await expectCode(() => service.deleteCategory(1), EC.CATEGORY_IN_USE);
+      expect(calls).toEqual(['lock', 'count']);
       expect(categoryDelete).not.toHaveBeenCalled();
     });
 

@@ -94,8 +94,20 @@ describe('AdminTaxonomy (e2e)', { timeout: 30_000, hookTimeout: 30_000 }, () => 
    */
   function track(list: number[], res: { body?: { data?: { id?: unknown } } }): number {
     const id = res.body?.data?.id;
-    if (typeof id === 'number') list.push(id);
-    return id as number;
+    if (typeof id === 'number') {
+      list.push(id);
+      return id;
+    }
+    // ⚠️ **成功了却没有 `data.id`** = 响应契约坏了。此时**必须在这里失败** ——
+    //    否则调用点会拿到 `undefined`，`PUT /banners/undefined` 被
+    //    `ParseIntPipe` 拦成 400，断言打出「应被拒: expected 10001 to be 20102」，
+    //    把锅甩给守卫，而真因是创建失败。
+    //    （`code != 0` 时不在这里报错 —— 那是调用点 `expect(code)` 的活，
+    //    它的错误信息更准确。）
+    if (res.body?.code === 0) {
+      expect.fail('接口返回成功但没有 data.id，后续断言不可信');
+    }
+    return undefined as unknown as number;
   }
 
   /** 建一个分类，用完清理 */
@@ -261,11 +273,16 @@ describe('AdminTaxonomy (e2e)', { timeout: 30_000, hookTimeout: 30_000 }, () => 
     });
 
     it('ADMIN 能删自己建的（无引用）→ 成功', async () => {
+      const id = categoryIds[categoryIds.length - 1]!;
       const res = await request(app.getHttpServer())
-        .delete(`${API}/categories/${categoryIds.pop()}`)
+        .delete(`${API}/categories/${id}`)
         .set('Authorization', `Bearer ${adminToken}`)
         .expect(200);
       expect(res.body.code).toBe(0);
+      // ⚠️ **删成功了才注销。** 写成 URL 模板里的 `categoryIds.pop()` 的话，
+      //    id 在请求发出**之前**就被摘掉了 —— 这条用例一旦红（而它红的时候
+      //    恰恰是最需要清理的时候），那条分类就永久留在共享库里
+      categoryIds.splice(categoryIds.indexOf(id), 1);
     });
 
     it('⚠️ 创作者调写接口 → **全部 `20102`**，且**一个字节都没被改动**', async () => {
@@ -303,6 +320,21 @@ describe('AdminTaxonomy (e2e)', { timeout: 30_000, hookTimeout: 30_000 }, () => 
           [method as 'post'](url)
           .set('Authorization', `Bearer ${creatorToken}`)
           .send(body ?? {});
+
+        // ⚠️ **守卫失灵时这三条 `POST` 会真的建出资源**（那正是探针的用途），
+        //    不登记的话它们会留在库里跨轮累积 —— 而且从第二轮起
+        //    `POST /tags {name:'x'}` 会先撞 `20419`（重名）而不是走到 `20102`，
+        //    报错变成「expected 20419 to be 20102」，指向完全错误的方向
+        const createdId = res.body?.data?.id;
+        if (typeof createdId === 'number') {
+          const bucket = url.includes('/categories')
+            ? categoryIds
+            : url.includes('/tags')
+              ? tagIds
+              : bannerIds;
+          bucket.push(createdId);
+        }
+
         expect(res.body.code, `${method.toUpperCase()} ${url} 应被拒`).toBe(20102);
       }
 
@@ -378,6 +410,41 @@ describe('AdminTaxonomy (e2e)', { timeout: 30_000, hookTimeout: 30_000 }, () => 
         expect(Object.keys(res.body.data as object)).toContain(field);
       },
     );
+
+    it('⚠️ `{"categoryId": null}` 是**清空分类**，不是 500', async () => {
+      // ⚠️ 这条是「可空列放行 `null`」里唯一一个**要再过一次数据库**的字段：
+      //    `assertTaxonomyExists` 若用 `!== undefined` 判，`null` 会被拿去查库，
+      //    而 `prisma.category.count({ where: { id: null } })` 对主键传 `null`
+      //    抛 `PrismaClientValidationError`（**没有 `code`**）→ `90001` + 500。
+      //
+      //    触发面不小：草稿剧允许没有分类（`20407` 只在提交审核时卡），
+      //    前端保存整表单会把 `categoryId: null` 原样传回来，
+      //    一次「改标题」就是 500。
+      const catId = await makeCategory(`待清空分类-${suffix}`);
+      const dramaId = await seedDrama({ categoryId: catId });
+
+      const res = await request(app.getHttpServer())
+        .put(`${API}/dramas/${dramaId}`)
+        .set('Authorization', `Bearer ${superToken}`)
+        .send({ categoryId: null })
+        .expect(200);
+
+      expect(res.body.code).toBe(0);
+      const after = await prisma.drama.findUnique({ where: { id: dramaId } });
+      expect(after?.categoryId, '分类应被清空').toBeNull();
+    });
+
+    it('⚠️ `{"categoryId": 不存在的id}` → `20418`（存在性校验仍要生效）', async () => {
+      // 对照组：修 `null` 不能把存在性校验一起放过
+      const dramaId = await seedDrama({ categoryId: null });
+      const res = await request(app.getHttpServer())
+        .put(`${API}/dramas/${dramaId}`)
+        .set('Authorization', `Bearer ${superToken}`)
+        .send({ categoryId: 99999999 })
+        .expect(200);
+
+      expect(res.body.code).toBe(20418);
+    });
 
     it('⚠️ 可空列的 `null` 仍要放行（它是「清空」的表达方式）', async () => {
       const id = await makeCategory(`可空图标-${suffix}`);
@@ -641,8 +708,8 @@ describe('AdminTaxonomy (e2e)', { timeout: 30_000, hookTimeout: 30_000 }, () => 
           linkValue: 'https://example.com/a',
         })
         .expect(200);
-      expect(created.body.code).toBe(0);
       const id = track(bannerIds, created);
+      expect(created.body.code).toBe(0);
 
       const res = await request(app.getHttpServer())
         .put(`${API}/banners/${id}`)

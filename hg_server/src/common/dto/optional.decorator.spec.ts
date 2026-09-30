@@ -87,12 +87,18 @@ describe('⚠️ 各 DTO 的 NOT NULL 列都拒绝 `null`（回归守卫）', ()
   /** `[DTO 类, 字段名, 该列在 schema 里是否可空]` */
   const cases: Array<[new () => object, string, boolean]> = [
     // ── b03 批 3：taxonomy ──
+    // ⚠️ `Create*` 与 `Update*` 的字段同名，是最容易「只改了一边」的位置，
+    //    所以两边都要列全，不能只列 `Update*`
     [CreateCategoryDto, 'name', false],
+    [CreateCategoryDto, 'sort', false],
+    [CreateCategoryDto, 'status', false],
     [UpdateCategoryDto, 'name', false],
     [UpdateCategoryDto, 'sort', false],
     [UpdateCategoryDto, 'status', false],
     [UpdateCategoryDto, 'icon', true],
     [CreateTagDto, 'name', false],
+    [CreateTagDto, 'sort', false],
+    [CreateTagDto, 'status', false],
     [UpdateTagDto, 'name', false],
     [UpdateTagDto, 'sort', false],
     [UpdateTagDto, 'status', false],
@@ -105,6 +111,7 @@ describe('⚠️ 各 DTO 的 NOT NULL 列都拒绝 `null`（回归守卫）', ()
     [CreateBannerDto, 'status', false],
     [CreateBannerDto, 'linkValue', true],
     [CreateBannerDto, 'startAt', true],
+    [CreateBannerDto, 'endAt', true],
     [UpdateBannerDto, 'title', false],
     [UpdateBannerDto, 'image', false],
     [UpdateBannerDto, 'position', false],
@@ -112,6 +119,7 @@ describe('⚠️ 各 DTO 的 NOT NULL 列都拒绝 `null`（回归守卫）', ()
     [UpdateBannerDto, 'sort', false],
     [UpdateBannerDto, 'status', false],
     [UpdateBannerDto, 'linkValue', true],
+    [UpdateBannerDto, 'startAt', true],
     [UpdateBannerDto, 'endAt', true],
     // ── b03 既有：drama（`UpdateDramaDto` 的 null 会直接写进 NOT NULL 列）──
     [UpdateDramaDto, 'title', false],
@@ -122,6 +130,8 @@ describe('⚠️ 各 DTO 的 NOT NULL 列都拒绝 `null`（回归守卫）', ()
     [UpdateDramaDto, 'categoryId', true],
     [CreateDramaDto, 'title', false],
     [CreateDramaDto, 'cover', false],
+    [CreateDramaDto, 'description', true],
+    [CreateDramaDto, 'categoryId', true],
     [CreateDramaDto, 'episodePriceCoin', false],
     [CreateDramaDto, 'freeEpisodeCount', false],
   ];

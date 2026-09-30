@@ -681,6 +681,24 @@ export class UpdateCategoryDto {
 ⚠️ **不要在 Service 里用 `!= null` 静默忽略** —— 那会让客户端以为清空了、
 实际没变，是更难查的**静默失败**。
 
+⚠️ **可空列的 `null` 放行之后，Service 侧要当「清空」处理，而不是拿去查库。**
+这是最容易漏的一步：DTO 放行了，Service 却把 `null` 塞进 `where`：
+
+```ts
+// ❌ null 会被拿去查库 → PrismaClientValidationError（无 code）→ 90001 + 500
+if (categoryId !== undefined) {
+  await prisma.category.count({ where: { id: categoryId } });
+}
+// ✅ null 表示「清空分类」，跳过存在性校验即可（写入侧照常写 null）
+if (categoryId != null) {
+  await prisma.category.count({ where: { id: categoryId } });
+}
+```
+
+判断方法：**凡是 DTO 放行 `null` 的可空字段，去 Service 里看它有没有被
+当成"要传进 `where` 的值"**。`b03-content` 的 `categoryId` 就踩过这个坑
+（`assertTaxonomyExists` 用 `!== undefined` 判，`null` 一路查到主键上）。
+
 **回归守卫**：`src/common/dto/optional.decorator.spec.ts` 用一个
 `[DTO 类, 字段名, 是否可空]` 的表逐字段钉住，新增字段忘了用对装饰器
 会在那里被发现。

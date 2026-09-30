@@ -282,7 +282,17 @@ export class AdminContentService {
     categoryId?: number,
     tagIds?: number[],
   ): Promise<void> {
-    if (categoryId !== undefined) {
+    // ⚠️ 判据是 `!= null`，**不是** `!== undefined`。
+    //
+    //    `null` 是**合法输入** —— `categoryId` 是可空列，`null` 表示「清空分类」
+    //    （草稿剧允许没有分类，`20407` 只在提交审核时才卡）。
+    //    用 `!== undefined` 的话 `null` 会被拿去查库，
+    //    而 `prisma.category.count({ where: { id: null } })` 对**主键**
+    //    传 `null` 会抛 `PrismaClientValidationError` —— **它没有 `code`**，
+    //    不是 `PrismaKnownError`，全局过滤器认不出 → `90001` + HTTP 500。
+    //    触发面不小：前端保存整表单会把 `categoryId: null` 原样传回来，
+    //    一次「改标题」就是 500。
+    if (categoryId != null) {
       const found = await this.prisma.category.count({
         where: { id: categoryId },
       });

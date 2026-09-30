@@ -161,17 +161,32 @@ export class AdminTaxonomyService {
       throw new BizException(EC.DRAMA_TAXONOMY_INVALID, `分类不存在：${id}`);
     }
 
-    const used = await this.prisma.drama.count({ where: { categoryId: id } });
-    if (used > 0) {
-      throw new BizException(
-        EC.CATEGORY_IN_USE,
-        `该分类下仍有 ${used} 部剧，无法删除；如需下线请改为「禁用」`,
-      );
-    }
+    // ⚠️ **必须在一个事务里「先锁行、再数引用、后删除」。**
+    //
+    //    分成两次独立往返的话有一个**静默丢数据**的窗口：运营 A 删一个
+    //    "当前无引用"的分类，运营 B 同时把该分类挂到一部 DRAFT 剧上 ——
+    //    A 的 `count` 读到 0，B 的 `update` 先提交，A 的 `DELETE` 随后执行；
+    //    `drama.category_id` 是 `ON DELETE SET NULL`，删除**成功**，
+    //    那部剧的分类被**静默清空**，之后它提交不了审核（`20407`），
+    //    而运营看不到任何线索。
+    //
+    //    `SELECT ... FOR UPDATE` 锁住这一行后，并发的 `drama` 插入/更新
+    //    在**外键检查时需要对父行加共享锁**，会被阻塞到本事务结束 ——
+    //    窗口就此关闭。这是标签侧不需要的（那边 `RESTRICT` 会直接报错，
+    //    有 `P2003` 兜底翻译成 `20408`），而分类侧**数据库根本不会报错**。
+    await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM category WHERE id = ${id} FOR UPDATE`;
 
-    await this.writeOrNotFound(() =>
-      this.prisma.category.delete({ where: { id } }),
-    );
+      const used = await tx.drama.count({ where: { categoryId: id } });
+      if (used > 0) {
+        throw new BizException(
+          EC.CATEGORY_IN_USE,
+          `该分类下仍有 ${used} 部剧，无法删除；如需下线请改为「禁用」`,
+        );
+      }
+
+      await this.writeOrNotFound(() => tx.category.delete({ where: { id } }));
+    });
   }
 
   // ══════════════════════════ 标签 ══════════════════════════
@@ -430,8 +445,15 @@ function toTagVo(r: TagRow): Omit<TagVo, 'dramaCount'> {
 function normalizeName(raw: string): string {
   const name = raw.trim();
   if (name.length === 0) {
-    // DTO 也做了一次 trim（`@Transform`），正常情况下到不了这里 ——
-    // 但如果调用方绕过了 DTO（比如直接注入 Service），只剩这道防线。
+    // ⚠️ **HTTP 路径上不可达** —— 四个 name 字段的 DTO 都有 `@Trim()`
+    //    （先于 `@Length` 执行），`'   '` 在管道里就变成 `''` 被
+    //    `@Length(1, 32)` 拦成 `10001` + **HTTP 400**，请求到不了这里。
+    //
+    //    保留它是为了**直接注入 Service 的调用方**（单测就是这么做的）——
+    //    那种情况下写入一个空名，会在 C 端产生一个看不见、点不中的分类项。
+    //
+    //    用了通用的 `10001` 而不是 b03 段的码：它在这一支只会以 HTTP 200
+    //    出现（DTO 那一支才可能 400），两者不会同时被客户端看到。
     throw new BizException(EC.INVALID_PARAM, '名称不能为空白');
   }
   return name;

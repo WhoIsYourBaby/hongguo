@@ -1017,7 +1017,29 @@ Service 再做一次以防绕过。
 | `P2003` | 校验后、删除前被并发挂上引用（**仅标签**） | `20408` |
 
 ⚠️ **分类没有 `P2003` 兜底** —— 它是 `SET NULL`，数据库不会报错。
-这条链只有 Service 的 `count` 一道防线，**漏了就静默清空剧的分类**。
+所以这条链**必须自己把窗口关掉**：删分类不能是「先 `count` 再 `delete`」
+两次独立往返 —— 那中间有一个**静默丢数据**的窗口：
+
+> A 删一个「当前无引用」的分类，B 同时把该分类挂到一部 `DRAFT` 剧上。
+> A 的 `count` 读到 0，B 先提交，A 的 `DELETE` 随后执行 ——
+> `SET NULL` 让删除**成功**，那部剧的分类被静默清空，
+> 之后它提交不了审核（`20407`），而运营看不到任何线索。
+
+```ts
+await this.prisma.$transaction(async (tx) => {
+  await tx.$queryRaw`SELECT id FROM category WHERE id = ${id} FOR UPDATE`;
+  const used = await tx.drama.count({ where: { categoryId: id } });
+  if (used > 0) throw new BizException(EC.CATEGORY_IN_USE);
+  await tx.category.delete({ where: { id } });
+});
+```
+
+`SELECT … FOR UPDATE` 锁住这一行后，并发的 `drama` 插入/更新在**外键检查时
+需要对父行加共享锁**，会被阻塞到本事务结束 —— 窗口就此关闭。
+
+⚠️ **标签侧不需要这把锁**：那边是 `RESTRICT`，数据库会直接报错，
+已有的 `P2003` 兜底会把它翻译成 `20408`。分类侧**数据库根本不会报错**，
+所以只能靠锁。这个不对称是有理由的，不是漏写。
 
 ### 5.8 剧集重排 ⚠️（越权面 + 完整性 + isFree 三个坑）
 
@@ -1993,6 +2015,11 @@ C 端的口径（只返回 `ENABLED` 且在窗口内的）在 `c03-content` 侧�
 - [ ] 时间窗写反 → `20422`
 - [ ] 图片不存在 → `20423`（服务端真的问了 COS）；外域图片 → `20423`
 - [ ] **URL 归一化后超过 512 字符 → `20421`**（不是 `90002` + 500）
+- [ ] **`{"categoryId": null}` → 成功（清空分类），不是 500**
+      —— 可空列的 `null` 要**在 Service 侧当「清空」处理**，不能拿去查库
+      （`prisma.category.count({ where: { id: null } })` 抛无 `code` 的错 → `90001` + 500）
+- [ ] `{"categoryId": 不存在的id}` → `20418`（对照组：修 `null` 不能把存在性校验一起放过）
+- [ ] **删分类时三步在同一个事务里且顺序为「锁行 → 数引用 → 删除」**
 - [ ] **`{ name: null }` / `{ title: null }` / `{ sort: null }` 等 NOT NULL 字段传 `null`
       → **HTTP 400 + `10001` + 字段级明细**（不是 500）；可空字段（`icon`）传 `null` 放行
 - [ ] **并发删除后保存 → `20418` / `20420`**（`P2025` 翻译，不是 `90002` + 500）
