@@ -19,7 +19,8 @@ export function httpErrorMessage(error: unknown): string {
   // 400 参数校验会带字段级明细，服务端的 message 已经写好了
   if (body?.message) return `${body.message}（${body.code}）`;
 
-  const status = (error as { response?: { status?: number } })?.response?.status;
+  const status = (error as { response?: { status?: number } })?.response
+    ?.status;
   if (status) return `请求失败（HTTP ${status}）`;
 
   // 没有 response = 请求根本没发出去（后端没起、跨域被拦、断网）
