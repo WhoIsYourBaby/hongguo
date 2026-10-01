@@ -23,6 +23,7 @@ import { UploadModule } from './modules/upload/upload.module.js';
 import { AdminAuthModule } from './modules/admin/auth/admin-auth.module.js';
 import { AdminAccountModule } from './modules/admin/account/admin-account.module.js';
 import { AdminContentModule } from './modules/admin/content/admin-content.module.js';
+import { AdminAuditModule } from './modules/admin/audit/admin-audit.module.js';
 
 @Module({
   imports: [
@@ -42,6 +43,7 @@ import { AdminContentModule } from './modules/admin/content/admin-content.module
     AdminAuthModule,
     AdminAccountModule,
     AdminContentModule,
+    AdminAuditModule,
   ],
   providers: [
     // ── 全局管道 ──

@@ -147,38 +147,48 @@ async review(dto: ReviewDto, auditor: AdminUser) {
       if (notReady > 0) throw new BizException(20504);
     }
 
-    // 3) 改集
+    // 3) **锁住仍归我处理的行**
     //
-    //    ⚠️ **两条约束缺一不可**：
+    //    ⚠️ 这一步同时解决两件事：
     //
-    //    a) **逐集写**，不能一次 `updateMany` —— 要写 `approvedAt`，
-    //       而它逐集不同。它是「这一集播出过」这个事实的唯一载体，
-    //       `b03` 的删集保护（5.12 链①）依赖它。
-    //       用 `ep.approvedAt ?? new Date()` 而不是 `new Date()`：
-    //       字段语义是「**首次**通过」，重复通过不能刷新它。
-    //
-    //    b) **`where` 里再带一次 `auditStatus: 'PENDING'`。**
-    //       上面的 `findMany` 是快照读，两个管理员同时点通过时**双方都能捞到**；
-    //       真正的胜负由这条 `where` 在当前读下决定。少了它，
-    //       后提交的那个会**覆盖**前一个的结果 —— 而它的日志已经写下了，
-    //       出现「日志说 A 批的、数据是 B 改的」。
-    //       （同 `b03` reorder 的「校验过也再带一次条件」的纵深防御。）
-    const done: typeof eps = [];
-    for (const ep of eps) {
-      const r = await tx.dramaEpisode.updateMany({
-        where: { id: ep.id, auditStatus: 'PENDING' },   // ← 见上 b)
-        data: approve
-          ? {
-              auditStatus: 'APPROVED', shelfStatus: 'ONLINE', auditRemark: null,
-              approvedAt: ep.approvedAt ?? new Date(),
-            }
-          : { auditStatus: 'REJECTED', shelfStatus: 'OFFLINE', auditRemark: remark },
-      });
-      if (r.count === 1) done.push(ep);
-    }
-    if (done.length === 0) throw new BizException(20502);   // 全被别人抢先
+    //    a) **并发**：上面的 `findMany` 是**快照读**，两个管理员同时点通过时
+    //       双方都能捞到。`FOR UPDATE` 是**当前读**，谁先拿到行锁谁赢。
+    //    b) **性能**：**不要逐集 `update`。** 那语义是对的，但每集一次往返 ——
+    //       100 集在远程 MySQL 上直接把事务的 5 秒超时撑爆（实测：`90002`）。
+    const locked = await tx.$queryRaw<Array<{ id: number }>>(Prisma.sql`
+      SELECT id FROM drama_episode
+       WHERE id IN (${Prisma.join(pendingIds)}) AND audit_status = 'PENDING'
+       FOR UPDATE
+    `);
+    const doneIds = locked.map((r) => Number(r.id));
+    if (doneIds.length === 0) throw new BizException(20502);   // 全被别人抢先
 
-    // 4) 逐集写审核日志 —— ⚠️ 只给**真正改动成功**的那些集写
+    // 4) 改集 —— **一条语句**
+    //
+    //    ⚠️ `COALESCE(approved_at, NOW(3))` 就是 `ep.approvedAt ?? new Date()`：
+    //       字段语义是「**首次**通过」，重复通过（下架撤回后重审）不能刷新它 ——
+    //       它是「这一集播出过」这个事实的唯一载体，`b03` 的删集保护依赖它。
+    //       用 `updateMany({ data: { approvedAt: new Date() } })` 会把重审的集
+    //       也刷成今天，历史事实就没了。
+    if (approve) {
+      await tx.$executeRaw(Prisma.sql`
+        UPDATE drama_episode
+           SET audit_status = 'APPROVED', shelf_status = 'ONLINE',
+               audit_remark = NULL,
+               approved_at = COALESCE(approved_at, NOW(3))
+         WHERE id IN (${Prisma.join(doneIds)})
+      `);
+    } else {
+      await tx.$executeRaw(Prisma.sql`
+        UPDATE drama_episode
+           SET audit_status = 'REJECTED', shelf_status = 'OFFLINE',
+               audit_remark = ${remark}
+         WHERE id IN (${Prisma.join(doneIds)})
+      `);
+    }
+    const done = eps.filter((e) => doneIds.includes(e.id));
+
+    // 5) 逐集写审核日志 —— ⚠️ 只给**真正改动成功**的那些集写
     await tx.dramaAuditLog.createMany({
       data: done.map((e) => ({
         dramaId: e.dramaId, episodeId: e.id, auditorId: auditor.id,
@@ -186,7 +196,7 @@ async review(dto: ReviewDto, auditor: AdminUser) {
       })),
     });
 
-    // 5) 重算受影响的剧（幂等，见 6.2）
+    // 6) 重算受影响的剧（幂等，见 6.2）
     //
     //    ⚠️ `allowPublish: true` —— 审核通过是**显式的发布意图**，
     //    是仅有的两个允许传 `true` 的调用点之一（另一个是 b03 的 `submit`）。
