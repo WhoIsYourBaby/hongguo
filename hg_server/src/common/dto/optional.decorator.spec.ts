@@ -18,6 +18,10 @@ import {
   CreateBannerDto,
   UpdateBannerDto,
 } from '../../modules/admin/content/dto/banner.dto.js';
+import {
+  CreateAccountDto,
+  UpdateAccountDto,
+} from '../../modules/admin/account/dto/admin-account.dto.js';
 
 /**
  * `IsOptionalButNotNull` 的语义，以及它在各 DTO 上的**实际应用**。
@@ -134,6 +138,15 @@ describe('⚠️ 各 DTO 的 NOT NULL 列都拒绝 `null`（回归守卫）', ()
     [CreateDramaDto, 'categoryId', true],
     [CreateDramaDto, 'episodePriceCoin', false],
     [CreateDramaDto, 'freeEpisodeCount', false],
+    // ── b02-account ──
+    // ⚠️ `CREATE` 的 `nickname` 是必填（无 `@IsOptional`），只有 `Update` 这一处
+    //    会漏 —— 全项目扫下来「`dto.X !== undefined ? { X: dto.X }` 且 X 是
+    //    NOT NULL 列」的写法也只此一处（`s01-upload` 用 `?? ''`、
+    //    `c01-auth` 用 `dto.nickname?.trim() || default`，都已自保）
+    [UpdateAccountDto, 'nickname', false],
+    [UpdateAccountDto, 'remark', true],
+    [CreateAccountDto, 'nickname', false],
+    [CreateAccountDto, 'remark', true],
   ];
 
   it.each(cases)(

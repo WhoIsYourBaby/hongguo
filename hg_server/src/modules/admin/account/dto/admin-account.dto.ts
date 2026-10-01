@@ -11,6 +11,7 @@ import {
 import { PASSWORD_MAX_LENGTH } from '../../../../common/constants/password-policy.js';
 import { PageQueryDto } from '../../../../common/dto/pagination.dto.js';
 import { AccountStatus, AdminRole } from '../../../../generated/prisma/enums.js';
+import { IsOptionalButNotNull } from '../../../../common/dto/optional.decorator.js';
 
 /**
  * 创建后台账号（创作者 / 管理员共用）。
@@ -85,7 +86,15 @@ export class ListAccountsDto extends PageQueryDto {
  * ⚠️ **没有 `role` 字段，永远也不会有** —— 见 `docs/b02-account.md` 5.2①。
  */
 export class UpdateAccountDto {
-  @IsOptional()
+  /**
+   * ⚠️ **不能传 `null`** —— `admin_user.nickname` 是 NOT NULL 列。
+   *
+   * 表单清空后按 `null` 序列化是常见的客户端行为，`@IsOptional()` 会放行它，
+   * 然后 `data: { nickname: null }` 让 Prisma 抛 `PrismaClientValidationError`
+   * （**没有 `code`**）→ 全局过滤器兜底成 `90001` + HTTP 500。
+   * 见 `docs/s00-common.md` §8.5。
+   */
+  @IsOptionalButNotNull()
   @IsString()
   @Length(1, 64, { message: '昵称长度需在 1–64 字符之间' })
   nickname?: string;
