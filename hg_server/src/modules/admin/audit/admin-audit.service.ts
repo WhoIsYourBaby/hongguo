@@ -6,7 +6,13 @@ import { PrismaService } from '../../../prisma/prisma.service.js';
 import { Prisma } from '../../../generated/prisma/client.js';
 import type { CurrentAdminEntity } from '../../../common/auth/current-actor.js';
 import { DramaStatusService, type DramaStatusVo } from '../content/drama-status.service.js';
-import { ReviewAction, type ReviewDto } from './dto/audit.dto.js';
+import type { PageResult } from '../../../common/dto/pagination.dto.js';
+import { pageResult } from '../../../common/dto/pagination.dto.js';
+import {
+  ReviewAction,
+  type QueueQueryDto,
+  type ReviewDto,
+} from './dto/audit.dto.js';
 
 /**
  * 审核（`b04-audit`）。
@@ -185,8 +191,143 @@ export class AdminAuditService {
       };
     });
   }
-}
 
+  // ══════════════════════════ 队列 ══════════════════════════
+
+  /**
+   * `level=drama`：按**剧**聚合的待办（列表页）。
+   *
+   * ⚠️ **不能用 `groupBy` 做主查询** —— 实测 Prisma 7 下它既不支持关系计数、
+   * 也不支持关系聚合（`_count: { episodes: true }` 直接报错），
+   * 而响应要的 `title` / `pendingCount` / `creatorName` 一个都拿不到。
+   *
+   * ⚠️ **排序要单独查一次**：`findMany` 的 `orderBy` 不能跨关系，
+   * 而 §6.6 要求按「等待时长」升序 —— 它取自该剧**最早那集**的 `updatedAt`。
+   * 所以先用 `groupBy` 拿到 (dramaId, min(updatedAt)) 排序分页，
+   * 再按 id 取详情。MVP 数据量下够用。
+   */
+  async queueByDrama(query: QueueQueryDto): Promise<PageResult<DramaQueueVo>> {
+    const pendingWhere = {
+      auditStatus: 'PENDING',
+      mediaStatus: 'READY',
+    } as const;
+
+    // ① 排序 + 分页：拿每个待审剧**最早**那集的时刻
+    const grouped = await this.prisma.dramaEpisode.groupBy({
+      by: ['dramaId'],
+      where: {
+        ...pendingWhere,
+        // ⚠️ 剧级条件不能省：只有剧自己也是 PENDING，才是「首次上架待审」
+        drama: { auditStatus: 'PENDING' },
+      },
+      _min: { updatedAt: true },
+    });
+    // ⚠️ 内存排序 —— `groupBy` 在 Prisma 里**不支持 `take`**（实测报
+    //    「Every field used for orderBy must be included in the by-arguments」）
+    const ordered = grouped
+      .map((g) => ({
+        dramaId: g.dramaId,
+        submittedAt: g._min.updatedAt ?? new Date(0),
+      }))
+      .sort((a, b) => a.submittedAt.getTime() - b.submittedAt.getTime());
+
+    const total = ordered.length;
+    const pageIds = ordered
+      .slice(query.skip, query.skip + query.take)
+      .map((o) => o.dramaId);
+    if (pageIds.length === 0) {
+      return pageResult([], total, query);
+    }
+
+    // ② 取详情
+    const rows = await this.prisma.drama.findMany({
+      where: { id: { in: pageIds } },
+      include: {
+        _count: { select: { episodes: { where: pendingWhere } } },
+        creator: { select: { nickname: true } },
+      },
+    });
+
+    // ⚠️ 按 ① 排好的顺序输出 —— `findMany` 的返回顺序由数据库决定，
+    //    不重排的话分页结果会「跳来跳去」
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    const list = pageIds
+      .map((id) => byId.get(id))
+      .filter((r): r is NonNullable<typeof r> => r !== undefined)
+      .map((r) => ({
+        dramaId: r.id,
+        title: r.title,
+        cover: r.cover,
+        creatorName: r.creator.nickname,
+        pendingCount: r._count.episodes,
+        submittedAt: ordered.find((o) => o.dramaId === r.id)!.submittedAt,
+        waitHours: waitHours(
+          ordered.find((o) => o.dramaId === r.id)!.submittedAt,
+        ),
+      }));
+
+    return pageResult(list, total, query);
+  }
+
+  /**
+   * `level=episode`：按**集**展开。
+   *
+   * ⚠️ **`dramaId` 给不给，过滤条件完全不同**（见 `b04-audit` 6.4）：
+   *
+   * | `dramaId` | 场景 | 剧级条件 |
+   * |---|---|---|
+   * | 给了 | 审「首次上架」的剧 | 剧 `auditStatus = PENDING` |
+   * | 省略 | 全局的「待审新增集」 | 剧 `ONLINE + APPROVED` |
+   *
+   * ⚠️ 全局形态**不能省掉剧级条件** —— 否则一部「未过审却被误操作上架」的剧，
+   * 其增量集会混进队列；通过后集变 `ONLINE`，但 C 端的
+   * `auditStatus = 'APPROVED'` 条件会把剧挡住 —— 用户看到一部
+   * 「有集在架但打不开」的剧。
+   *
+   * ⚠️ **`mediaStatus: 'READY'` 不能省** —— 漏掉的话半成品会进队列，
+   * 审核员点通过命中 `20504`。
+   */
+  async queueByEpisode(query: QueueQueryDto): Promise<PageResult<EpisodeQueueVo>> {
+    // ⚠️ 显式标注类型 —— 不标的话对象字面量里的 `'PENDING'`/`'READY'` 被推成
+    //    `string`，`findMany` 会因此选错重载，连 `include` 的结果类型都没有
+    const where: Prisma.DramaEpisodeWhereInput = {
+      auditStatus: 'PENDING',
+      mediaStatus: 'READY',
+      ...(query.dramaId !== undefined
+        ? { dramaId: query.dramaId, drama: { auditStatus: 'PENDING' } }
+        : { drama: { shelfStatus: 'ONLINE', auditStatus: 'APPROVED' } }),
+    };
+
+    const [rows, total] = await Promise.all([
+      this.prisma.dramaEpisode.findMany({
+        where,
+        // ⚠️ `updatedAt` 而不是 `createdAt` —— 后者是**建集时间**，
+        //    增量集可以建好几天后才提交，拿它算积压时长会严重虚高（见 6.6）
+        orderBy: { updatedAt: 'asc' },
+        skip: query.skip,
+        take: query.take,
+        include: { drama: { select: { title: true } } },
+      }),
+      this.prisma.dramaEpisode.count({ where }),
+    ]);
+
+    const list = rows.map((e) => ({
+      episodeId: e.id,
+      dramaId: e.dramaId,
+      dramaTitle: e.drama.title,
+      epNo: e.epNo,
+      title: e.title,
+      durationMs: e.durationMs,
+      segmentCount: e.segmentCount,
+      mediaStatus: e.mediaStatus,
+      submittedAt: e.updatedAt,
+      waitHours: waitHours(e.updatedAt),
+    }));
+
+    return pageResult(list, total, query);
+  }
+
+}
 // ────────────────────────── 响应契约 ──────────────────────────
 
 export interface ReviewVo {
@@ -196,4 +337,41 @@ export interface ReviewVo {
   skipped: number;
   /** 受影响的剧的**派生后**状态（供前端直接刷新列表） */
   dramas: DramaStatusVo[];
+}
+
+export interface DramaQueueVo {
+  dramaId: number;
+  title: string;
+  cover: string;
+  creatorName: string;
+  /** 该剧还有多少集待审 */
+  pendingCount: number;
+  /** 该剧**最早**那集的提交时刻 */
+  submittedAt: Date;
+  /** 已等待小时数（前端直接展示积压） */
+  waitHours: number;
+}
+
+export interface EpisodeQueueVo {
+  episodeId: number;
+  dramaId: number;
+  dramaTitle: string;
+  epNo: number;
+  title: string | null;
+  durationMs: number;
+  segmentCount: number;
+  mediaStatus: string;
+  submittedAt: Date;
+  waitHours: number;
+}
+
+/**
+ * 已等待小时数（保留一位小数）。
+ *
+ * ⚠️ 入参必须是**提交审核的时刻**，不是 `createdAt` —— 后者是建集时间，
+ * 增量集可以建好几天后才提交，用它算会严重虚高（见 6.6）。
+ */
+function waitHours(since: Date): number {
+  const ms = Date.now() - since.getTime();
+  return Math.round((ms / 3_600_000) * 10) / 10;
 }

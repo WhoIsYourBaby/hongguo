@@ -503,6 +503,131 @@ describe('AdminAudit (e2e)', { timeout: 30_000 }, () => {
     });
   });
 
+  // ══════════════════════════ 队列 ══════════════════════════
+
+  describe('队列', () => {
+    function queue(token: string, qs: string) {
+      return request(app.getHttpServer())
+        .get(`${API}/queue?${qs}`)
+        .set('Authorization', `Bearer ${token}`);
+    }
+
+    it('⚠️ `level=drama` **不返回没有待审集的剧**', async () => {
+      // 造一部「一集都没有」和一部「集都审完了」的剧，都不该出现在队列里
+      await seedDrama();
+      const done = await seedDrama();
+      const epId = await seedEpisode(done);
+      await review(superToken, { episodeIds: [epId], action: 'approve' });
+
+      const res = await queue(superToken, 'level=drama&pageSize=100');
+      expect(res.body.code).toBe(0);
+
+      const ids = (res.body.data.list as Array<{ dramaId: number }>).map((r) => r.dramaId);
+      expect(ids).not.toContain(done);
+    });
+
+    it('`level=drama` 的 `pendingCount` 是**待审**集数，不是总集数', async () => {
+      const dramaId = await seedDrama();
+      await seedEpisode(dramaId, { epNo: 1 });
+      await seedEpisode(dramaId, { epNo: 2 });
+      await seedEpisode(dramaId, { epNo: 3 });
+
+      const res = await queue(superToken, 'level=drama&pageSize=100');
+      const row = (res.body.data.list as Array<{ dramaId: number; pendingCount: number }>)
+        .find((r) => r.dramaId === dramaId);
+
+      expect(row?.pendingCount).toBe(3);
+    });
+
+    it('⚠️ `mediaStatus != READY` 的集**不进队列**', async () => {
+      // 漏掉这个过滤的话，半成品会进队列，审核员点通过命中 20504
+      const dramaId = await seedDrama();
+      await seedEpisode(dramaId, { epNo: 1, mediaStatus: 'PENDING' });
+
+      const res = await queue(superToken, 'level=drama&pageSize=100');
+      const ids = (res.body.data.list as Array<{ dramaId: number }>).map((r) => r.dramaId);
+      expect(ids, '只有未就绪的集，不该出现').not.toContain(dramaId);
+    });
+
+    it('`level=episode&dramaId=` 只返回该剧的待审集', async () => {
+      const a = await seedDrama();
+      const b = await seedDrama();
+      await seedEpisode(a, { epNo: 1 });
+      await seedEpisode(b, { epNo: 1 });
+
+      const res = await queue(superToken, `level=episode&dramaId=${a}&pageSize=100`);
+      const rows = res.body.data.list as Array<{ dramaId: number }>;
+      expect(rows.length).toBeGreaterThan(0);
+      for (const r of rows) expect(r.dramaId).toBe(a);
+    });
+
+    it('⚠️ **全局 `level=episode`（不带 `dramaId`）只返回已上线剧的增量集**', async () => {
+      // 场景 B：审「已上线剧的新增集」。
+      // ⚠️ 剧级条件不能省 —— 否则一部「未过审却被误操作上架」的剧，
+      //    其增量集会混进队列，通过后集变 ONLINE 但 C 端的
+      //    `auditStatus = 'APPROVED'` 条件会把剧挡住 ——
+      //    用户看到一部「有集在架但打不开」的剧
+      const online = await seedDrama({
+        auditStatus: 'APPROVED',
+        shelfStatus: 'ONLINE',
+        publishedAt: new Date('2026-01-01T00:00:00Z'),
+      });
+      const newEp = await seedEpisode(online, { epNo: 99 });
+
+      // 一部**未过审**的剧（剧 DRAFT/PENDING），它的集不该出现在全局列表里
+      const draftDrama = await seedDrama({ auditStatus: 'DRAFT' });
+      const draftEp = await seedEpisode(draftDrama);
+
+      const res = await queue(superToken, 'level=episode&pageSize=100');
+      const ids = (res.body.data.list as Array<{ episodeId: number }>).map(
+        (r) => r.episodeId,
+      );
+
+      expect(ids, '已上线剧的增量集应在').toContain(newEp);
+      expect(ids, '草稿剧的集不该出现').not.toContain(draftEp);
+    });
+
+    it('⚠️ 按**等待时长**升序（`updatedAt`，不是 `createdAt`）', async () => {
+      // ⚠️ 必须造成**已上线**的剧 —— 全局 `level=episode` 的剧级条件
+      //    是 `ONLINE + APPROVED`，用 `seedDrama()` 的默认 PENDING 会
+      //    一个都查不到（`indexOf` 双双返回 -1，断言看着像"顺序错"）
+      const online = () =>
+        seedDrama({
+          auditStatus: 'APPROVED',
+          shelfStatus: 'ONLINE',
+          publishedAt: new Date('2026-01-01T00:00:00Z'),
+        });
+      const older = await online();
+      const newer = await online();
+      const olderEp = await seedEpisode(older, { epNo: 1 });
+      const newerEp = await seedEpisode(newer, { epNo: 1 });
+
+      // 手工把 older 的 updatedAt 拨早 —— 注意 `createdAt` 反而更晚，
+      // 用它排序会得到相反的顺序
+      await prisma.dramaEpisode.update({
+        where: { id: olderEp },
+        data: { updatedAt: new Date('2026-01-01T00:00:00Z') },
+      });
+      await prisma.dramaEpisode.update({
+        where: { id: newerEp },
+        data: { updatedAt: new Date('2026-01-02T00:00:00Z') },
+      });
+
+      const res = await queue(superToken, 'level=episode&pageSize=100');
+      const ids = (res.body.data.list as Array<{ episodeId: number }>).map(
+        (r) => r.episodeId,
+      );
+      expect(ids.indexOf(olderEp), '等待更久的应排在前面').toBeLessThan(
+        ids.indexOf(newerEp),
+      );
+    });
+
+    it('`CREATOR` 访问队列 → `20102`', async () => {
+      const res = await queue(creatorToken, 'level=drama');
+      expect(res.body.code).toBe(20102);
+    });
+  });
+
   // ══════════════════════════ 日志 ══════════════════════════
 
   describe('审计', () => {

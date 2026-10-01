@@ -1,12 +1,18 @@
-import { Body, Controller, Post } from '@nestjs/common';
+import { Body, Controller, Get, Post, Query } from '@nestjs/common';
 
 import { CurrentAdmin } from '../../../common/decorators/auth.decorators.js';
 import { LogAction } from '../../../common/decorators/log-action.decorator.js';
 import { RequireRole } from '../../../common/decorators/require-role.decorator.js';
 import type { CurrentAdminEntity } from '../../../common/auth/current-actor.js';
 import { AdminRole } from '../../../generated/prisma/enums.js';
-import { AdminAuditService, type ReviewVo } from './admin-audit.service.js';
-import { ReviewDto } from './dto/audit.dto.js';
+import {
+  AdminAuditService,
+  type DramaQueueVo,
+  type EpisodeQueueVo,
+  type ReviewVo,
+} from './admin-audit.service.js';
+import { QueueLevel, QueueQueryDto, ReviewDto } from './dto/audit.dto.js';
+import type { PageResult } from '../../../common/dto/pagination.dto.js';
 
 /**
  * 审核。前缀 `/api/admin/audit`。
@@ -36,5 +42,21 @@ export class AdminAuditController {
     @Body() dto: ReviewDto,
   ): Promise<ReviewVo> {
     return this.audit.review(admin, dto);
+  }
+
+  /**
+   * 待审队列。`?level=drama`（列表页）或 `?level=episode`（明细）。
+   *
+   * ⚠️ **`level=episode` 的 `dramaId` 可省略**，两种形态的过滤条件**完全不同**
+   * （给了 = 审首次上架；省略 = 全局待审增量集）。见 `queueByEpisode` 的注释。
+   */
+  @RequireRole(AdminRole.SUPER_ADMIN, AdminRole.ADMIN)
+  @Get('queue')
+  queue(
+    @Query() query: QueueQueryDto,
+  ): Promise<PageResult<DramaQueueVo> | PageResult<EpisodeQueueVo>> {
+    return query.level === QueueLevel.EPISODE
+      ? this.audit.queueByEpisode(query)
+      : this.audit.queueByDrama(query);
   }
 }
