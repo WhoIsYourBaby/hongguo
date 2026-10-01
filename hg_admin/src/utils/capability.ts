@@ -30,6 +30,14 @@ export const CAP = {
   dramaUpdate: { perms: ["drama:write:own"] },
   dramaDelete: { perms: ["drama:write:own"] },
   dramaSubmit: { perms: ["drama:submit"] },
+
+  /**
+   * 标记完结 / 改回连载中（`PUT /dramas/:id/finish`）。
+   *
+   * ⚠️ 服务端是 `@RequireRole(SUPER_ADMIN, CREATOR)`，而 `permissions.ts` 里
+   * **没有对应的权限串** —— 与 `dramaFreeEpisodes` 同一种情况，用 `roles` 逃生口。
+   */
+  dramaFinish: { roles: ["SUPER_ADMIN", "CREATOR"] },
   episodeWrite: { perms: ["episode:write:own"] },
   episodeUpload: { perms: ["episode:write:own"] },
 
@@ -94,6 +102,23 @@ interface CapRule {
  * 不要把它加在一个 `v-for` 的根元素上（会连带删掉同级的其他元素）。
  * 安全形态见 `views/account/components/AccountTable.vue` 的
  * 「`el-tooltip` 包 `span` 包 `el-button`」。
+ *
+ * ⚠️⚠️ **`v-perms` 只能加在「根是真实元素」的组件上**（`el-button` / `el-tag` /
+ * 原生元素都行）。加在**根是 Fragment 的组件**（`el-dropdown-item`、
+ * 以及任何渲染多根/条件根的组件）上时它是**彻底的空操作**：
+ *
+ * - Vue 的 `mounted` 指令钩子**只在 `mountElement` 里触发**
+ *   （`@vue/runtime-core` 的 `invokeDirectiveHook(..., "mounted")`），
+ *   而 Fragment 走 `processFragment` —— **一次都不会调**
+ * - Vue 会在 dev 期打一条告警（`Runtime directive used on component with
+ *   non-element root node`），**生产构建静默**
+ * - 就算钩子跑了，`removeChild` 摘掉的也是 Fragment 的锚点文本节点，
+ *   真正的 `<li>` 照样在
+ *
+ * 症状：**没权限的项照样渲染、照样可点，点了必 `20102`** ——
+ * 正是「显示可点但必失败」那类最难查的问题。
+ *
+ * 这类组件要用 **`v-if="can('key')"`**，见 `DramaOpsDropdown.vue`。
  */
 export function can(cap: CapKey): boolean {
   const rule = CAP[cap] as CapRule;

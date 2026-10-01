@@ -70,17 +70,33 @@ const { loading, list, total, query, fetchList, onSearch, onReset } =
     numberKeys: ["page", "pageSize"]
   });
 
+/**
+ * ⚠️ **两类失败要分开处理**，混在一起会做错事：
+ *
+ * - **业务失败** = 服务端明确说「没有 / 无权」→ 跳回列表（留在这里没意义）
+ * - **网络失败** → 只提示，**留在原页**。断个网就把运营踢回列表，
+ *   而且 `router.replace` 之后连重试的机会都没有了
+ *
+ * 另外这个函数在 `onMounted` 里 `await` 在 `fetchList()` **之前**：
+ * 它若抛出，剧集列表**根本不会加载**，还会留下未处理的 rejection。
+ */
 async function loadDrama() {
-  const res = await getDrama(dramaId.value);
-  if (res?.success && res.data) {
-    drama.value = res.data;
-  } else {
+  try {
+    const res = await getDrama(dramaId.value);
+    if (res?.success && res.data) {
+      drama.value = res.data;
+      return;
+    }
     message(res?.message ?? "剧不存在或无权访问", { type: "error" });
     router.replace("/content/dramas");
+  } catch (e) {
+    message(httpErrorMessage(e), { type: "error" });
   }
 }
 
 onMounted(async () => {
+  // `loadDrama` 自己吞掉异常，但这里仍然分开写 —— 顺序是**有意的**：
+  // 先拿到剧（决定 `canSubmitEpisodes` 等门控），再拉列表
   await loadDrama();
   fetchList();
 });
@@ -101,6 +117,8 @@ async function onCreate() {
     message(`已新增第 ${res.data?.epNo} 集`, { type: "success" });
     fetchList();
     loadDrama(); // 总集数变了
+  } catch (e) {
+    message(httpErrorMessage(e), { type: "error" });
   } finally {
     creating.value = false;
   }
@@ -116,9 +134,25 @@ function openEdit(row: EpisodeVo) {
   editVisible.value = true;
 }
 
-/** 播出过的集不可删 —— 用 `approvedAt` 提前判定，对应服务端 `20413` */
+/**
+ * 播出过的集不可删 —— 用 `approvedAt` 提前判定，对应服务端 `20413`。
+ *
+ * ⚠️ 这是**行级**判据，所以要放在 `:disabled` 上而不是 `v-perms`（权限）上。
+ */
 function deletable(row: EpisodeVo): boolean {
   return row.approvedAt === null;
+}
+
+/**
+ * 只有切片就绪（`READY`）的集能勾选批量提交。
+ *
+ * ⚠️ **不做这条会一行拖垮整批**：服务端对 target 里**任一**
+ * `mediaStatus !== 'READY'` 是整批抛 `20414`（`admin-content.service.ts`），
+ * 而不是跳过那一行。判据就在行数据里（同表「切片」列展示的就是它），
+ * 与同表 `deletable()` 对删除的提前置灰保持一致。
+ */
+function selectable(row: EpisodeVo): boolean {
+  return row.mediaStatus === "READY";
 }
 
 async function onDelete(row: EpisodeVo) {
@@ -131,14 +165,20 @@ async function onDelete(row: EpisodeVo) {
   } catch {
     return;
   }
-  const res = await deleteEpisode(row.id);
-  if (!res?.success) {
-    message(`${res?.message ?? "删除失败"}（${res?.code}）`, { type: "error" });
-    return;
+  try {
+    const res = await deleteEpisode(row.id);
+    if (!res?.success) {
+      message(`${res?.message ?? "删除失败"}（${res?.code}）`, {
+        type: "error"
+      });
+      return;
+    }
+    message("已删除", { type: "success" });
+    fetchList();
+    loadDrama();
+  } catch (e) {
+    message(httpErrorMessage(e), { type: "error" });
   }
-  message("已删除", { type: "success" });
-  fetchList();
-  loadDrama();
 }
 
 // ────────────────────────── 重排 ──────────────────────────
@@ -326,7 +366,8 @@ function onReordered() {
       stripe
       @selection-change="(rows: EpisodeVo[]) => (selected = rows)"
     >
-      <el-table-column type="selection" width="46" />
+      <!-- ⚠️ `:selectable` —— 没传切片的集不许勾，否则整批 20414（见 `selectable` 注释） -->
+      <el-table-column type="selection" width="46" :selectable="selectable" />
       <el-table-column prop="epNo" label="集号" width="70" />
       <el-table-column label="标题" min-width="160">
         <template #default="{ row }">

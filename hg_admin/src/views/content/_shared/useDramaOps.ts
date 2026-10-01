@@ -31,7 +31,7 @@ import type { FinishStatus, ShelfStatus } from "@/api/enums";
  * |---|---|
  * | 提交 | `auditStatus ∈ {DRAFT, REJECTED}` **且** 有集/有封面/有分类/有定价/全部集 `READY` |
  * | 撤回 | `shelfStatus = OFFLINE` **且** `auditStatus ∈ {PENDING, APPROVED, REJECTED}` |
- * | 上下架 | `auditStatus = APPROVED` |
+ * | 上下架 | `auditStatus = APPROVED`，**且至少有一个 `APPROVED` 的集** |
  * | 加权 | **无状态限制** |
  * | 完结 | **无状态限制**（双向） |
  * | 免费集数 | 仅超管，且 `≤ totalEpisodes` |
@@ -47,6 +47,12 @@ const yes: OpAvailability = { ok: true, reason: "" };
 
 /**
  * 提交审核的**前置数据**是否齐。
+ *
+ * ⚠️ **`totalEpisodes` 用的是列表行的派生列**，而服务端是**现算**的
+ * （`admin-content.service.ts` 在守卫里重新 `count`，注释明写「派生列不可信」）。
+ * 两者正常路径一致（派生列由增删集时的 `refreshTotalEpisodes` 维护），
+ * 但**不保证实时**。差异方向是安全的：最坏把本可提交的剧多置灰一次，
+ * 服务端仍会放行 —— 反过来（误放行）不会发生。
  *
  * ⚠️ 与撤回**刻意不对称**：撤回只要求 `shelfStatus = OFFLINE`，
  * 而提交要求一堆数据齐备。这两条判据长得像但完全不同 ——
@@ -72,11 +78,6 @@ function submitBlockers(d: DramaVo): string[] {
     );
   }
   return miss;
-}
-
-/** 是不是「从未上架过」—— 决定钱组锁没锁 */
-export function neverPublished(d: DramaVo): boolean {
-  return d.publishedAt === null;
 }
 
 export function availabilityOf(d: DramaVo) {
@@ -113,6 +114,18 @@ export function availabilityOf(d: DramaVo) {
           : `当前状态（${d.auditStatus}）不能撤回`
     } as OpAvailability,
     shelf: {
+      /**
+       * ⚠️ **这是「前端能知道的那一半」。** 后端上架时还有第二道（`service.ts`）：
+       * `count(集 where auditStatus = APPROVED) > 0`，否则 `20410`
+       * 「该剧没有可上架的集」。
+       *
+       * 那个状态**真实可达**：剧上线过 → 下架 → 全部集被举报处置成 `REJECTED`
+       * （此时 `drama-status.recompute` 的分支 ① 因 `publishedAt !== null`
+       * 早退，剧一直停在 `APPROVED`）→ 运营点「上架」显示可点、必失败。
+       *
+       * 但 `DramaVo` 里**没有集的审核状态**，前端判不了 —— 与「切片是否就绪」
+       * 同一类，交给服务端返回可读错误，不硬猜。
+       */
       ok: canShelf,
       reason: canShelf ? "" : "只有审核通过的剧才能上下架"
     } as OpAvailability,

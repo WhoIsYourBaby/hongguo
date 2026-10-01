@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import { CAP } from "@/utils/capability";
 import type { DramaVo } from "@/api/content";
 import { availabilityOf, useDramaOps } from "../../_shared/useDramaOps";
 
@@ -11,12 +10,19 @@ import { availabilityOf, useDramaOps } from "../../_shared/useDramaOps";
  *
  * | 原因 | 表现 |
  * |---|---|
- * | **没权限** | **整项不渲染** —— 运营不该看见自己永远点不了的东西 |
+ * | **没权限** | **整项不渲染**（`v-if="ops.can(...)"`）—— 运营不该看见自己永远点不了的东西 |
  * | **状态不允许** | 渲染但**置灰 + tooltip 说明卡在哪一条** |
  * | 可用 | 可点 |
  *
  * 把「没权限」也做成置灰是常见的偷懒，但那样 ADMIN 会看到一个永远灰着的
  * 「调整免费集数」，而正确答案是**他根本不该知道有这个操作**。
+ *
+ * ## ⚠️⚠️ 这里**不能用 `v-perms`**
+ *
+ * `el-dropdown-item` 的根是 **Fragment**，而 Vue 的 `mounted` 指令钩子只在
+ * `mountElement` 里触发 —— 加在这上面的 `v-perms` 是**彻底的空操作**，
+ * 没权限的项照样渲染、照样可点、点了必 `20102`。
+ * 详见 `utils/capability.ts` 里那段说明。
  */
 
 const props = defineProps<{ drama: DramaVo }>();
@@ -45,7 +51,7 @@ function hint(a: { ok: boolean; reason: string }): string {
       <el-dropdown-menu>
         <!-- 提交：草稿/已驳回可用 -->
         <el-dropdown-item
-          v-perms="CAP.dramaSubmit.perms"
+          v-if="ops.can('dramaSubmit')"
           :disabled="!avail.submit.ok"
           :title="hint(avail.submit)"
           :command="() => ops.submit(props.drama)"
@@ -55,7 +61,7 @@ function hint(a: { ok: boolean; reason: string }): string {
 
         <!-- 撤回 -->
         <el-dropdown-item
-          v-perms="CAP.dramaSubmit.perms"
+          v-if="ops.can('dramaSubmit')"
           :disabled="!avail.withdraw.ok"
           :title="hint(avail.withdraw)"
           :command="() => ops.withdraw(props.drama)"
@@ -64,6 +70,7 @@ function hint(a: { ok: boolean; reason: string }): string {
         </el-dropdown-item>
 
         <el-dropdown-item
+          v-if="ops.can('dramaFinish')"
           divided
           :command="() => ops.toggleFinish(props.drama)"
         >
@@ -74,7 +81,7 @@ function hint(a: { ok: boolean; reason: string }): string {
 
         <!-- 加权：ADMIN + 超管（运营配置类权限） -->
         <el-dropdown-item
-          v-perms="CAP.dramaSort.perms"
+          v-if="ops.can('dramaSort')"
           :command="() => ops.setSort(props.drama)"
         >
           调整推荐加权
@@ -82,7 +89,7 @@ function hint(a: { ok: boolean; reason: string }): string {
 
         <!-- 上下架：**仅超管** -->
         <el-dropdown-item
-          v-perms="CAP.dramaShelf.perms"
+          v-if="ops.can('dramaShelf')"
           :disabled="!avail.shelf.ok"
           :title="hint(avail.shelf)"
           :command="
