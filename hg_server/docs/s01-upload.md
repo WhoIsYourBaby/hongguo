@@ -112,15 +112,11 @@ KEY_MATERIAL_INVALID: 10421,
 由 `@Global` 的 `CommonModule` 导出。两个模块直接注入即可，
 **`c05-play` 不需要 import 本模块**。
 
-**同目录下还有 `sts.service.ts`**（`StsService`）—— 它原本没在 `s00`
-的目录规划里，是施工时拆出来的：签发临时凭证要读 `COS_REGION` /
-`COS_BUCKET` / `COS_APP_ID` 来拼 policy 的 `resource`，与 `CosService`
-共享同一份配置。**独立成服务而不是塞进 `CosService`**，是因为两者的
-密钥来源与权限模型完全不同（一个是桶级读写，一个是限定前缀只写），
-放一个类里迟早有人把 `signUpload` 用的密钥当成 `getObject` 的密钥。
-
 至少暴露：`getObject(key): Promise<Buffer>` / `listObjects(prefix)` /
-`putObject(key, buf)` / **`deleteObject(key)`**。无 `COS_BUCKET` 时的降级行为见 6.10。
+`putObject(key, buf)` / **`deleteObject(key)`** /
+**`getSignedPutUrl(key, expires)`**（上传侧唯一凭证，见 6.2）/
+`getSignedUrl(key)`（播放侧兜底，见 `c05-play`）。
+无 `COS_BUCKET` 时的降级行为见 6.10。
 
 > ⚠️ `deleteObject` 不是可选项：6.4「校验 12」要求发现上传清单里有 `.key`
 > 时**删除 + 拒绝**（不是只拒绝），没有它那条恢复路径执行不了。
@@ -128,16 +124,10 @@ KEY_MATERIAL_INVALID: 10421,
 > ⚠️ **密钥不出现在这个清单里** —— 密钥存 `drama_episode.hlsKey`（见 0.1、6.12），
 > 本服务只读写切片与播放列表。早期设计里那个「写 `keys/` 对象」的用法已废弃。
 
-`StsService.signUpload({ prefix, resourcePrefix? })` 签发**限定前缀的只写**凭证：
-动作只有 `PutObject` + 三个 `Multipart*`（分片上传必需，见 6.2），
-**没有 `GetObject` / `DeleteObject` / `ListBucket`**。
-`resourcePrefix` 缺省等于 `prefix`；`episode/init` 传更宽的
-`hls/{dramaId}/{episodeId}/`，让创作者重传时不必再要一次凭证。
-
-> ⚠️ `STS_SECRET_ID/KEY` **刻意不做 `|| COS_SECRET_ID` 的隐式回退**。
-> 回退会让「生产必配 STS_*」那条启动断言变成谎言 ——
-> 一个只配了 `COS_*` 的部署能正常起来，却没人知道它其实在用桶级全权限密钥
-> 签发限权凭证。要用同一个密钥就显式填同一个值。
+> ⚠️ **这里曾经还有一个 `sts.service.ts`。** 它用 `qcloud-cos-sts` 签发
+> 前缀级的临时密钥，需要额外两个环境变量、生产要建子账号，而且签出去就
+> **吊销不了**。改成预签名 PUT URL 后整块删掉了 —— 授权粒度反而更细
+> （单对象 vs 前缀），理由与对照表见 6.2。
 
 > 放 `common/` 而不是 `modules/shared/`：它是跨端基础设施（C 端播放要读、
 > B 端上传要写），与 `common/config/sys-config.service.ts` 同级同性质。
@@ -146,7 +136,7 @@ KEY_MATERIAL_INVALID: 10421,
 
 ## 一、职责边界
 
-**做**：签发 COS 临时凭证、按「集」接收整目录切片、校验切片完整性、解析 m3u8。
+**做**：签发预签名上传 URL、按「集」接收整目录切片、校验切片完整性、解析 m3u8。
 
 **不做**：
 - ❌ **不做转码**（由独立的离线工具完成，见第三节）
@@ -162,9 +152,10 @@ KEY_MATERIAL_INVALID: 10421,
         └─→ 生成 {集目录}/ index.m3u8 + seg_0000.ts + … + <videoId>.key
                     │
                     │  ① 后台点「新增剧集」→ 拿到 episodeId
-                    │  ② init 拿 COS 临时凭证
-                    │  ③ 浏览器选中【整个集目录】→ 并发直传 COS
-                    │     （⚠️ 目录里有 <videoId>.key，**必须过滤掉**，见 3.4）
+                    │  ② init 定前缀 + 拿 uploadToken
+                    │  ③ 报文件清单 → 换预签名 PUT URL → 并发直传 COS
+                    │     （⚠️ 目录里有 <videoId>.key：客户端必须过滤掉，
+                    │       且**服务端拒绝给 .key 签名** —— 两道，见 3.4）
                     ▼
         COS: hls/{dramaId}/{episodeId}/{stamp}/
                     │
@@ -441,11 +432,12 @@ m3u8 里的 `IV`、提交的 `ivHex`、以及切片确实是加密的。分两�
 
 | 方法 | 路径 | 端 | 鉴权 | 说明 |
 |---|---|---|---|---|
-| POST | `/api/admin/upload/episode/init` | toB | **SUPER_ADMIN / CREATOR** | **对已存在的剧集**签发 COS 凭证 |
+| POST | `/api/admin/upload/episode/init` | toB | **SUPER_ADMIN / CREATOR** | 对已存在的剧集开上传会话（定前缀 + 发 token） |
+| POST | `/api/admin/upload/episode/sign` | toB | **SUPER_ADMIN / CREATOR** | 报文件清单 → 换**预签名 PUT URL** |
 | POST | `/api/admin/upload/episode/complete` | toB | **SUPER_ADMIN / CREATOR** | 校验切片完整性 |
 | GET | `/api/admin/upload/episode/:id/status` | toB | **SUPER_ADMIN / CREATOR** | 查询该集媒体状态 |
-| POST | `/api/admin/upload/sts` | toB | **SUPER_ADMIN / CREATOR** | 通用凭证（封面图等） |
-| POST | `/api/user/upload/sts` | toC | 需登录 | 通用凭证（反馈图） |
+| POST | `/api/admin/upload/sign` | toB | **SUPER_ADMIN / CREATOR** | 通用场景（封面图等） |
+| POST | `/api/user/upload/sign` | toC | 需登录 | 通用场景（反馈图） |
 
 > ⚠️ **本模块不接受 `ADMIN` 角色**（同 `b03-content` 的职责分离 ——
 > ADMIN 有审核权，不能再有内容上传权）。
@@ -459,15 +451,26 @@ m3u8 里的 `IV`、提交的 `ivHex`、以及切片确实是加密的。分两�
 // → { "code": 0, "data": {
 //     "episodeId": 88,
 //     "prefix": "hls/12/88/1790000000000-a1b2c3/",  // ← 时间戳+随机，见 6.7
-//     "uploadToken": "eyJhbGciOi...",             // ← complete 时回传，见 6.4.1
-//     "region": "ap-guangzhou",
-//     "bucket": "hongguo-media-1300000000",
-//     "credentials": {
-//       "tmpSecretId": "...", "tmpSecretKey": "...", "sessionToken": "...",
-//       "expiredTime": 1790000000        // 30 分钟
-//     } } }
+//     "uploadToken": "eyJhbGciOi...",             // ← sign 与 complete 都要回传
+//     "expiresAt": 1790001800                     // ← token 过期时刻（Unix 秒）
+//   } }
+//    ⚠️ init **不签发任何 URL** —— 见 6.2 与 `episode/sign` 的说明
 
-// ② 客户端用 cos-js-sdk-v5 并发上传整个目录到 prefix
+// ② POST /admin/upload/episode/sign
+{ "uploadToken": "eyJhbGciOi...",
+  // ⚠️ **客户端先报清单**：预签名 URL 绑定单个对象，服务端要先知道签哪些 key。
+  //    这也正是 `*.key` 那道服务端闸的落点 —— 报了密钥文件就拿不到 URL（10420）
+  "files": [ { "name": "index.m3u8", "size": 240 },
+             { "name": "seg_0000.ts", "size": 2500000 } ] }
+// → { "code": 0, "data": {
+//     "files": [ { "name": "index.m3u8",
+//                  "url": "https://<bucket>.cos.<region>.myqcloud.com/...&q-signature=..." },
+//                { "name": "seg_0000.ts", "url": "..." } ],
+//     "expiresAt": 1790001800                     // ← URL 过期时刻，过期就再 sign 一次
+//   } }
+
+// ②b 客户端拿 url 并发 PUT（3–5），失败就用**同一个 url** 重试
+//     ⚠️ 不要用 cos-js-sdk-v5 —— 一个 XHR 就够，见 6.2
 
 // ③ POST /admin/upload/episode/complete
 {
@@ -492,7 +495,7 @@ m3u8 里的 `IV`、提交的 `ivHex`、以及切片确实是加密的。分两�
 //     "missing": ["seg_0016.ts", "seg_0017.ts", "seg_0018.ts"] } }
 ```
 
-### `scene` 取值（通用 `/sts` 接口）
+### `scene` 取值（通用 `/sign` 接口）
 
 | scene | 允许的角色 | 大小上限 | 扩展名 | 写入前缀 |
 |---|---|---|---|---|
@@ -518,7 +521,7 @@ m3u8 里的 `IV`、提交的 `ivHex`、以及切片确实是加密的。分两�
 | `10401` | 请求里的 `contentType` 不在该 scene 的允许列表 | 只在客户端**如实申报**时有效 |
 | `10402` | 请求里的 `size` 超过该 scene 上限 | 同上 |
 
-所以**两个 `/sts` 接口**的请求体要带 `contentType` 与 `size` 两个声明字段。
+所以**两个 `/sign` 接口**的请求体要带 `contentType` 与 `size` 两个声明字段。
 **`episode/init` 不带**——它签发的是**整个目录**的上传凭证，客户端要传
 m3u8 + 多个 ts，**没有单一的 `size` 或 `contentType` 可声明**；
 `episode_video` 的类型约束（m3u8 / ts）只能在 `complete` 时按实际文件清单校验
@@ -534,26 +537,25 @@ m3u8 + 多个 ts，**没有单一的 `size` 或 `contentType` 可声明**；
 > 因此验收标准里**不要**写「传一个超限文件被拒」——那样测的是客户端有没有
 > 如实申报，不是服务端有没有拦住。
 
-### `POST /admin/upload/sts` 与 `POST /user/upload/sts`
+### `POST /admin/upload/sign` 与 `POST /user/upload/sign`
 
-两端的通用凭证接口。**响应形状与 `episode/init` 的 `credentials` 保持一致**——
-三处字段名必须一样，否则前端要写三套解析。
+两端的通用场景接口（封面图 / 反馈图）。
+
+⚠️ **对象名由服务端定**（`{uuid}.{ext}`，扩展名从申报的 `contentType` 推），
+客户端**无权决定**写进桶里的名字 —— 早先是「回一个 prefix、客户端自己拼文件名」，
+那样客户端能覆盖别人的对象，也让 `b03-content` 的 cover 前缀校验有缝可钻。
 
 ```jsonc
 // 请求（两端同形）
 {
   "scene": "drama_cover",
-  "contentType": "image/jpeg",     // ← 声明字段，见上
+  "contentType": "image/jpeg",     // ← 声明字段，见上（决定扩展名）
   "size": 1048576                  // ← 字节
 }
 // → { "code": 0, "data": {
-//     "prefix": "cover/42/",                        // ← 见 scene 表的「写入前缀」
-//     "region": "ap-guangzhou",
-//     "bucket": "hongguo-media-1300000000",
-//     "credentials": {
-//       "tmpSecretId": "...", "tmpSecretKey": "...", "sessionToken": "...",
-//       "expiredTime": 1790000000                    // 30 分钟
-//     },
+//     "key": "cover/42/8f3c1a2e-....jpg",           // ← 回传给 b03-content 当 cover
+//     "url": "https://<bucket>.cos.<region>.myqcloud.com/...&q-signature=...",
+//     "expiresAt": 1790001800,
 //     "publicUrl": null            // 该场景有公开访问域名时给出，否则 null
 //   } }
 ```
@@ -596,8 +598,8 @@ m3u8 + 多个 ts，**没有单一的 `size` 或 `contentType` 可声明**；
 
 ### 6.1 客户端直传 COS，服务端不碰文件
 
-一集 20 个切片、总计 20–40 MB；一部 100 集的剧约 2–4 GB。
-**任何情况下都不要让文件流经 NestJS。**
+一集 20 个切片、**单片约 2.5 MB**（6 秒 @ 720p），一集约 50 MB；
+一部 100 集的剧约 5 GB。**任何情况下都不要让文件流经 NestJS。**
 
 ```ts
 // ❌ 绝对不要
@@ -606,46 +608,53 @@ m3u8 + 多个 ts，**没有单一的 `size` 或 `contentType` 可声明**；
 async upload(@UploadedFile() file: Express.Multer.File) { ... }
 ```
 
-正确：服务端只签发**限定前缀**的临时凭证，客户端直传 COS。
+正确：服务端只签发**限定到单个对象**的预签名 PUT URL，客户端直传 COS。
 
-### 6.2 ⚠️ 临时凭证必须限定到「单个剧集目录」
+### 6.2 ⚠️ 上传凭证 = 逐对象的预签名 PUT URL
 
 ```ts
-const policy = {
-  version: '2.0',
-  statement: [{
-    effect: 'allow',
-    action: [
-      'cos:PutObject',
-      // ⚠️ 分片上传必需 —— cos-js-sdk-v5 对超过 SliceSize（约 8MB）的文件
-      // 会自动走分片上传，缺这三个会报权限错误，且错误信息很难定位
-      'cos:InitiateMultipartUpload',
-      'cos:UploadPart',
-      'cos:CompleteMultipartUpload',
-    ],
-    resource: [
-      `qcs::cos:${region}:uid/${appId}:${bucket}/hls/${dramaId}/${episodeId}/*`,
-    ],
-  }],
-};
+// CosService.getSignedPutUrl(key, expires)
+cos.getObjectUrl({
+  Bucket, Region, Key: key,
+  Sign: true,
+  Method: 'PUT',      // ⚠️ 少了它签出来的是 GET 授权，PUT 会 403
+  Expires: 1800,
+});
 ```
-
-**注意 `action` 里没有 `GetObject`** —— 校验需要的 m3u8 内容由**服务端用
-自己的密钥**读取（见 6.4）。客户端不需要读权限，给了反而是横向读取他人切片的风险。
 
 **必须做到**：
 
-- 前缀**绑定到具体的 `{dramaId}/{episodeId}`**，创作者 A 拿不到创作者 B 的目录
-- **不给 `DeleteObject`** —— 删除要走服务端接口，避免客户端误删已上线内容
-- **不给 `ListBucket`** —— 列目录由服务端做（用服务端密钥），客户端不需要
+- 每个 key **一个 URL**，作用域**只有一个对象** —— 创作者 A 拿不到 B 的目录，
+  也改不了 URL 里的对象名（COS 会拒，因为签名绑定了 key）
+- **不是万能凭证**：拿它 `GET`、`DELETE`、或 PUT 别的 key 都会被拒 ——
+  这不是「policy 写对了」，而是**签名里只有一个 key、一个方法**
 - 有效期 **30 分钟** —— 一集切片总量不大，足够传完
+- 客户端**先报文件清单**才能拿到 URL（见 6.4.1b）
 
-> ⚠️ `PutObject` 无法限制「只能传 .ts/.m3u8」，客户端理论上能传任意扩展名到该目录。
-> 服务端在 `complete` 校验时会忽略其它扩展名，所以影响可控。
->
-> ⚠️ **但 `*.key` 是例外：它是「拒绝 + 删除」，不是「忽略」。**
-> 忽略等于把密钥静静地留在 CDN 路径上 —— 那正是 3.4.1 要防的事故。
-> 见 6.4 #12。
+#### 为什么是预签名，而不是 STS 临时密钥
+
+早先走 `qcloud-cos-sts` 签发**前缀级**的临时密钥。换掉的理由：
+
+| | STS 临时密钥 | 预签名 PUT URL |
+|---|---|---|
+| 环境变量 | 多 `STS_SECRET_ID/KEY` 两条 | **0**（派生自已有的 `COS_*`） |
+| 控制台 | 生产要建子账号 + `GetFederationToken` 策略 | **不需要** |
+| 客户端依赖 | `cos-js-sdk-v5` | **无**，XHR 直接 PUT |
+| 作用域 | 前缀（整个目录） | **单个对象** |
+| 动作 | `PutObject` + 三个 `Multipart*` | **只有 `PutObject`** |
+| 读取 / 删除 | 靠 policy 显式不给 | **结构上就不存在** |
+| 吊销 | ❌ 无接口（见旧版 6.12） | 过期即失效 |
+
+> ⚠️ 那三个 `Multipart*` 权限是**为 SDK 加的**：`cos-js-sdk-v5` 对超过
+> `SliceSize`（约 8 MB）的文件会自动转分片上传。而实测单片 2.5 MB、
+> m3u8 上限 8 MB —— **从来触发不到**。不用 SDK 之后它们一并去掉了。
+> 删除验收里那条「> 8MB 自动分片上传成功」也是同一个原因（客户端已经没有
+> 会分片的组件了）。
+
+> ⚠️ **扩展名限制现在是服务端做的**，不再需要靠客户端自觉：
+> 客户端必须先把文件清单报给 `episode/sign`，服务端逐个校验
+> （`.key` → `10420`、路径分隔符 / `..` → `10401`、后缀白名单 → `10401`），
+> **任一名不合法就一条 URL 都不签**。见 6.4 #12 与 3.4.1。
 
 ### 6.3 `init` 必须校验**归属 + 剧状态**（两道）
 
@@ -752,9 +761,10 @@ if (ep.auditStatus === 'APPROVED' || ep.auditStatus === 'PENDING') {
 只返回 `10420` 而不删的话，会同时留下两个问题：
 
 1. **密钥泄漏不可逆** —— 它在 CDN 路径下，与被保护的切片只隔一层签名
-2. **重试永久卡死** —— STS 凭证**不给 `DeleteObject`**（见 6.2），
-   客户端删不掉它；而重试复用同一个 `prefix`，所以**每一次 `complete`
-   都会再次命中 `10420`**，创作者看到的是一个无法自行恢复的死循环
+2. **重试永久卡死** —— 客户端**签不到删除授权**（预签名 URL 只签 PUT，
+   删不掉任何东西；STS 时代那张凭证也一样没有 `DeleteObject`）。
+   而重试复用同一个 `prefix`，所以**每一次 `complete` 都会再次命中 `10420`**，
+   创作者看到的是一个无法自行恢复的死循环
 
 所以服务端在 `complete` 里发现 `*.key` 时：
 
@@ -914,7 +924,9 @@ throw new BizException(EC.KEY_FILE_IN_UPLOAD, undefined, { deleted, failed });
 // init 里签发。载荷类型用 common/auth/jwt-payload.ts 里**已定义**的 UploadJwtPayload
 const uploadToken = await this.jwt.signAsync(
   { type: 'upload', eid: episodeId, prefix, uid: admin.id },
-  { secret: this.keys.adminSecret, expiresIn: '2h' },  // 比 STS 凭证（30 分钟）长，留出上传时间
+  // ⚠️ 用**秒数**而不是 `'2h'`：响应里的 `expiresAt` 与客户端刷新判据都要秒，
+  //    写两份必然漂移（e2e 里就曾硬编码过一个 `'2h'`）
+  { secret: this.keys.adminSecret, expiresIn: UPLOAD_TOKEN_TTL_SECONDS },
 );
 
 // complete 里校验并取出 prefix
@@ -1123,8 +1135,8 @@ COS 里那份相对路径的 m3u8 **只被服务端读取**。
 
 - 客户端**永远**不会请求 `https://cdn/.../index.m3u8`
 - CDN 上真正被请求的只有 `seg_*.ts`
-- **临时凭证也不能给 `GetObject` 到 `hls/` 前缀**（见 6.2）——
-  上传者不该能读回别人的切片
+- **上传授权也读不了任何东西** —— 预签名 URL 只签了 PUT，
+  上传者不该能读回别人的切片（见 6.2）
 
 > 如果将来发现有客户端直连 CDN 拿 m3u8，说明前端接错接口了 ——
 > 那会导致切片无签名，且暴露出可枚举的路径。
@@ -1170,8 +1182,11 @@ COS 里那份相对路径的 m3u8 **只被服务端读取**。
 ① POST /api/admin/content/dramas/12/episodes     → 建记录，返回 episodeId = 88
                                                     auditStatus=DRAFT, mediaStatus=PENDING
 ② POST /api/admin/upload/episode/init { episodeId: 88 }
-                                                  → 返回 COS 临时凭证 + prefix
-③ 客户端并发直传整个集目录到 prefix（**⚠️ 过滤掉 `*.key`**）
+                                                  → 返回 prefix + uploadToken + expiresAt
+③ POST /api/admin/upload/episode/sign
+   { uploadToken, files: [{ name, size }] }       ← **⚠️ 目录里的 `*.key` 不许报**
+                                                  → 逐名校验后返回 [{ name, url }]
+③b 客户端拿 url 并发 PUT 到 COS（3–5 并发，失败就用**同一个 url** 重试）
 ④ POST /api/admin/upload/episode/complete
    { uploadToken, key? }                          ← key 仅加密产物需要（见 3.4.3）
                                                   → 校验通过，mediaStatus = READY
@@ -1205,23 +1220,38 @@ hlsKey Bytes? @map("hls_key") @db.VarBinary(16)   // 16 字节裸密钥；未加
 > **`CosService` 仍然需要**（读 m3u8、`ListObjects`、删泄漏的 `.key`），
 > 但不再用于密钥。
 
-#### ⚠️ 已知残留风险：STS 凭证在 `complete` 之后仍然有效
+#### ⚠️ 已知残留风险：上传授权在 `complete` 之后仍然有效
 
-**STS 临时凭证一旦签发就无法吊销**（COS 的临时密钥没有撤销接口），
-有效期固定 30 分钟（见 6.2）。于是有一条**窄但真实**的路径：
+> ⚠️ **换成预签名 URL 并没有消掉这条风险**，只是换了个形状。
+> 别把它当成「已经解决了」—— 见下面「收窄了多少」。
+>
+> 预签名 URL **在自己的有效期内可以被重复 PUT**。这不是缺陷，而是**重试路径
+> 需要的性质**（某个切片传失败就用同一个 URL 重传，不必重新申请）。
+
+有效期 30 分钟（见 6.2）。于是有一条**窄但真实**的路径：
 
 ```
-① init → 上传 → complete（该集变 READY，剧可以提交审核）
+① init → sign → 上传 → complete（该集变 READY，剧可以提交审核）
 ② 审核通过
-③ 但凭证还在 30 分钟有效期内 —— 创作者可以直接 PutObject
-   覆盖 {prefix} 下同名的 index.m3u8 / seg_*.ts
+③ 但那些 URL 还在 30 分钟有效期内 —— 创作者可以再 PUT 一次，
+   覆盖 {prefix} 下的 index.m3u8 / seg_*.ts
 ④ 审核看到的内容与最终播放的内容不是同一份
 ```
 
+**收窄了多少**（相比 STS 时代）：
+
+| | STS 前缀授权 | 预签名 URL |
+|---|---|---|
+| 能写哪些 key | 前缀下**任意** key（可以凭空造新路径） | **只有签发过 URL 的那几个** |
+| 有效期 | 30 分钟 | 30 分钟（**没变**） |
+| 吊销 | 无接口 | 无接口，但过期即失效（**等价**） |
+
+所以核心窗口**没变**：拿到 URL 的那批对象，在 complete 之后 30 分钟内仍可被重写。
+变的只是攻击者不能再用同一张凭证去写**清单之外**的对象。
+
 **为什么不在本期修**：唯一有效的修法是「服务端在播放/审核时重新校验产物」，
 那是一个独立的能力（内容指纹 + 复核点），不是上传模块能自己闭合的。
-把 STS 的 `resourcePrefix` 收窄到带版本段的 `{prefix}` **不解决问题** ——
-攻击写的就是那个版本目录本身。
+把 URL 收窄到更短的 TTL **只能缩短窗口，不能消除** —— 攻击写的就是那个版本目录本身。
 
 **当前的实际暴露面很小**：
 
@@ -1230,13 +1260,13 @@ hlsKey Bytes? @map("hls_key") @db.VarBinary(16)   // 16 字节裸密钥；未加
   不是越权，而是「审核快照可能不等于最终内容」
 - `complete` 之后的每一次 `init` 都会被 6.3 的组合表拦住
   （集已 `PENDING`/`APPROVED` → `10415`），所以**不能反复覆盖**，
-  只有 init 时那一张凭证的残余有效期
+  只有那一批 URL 的残余有效期
 
 **这条窗口还有第二个用途**：`complete` 内部「列清单」与「读播放列表」
 之间也隔着这个窗口 —— 在窗口里把 `{prefix}index.m3u8` 换成一个超大对象，
 就能让服务端把它读进内存。**这一条已经修掉了**：读取走
 `Range: bytes=0-N`（见校验 1b 的说明），读多少由那次请求自己决定。
-两条并在一起看：**只要 STS 凭证还可能有效，服务端对 COS 的每一次读取
+两条并在一起看：**只要上传授权还可能有效，服务端对 COS 的每一次读取
 都必须自带边界**，不能依赖"刚才列清单时看到的大小"。
 
 **将来要做时的方向**（记在这里避免被当成"已经解决了"）：
@@ -1375,10 +1405,16 @@ res.send(keyBytes);
 - [ ] **`ADMIN` 角色调 `episode/init` 返回 `20102`**
 - [ ] **剧处于 `PENDING` 时调 `episode/init` 返回 `10415`**（防绕过整剧锁定）
 - [ ] **剧已上线且该集 `ONLINE` 时调 `episode/init` 返回 `10415`**
-- [ ] 拿到的临时凭证**只能写** `hls/{dramaId}/{episodeId}/*`，写其他前缀被 COS 拒绝
-- [ ] 临时凭证**不能删除**对象（尝试 `deleteObject` 被拒）
-- [ ] 临时凭证**不能读取**对象（尝试 `getObject` 被拒）
-- [ ] 传一个 > 8MB 的 m3u8/mp4，COS SDK 自动分片上传**成功**（验证分片三件套权限已授权）
+- [ ] 预签名 URL **只能写它对应的那一个 key** —— 改 URL 里的对象名再 PUT 被 COS 拒绝
+- [ ] 同一个 URL **重复 PUT 成功**（重试路径要靠它，不是缺陷）
+- [ ] 预签名 URL **不能读取**对象（拿它发 GET 被拒）
+- [ ] 预签名 URL **不能删除**对象（拿它发 DELETE 被拒）
+- [ ] **清单里出现 `*.key` → `10420`，且响应里一条 URL 都没有**（服务端那道闸）
+- [ ] `episode/sign` 用**过期的 token** 换 URL → `10404`
+- [ ] 用**同一个 token 重复 `sign`** → 前缀不变（已传文件不会成孤儿）
+- [ ] ⚠️ 用**已知非法的 scene** 打 `/admin/upload/sign` 与 `/user/upload/sign` → `10403`
+      （**路由存在性护栏**：本文件的用例读的是 `res.body.code` 不是 HTTP 状态，
+      路径改漏一半会被 404 压成业务码而**测试依然通过**）
 - [ ] 上传完整目录后 `complete` 返回 `READY`，`segmentCount` / `durationMs` / `videoSize` 均正确
 - [ ] `durationMs` 与本地播放器显示的总时长**误差 < 1 秒**
 - [ ] 故意漏传 2 个 ts，`complete` 返回 `10406` 且 `missing` 精确列出这 2 个文件
@@ -1427,7 +1463,7 @@ res.send(keyBytes);
       即不存在「内容公开可播 → 重传」的路径。**这是"密钥放 DB 单行"
       能成立的全部理由**：没有公开流量，就没有"在播会话拿到被覆盖的密钥"。
       若哪天放宽 6.3 允许重传已过审内容，本节需重新评审（见 6.12）
-- [ ] **生产环境缺任一 COS / STS 配置时，服务启动失败**（`assertProductionConfig`）——
+- [ ] **生产环境缺任一 COS 配置时，服务启动失败**（`assertProductionConfig`）——
       本期**没有**本地降级模式（见 6.10），所以这些变量缺失不是"少个功能"，
       而是上传模块整个不可用
 

@@ -122,11 +122,8 @@ export function assertProductionConfig(
     //    （接口一律返回 10414）。生产环境宁可起不来。
     ['COS_BUCKET', '对象存储桶。缺失时上传模块全部接口返回 10414'],
     ['COS_REGION', 'COS 地域。缺失时 SDK 无法构造桶域名'],
-    ['COS_APP_ID', 'COS APPID。缺失时拼不出 STS 的 Resource 前缀'],
-    ['COS_SECRET_ID', '服务端 COS 密钥。缺失时读不了 m3u8、列不了对象'],
+    ['COS_SECRET_ID', '服务端 COS 密钥。缺失时读不了 m3u8、列不了对象，也签不出上传 URL'],
     ['COS_SECRET_KEY', '服务端 COS 密钥。缺失时读不了 m3u8、列不了对象'],
-    ['STS_SECRET_ID', '签发上传临时凭证用的密钥。缺失时 init 无法签发'],
-    ['STS_SECRET_KEY', '签发上传临时凭证用的密钥。缺失时 init 无法签发'],
     // ⚠️ **`CDN_BASE` / `CDN_AUTH_KEY` 不在必填清单里** —— CDN 是**可选的**。
     //    桶是私有读写，切片地址必须带签名，但签名有两种实现
     //    （见 `common/play/slice-url.ts`）：

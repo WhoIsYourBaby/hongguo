@@ -82,7 +82,7 @@
 **为什么保留数据库列**：加字段要迁移，删字段也要迁移。既然 `avatar`
 迟早要用，先留在表里、接口层不开放，成本最低。
 
-**将来开放时**：走 `s01-upload` 的通用 `/sts` 接口（`scene: user_avatar`），
+**将来开放时**：走 `s01-upload` 的通用 `/sign` 接口（`scene: user_avatar`），
 客户端直传腾讯云 COS 拿 URL，再调 `PUT /profile` 提交。
 **不要**把图片二进制塞进这个接口的 multipart 表单——那会让服务端承担图片流量，
 与 COS 直传的整体架构冲突。
@@ -115,11 +115,13 @@ await prisma.userDevice.upsert({
 `feedback.images` 是 `Json?`，存 URL 数组。
 
 与头像不同，反馈配图是**已确定要做**的：客户端调 `s01-upload` 的
-`POST /api/user/upload/sts`（`scene: feedback_image`）拿临时凭证，
+`POST /api/user/upload/sign`（`scene: feedback_image`）拿**预签名 PUT URL**，
 直传 COS 后把 URL 数组随反馈一起提交。
 
 单条反馈最多 **3 张图**，每张 ≤ 5 MB。服务端在提交时校验 URL 前缀
-必须是本桶的 `feedback/{userId}/`，防止用户塞外链。
+必须是本桶的 `feedback/{userId}/`，防止用户塞外链 ——
+⚠️ 这条校验现在**更容易做对**：对象名（含 `{userId}` 段）由服务端在
+`sign` 时就定好并随响应返回，客户端只是把它原样交回来，拼不出别人的前缀。
 
 ## 六、错误码（本模块占用 `20200-20299`）
 

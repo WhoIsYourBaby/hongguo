@@ -7,7 +7,7 @@ import {
   AuditStatus,
   MediaStatus,
 } from '../../generated/prisma/enums.js';
-import { UploadService } from './upload.service.js';
+import { MAX_PLAYLIST_BYTES, UploadService } from './upload.service.js';
 import { KEY_URI_PLACEHOLDER } from './m3u8.js';
 
 /**
@@ -166,12 +166,18 @@ function makeService(
     );
   });
 
-  const signUpload = vi.fn(async (..._args: unknown[]) => ({
-    tmpSecretId: 'tmp-id',
-    tmpSecretKey: 'tmp-key',
-    sessionToken: 'session',
-    expiredTime: 1790000000,
-  }));
+  /**
+   * 预签名 PUT URL 的桩。
+   *
+   * ⚠️ 它必须**同步返回 string** —— 真实的 `CosService.getSignedPutUrl`
+   * 就是同步的（`getObjectUrl` 同步返回）。写成 async 会让 `sign` 的实现
+   * 看起来可以 await，而真实调用点拿不到 Promise。
+   */
+  const getSignedPutUrl = vi.fn(
+    (key: string, _expires: number) => `https://stub.cos/${key}?sign=stub`,
+  );
+  /** 下载方向的签名（播放用）。与上传无关，但同一个 CosService 上 */
+  const getSignedUrl = vi.fn((key: string) => `https://stub.cos/${key}?get=1`);
 
   const service = new UploadService(
     { dramaEpisode: { findFirst, update } } as never,
@@ -180,14 +186,14 @@ function makeService(
     {
       region: 'ap-guangzhou',
       bucket: 'hongguo-1300000000',
-      appId: '1300000000',
       listObjects,
       tryGetObject: getObject,
       deleteObject,
       putObject,
+      getSignedPutUrl,
+      getSignedUrl,
       configured: true,
     } as never,
-    { signUpload } as never,
   );
 
   return {
@@ -199,7 +205,8 @@ function makeService(
     deleteObject,
     verifyAsync,
     signAsync,
-    signUpload,
+    getSignedPutUrl,
+    getSignedUrl,
   };
 }
 
@@ -223,8 +230,8 @@ async function expectBiz(
 // ────────────────────────── init ──────────────────────────
 
 describe('initEpisodeUpload', () => {
-  it('签发带时间戳的前缀 + uploadToken + 限定前缀的凭证', async () => {
-    const { service, signAsync, signUpload } = makeService();
+  it('定前缀 + 发 uploadToken，**不签发任何 URL**（那是 sign 的事）', async () => {
+    const { service, signAsync, getSignedPutUrl } = makeService();
 
     const r = await service.initEpisodeUpload(CREATOR, { episodeId: EPISODE_ID });
 
@@ -232,9 +239,6 @@ describe('initEpisodeUpload', () => {
       new RegExp(`^hls/${DRAMA_ID}/${EPISODE_ID}/\\d+-[0-9a-f]{6}/$`),
     );
     expect(r.uploadToken).toBe('signed.upload.token');
-    expect(r.region).toBe('ap-guangzhou');
-    expect(r.bucket).toBe('hongguo-1300000000');
-    expect(r.credentials.tmpSecretId).toBe('tmp-id');
 
     // token 载荷里必须有 prefix / eid / uid —— complete 全靠它取前缀
     const payload = signAsync.mock.calls[0]![0] as Record<string, unknown>;
@@ -243,12 +247,14 @@ describe('initEpisodeUpload', () => {
     expect(payload['uid']).toBe(CREATOR_ID);
     expect(payload['prefix']).toBe(r.prefix);
 
-    // ⚠️ 权限边界是**整集**（`…/88/`）而不是**这一版**（`…/88/179…/`）——
-    //    否则创作者重传时还得再要一次凭证
-    expect(signUpload.mock.calls[0]![0]).toEqual({
-      prefix: r.prefix,
-      resourcePrefix: `hls/${DRAMA_ID}/${EPISODE_ID}/`,
-    });
+    // ⚠️ `expiresAt` 取代了 STS 时代的 `credentials.expiredTime` ——
+    //    客户端靠它决定何时重新 sign。少了它客户端只能盲猜或不做刷新
+    const now = Math.floor(Date.now() / 1000);
+    expect(r.expiresAt).toBeGreaterThan(now);
+    expect(r.expiresAt).toBeLessThanOrEqual(now + 2 * 60 * 60 + 5);
+
+    // ⚠️ init **不签 URL**：分开是因为重签必须以 token 为句柄、前缀不变
+    expect(getSignedPutUrl).not.toHaveBeenCalled();
   });
 
   it('⚠️ 连续两次 init 的前缀**必然不同**（版本化，防 CDN 缓存混播）', async () => {
@@ -664,12 +670,13 @@ describe('completeEpisodeUpload', () => {
   });
 
   describe('⚠️ M4：播放列表大小上限', () => {
-    it('index.m3u8 超过 2 MB → 10407（拒绝把它读进内存）', async () => {
+    it('index.m3u8 超过上限 → 10407（拒绝把它读进内存）', async () => {
       const { service, getObject } = makeService({
         objects: [
           {
             key: `${PREFIX}index.m3u8`,
-            size: 3 * 1024 * 1024,
+            // 从常量派生 —— 写死数字的话，改上限时这条会静默失效
+            size: MAX_PLAYLIST_BYTES + 1,
             lastModified: '',
           },
           { key: `${PREFIX}seg_0000.ts`, size: 1_000, lastModified: '' },
@@ -683,10 +690,10 @@ describe('completeEpisodeUpload', () => {
       expect(getObject).not.toHaveBeenCalled();
     });
 
-    it('正好 2 MB 放行（边界是闭区间）', async () => {
+    it('正好等于上限放行（边界是闭区间）', async () => {
       const { service } = makeService({
         objects: [
-          { key: `${PREFIX}index.m3u8`, size: 2 * 1024 * 1024, lastModified: '' },
+          { key: `${PREFIX}index.m3u8`, size: MAX_PLAYLIST_BYTES, lastModified: '' },
           { key: `${PREFIX}seg_0000.ts`, size: 1_000, lastModified: '' },
           { key: `${PREFIX}seg_0001.ts`, size: 1_000, lastModified: '' },
         ],
@@ -708,7 +715,7 @@ describe('completeEpisodeUpload', () => {
         key: { keyBase64: KEY_B64, ivHex: IV_BARE },
       });
       expect(getObject).toHaveBeenCalledWith(`${PREFIX}index.m3u8`, {
-        maxBytes: 2 * 1024 * 1024,
+        maxBytes: MAX_PLAYLIST_BYTES,
       });
     });
 
@@ -724,7 +731,7 @@ describe('completeEpisodeUpload', () => {
       //    不影响解析），于是**只有**长度兜底能拒它。
       const { service, getObject } = makeService();
       const valid = Buffer.from(encryptedPlaylist(), 'utf8');
-      const padded = Buffer.alloc(2 * 1024 * 1024 + 1, 0x0a); // 全是换行
+      const padded = Buffer.alloc(MAX_PLAYLIST_BYTES + 1, 0x0a); // 全是换行
       valid.copy(padded);
       getObject.mockResolvedValueOnce(padded);
       await expectBiz(
@@ -739,7 +746,7 @@ describe('completeEpisodeUpload', () => {
     it('正好等于上限 → 放行（边界是闭区间）', async () => {
       const { service, getObject } = makeService();
       // 合法播放列表打头，其余填空格（空格行会被逐行 trim 成空行）
-      const body = Buffer.alloc(2 * 1024 * 1024, 0x20);
+      const body = Buffer.alloc(MAX_PLAYLIST_BYTES, 0x20);
       Buffer.from(encryptedPlaylist(), 'utf8').copy(body);
       getObject.mockResolvedValueOnce(body);
       await expect(
@@ -1220,21 +1227,154 @@ describe('episodeMediaStatus', () => {
 
 // ────────────────────────── 通用凭证 ──────────────────────────
 
+// ────────────────────────── sign ──────────────────────────
+
+/**
+ * ⚠️ **这一组的头号目标是 `*.key` 红线**（§3.4.1）。
+ *
+ * 切片目录里的 `<videoId>.key` 是 16 字节裸密钥，传上去等于把内容白送。
+ * 早先唯一的防线是「上传端自己过滤」——**一条自觉**；改成服务端签 URL 之后
+ * 服务端能拒绝签名，这是新增的那道闸。
+ *
+ * ⚠️ **必须有单测，不能只靠 e2e**：e2e 要连库、在没配 COS 的机器上还会走
+ * 另一条分支。把文件名校验整段删掉时，单测这里必须**立刻变红**
+ * （变异实验验证过）。
+ */
+describe('⚠️ signEpisodeFiles：文件清单与 *.key 红线', () => {
+  const files = (names: string[]) =>
+    names.map((name) => ({ name, size: 100 }));
+
+  it('⚠️ 清单里有 .key → 10420', async () => {
+    const { service } = makeService();
+    await expectBiz(
+      service.signEpisodeFiles(CREATOR, {
+        uploadToken: 't',
+        files: files(['seg_0000.ts', '1790000000000.key']),
+      }),
+      EC.KEY_FILE_IN_UPLOAD,
+    );
+  });
+
+  it('⚠️ `.KEY` 大写也拦（比较前必须归一化）', async () => {
+    const { service } = makeService();
+    await expectBiz(
+      service.signEpisodeFiles(CREATOR, {
+        uploadToken: 't',
+        files: files(['a.KEY']),
+      }),
+      EC.KEY_FILE_IN_UPLOAD,
+    );
+  });
+
+  it('⚠️ **整体拒绝**：有一个 .key 时，合法文件也拿不到 URL', async () => {
+    const { service, getSignedPutUrl } = makeService();
+    await expectBiz(
+      service.signEpisodeFiles(CREATOR, {
+        uploadToken: 't',
+        files: files(['seg_0000.ts', 'seg_0001.ts', 'k.key']),
+      }),
+      EC.KEY_FILE_IN_UPLOAD,
+    );
+    // 部分签发会让客户端拿到「看起来成功、实际少文件」的清单 ——
+    // 正是本模块要消灭的那类静默错
+    expect(getSignedPutUrl).not.toHaveBeenCalled();
+  });
+
+  it('⚠️ 路径分隔符与 `..` → 10401（客户端无权决定写到哪）', async () => {
+    const { service } = makeService();
+    for (const name of ['../evil.ts', 'sub/seg.ts', 'a\\b.ts', '..\\x.ts']) {
+      await expectBiz(
+        service.signEpisodeFiles(CREATOR, {
+          uploadToken: 't',
+          files: files([name]),
+        }),
+        EC.UNSUPPORTED_FILE_TYPE,
+      );
+    }
+  });
+
+  it('后缀白名单之外 → 10401', async () => {
+    const { service } = makeService();
+    for (const name of ['movie.mp4', 'seg_0000', 'index.html']) {
+      await expectBiz(
+        service.signEpisodeFiles(CREATOR, {
+          uploadToken: 't',
+          files: files([name]),
+        }),
+        EC.UNSUPPORTED_FILE_TYPE,
+      );
+    }
+  });
+
+  it('合法清单 → 逐文件签发，key 是 **token 里的前缀 + 文件名**', async () => {
+    const { service, getSignedPutUrl } = makeService();
+    const r = await service.signEpisodeFiles(CREATOR, {
+      uploadToken: 't',
+      files: files(['index.m3u8', 'seg_0000.ts']),
+    });
+
+    expect(r.files).toHaveLength(2);
+    expect(getSignedPutUrl).toHaveBeenNthCalledWith(1, `${PREFIX}index.m3u8`, expect.any(Number));
+    expect(getSignedPutUrl).toHaveBeenNthCalledWith(2, `${PREFIX}seg_0000.ts`, expect.any(Number));
+    expect(r.files[0]!.name).toBe('index.m3u8');
+    expect(typeof r.expiresAt).toBe('number');
+  });
+
+  it('⚠️ 别人的 token（uid 不匹配）→ 10404，且不签任何 URL', async () => {
+    const { service, getSignedPutUrl } = makeService({
+      payload: { type: 'upload', eid: EPISODE_ID, prefix: PREFIX, uid: CREATOR_ID + 1 },
+    });
+    await expectBiz(
+      service.signEpisodeFiles(CREATOR, { uploadToken: 't', files: files(['a.ts']) }),
+      EC.UPLOAD_SESSION_INVALID,
+    );
+    expect(getSignedPutUrl).not.toHaveBeenCalled();
+  });
+
+  it('一次性签发超过上限 → 10401（防一次签上万条）', async () => {
+    const { service } = makeService();
+    const many = Array.from({ length: 501 }, (_, i) => `seg_${i}.ts`);
+    await expectBiz(
+      service.signEpisodeFiles(CREATOR, { uploadToken: 't', files: files(many) }),
+      EC.UNSUPPORTED_FILE_TYPE,
+    );
+  });
+});
+
 describe('signAdminScene / signUserScene', () => {
   const dto = { scene: 'drama_cover', contentType: 'image/jpeg', size: 1024 };
 
-  it('签发限定到调用者目录的凭证', async () => {
-    const { service, signUpload } = makeService();
+  it('签发限定到调用者目录的预签名 PUT URL', async () => {
+    const { service, getSignedPutUrl } = makeService();
     const r = await service.signAdminScene(CREATOR, dto);
-    expect(r.prefix).toBe(`cover/${CREATOR_ID}/`);
-    expect(signUpload).toHaveBeenCalledWith({ prefix: `cover/${CREATOR_ID}/` });
+
+    // ⚠️ 对象名**由服务端定**（`{uuid}.jpg`），客户端无权决定桶里的名字
+    expect(r.key).toMatch(new RegExp(`^cover/${CREATOR_ID}/[0-9a-f-]{36}\\.jpg$`));
+    expect(getSignedPutUrl).toHaveBeenCalledWith(r.key, expect.any(Number));
+    expect(r.url).toContain(r.key);
     expect(r.publicUrl).toBeNull();
+  });
+
+  it('⚠️ 扩展名取自**申报的 contentType**，不是文件名', async () => {
+    const { service } = makeService();
+    const png = await service.signAdminScene(CREATOR, {
+      ...dto,
+      contentType: 'image/png',
+    });
+    expect(png.key.endsWith('.png')).toBe(true);
+  });
+
+  it('⚠️ 两次签发得到**不同**的 key（不能互相覆盖）', async () => {
+    const { service } = makeService();
+    const a = await service.signAdminScene(CREATOR, dto);
+    const b = await service.signAdminScene(CREATOR, dto);
+    expect(a.key).not.toBe(b.key);
   });
 
   it('⚠️ 前缀以 / 结尾（否则 cover/42 与 cover/420 会撞成一个前缀）', async () => {
     const { service } = makeService();
     const r = await service.signAdminScene(CREATOR, dto);
-    expect(r.prefix.endsWith('/')).toBe(true);
+    expect(r.key.startsWith(`cover/${CREATOR_ID}/`)).toBe(true);
   });
 
   it('ADMIN 要封面凭证 → 10403', async () => {
@@ -1246,14 +1386,14 @@ describe('signAdminScene / signUserScene', () => {
   });
 
   it('C 端用户可签反馈图', async () => {
-    const { service, signUpload } = makeService();
+    const { service, getSignedPutUrl } = makeService();
     const r = await service.signUserScene({ id: 99 } as never, {
       scene: 'feedback_image',
       contentType: 'image/png',
       size: 1,
     });
-    expect(r.prefix).toBe('feedback/99/');
-    expect(signUpload).toHaveBeenCalledWith({ prefix: 'feedback/99/' });
+    expect(r.key).toMatch(/^feedback\/99\/[0-9a-f-]{36}\.png$/);
+    expect(getSignedPutUrl).toHaveBeenCalledWith(r.key, expect.any(Number));
   });
 
   it('⚠️ user 为 null → 20003（不能拿 null.id 拼出 feedback/null/）', async () => {

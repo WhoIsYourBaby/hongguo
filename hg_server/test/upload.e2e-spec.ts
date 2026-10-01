@@ -10,7 +10,6 @@ import { configureApp } from '../src/bootstrap.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
 import { JwtKeyService } from '../src/common/auth/jwt-key.service.js';
 import { readCosConfig } from '../src/common/storage/cos.service.js';
-import { readStsConfig } from '../src/common/storage/sts.service.js';
 import type { UploadJwtPayload } from '../src/common/auth/jwt-payload.js';
 
 /**
@@ -33,9 +32,9 @@ import type { UploadJwtPayload } from '../src/common/auth/jwt-payload.js';
  *
  * ⚠️ **环境依赖是显式声明的，不是隐含的**：
  *   - 「空前缀」那条需要 `listObjects` 能真的跑（否则拿到的是 10414）
- *   - STS 相关用例在**没配 STS 密钥**时会跳过成功分支
- * 两者都由下面的 `cosConfigured` / `stsConfigured` 控制，
- * 缺配置时用例会 skip 而不是以误导性的方式变红。
+ *   - 签发类用例在**没配 COS** 时返回 10414（预签名要用服务端密钥，
+ *     与 STS 时代「另配一组密钥」不同 —— 现在只有一个开关）
+ * 由下面的 `cosConfigured` 控制，缺配置时用例会 skip 而不是以误导性的方式变红。
  *
  * 用例自带账号与剧集，不依赖 `npm run seed`。
  */
@@ -138,7 +137,10 @@ describe('Upload (e2e)', () => {
   }): Promise<string> {
     return jwt.signAsync(
       { type: 'upload', ...opts } satisfies UploadJwtPayload,
-      { secret: keys.adminSecret, expiresIn: '2h' },
+      // ⚠️ TTL 写死会让它与 `upload.service.ts` 的 `UPLOAD_TOKEN_TTL_SECONDS`
+              //    静默漂移（token 仍合法，只是两边不一致）。这里够用即可，
+              //    要断言真实 TTL 请打接口看 `expiresAt`
+      { secret: keys.adminSecret, expiresIn: 2 * 60 * 60 },
     );
   }
 
@@ -151,7 +153,6 @@ describe('Upload (e2e)', () => {
    *    重写的话 `COS_BUCKET=" "` 这类输入会让测试以为可用、服务以为不可用，
    *    用例就会以一个看起来像"功能坏了"的方式失败。
    */
-  const stsConfigured = readStsConfig() !== null;
   const cosConfigured = readCosConfig() !== null;
 
   beforeAll(async () => {
@@ -239,7 +240,7 @@ describe('Upload (e2e)', () => {
         ['post', `${API}/episode/init`, { episodeId: episodeAId }],
         ['post', `${API}/episode/complete`, { uploadToken: 'x' }],
         ['get', `${API}/episode/${episodeAId}/status`],
-        ['post', `${API}/sts`, { scene: 'drama_cover', contentType: 'image/png', size: 1 }],
+        ['post', `${API}/sign`, { scene: 'drama_cover', contentType: 'image/png', size: 1 }],
       ];
       for (const [method, path, body] of probes) {
         const res = await request(app.getHttpServer())
@@ -260,7 +261,7 @@ describe('Upload (e2e)', () => {
         ['post', `${API}/episode/init`, { episodeId: episodeAId }],
         ['post', `${API}/episode/complete`, { uploadToken: 'x' }],
         ['get', `${API}/episode/${episodeAId}/status`],
-        ['post', `${API}/sts`, { scene: 'drama_cover', contentType: 'image/png', size: 1 }],
+        ['post', `${API}/sign`, { scene: 'drama_cover', contentType: 'image/png', size: 1 }],
       ];
       for (const [method, path, body] of probes) {
         const res = await request(app.getHttpServer())
@@ -288,7 +289,7 @@ describe('Upload (e2e)', () => {
      * 只测 `init` 会让「`complete` 漏校验归属」这种横向越权漏网 ——
      * 而 `complete` 才是**有副作用**的那个（能把别人的剧集置 READY/INVALID）。
      */
-    it('creatorB 拿 creatorA 的 episodeId → 三个接口都 10408', async () => {
+    it('creatorB 拿 creatorA 的 episodeId → **四个**接口都 10408', async () => {
       const token = await signUploadToken({
         eid: episodeAId,
         prefix: `hls/${dramaAId}/${episodeAId}/1790000000000-a1b2c3/`,
@@ -299,6 +300,16 @@ describe('Upload (e2e)', () => {
         ['post', `${API}/episode/init`, { episodeId: episodeAId }],
         ['post', `${API}/episode/complete`, { uploadToken: token }],
         ['get', `${API}/episode/${episodeAId}/status`],
+        // ⚠️ `sign` 也是**能签发写入授权**的接口 —— 漏掉归属校验的话，
+        //    B 能拿到 A 剧集目录的预签名 URL，直接往里写片
+        [
+          'post',
+          `${API}/episode/sign`,
+          {
+            uploadToken: token,
+            files: [{ name: 'seg_0000.ts', size: 100 }],
+          },
+        ],
       ];
 
       for (const [method, path, body] of probes) {
@@ -405,14 +416,18 @@ describe('Upload (e2e)', () => {
         .post(`${API}/episode/init`)
         .set('Authorization', `Bearer ${creatorAToken}`)
         .send({ episodeId: episodeAId });
-      // ⚠️ 本环境通常没配 STS，于是停在第 10414（对象存储未配置）。
-      //    配了 STS 的机器上会真正签发成功。**两种都算通过** ——
-      //    这里要证明的是"状态校验没有拦它"，不是"STS 能不能用"。
+      // ⚠️ 预签名要用服务端自己的 COS 密钥，所以「没配 COS」时停在第 10414。
+      //    配了的机器上会签发成功。**两种都算通过** ——
+      //    这里要证明的是"状态校验没有拦它"，不是"机器配没配 COS"。
       expect([0, 10414]).toContain(res.body.code);
       if (res.body.code === 10414) {
-        expect(stsConfigured).toBe(false);
+        expect(cosConfigured).toBe(false);
       } else {
-        expect(res.body.data.credentials.tmpSecretId).toBeTruthy();
+        // ⚠️ `init` **不签发 URL**（那是 sign 的事）—— 只定前缀 + 发 token。
+        //    它必须回 `expiresAt`：客户端靠它决定何时重新 sign
+        expect(res.body.data.prefix).toMatch(/^hls\/\d+\/\d+\/\d+-[0-9a-f]{6}\/$/);
+        expect(res.body.data.uploadToken).toBeTruthy();
+        expect(typeof res.body.data.expiresAt).toBe('number');
       }
     });
   });
@@ -490,19 +505,136 @@ describe('Upload (e2e)', () => {
     });
   });
 
+  // ══════════════════════════ episode/sign ══════════════════════════
+
+  /**
+   * ⚠️ **这一组的头号目标是 `*.key` 红线**（§3.4.1）。
+   *
+   * 切片目录里的 `<videoId>.key` 是 16 字节裸密钥，传上去等于把内容白送。
+   * 早先唯一的防线是「上传端自己过滤」——**一条自觉**。改成服务端签 URL 之后，
+   * 客户端必须先报文件清单，服务端就能拒绝签名：拿不到 URL 就传不上去。
+   * 这里钉住的就是这第二道闸。
+   */
+  describe('⚠️ episode/sign：文件清单与 *.key 红线', () => {
+    /** 开一次真实的会话拿 token（前缀由服务端定） */
+    async function openSession(): Promise<{ token: string; prefix: string }> {
+      const res = await request(app.getHttpServer())
+        .post(`${API}/episode/init`)
+        .set('Authorization', `Bearer ${creatorAToken}`)
+        .send({ episodeId: episodeAId });
+      return { token: res.body.data.uploadToken, prefix: res.body.data.prefix };
+    }
+
+    async function signFiles(token: string, files: object[]) {
+      return request(app.getHttpServer())
+        .post(`${API}/episode/sign`)
+        .set('Authorization', `Bearer ${creatorAToken}`)
+        .send({ uploadToken: token, files });
+    }
+
+    it('⚠️ **清单里有 .key → 10420，且一条 URL 都不签**', async () => {
+      const { token } = await openSession();
+      const res = await signFiles(token, [
+        { name: 'seg_0000.ts', size: 100 },
+        { name: '1790000000000.key', size: 16 },
+      ]);
+      expect(res.body.code).toBe(10420);
+      // ⚠️ 关键：**整体拒绝**。部分签发会让客户端拿着「看起来成功」的清单，
+      //    少传一个文件而不知道 —— 正是本模块要消灭的那类静默错
+      expect(res.body.data).toBeFalsy();
+    });
+
+    it('⚠️ `.KEY` 大写也拦（不能只比小写）', async () => {
+      const { token } = await openSession();
+      const res = await signFiles(token, [{ name: '1790000000000.KEY', size: 16 }]);
+      expect(res.body.code).toBe(10420);
+    });
+
+    it('⚠️ 路径分隔符 / `..` → 10401（客户端无权决定写到哪）', async () => {
+      const { token } = await openSession();
+      for (const name of ['../evil.ts', 'sub/seg_0000.ts', 'a\\b.ts']) {
+        const res = await signFiles(token, [{ name, size: 1 }]);
+        expect(res.body.code, name).toBe(10401);
+      }
+    });
+
+    it('后缀白名单之外 → 10401', async () => {
+      const { token } = await openSession();
+      for (const name of ['movie.mp4', 'seg_0000', 'index.html']) {
+        const res = await signFiles(token, [{ name, size: 1 }]);
+        expect(res.body.code, name).toBe(10401);
+      }
+    });
+
+    it('空清单 → 参数校验失败（DTO 层就拦下）', async () => {
+      const { token } = await openSession();
+      const res = await signFiles(token, []);
+      expect(res.body.code).not.toBe(0);
+    });
+
+    it('⚠️ 用一个**不属于自己**的 token 换 URL → 10404', async () => {
+      const otherToken = await signUploadToken({
+        eid: episodeAId,
+        prefix: `hls/${dramaAId}/${episodeAId}/1790000000000-a1b2c3/`,
+        uid: creatorBId,
+      });
+      const res = await signFiles(otherToken, [{ name: 'seg_0000.ts', size: 1 }]);
+      expect(res.body.code).toBe(10404);
+    });
+
+    it('合法清单：未配 COS 时 10414，配了则逐文件签发且**前缀与 init 一致**', async () => {
+      const { token, prefix } = await openSession();
+      const res = await signFiles(token, [
+        { name: 'index.m3u8', size: 240 },
+        { name: 'seg_0000.ts', size: 1000 },
+      ]);
+
+      if (!cosConfigured) {
+        expect(res.body.code).toBe(10414);
+        return;
+      }
+      expect(res.body.code).toBe(0);
+      expect(res.body.data.files).toHaveLength(2);
+      expect(typeof res.body.data.expiresAt).toBe('number');
+
+      for (const f of res.body.data.files) {
+        expect(typeof f.url).toBe('string');
+        // ⚠️ URL 必须指向**这次 init 定的前缀**。若 sign 自己另起前缀，
+        //    客户端会把片传到别处，而 complete 按 token 里的前缀去查 → 10406
+        expect(f.url).toContain(prefix);
+        expect(f.url).toContain(f.name);
+      }
+    });
+
+    it('⚠️ **重复 sign 不换前缀**（URL 过期后靠它续期，而不是重新 init）', async () => {
+      const { token, prefix } = await openSession();
+      const a = await signFiles(token, [{ name: 'seg_0000.ts', size: 1 }]);
+      const b = await signFiles(token, [{ name: 'seg_0001.ts', size: 1 }]);
+      if (!cosConfigured) {
+        expect([a.body.code, b.body.code]).toEqual([10414, 10414]);
+        return;
+      }
+      expect(a.body.code).toBe(0);
+      expect(b.body.code).toBe(0);
+      // 两次的前缀都是 init 定的那一个 —— 已传的文件不会变成孤儿
+      expect(a.body.data.files[0].url).toContain(prefix);
+      expect(b.body.data.files[0].url).toContain(prefix);
+    });
+  });
+
   // ══════════════════════════ 通用凭证 ══════════════════════════
 
   describe('通用 /sts（两个端）', () => {
     it('未登录调 C 端 → 20003', async () => {
       const res = await request(app.getHttpServer())
-        .post(`${USER_API}/sts`)
+        .post(`${USER_API}/sign`)
         .send({ scene: 'feedback_image', contentType: 'image/png', size: 1 });
       expect(res.body.code).toBe(20003);
     });
 
     it('⚠️ 后台角色拿 C 端场景 → 10403（跨端）', async () => {
       const res = await request(app.getHttpServer())
-        .post(`${API}/sts`)
+        .post(`${API}/sign`)
         .set('Authorization', `Bearer ${creatorAToken}`)
         .send({ scene: 'feedback_image', contentType: 'image/png', size: 1 });
       expect(res.body.code).toBe(10403);
@@ -510,7 +642,7 @@ describe('Upload (e2e)', () => {
 
     it('⚠️ C 端用户拿后台场景 → 10403（否则任意用户能往 cover/ 写）', async () => {
       const res = await request(app.getHttpServer())
-        .post(`${USER_API}/sts`)
+        .post(`${USER_API}/sign`)
         .set('Authorization', `Bearer ${userToken}`)
         .send({ scene: 'drama_cover', contentType: 'image/png', size: 1 });
       expect(res.body.code).toBe(10403);
@@ -518,7 +650,7 @@ describe('Upload (e2e)', () => {
 
     it('未知 scene → 10403（文案与"角色不允许"一致，不泄露枚举）', async () => {
       const res = await request(app.getHttpServer())
-        .post(`${API}/sts`)
+        .post(`${API}/sign`)
         .set('Authorization', `Bearer ${creatorAToken}`)
         .send({ scene: 'episode_video', contentType: 'image/png', size: 1 });
       expect(res.body.code).toBe(10403);
@@ -526,7 +658,7 @@ describe('Upload (e2e)', () => {
 
     it('contentType 不在白名单 → 10401', async () => {
       const res = await request(app.getHttpServer())
-        .post(`${API}/sts`)
+        .post(`${API}/sign`)
         .set('Authorization', `Bearer ${creatorAToken}`)
         .send({ scene: 'drama_cover', contentType: 'application/pdf', size: 1 });
       expect(res.body.code).toBe(10401);
@@ -534,25 +666,52 @@ describe('Upload (e2e)', () => {
 
     it('申报 size 超限 → 10402', async () => {
       const res = await request(app.getHttpServer())
-        .post(`${API}/sts`)
+        .post(`${API}/sign`)
         .set('Authorization', `Bearer ${creatorAToken}`)
         .send({ scene: 'drama_cover', contentType: 'image/png', size: 6 * 1024 * 1024 });
       expect(res.body.code).toBe(10402);
     });
 
-    it('合法请求：未配 STS 时返回 10414，配了则签发成功', async () => {
+    it('合法请求：未配 COS 时返回 10414，配了则签发成功', async () => {
       const res = await request(app.getHttpServer())
-        .post(`${API}/sts`)
+        .post(`${API}/sign`)
         .set('Authorization', `Bearer ${creatorAToken}`)
         .send({ scene: 'drama_cover', contentType: 'image/jpeg', size: 1024 });
 
-      if (stsConfigured) {
+      if (cosConfigured) {
         expect(res.body.code).toBe(0);
-        // ⚠️ 前缀按调用者 id 分配，客户端改不了
-        expect(res.body.data.prefix).toBe(`cover/${creatorAId}/`);
+        // ⚠️ 对象名**由服务端定**（`{uuid}.jpg`），客户端无权决定桶里的名字。
+        //    早先是「回前缀、客户端自己拼文件名」，那样客户端能覆盖别人的对象
+        expect(res.body.data.key).toMatch(
+          new RegExp(`^cover/${creatorAId}/[0-9a-f-]{36}\\.jpg$`),
+        );
+        expect(typeof res.body.data.url).toBe('string');
+        expect(typeof res.body.data.expiresAt).toBe('number');
       } else {
         expect(res.body.code).toBe(10414);
       }
+    });
+
+    /**
+     * ⚠️ **这条是路由改名的护栏**（`/sts` → `/sign`）。
+     *
+     * 本文件的断言全部读 `res.body.code` 而**不是 HTTP 状态**，而 404 会被
+     * 全局过滤器压成一个业务码 —— 所以「路径只改了一半」会以**用例依然通过**
+     * 的形式藏起来。用一个**已知非法的 scene** 打新路径：只有路由真的存在，
+     * 请求才会走到 Service 的业务校验并返回 `10403`。
+     */
+    it('⚠️ 护栏：`/sign` 路由存在（非法 scene 要拿到 10403 而不是"接口不存在"）', async () => {
+      const admin = await request(app.getHttpServer())
+        .post(`${API}/sign`)
+        .set('Authorization', `Bearer ${creatorAToken}`)
+        .send({ scene: 'no_such_scene_at_all', contentType: 'image/png', size: 1 });
+      expect(admin.body.code).toBe(10403);
+
+      const user = await request(app.getHttpServer())
+        .post(`${USER_API}/sign`)
+        .set('Authorization', `Bearer ${userToken}`)
+        .send({ scene: 'no_such_scene_at_all', contentType: 'image/png', size: 1 });
+      expect(user.body.code).toBe(10403);
     });
   });
 

@@ -5,7 +5,6 @@ import { JwtKeyService } from './auth/jwt-key.service.js';
 import { SysConfigService } from './config/sys-config.service.js';
 import { SensitiveWordService } from './config/sensitive-word.service.js';
 import { CosService } from './storage/cos.service.js';
-import { StsService } from './storage/sts.service.js';
 
 /**
  * 共享基础设施模块。
@@ -25,7 +24,6 @@ import { StsService } from './storage/sts.service.js';
     SysConfigService,
     SensitiveWordService,
     CosService,
-    StsService,
   ],
   exports: [
     JwtModule,
@@ -33,7 +31,6 @@ import { StsService } from './storage/sts.service.js';
     SysConfigService,
     SensitiveWordService,
     CosService,
-    StsService,
   ],
 })
 export class CommonModule {}

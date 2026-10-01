@@ -1,5 +1,7 @@
 import { Type } from 'class-transformer';
 import {
+  ArrayNotEmpty,
+  IsArray,
   IsInt,
   IsOptional,
   IsString,
@@ -105,8 +107,49 @@ export class CompleteEpisodeUploadDto {
   key?: KeyMaterialDto;
 }
 
-/** `POST /admin/upload/sts` 与 `POST /user/upload/sts`。**两端同形** */
-export class UploadStsDto {
+/**
+ * `POST /admin/upload/episode/sign`。
+ *
+ * ⚠️ **要报文件清单，不是报前缀** —— 预签名 URL 绑定到**单个对象**，
+ * 服务端必须先知道要签哪些 key。这也正是 `*.key` 那道服务端闸的落点：
+ * 客户端报了密钥文件就**拿不到 URL**（`10420`）。
+ */
+export class SignEpisodeFilesDto {
+  /** `init` 返回的 token。**服务端从它取前缀**，不接受客户端传路径（同 6.4.1） */
+  @IsString()
+  @MinLength(1)
+  @MaxLength(2048)
+  uploadToken!: string;
+
+  /**
+   * 要上传的文件清单。
+   *
+   * ⚠️ **只做形态校验** —— 「是不是 `.key`」「有没有路径分隔符」「后缀允不允许」
+   * 全在 Service 判（`10420` / `10401`）。写进 DTO 会被 `ValidationPipe`
+   * 拦成通用的 `10001`（HTTP 400），客户端拿不到具体原因。
+   */
+  @IsArray()
+  @ArrayNotEmpty()
+  @ValidateNested({ each: true })
+  @Type(() => UploadFileDto)
+  files!: UploadFileDto[];
+}
+
+export class UploadFileDto {
+  /** 文件名（**不含路径**）。服务端会拼上前缀构成完整 key */
+  @IsString()
+  @MinLength(1)
+  @MaxLength(255)
+  name!: string;
+
+  /** 客户端**申报**的字节数。声明式校验，服务端看不到字节 */
+  @IsInt()
+  @Min(0)
+  size!: number;
+}
+
+/** `POST /admin/upload/sign` 与 `POST /user/upload/sign`。**两端同形** */
+export class SignUploadDto {
   /** 场景名。合法性由 Service 判（`10403`），见文件头说明 */
   @IsString()
   @MinLength(1)
