@@ -4,6 +4,9 @@ import { ElMessage, ElMessageBox } from "element-plus";
 import { message } from "@/utils/message";
 // ⚠️ 已抽到公共 utils —— 新增的列表页都用它，不要再复制一份
 import { httpErrorMessage } from "@/utils/http-error";
+// ⚠️ 原来的本地 fmtTime 是**字符串切片**，把 UTC 直接当本地时间显示（差 8 小时）。
+//    公共版走 `new Date()` 自动转本地时区。
+import { fmtTime } from "@/utils/format";
 
 import AccountFormDialog from "./AccountFormDialog.vue";
 import ResetPasswordDialog from "./ResetPasswordDialog.vue";
@@ -156,11 +159,6 @@ async function toggleStatus(row: AccountVo) {
 /** 新增/编辑/重置密码成功后由子组件回调 */
 function onMutated() {
   fetchList();
-}
-
-function fmtTime(v: string | null): string {
-  if (!v) return "—";
-  return String(v).replace("T", " ").slice(0, 19);
 }
 
 onMounted(fetchList);

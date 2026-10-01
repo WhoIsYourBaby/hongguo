@@ -13,8 +13,17 @@ declare module "vue" {
     vLongpress: Directive<HTMLElement, Function>;
     /** 防抖、节流指令 */
     vOptimize: Directive<HTMLElement, OptimizeOptions>;
-    /** 按钮权限指令（根据登录接口返回的`permissions`字段进行判断）*/
-    vPerms: Directive<HTMLElement, string | Array<string>>;
+    /**
+     * 按钮权限指令（根据登录接口返回的`permissions`字段进行判断）。
+     *
+     * ⚠️ **模板里 `v-perms` 的类型检查读的是这一行**，不是
+     * `src/directives/perms/index.ts` 里那个 `Directive<…>` ——
+     * 改指令对象对 `vue-tsc` 完全无效（踩过）。
+     *
+     * `readonly string[]` 这一支是为 `utils/capability.ts` 的 `CAP` 准备的
+     * （它用了 `as const`，传进来是只读元组）。
+     */
+    vPerms: Directive<HTMLElement, string | Array<string> | readonly string[]>;
     /**
      * `v-ripple`指令，用法如下：
      * 1. `v-ripple`代表启用基本的`ripple`功能

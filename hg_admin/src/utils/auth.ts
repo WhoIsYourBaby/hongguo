@@ -201,7 +201,9 @@ export function decodeJwtExpires(token: string): number | null {
 }
 
 /** 是否有按钮级别的权限（根据登录接口返回的`permissions`字段进行判断）*/
-export const hasPerms = (value: string | Array<string>): boolean => {
+export const hasPerms = (
+  value: string | Array<string> | readonly string[]
+): boolean => {
   if (!value) return false;
   const allPerms = "*:*:*";
   const { permissions } = useUserStoreHook();
@@ -209,6 +211,8 @@ export const hasPerms = (value: string | Array<string>): boolean => {
   if (permissions.length === 1 && permissions[0] === allPerms) return true;
   const isAuths = isString(value)
     ? permissions.includes(value)
-    : isIncludeAllChildren(value, permissions);
+    : // ⚠️ `[...value]` 展开成可变数组 —— 库的签名要 `unknown[]`，
+      //    而 `utils/capability.ts` 的 `CAP` 用了 `as const`（readonly）
+      isIncludeAllChildren([...value], permissions);
   return isAuths ? true : false;
 };

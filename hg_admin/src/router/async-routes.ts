@@ -1,5 +1,6 @@
 import {
   account,
+  operation,
   system,
   monitor,
   permission,
@@ -409,8 +410,56 @@ const accountRouter = {
   ]
 };
 
+/**
+ * 运营配置（b03 批 3：分类 / 标签 / 运营位）。
+ *
+ * ⚠️ **为什么不并进「内容管理」**：这三类是**流量分配权**（与 `drama.sort`
+ * 的推荐加权同类），受众是 ADMIN + 超管；而内容生产只给 CREATOR + 超管。
+ * 服务端三个 controller 同挂 `/api/admin/content`，但**前端菜单按角色受众切**。
+ *
+ * ⚠️ `roles` **只写在父级**。Vue Router 4 的 `route.meta` 是 matched 记录
+ * **合并**的结果（子覆盖父）—— 子级再写一次会静默打开父级的限制。
+ * （`accountRouter` 写在了子级，效果是父菜单对无权限角色仍在、点进去是空的，
+ * 那是既有的小瑕疵，新路由不沿用。）
+ *
+ * ⚠️ 父级**必须显式写 `redirect`**：`router/utils.ts` 的 `addAsyncRoutes`
+ * 会在角色过滤**之前**把没写 redirect 的父级指向 `children[0].path` ——
+ * 那是角色盲的，将来调整 children 顺序会让某个角色被送进 403。
+ */
+const operationRouter = {
+  path: "/operation",
+  redirect: "/operation/categories",
+  meta: {
+    icon: "ri:apps-2-line",
+    title: "menus.pureOperation",
+    rank: operation,
+    roles: ["SUPER_ADMIN", "ADMIN"]
+  },
+  children: [
+    {
+      path: "/operation/categories",
+      component: "content/categories/index",
+      name: "OperationCategories",
+      meta: { icon: "ri:price-tag-3-line", title: "menus.pureCategories" }
+    },
+    {
+      path: "/operation/tags",
+      component: "content/tags/index",
+      name: "OperationTags",
+      meta: { icon: "ri:hashtag", title: "menus.pureTags" }
+    },
+    {
+      path: "/operation/banners",
+      component: "content/banners/index",
+      name: "OperationBanners",
+      meta: { icon: "ri:image-2-line", title: "menus.pureBanners" }
+    }
+  ]
+};
+
 export const localAsyncRoutes = [
   accountRouter,
+  operationRouter,
   systemManagementRouter,
   systemMonitorRouter,
   permissionRouter,
