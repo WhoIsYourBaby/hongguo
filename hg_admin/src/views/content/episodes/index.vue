@@ -4,6 +4,7 @@ import { useRoute, useRouter } from "vue-router";
 import { ElMessageBox } from "element-plus";
 import { message } from "@/utils/message";
 import { fmtTime, fmtDurationMs, fmtBytes } from "@/utils/format";
+import { httpErrorMessage } from "@/utils/http-error";
 import { usePagedList } from "@/hooks/usePagedList";
 import { CAP } from "@/utils/capability";
 import {
@@ -11,6 +12,7 @@ import {
   deleteEpisode,
   getDrama,
   listEpisodes,
+  submitEpisodes,
   type DramaVo,
   type EpisodeVo,
   type ListEpisodesQuery
@@ -44,6 +46,13 @@ const drama = ref<DramaVo | null>(null);
 const dramaAuditStatus = computed<AuditStatus | undefined>(
   () => drama.value?.auditStatus
 );
+/** 增量集提交的前提：剧已通过且在架（见 `onSubmitEpisodes` 的说明） */
+const canSubmitEpisodes = computed(
+  () =>
+    drama.value?.auditStatus === "APPROVED" &&
+    drama.value?.shelfStatus === "ONLINE"
+);
+
 /** 重排只在剧可编辑时允许 —— 与 `assertDramaContentEditable` 一致 */
 const reorderable = computed(
   () =>
@@ -135,6 +144,58 @@ async function onDelete(row: EpisodeVo) {
 // ────────────────────────── 重排 ──────────────────────────
 
 const reorderVisible = ref(false);
+
+// ────────────────────────── 批量提交审核（增量集）──────────────────────────
+
+const selected = ref<EpisodeVo[]>([]);
+const submitting = ref(false);
+
+/**
+ * ⚠️ **这个接口只用于「已上架剧的增量集」** —— 服务端要求
+ * `drama.auditStatus = APPROVED` **且** `drama.shelfStatus = ONLINE`
+ * （否则 `20410`「剧必须处于在架状态才能提交增量集」）。
+ *
+ * 理由是审核队列：增量集提交后是 `PENDING`，而「全局待审增量集」队列
+ * 只捞在架剧的集（见 `b04-audit`）。
+ *
+ * ⚠️ **所以草稿剧不该用它** —— 整部剧的首次送审走**剧级**的
+ * `POST /dramas/:id/submit`（它会级联把集推上去）。
+ * 按钮在剧未上架时置灰，正是为了不让人在这里绕远路。
+ *
+ * ⚠️ **幂等**：已是 `PENDING` / `APPROVED` 的集进 `skipped` 而不是报错。
+ * 所以「N 集已跳过」要**提示**而不是当失败。
+ *
+ * ⚠️ 归属校验是**整体**的：任一 id 不属于调用者可操作的剧就整体拒绝
+ * （`20416`），不存在「部分成功」。**id 可以跨剧**（批量提交多部剧的增量集）。
+ */
+async function onSubmitEpisodes() {
+  const ids = selected.value.map(e => e.id);
+  if (ids.length === 0) return;
+  submitting.value = true;
+  try {
+    const res = await submitEpisodes(ids);
+    if (!res?.success) {
+      message(`${res?.message ?? "提交失败"}（${res?.code}）`, {
+        type: "error"
+      });
+      return;
+    }
+    const { processed = 0, skipped = 0 } = res.data ?? {};
+    message(
+      skipped > 0
+        ? `已提交 ${processed} 集，${skipped} 集已跳过（此前已提交或已通过）`
+        : `已提交 ${processed} 集`,
+      { type: skipped > 0 ? "warning" : "success" }
+    );
+    selected.value = [];
+    fetchList();
+  } catch (e) {
+    // ⚠️ 业务失败是 HTTP 200（上面判 `success`），**网络/框架失败才是真抛**
+    message(httpErrorMessage(e), { type: "error" });
+  } finally {
+    submitting.value = false;
+  }
+}
 
 // ────────────────────────── 上传切片 ──────────────────────────
 
@@ -235,9 +296,37 @@ function onReordered() {
       >
         调整顺序
       </el-button>
+      <!--
+        ⚠️ 「提交增量集」只对**已上架**的剧有意义 —— 草稿剧的首次送审走
+           剧级 `submit`（会级联）。置灰并说明，避免运营在这里绕远路。
+      -->
+      <el-tooltip
+        :disabled="canSubmitEpisodes"
+        content="只有已上架的剧才能提交增量集；整部剧首次送审请在剧库点「提交审核」"
+        placement="top"
+      >
+        <span>
+          <el-button
+            v-perms="CAP.dramaSubmit.perms"
+            type="primary"
+            :loading="submitting"
+            :disabled="!canSubmitEpisodes || selected.length === 0"
+            @click="onSubmitEpisodes"
+          >
+            提交增量集{{ selected.length ? `（${selected.length}）` : "" }}
+          </el-button>
+        </span>
+      </el-tooltip>
     </div>
 
-    <el-table v-loading="loading" :data="list" border stripe>
+    <el-table
+      v-loading="loading"
+      :data="list"
+      border
+      stripe
+      @selection-change="(rows: EpisodeVo[]) => (selected = rows)"
+    >
+      <el-table-column type="selection" width="46" />
       <el-table-column prop="epNo" label="集号" width="70" />
       <el-table-column label="标题" min-width="160">
         <template #default="{ row }">

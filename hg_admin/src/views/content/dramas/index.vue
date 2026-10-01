@@ -22,6 +22,7 @@ import {
   toOptions
 } from "../_shared/dict";
 import DramaFormDialog from "./components/DramaFormDialog.vue";
+import DramaOpsDropdown from "./components/DramaOpsDropdown.vue";
 
 /**
  * 剧库。
@@ -256,7 +257,7 @@ async function onDelete(row: DramaVo) {
         <template #default="{ row }">{{ fmtTime(row.createdAt) }}</template>
       </el-table-column>
 
-      <el-table-column label="操作" width="220" fixed="right">
+      <el-table-column label="操作" width="300" fixed="right">
         <template #default="{ row }">
           <el-button
             v-perms="CAP.dramaUpdate.perms"
@@ -269,6 +270,8 @@ async function onDelete(row: DramaVo) {
           <el-button link type="primary" @click="openEpisodes(row)">
             剧集
           </el-button>
+
+          <DramaOpsDropdown :drama="row" @changed="fetchList" />
 
           <!--
             ⚠️ 不可删时**置灰而不是隐藏** —— 隐藏会让运营以为「这行没有删除功能」，
