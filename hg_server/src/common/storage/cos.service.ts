@@ -100,6 +100,32 @@ export class CosService {
     }
   }
 
+  /**
+   * 生成一个**带签名的下载地址**（COS 预签名 URL）。
+   *
+   * ⚠️ **这是没有 CDN 时的兜底**：桶是私有读写，切片地址必须带签名才取得到。
+   * 配了 CDN 就走 CDN 签名（有边缘缓存、带宽更便宜），
+   * 没配就走这里 —— 开发/演示环境不必为了跑通播放去配一个 CDN。
+   *
+   * ⚠️ **`getObjectUrl` 是同步的**（callback 参数可选、直接返回 URL），
+   * 所以能用在 `rewritePlaylist` 那个同步的 `signUrl` 回调里 ——
+   * 换成异步 API 会让 `.map()` 回调变成 async，产物变成
+   * `[object Promise]...`（每一行都是废的，但看起来"有内容"）。
+   *
+   * @param expires 有效期（秒）。⚠️ 与 CDN 那边不同：**这里由代码决定**
+   *                （COS 的签名把过期时刻算进签名里），所以这个参数是有效的
+   */
+  getSignedUrl(key: string, expires = 7200): string {
+    const cos = this.assertConfigured();
+    return cos.getObjectUrl({
+      Bucket: this.bucket,
+      Region: this.region,
+      Key: key,
+      Sign: true,
+      Expires: expires,
+    });
+  }
+
   /** 是否已配置。**不要在业务代码里用它做分支** —— 直接调方法，让 10414 抛出来 */
   get configured(): boolean {
     return this.client !== null;

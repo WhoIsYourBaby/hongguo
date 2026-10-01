@@ -202,6 +202,17 @@ const next = await prisma.dramaEpisode.findFirst({
 > 没人调用的死代码，还会让人误以为存在模块间调用。判定逻辑的唯一共享形式
 > 就是 `common/access/can-play.ts` 里那个纯函数。
 
+### ⚠️ 切片地址的签名有**两条路**（按配置自动选）
+
+桶是私有读写，切片地址必须带签名。签名方式由 `common/play/slice-url.ts` 决定：
+
+| 配置 | 走哪条 | 有效期由谁定 |
+|---|---|---|
+| 配了 `CDN_BASE` + `CDN_AUTH_KEY` | **CDN TypeD 签名** | **控制台的「有效时间」**（代码里的 `t` 只是生成时刻） |
+| 没配 | **COS 预签名 URL** | **代码**（`expiresInSeconds` 算进签名里） |
+
+开发/演示不必为了跑通播放去配 CDN；生产建议配上（边缘缓存、带宽便宜）。
+
 ### 与 `b04-audit` 共用的改写逻辑（**不在本模块**）
 
 改写内核是 **`src/common/play/rewrite-playlist.ts` 的纯函数**，

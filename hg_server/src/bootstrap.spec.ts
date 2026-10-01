@@ -26,7 +26,7 @@ const FULL: NodeJS.ProcessEnv = {
   PUBLIC_BASE_URL: 'https://api.example.com',
 };
 
-/** 十个必填项 —— 与 `bootstrap.ts` 的清单一一对应 */
+/** 九个必填项 —— 与 `bootstrap.ts` 的清单一一对应（CDN 是可选的） */
 const REQUIRED = [
   'COS_BUCKET',
   'COS_REGION',
@@ -35,8 +35,8 @@ const REQUIRED = [
   'COS_SECRET_KEY',
   'STS_SECRET_ID',
   'STS_SECRET_KEY',
-  'CDN_BASE',
-  'CDN_AUTH_KEY',
+  // ⚠️ `CDN_BASE` / `CDN_AUTH_KEY` **不在必填清单里** —— CDN 是可选的，
+  //    没配时切片走 COS 预签名（见 `common/play/slice-url.ts`）
   'PUBLIC_BASE_URL',
 ] as const;
 
@@ -66,12 +66,12 @@ describe('assertProductionConfig', () => {
     it('缺多项 → 一次性列全（不是报一个改一个）', () => {
       let caught: Error | null = null;
       try {
-        assertProductionConfig(envWithout('COS_BUCKET', 'CDN_AUTH_KEY'));
+        assertProductionConfig(envWithout('COS_BUCKET', 'PUBLIC_BASE_URL'));
       } catch (e) {
         caught = e as Error;
       }
       expect(caught!.message).toContain('COS_BUCKET');
-      expect(caught!.message).toContain('CDN_AUTH_KEY');
+      expect(caught!.message).toContain('PUBLIC_BASE_URL');
     });
   });
 

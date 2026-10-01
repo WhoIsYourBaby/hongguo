@@ -14,7 +14,7 @@ import {
   PlaylistRewriteError,
   rewritePlaylist,
 } from '../../../common/play/rewrite-playlist.js';
-import { buildCdnSigner } from '../../../common/play/cdn-url.js';
+import { buildSliceSigner } from '../../../common/play/slice-url.js';
 import type { CurrentAdminEntity } from '../../../common/auth/current-actor.js';
 import { DramaStatusService, type DramaStatusVo } from '../content/drama-status.service.js';
 import type { PageResult } from '../../../common/dto/pagination.dto.js';
@@ -80,8 +80,14 @@ export class AdminAuditService {
    */
   private readonly publicBase: string;
 
-  /** CDN TypeD 签名器（`rewritePlaylist` 的 `signUrl` 依赖） */
-  private readonly cdnSigner: (key: string) => string;
+  /**
+   * 切片地址签名器（`rewritePlaylist` 的 `signUrl` 依赖）。
+   *
+   * ⚠️ **按配置自动选**：配了 CDN 走 CDN TypeD 签名（生产，有边缘缓存），
+   * 没配就走 **COS 预签名**（开发/演示 —— 不必为了跑通播放去配一个 CDN）。
+   * 见 `common/play/slice-url.ts`。
+   */
+  private readonly sliceSigner: (key: string) => string;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -91,10 +97,10 @@ export class AdminAuditService {
     private readonly cos: CosService,
   ) {
     this.publicBase = (process.env.PUBLIC_BASE_URL ?? '').replace(/\/+$/, '');
-    this.cdnSigner = buildCdnSigner(
-      process.env.CDN_BASE ?? '',
-      process.env.CDN_AUTH_KEY ?? '',
-    );
+    this.sliceSigner = buildSliceSigner({
+      // ⚠️ 以回调注入 —— `common/play` 是纯逻辑，不该把 COS SDK 拖进去
+      cosPresign: (key) => this.cos.getSignedUrl(key),
+    }).signer;
   }
 
   /**
@@ -589,7 +595,7 @@ export class AdminAuditService {
 
     try {
       return rewritePlaylist(raw, dir, episodeId, {
-        signUrl: this.cdnSigner,
+        signUrl: this.sliceSigner,
         // ⚠️ 密钥走**本模块自己的端点**，不能指向 c05 的 ——
         //    那边要求集 `APPROVED + ONLINE`，而待审集必然不满足，
         //    结果是「播放列表拿到了、密钥拿不到」→ 黑屏

@@ -1268,6 +1268,125 @@ describe('AdminAudit (e2e)', { timeout: 30_000 }, () => {
     });
   });
 
+  // ══════════ 没配 CDN 时的兜底路径（开发/演示的默认形态）══════════
+  //
+  // ⚠️ 单测能证明 `buildSliceSigner` 逻辑对，但证明不了**接线对** ——
+  //    `cosPresign: (key) => this.cos.getSignedUrl(key)` 这一行接错了，
+  //    单测照样全绿。所以这里单独起一个**不设 CDN** 的 app 实例。
+
+  describe('⚠️ 没配 CDN → 切片走 COS 预签名', () => {
+    let app2: INestApplication;
+    let prisma2: PrismaService;
+    let cos2: CosService;
+    let token2 = '';
+    let epId2 = 0;
+    const dramaIds2: number[] = [];
+    const adminIds2: number[] = [];
+    const objects2: string[] = [];
+
+    beforeAll(async () => {
+      // ⚠️ 清空 CDN 配置（**必须在建 TestingModule 之前** —— 构造函数里读）
+      const savedBase = process.env.CDN_BASE;
+      const savedKey = process.env.CDN_AUTH_KEY;
+      process.env.CDN_BASE = '';
+      process.env.CDN_AUTH_KEY = '';
+
+      const mod = await Test.createTestingModule({ imports: [AppModule] }).compile();
+      app2 = mod.createNestApplication();
+      configureApp(app2);
+      await app2.listen(0);
+      prisma2 = app2.get(PrismaService);
+      cos2 = app2.get(CosService);
+
+      // 恢复，免得影响后面的用例
+      process.env.CDN_BASE = savedBase;
+      process.env.CDN_AUTH_KEY = savedKey;
+
+      const admin = await prisma2.adminUser.create({
+        data: {
+          username: `b04_nocdn_${suffix}`,
+          passwordHash: await bcrypt.hash(password, 10),
+          nickname: 'B04 no-cdn',
+          role: 'SUPER_ADMIN',
+          status: 'ACTIVE',
+          passwordChangedAt: null,
+        },
+      });
+      adminIds2.push(admin.id);
+      const login = await request(app2.getHttpServer())
+        .post('/api/admin/auth/login')
+        .send({ username: admin.username, password })
+        .expect(200);
+      token2 = login.body.data.token as string;
+
+      const drama = await prisma2.drama.create({
+        data: {
+          title: `B04 无CDN ${suffix}`,
+          cover: '',
+          categoryId: null,
+          freeEpisodeCount: 2,
+          creatorId: admin.id,
+          auditStatus: 'PENDING',
+          shelfStatus: 'OFFLINE',
+          publishedAt: null,
+          episodePriceCoin: 8,
+        },
+      });
+      dramaIds2.push(drama.id);
+      const key = `hls/b04-nocdn/${suffix}/index.m3u8`;
+      await cos2.putObject(
+        key,
+        Buffer.from(
+          ['#EXTM3U', '#EXT-X-PLAYLIST-TYPE:VOD', '#EXTINF:6.000,', 'seg_0000.ts', '#EXT-X-ENDLIST', ''].join('\n'),
+        ),
+        'application/vnd.apple.mpegurl',
+      );
+      objects2.push(key);
+      const ep = await prisma2.dramaEpisode.create({
+        data: {
+          dramaId: drama.id,
+          epNo: 1,
+          auditStatus: 'PENDING',
+          shelfStatus: 'OFFLINE',
+          mediaStatus: 'READY',
+          videoUrl: key,
+          hlsKey: null,
+        },
+      });
+      epId2 = ep.id;
+    });
+
+    afterAll(async () => {
+      for (const k of objects2) await cos2.deleteObject(k).catch(() => undefined);
+      await prisma2.dramaEpisode.deleteMany({ where: { dramaId: { in: dramaIds2 } } });
+      await prisma2.drama.deleteMany({ where: { id: { in: dramaIds2 } } });
+      await prisma2.adminOperationLog.deleteMany({
+        where: { adminUserId: { in: adminIds2 } },
+      });
+      await prisma2.adminUser.deleteMany({ where: { id: { in: adminIds2 } } });
+      await app2.close();
+    });
+
+    it('⚠️ 切片地址是 **COS 预签名 URL**（不是 CDN，也不是相对路径）', async () => {
+      const issueRes = await request(app2.getHttpServer())
+        .get(`${API}/episodes/${epId2}/preview`)
+        .set('Authorization', `Bearer ${token2}`);
+      expect(issueRes.body.code).toBe(0);
+
+      const url = new URL(issueRes.body.data.playUrl as string);
+      const res = await request(app2.getHttpServer()).get(
+        `${url.pathname}?token=${url.searchParams.get('token')}`,
+      );
+
+      expect(res.text.startsWith('#EXTM3U')).toBe(true);
+      // ⚠️ 应当是 COS 域名 + `q-signature`（COS 预签名的标志），
+      //    而不是 CDN 域名 + `sign=`/`t=`
+      expect(res.text, '应走 COS 预签名').toMatch(/myqcloud\.com|cos\./);
+      expect(res.text).not.toMatch(/\?sign=[0-9a-f]{32}&t=/);
+      expect(res.text, '原始相对路径不该残留').not.toMatch(/^seg_0000\.ts$/m);
+    });
+  });
+
   // ══════════════════════════ 日志 ══════════════════════════
 
   describe('审计', () => {
