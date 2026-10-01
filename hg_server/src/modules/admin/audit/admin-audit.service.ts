@@ -262,7 +262,14 @@ export class AdminAuditService {
         dramaId: g.dramaId,
         submittedAt: g._min.updatedAt ?? new Date(0),
       }))
-      .sort((a, b) => a.submittedAt.getTime() - b.submittedAt.getTime());
+      // ⚠️ **必须补 `dramaId` 作 tie-breaker。** 同一批 `submit` 用一条
+      //    `updateMany` 写出来的集，`updated_at` **完全相同**；
+      //    等值键上的顺序在 SQL 里是不确定的，翻页时会重复或漏掉条目
+      .sort(
+        (a, b) =>
+          a.submittedAt.getTime() - b.submittedAt.getTime() ||
+          a.dramaId - b.dramaId,
+      );
 
     const total = ordered.length;
     const pageIds = ordered
@@ -336,7 +343,12 @@ export class AdminAuditService {
         where,
         // ⚠️ `updatedAt` 而不是 `createdAt` —— 后者是**建集时间**，
         //    增量集可以建好几天后才提交，拿它算积压时长会严重虚高（见 6.6）
-        orderBy: { updatedAt: 'asc' },
+        //
+        // ⚠️ **`id` 是 tie-breaker，不能省。** 同一批 `submitEpisodes` 用
+        //    一条 `updateMany` 改出来的 25 集，`updated_at` 一模一样；
+        //    等值键的顺序在 SQL 里不确定，`LIMIT/OFFSET` 翻页会**重复**
+        //    或**漏掉**条目（总数 25、页码 20 时，重复即意味着遗漏）
+        orderBy: [{ updatedAt: 'asc' }, { id: 'asc' }],
         skip: query.skip,
         take: query.take,
         include: { drama: { select: { title: true } } },
@@ -396,7 +408,14 @@ export class AdminAuditService {
       publishedAt: drama.publishedAt,
       episodePriceCoin: drama.episodePriceCoin,
       freeEpisodeCount: drama.freeEpisodeCount,
-      pendingCount: drama.episodes.filter((e) => e.auditStatus === 'PENDING').length,
+      // ⚠️ **与列表页同口径：只数「真能审的」**（`PENDING` 且 `READY`）。
+      //    只数 `PENDING` 的话，一部有 `mediaStatus = INVALID` 的集的剧
+      //    会在列表页显示「待审 2 集」、详情页显示「待审 3 集」——
+      //    审核员照着 3 去找第 3 集，点通过命中 `20504`。
+      //    （那种集审不了，得先让创作者重新上传）
+      pendingCount: drama.episodes.filter(
+        (e) => e.auditStatus === 'PENDING' && e.mediaStatus === 'READY',
+      ).length,
       episodes: drama.episodes.map((e) => ({
         episodeId: e.id,
         epNo: e.epNo,
@@ -425,7 +444,9 @@ export class AdminAuditService {
     const [rows, total] = await Promise.all([
       this.prisma.dramaAuditLog.findMany({
         where,
-        orderBy: { createdAt: 'desc' },
+        // ⚠️ 同样要 tie-breaker —— 一次 100 集的整剧审核会写出
+        //    100 条 `created_at` 相同的日志
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         skip: query.skip,
         take: query.take,
         include: {

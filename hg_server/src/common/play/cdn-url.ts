@@ -9,14 +9,11 @@ import { createHash } from 'node:crypto';
  * 早期草稿写的是 `md5(SECRET + uri + t + rand + uid)` 并拼上 `?rand=&uid=` ——
  * 那是一个既不是 TypeD 也不是 TypeA 的杂交版，照抄会导致**每个切片请求 403**。
  *
- * ⚠️ **`t` 是过期时刻，不是当前时刻**（`floor(now/1000) + ttl`）——
- * 写成当前时间的话链接**一签发就已过期**，播放器立刻 403。
- *
  * ⚠️ **用 `node:crypto` 的 `createHash`**，不要引入 `md5` / `crypto-js` 之类的包。
+ *
+ * ⚠️ **有效期不在这里控制** —— 见 `signCdnUrl` 里 `t` 的说明：
+ * 它由 CDN 控制台的「有效时间」决定，代码里没有 ttl 参数。
  */
-
-/** 默认有效期 2 小时（与 CDN 控制台的配置保持一致） */
-export const DEFAULT_CDN_TTL_SECONDS = 7200;
 
 function md5(s: string): string {
   return createHash('md5').update(s).digest('hex');
@@ -25,28 +22,41 @@ function md5(s: string): string {
 /**
  * 把一个桶内 key 签成可公开访问的 CDN 地址。
  *
- * @param cdnBase    CDN 域名（`CDN_BASE`），**不带尾斜杠**
- * @param authKey    CDN 鉴权密钥（`CDN_AUTH_KEY`）
- * @param key        桶内相对路径，如 `hls/12/88/1790.../seg_0000.ts`
- * @param ttlSeconds 有效期；传 0 表示「不设过期」是不可能的 —— 见下
- * @param nowMs      当前时刻（毫秒），**注入是为了可测**
+ * @param cdnBase CDN 域名（`CDN_BASE`），**不带尾斜杠、不带路径**
+ * @param authKey CDN 鉴权密钥（`CDN_AUTH_KEY`）
+ * @param key     桶内相对路径，如 `hls/12/88/1790.../seg_0000.ts`
+ * @param nowMs   当前时刻（毫秒），**注入是为了可测**
  *
  * ```ts
- * signCdnUrl('https://cdn.example.com', 'k', 'a/b.ts', 7200, 1_700_000_000_000)
- * // → https://cdn.example.com/a/b.ts?sign=<md5>&t=1700007200
+ * signCdnUrl('https://cdn.example.com', 'k', 'a/b.ts', 1_700_000_000_000)
+ * // → https://cdn.example.com/a/b.ts?sign=<md5>&t=1700000000
  * ```
  */
 export function signCdnUrl(
   cdnBase: string,
   authKey: string,
   key: string,
-  ttlSeconds: number = DEFAULT_CDN_TTL_SECONDS,
   nowMs: number = Date.now(),
 ): string {
   // ⚠️ **TypeD 的 `uri` 必须以 `/` 开头**（不含域名）。
   //    少了这个斜杠，签名与 CDN 侧算出来的对不上 → 403
   const uri = `/${key}`;
-  const t = Math.floor(nowMs / 1000) + ttlSeconds;
+
+  // ⚠️⚠️ **`t` 是「生成鉴权 URL 的时刻」，不是过期时刻。**
+  //
+  //    腾讯云官方定义：**失效时间 = `t` + 控制台配置的「有效时间」**，
+  //    节点侧的判定是 `t + 有效时间 < 现在` → 403。
+  //
+  //    写成 `t = now + ttl` 是一个**静默的错误**：它不会造成 403
+  //    （`t` 永远在未来，只会更晚失效），只会让每个地址的实际可用窗口
+  //    变成「控制台有效时间 + ttl」—— 若控制台配 7200、代码再加 7200，
+  //    承诺的「2 小时后失效」实际是 **4 小时**。而没有任何测试能发现它：
+  //    签名公式的形状是对的，自洽。
+  //
+  //    ⚠️ **有效期由运维在 CDN 控制台的「鉴权配置 → 有效时间」里设定，
+  //    代码管不着** —— 这是腾讯云的设计，不要在代码里再叠一层。
+  //    控制台填 0 表示「时间戳到达即刻过期」，那时 `t` 才等价于过期时刻。
+  const t = Math.floor(nowMs / 1000);
 
   // ⚠️ **三部分直接拼接、无分隔符**（不是 `a:b:c`，也不是 query 串）
   const sign = md5(`${authKey}${uri}${t}`);
@@ -67,6 +77,16 @@ export function buildCdnSigner(
   authKey: string,
   nowMs: () => number = Date.now,
 ): (key: string) => string {
+  // ⚠️ **只去掉尾斜杠是不够的** —— `CDN_BASE=https://cdn.example.com/static`
+  //    拼出来是 `.../static/hls/...`，而签名用的是 `/hls/...` → **每个切片 403**。
+  //    生产断言只查「非空」（`bootstrap.ts`），查不出这种形态。
+  //    这里再做一道：CDN 域名**不该带路径**，带了就直接拒绝。
   const base = cdnBase.replace(/\/+$/, '');
-  return (key: string) => signCdnUrl(base, authKey, key, DEFAULT_CDN_TTL_SECONDS, nowMs());
+  if (base !== '' && new URL(base).pathname !== '/') {
+    throw new Error(
+      `CDN_BASE 不能带路径（实际为 "${cdnBase}"）—— 签名用的 uri 是从桶根算的，` +
+        '带路径会让每个切片请求 403。请把它改成纯域名，如 https://cdn.example.com',
+    );
+  }
+  return (key: string) => signCdnUrl(base, authKey, key, nowMs());
 }

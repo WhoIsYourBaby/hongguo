@@ -534,13 +534,27 @@ function md5(s: string): string {
   return createHash('md5').update(s).digest('hex');
 }
 
-function signUrl(key: string, ttlSeconds = 7200): string {
-  const t = Math.floor(Date.now() / 1000) + ttlSeconds;
+function signUrl(key: string): string {
+  // ⚠️⚠️ **`t` 是「生成鉴权 URL 的时刻」，不是过期时刻。**
+  //    腾讯云官方定义：**失效时间 = `t` + 控制台配置的「有效时间」**，
+  //    节点侧的判定是 `t + 有效时间 < 现在` → 403。
+  //
+  //    写成 `Date.now()/1000 + ttl` 是一个**静默的错误**：不会造成 403
+  //    （`t` 永远在未来，只会更晚失效），只会让实际可用窗口变成
+  //    「控制台有效时间 + ttl」—— 承诺的「2 小时」实际是 4 小时。
+  //    **签名形状仍然自洽，所以没有任何测试能发现它。**
+  //
+  //    ⚠️ 有效期由运维在控制台「鉴权配置 → 有效时间」里设定，代码管不着。
+  const t = Math.floor(Date.now() / 1000);
   const uri = `/${key}`;                              // 以 / 开头，不含域名
   const sign = md5(`${CDN_AUTH_KEY}${uri}${t}`);      // ← 三部分直接拼接，无分隔符
   return `${CDN_BASE}${uri}?sign=${sign}&t=${t}`;
 }
 ```
+
+> ⚠️ **`CDN_BASE` 不能带路径。** `https://cdn.example.com/static` 会拼出
+> `.../static/hls/...`，而签名用的是 `/hls/...` —— 对不上，**每个切片 403**。
+> 生产断言只查「非空」，查不出这种形态（`common/play/cdn-url.ts` 里有运行时拒绝）。
 
 > **`md5` 用 `node:crypto` 的 `createHash`**，不需要装 `md5` / `crypto-js`
 > 之类的包（`package.json` 里也没有）。

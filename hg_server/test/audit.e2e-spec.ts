@@ -40,6 +40,8 @@ describe('AdminAudit (e2e)', { timeout: 30_000 }, () => {
   let adminToken = '';
   let creatorToken = '';
   let creatorId = 0;
+  /** 超管账号 id —— 「签发后降级」那条用例要改它的角色 */
+  let superId = 0;
 
   async function makeAccount(role: 'SUPER_ADMIN' | 'ADMIN' | 'CREATOR', tag: string) {
     const created = await prisma.adminUser.create({
@@ -129,6 +131,22 @@ describe('AdminAudit (e2e)', { timeout: 30_000 }, () => {
     return key;
   }
 
+  /**
+   * 等一条审计日志落库。
+   *
+   * ⚠️ 拦截器是 **fire-and-forget**（`s00` §6.3 第 1 条：日志写失败绝不能让
+   * 业务请求失败），所以它在响应**之后**才写库。请求一返回就查会稳定查不到 ——
+   * 那是「还没写完」，不是「没写」。
+   */
+  async function waitFor<T>(fn: () => Promise<T | null>): Promise<T | null> {
+    for (let i = 0; i < 40; i++) {
+      const hit = await fn();
+      if (hit) return hit;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    return null;
+  }
+
   /** 发一次 review */
   function review(token: string, body: Record<string, unknown>) {
     return request(app.getHttpServer())
@@ -186,6 +204,7 @@ describe('AdminAudit (e2e)', { timeout: 30_000 }, () => {
     const adm = await makeAccount('ADMIN', 'admin');
     const creator = await makeAccount('CREATOR', 'creator');
     creatorId = creator.id;
+    superId = sup.id;
 
     superToken = await login(sup.username);
     adminToken = await login(adm.username);
@@ -376,6 +395,35 @@ describe('AdminAudit (e2e)', { timeout: 30_000 }, () => {
       expect(res.body.data.skipped).toBe(2);
     });
 
+    it('⚠️ **两个管理员同时通过同一批 → 只有一个成功，日志只多一份**', async () => {
+      // ⚠️ 守的是 `review` 里那条 `SELECT ... FOR UPDATE`。
+      //    `findMany` 是**快照读**，两个事务都能捞到同一批 PENDING；
+      //    胜负由 `FOR UPDATE`（当前读）决出 —— 少了它，
+      //    后提交的会覆盖前一个的结果，而它的日志已经写下了，
+      //    出现「日志说 A 批的、数据是 B 改的」
+      const dramaId = await seedDrama();
+      const ids: number[] = [];
+      for (let i = 1; i <= 5; i++) ids.push(await seedEpisode(dramaId, { epNo: i }));
+      const before = await prisma.dramaAuditLog.count({ where: { dramaId } });
+
+      const [r1, r2] = await Promise.all([
+        review(superToken, { episodeIds: ids, action: 'approve' }),
+        review(adminToken, { episodeIds: ids, action: 'approve' }),
+      ]);
+
+      // 两边都拿到 200；`processed` 之和恰好等于 5（没有重复处理）
+      const ok = [r1, r2].filter((r) => r.body.code === 0);
+      expect(ok.length, '至少一个成功').toBeGreaterThanOrEqual(1);
+      const processed = ok.reduce(
+        (n, r) => n + (r.body.data.processed as number),
+        0,
+      );
+      expect(processed, '五集只能被处理五次').toBe(5);
+
+      const after = await prisma.dramaAuditLog.count({ where: { dramaId } });
+      expect(after - before, '日志数与实际处理数一致').toBe(5);
+    });
+
     it('全部已被处理 → `20502`', async () => {
       const dramaId = await seedDrama();
       const epId = await seedEpisode(dramaId);
@@ -499,7 +547,8 @@ describe('AdminAudit (e2e)', { timeout: 30_000 }, () => {
         shelfStatus: 'ONLINE',
         publishedAt,
       });
-      const e1 = await seedEpisode(dramaId, {
+      // 存量集（已过审、在架）—— 它不该被增量集的驳回影响
+      await seedEpisode(dramaId, {
         epNo: 1,
         auditStatus: 'APPROVED',
         shelfStatus: 'ONLINE',
@@ -512,11 +561,20 @@ describe('AdminAudit (e2e)', { timeout: 30_000 }, () => {
         episodeIds: [e2, e3],
         action: 'approve',
       });
-      await review(superToken, {
-        episodeIds: [e1],
+      // ⚠️ **必须驳回一个 `PENDING` 的集。**
+      //    早先这里写的是驳回 `e1`，而 e1 已经是 `APPROVED` ——
+      //    `review` 第一步就把非 PENDING 的剔除，直接抛 `20502`，
+      //    那次请求是**空操作**；而 helper 不返回断言，所以
+      //    「驳回」从未发生、断言永真。这条用例本该守的回归
+      //    （增量集的驳回不该推翻已上线剧）实际从没被验证过。
+      const e4 = await seedEpisode(dramaId, { epNo: 4 });
+      const rejected = await review(superToken, {
+        episodeIds: [e4],
         action: 'reject',
-        remark: '存量集也有问题',
+        remark: '新增集有问题',
       });
+      expect(rejected.body.code, '驳回必须真的发生').toBe(0);
+      expect(rejected.body.data.processed).toBe(1);
 
       const drama = await prisma.drama.findUnique({ where: { id: dramaId } });
       expect(drama?.auditStatus, '剧不该被增量集推翻').toBe('APPROVED');
@@ -982,6 +1040,34 @@ describe('AdminAudit (e2e)', { timeout: 30_000 }, () => {
       expect(res.body.code).toBe(20508);
     });
 
+    it('⚠️ **签发后管理员被降级 → `20506`**（不能只靠签发时判）', async () => {
+      // ⚠️ token 有 5 分钟窗口，期间管理员可能被降级。
+      //    `AdminAuthGuard` 专门强调过「不信 token 里的 role」——
+      //    预览 token 同理，必须在**每次使用时回查**
+      const epId = await seedReviewable();
+      const issueRes = await issue(superToken, epId);
+      const token = new URL(issueRes.body.data.playUrl as string).searchParams.get(
+        'token',
+      );
+
+      // 把签发者降级成 CREATOR
+      await prisma.adminUser.update({
+        where: { id: superId },
+        data: { role: 'CREATOR' },
+      });
+      try {
+        const res = await request(app.getHttpServer()).get(
+          `${API}/playlist/${epId}?token=${token}`,
+        );
+        expect(res.body.code, '降级后不该再放行').toBe(20506);
+      } finally {
+        await prisma.adminUser.update({
+          where: { id: superId },
+          data: { role: 'SUPER_ADMIN' },
+        });
+      }
+    });
+
     it('⚠️ 无效 token → `20506`', async () => {
       const epId = await seedReviewable();
       const res = await request(app.getHttpServer()).get(
@@ -1239,6 +1325,50 @@ describe('AdminAudit (e2e)', { timeout: 30_000 }, () => {
 
       const after = await prisma.dramaAuditLog.count({ where: { dramaId } });
       expect(after - before, '只该多 3 条').toBe(3);
+    });
+
+    it('⚠️ `POST /review` 写 `admin_operation_log`：`AUDIT_REVIEW` + `targetId: null`', async () => {
+      // ⚠️ 这是 `@LogAction` 的契约：**批量接口没有单个 targetId**，
+      //    方向记在 `detail.body.action` 里。`log-action.decorator.ts` 的
+      //    注释里就写着「批量接口（如 `POST /audit/review`）用不到
+      //    `targetIdParam`」，契约早就预留好了 —— 但没有测试守它
+      const dramaId = await seedDrama();
+      const epId = await seedEpisode(dramaId);
+
+      await review(superToken, { episodeIds: [epId], action: 'approve' });
+
+      const log = await waitFor(() =>
+        prisma.adminOperationLog.findFirst({
+          where: { action: 'AUDIT_REVIEW', targetType: 'episode' },
+          orderBy: { id: 'desc' },
+        }),
+      );
+      expect(log, '应有 AUDIT_REVIEW 日志').not.toBeNull();
+      expect(log?.targetId, '批量接口不该有 targetId').toBeNull();
+      expect(
+        (log?.detail as { body?: { action?: string } } | null)?.body?.action,
+        '方向要能被查出来',
+      ).toBe('approve');
+    });
+
+    it('⚠️ `POST /recompute` 写 `admin_operation_log`（`REBUILD_COUNTS`）', async () => {
+      const dramaId = await seedDrama();
+      await seedEpisode(dramaId);
+
+      await request(app.getHttpServer())
+        .post(`${API}/recompute`)
+        .set('Authorization', `Bearer ${superToken}`)
+        .send({ dramaIds: [dramaId] })
+        .expect(200);
+
+      const log = await waitFor(() =>
+        prisma.adminOperationLog.findFirst({
+          where: { action: 'REBUILD_COUNTS' },
+          orderBy: { id: 'desc' },
+        }),
+      );
+      expect(log).not.toBeNull();
+      expect(log?.targetId, '也是批量的').toBeNull();
     });
 
     it('驳回也写日志，带 remark', async () => {

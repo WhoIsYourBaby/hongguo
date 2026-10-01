@@ -40,7 +40,7 @@
 |---|---|---|---|
 | GET | `/api/admin/audit/queue?level=drama` | Bearer | 按**剧**聚合的待办（列表页） |
 | GET | `/api/admin/audit/queue?level=episode[&dramaId=]` | Bearer | 按**集**展开的明细。**`dramaId` 可省略** —— 省略时是「全局待审增量集」（见 6.4 场景 B） |
-| GET | `/api/admin/audit/dramas/:id` | Bearer | 待审详情（含全部剧集 + 预览地址） |
+| GET | `/api/admin/audit/dramas/:id` | Bearer | 待审详情（含**全部**剧集；⚠️ **不含预览地址** —— 一次签 N 个 token 会让它们同时开始计时，预览走 `episodes/:id/preview` 按需签） |
 | **POST** | **`/api/admin/audit/review`** | Bearer | **唯一的写入口：通过 / 驳回** |
 | GET | `/api/admin/audit/logs` | Bearer | 审核记录 |
 | GET | `/api/admin/audit/episodes/:id/preview` | Bearer | 签发预览凭证（见 6.8①） |
@@ -128,8 +128,9 @@ async review(dto: ReviewDto, auditor: AdminUser) {
     // 1) 一次查全，区分「不存在」与「已被处理」—— 两者是不同的码
     const all = await tx.dramaEpisode.findMany({
       where: { id: { in: ids } },
-      // ⚠️ `approvedAt` 必须 select 出来（见 b03-content 0.1.1）
-      select: { id: true, dramaId: true, approvedAt: true, auditStatus: true },
+      // ⚠️ 这里**不需要** select `approvedAt` —— 「不刷新首次通过时间」
+      //    那一半由下面 SQL 里的 `COALESCE` 承担，在数据库里算更安全
+      select: { id: true, dramaId: true, auditStatus: true },
     });
     if (all.length !== ids.length) throw new BizException(20505);  // id 不存在
 
@@ -363,20 +364,24 @@ where: {
   dramaId,
   auditStatus: 'PENDING',
   mediaStatus: 'READY',
-  shelfStatus: 'OFFLINE',
+  drama: { auditStatus: 'PENDING' },
 }
 
 // 场景 B：全局的「待审新增集」列表 —— 只看已上线剧的新增集
 where: {
   auditStatus: 'PENDING',
   mediaStatus: 'READY',
-  shelfStatus: 'OFFLINE',
   drama: { shelfStatus: 'ONLINE', auditStatus: 'APPROVED' },
 }
 ```
 
 **`mediaStatus: 'READY'` 不能省** —— 漏掉的话半成品会进队列，
 审核员点通过命中 `20504`。
+
+> ⚠️ **早期稿在这两个 `where` 里还写了集级的 `shelfStatus: 'OFFLINE'`，
+> 已删掉。** 它与实现的判据重复（`auditStatus = PENDING` 的集本来就是离线的），
+> 而在「剧被下架、集却仍 `ONLINE`」的错位库态下会把集**错误地排除出队列** ——
+> 那种集恰恰需要审。
 
 **场景 B 的 `drama.auditStatus` 不能省** —— 否则一部**未过审却被误操作上架**的剧，
 其增量集会混进队列。通过后集变 `ONLINE`，但 `c03-content` / `c05-play` 的
@@ -690,7 +695,11 @@ POST /api/admin/audit/recompute   { "dramaIds": [12] }    // 仅超管
       这一条是 `??` 那半的守卫，**只有重审路径才测得到**（首次通过用不上 `??`）
 - [ ] 批量通过时**逐集取值**（不能 `updateMany` 批量写 `new Date()` ——
       那会把重复通过的集也刷成今天）
-- [ ] `eps` 的查询 `select` 里**包含 `approvedAt`**（漏了的话 `??` 永远拿到 `undefined`）
+- [ ] **`approved_at` 用的是 `COALESCE(approved_at, NOW(3))`** ——
+      不要 select 出来再 `?? new Date()` 写回（早期写法）。
+      在数据库里算少一次往返，也不会因为漏 select 而静默刷新时间戳
+- [ ] 重审路径（通过 → 重置回 PENDING → 再通过）两次时间戳**完全相同**
+      —— 这是 `COALESCE` 那半的守卫，首次通过用不上它
 
 ### ⚠️ 用真实接口重走一遍 `b03` 的伪造用例
 
