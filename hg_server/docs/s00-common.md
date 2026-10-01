@@ -957,10 +957,10 @@ const KEY_ENDPOINT = `${PUBLIC_BASE_URL}/api/user/play/key`;
 > 收敛成一个基址后这种不一致不可能发生。
 
 **启动断言**：`PUBLIC_BASE_URL` 要加进 `bootstrap.ts` 的
-`assertProductionConfig()` 必填清单。上传模块落地后该清单已扩到九项
+`assertProductionConfig()` 必填清单。上传模块落地后该清单已扩到十项
 （`COS_BUCKET` / `COS_REGION` / `COS_APP_ID` / `COS_SECRET_ID` /
 `COS_SECRET_KEY` / `STS_SECRET_ID` / `STS_SECRET_KEY` / `CDN_BASE` /
-`CDN_AUTH_KEY`），见 `s01-upload` 第八节最后一条验收。
+`CDN_AUTH_KEY` / `PUBLIC_BASE_URL`），见 `s01-upload` 第八节最后一条验收。
 
 > ⚠️ 这些变量之所以**全部**进必填清单，是因为本期**没有**本地降级模式
 > （`s01-upload` 6.10）：缺任一项不是"少个功能"，而是上传模块整个不可用。

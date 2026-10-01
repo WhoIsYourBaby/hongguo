@@ -2,14 +2,19 @@ import {
   Body,
   Controller,
   Get,
+  Header,
   HttpCode,
   Param,
   ParseIntPipe,
   Post,
   Query,
+  StreamableFile,
 } from '@nestjs/common';
 
-import { CurrentAdmin } from '../../../common/decorators/auth.decorators.js';
+import {
+  CurrentAdmin,
+  Public,
+} from '../../../common/decorators/auth.decorators.js';
 import { LogAction } from '../../../common/decorators/log-action.decorator.js';
 import { RequireRole } from '../../../common/decorators/require-role.decorator.js';
 import type { CurrentAdminEntity } from '../../../common/auth/current-actor.js';
@@ -112,5 +117,68 @@ export class AdminAuditController {
   @HttpCode(200)
   recompute(@Body() dto: RecomputeDto): Promise<{ dramas: DramaStatusVo[] }> {
     return this.audit.recompute(dto);
+  }
+
+  // ────────────────────────── 预览（批 4）──────────────────────────
+
+  /**
+   * ① 签发预览凭证。**需要 Bearer** —— 它是普通后台接口。
+   *
+   * 返回的 `playUrl` 指向下面那个 `@Public()` 的播放列表接口。
+   */
+  @RequireRole(AdminRole.SUPER_ADMIN, AdminRole.ADMIN)
+  @Get('episodes/:id/preview')
+  preview(
+    @CurrentAdmin() admin: CurrentAdminEntity,
+    @Param('id', ParseIntPipe) id: number,
+  ): Promise<{ playUrl: string; expiresInSeconds: number }> {
+    return this.audit.issuePreview(admin, id);
+  }
+
+  /**
+   * ② 下发改写后的播放列表。
+   *
+   * ## ⚠️ 三条照抄就会错的约束
+   *
+   * 1. **`@Public()`** —— `AdminAuthGuard` 是全局守卫，对 `/api/admin/*`
+   *    一律要求 Bearer；而**播放器（hls.js）取播放列表时不带
+   *    `Authorization` 头**，不标就是必然 401。鉴权**完全由 token 承担**。
+   * 2. **不能同时标 `@RequireRole`** —— `@Public()` 的路由没有 admin 身份，
+   *    `RolesGuard` 会抛 `20003`。
+   * 3. **返回 `StreamableFile`** —— `ResponseInterceptor` 是全局的、
+   *    只放行它；直接 `return string` 会被包成
+   *    `{code:0,data:"#EXTM3U..."}` → **播放器收到 JSON，HLS 立刻失败**。
+   */
+  @Public()
+  @Get('playlist/:id')
+  @Header('Cache-Control', 'no-store')
+  async playlist(
+    @Param('id', ParseIntPipe) id: number,
+    @Query('token') token?: string,
+  ): Promise<StreamableFile> {
+    const body = await this.audit.servePlaylist(id, token ?? '');
+    return new StreamableFile(Buffer.from(body, 'utf8'), {
+      type: 'application/vnd.apple.mpegurl',
+    });
+  }
+
+  /**
+   * ③ 加密集的密钥。同样 `@Public()` + 只认 `type: 'preview'` 的 token。
+   *
+   * ⚠️ **自建，不复用 c05 的密钥端点** —— 那边要求集 `APPROVED + ONLINE`，
+   * 而待审集必然不满足（那会让 c05 的合规闸门开一个口子）。
+   *
+   * ⚠️ 返回 `application/octet-stream`，**不是 JSON** ——
+   * 播放器拿到的必须是裸字节。
+   */
+  @Public()
+  @Get('key/:id')
+  @Header('Cache-Control', 'no-store')
+  async key(
+    @Param('id', ParseIntPipe) id: number,
+    @Query('token') token?: string,
+  ): Promise<StreamableFile> {
+    const buf = await this.audit.serveKey(id, token ?? '');
+    return new StreamableFile(buf, { type: 'application/octet-stream' });
   }
 }

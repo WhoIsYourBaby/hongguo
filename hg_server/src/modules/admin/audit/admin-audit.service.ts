@@ -1,10 +1,20 @@
 import { Injectable } from '@nestjs/common';
+import { JwtService } from '@nestjs/jwt';
+import { posix } from 'node:path';
 
 import { BizException } from '../../../common/exceptions/biz.exception.js';
 import { EC } from '../../../common/constants/error-code.js';
 import { PrismaService } from '../../../prisma/prisma.service.js';
 import { Prisma } from '../../../generated/prisma/client.js';
 import { isNotFound } from '../../../common/prisma-error.js';
+import { CosService } from '../../../common/storage/cos.service.js';
+import { JwtKeyService } from '../../../common/auth/jwt-key.service.js';
+import type { PreviewJwtPayload } from '../../../common/auth/jwt-payload.js';
+import {
+  PlaylistRewriteError,
+  rewritePlaylist,
+} from '../../../common/play/rewrite-playlist.js';
+import { buildCdnSigner } from '../../../common/play/cdn-url.js';
 import type { CurrentAdminEntity } from '../../../common/auth/current-actor.js';
 import { DramaStatusService, type DramaStatusVo } from '../content/drama-status.service.js';
 import type { PageResult } from '../../../common/dto/pagination.dto.js';
@@ -62,10 +72,30 @@ import {
  */
 @Injectable()
 export class AdminAuditService {
+  /**
+   * 本服务的公网基址。
+   *
+   * ⚠️ **不能用 `req.headers.host` 拼**：Host 头可伪造，
+   * 且反向代理后拿到的是内网地址（`s00-common` §11.2）。
+   */
+  private readonly publicBase: string;
+
+  /** CDN TypeD 签名器（`rewritePlaylist` 的 `signUrl` 依赖） */
+  private readonly cdnSigner: (key: string) => string;
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly dramaStatus: DramaStatusService,
-  ) {}
+    private readonly jwt: JwtService,
+    private readonly keys: JwtKeyService,
+    private readonly cos: CosService,
+  ) {
+    this.publicBase = (process.env.PUBLIC_BASE_URL ?? '').replace(/\/+$/, '');
+    this.cdnSigner = buildCdnSigner(
+      process.env.CDN_BASE ?? '',
+      process.env.CDN_AUTH_KEY ?? '',
+    );
+  }
 
   /**
    * **唯一的写入口**：通过 / 驳回。
@@ -467,6 +497,155 @@ export class AdminAuditService {
       return { dramas };
     });
   }
+  // ══════════════════════════ 预览（批 4）══════════════════════════
+
+  /**
+   * ① 签发预览凭证（`b04-audit` 6.8①）。**需要 Bearer** —— 它是普通后台接口。
+   *
+   * ⚠️ **不在这里返回播放列表本身**，只给一个 `playUrl`。
+   * 播放列表接口是 `@Public()` 的（播放器不发 `Authorization` 头），
+   * 安全性完全由这个 token 承担。
+   */
+  async issuePreview(
+    admin: CurrentAdminEntity,
+    episodeId: number,
+  ): Promise<{ playUrl: string; expiresInSeconds: number }> {
+    const ep = await this.prisma.dramaEpisode.findUnique({
+      where: { id: episodeId },
+      select: { auditStatus: true, mediaStatus: true },
+    });
+    if (!ep) throw new BizException(EC.AUDIT_EPISODE_NOT_FOUND);
+    // 只给待审的集签 —— 已过审的走正常播放，不该用审核通道
+    if (ep.auditStatus !== 'PENDING') {
+      throw new BizException(EC.AUDIT_NOT_PENDING);
+    }
+    if (ep.mediaStatus !== 'READY') {
+      throw new BizException(EC.AUDIT_PREVIEW_NOT_AVAILABLE);
+    }
+
+    const token = await this.jwt.signAsync(
+      { eid: episodeId, aid: admin.id, type: 'preview' } satisfies PreviewJwtPayload,
+      {
+        // ⚠️ 用 `playlistSecret`（已有），**不另立第四把密钥** ——
+        //    `JwtKeyService.assertDistinct` 只校验现有三把，加第四把要动
+        //    `common` 与启动断言；`type: 'preview'` 是第二道防线
+        //    （同 `s01-upload` 复用 `adminSecret` 的先例）
+        secret: this.keys.playlistSecret,
+        // ⚠️ **5 分钟**，不是 C 端播放 token 的 2 小时 ——
+        //    审核预览是一次性的，缩短泄露窗口
+        expiresIn: PREVIEW_TTL_SECONDS,
+      },
+    );
+
+    return {
+      // ⚠️ 必须用 `PUBLIC_BASE_URL` 拼绝对地址，不能给相对路径 ——
+      //    后台 SPA 与 API 通常**不同源**（5173 vs 3000），
+      //    hls.js 会按页面的 origin 解析相对路径 → 404
+      playUrl: `${this.publicBase}/api/admin/audit/playlist/${episodeId}?token=${token}`,
+      expiresInSeconds: PREVIEW_TTL_SECONDS,
+    };
+  }
+
+  /**
+   * ② 下发改写后的播放列表（`@Public()`）。
+   *
+   * ⚠️ **跳过 `canPlay` 付费闸门**（管理员不受付费墙限制），
+   * 但**仍校验该集可播**（`mediaStatus = READY`）。
+   */
+  async servePlaylist(episodeId: number, token: string): Promise<string> {
+    await this.verifyPreviewToken(episodeId, token);
+
+    const ep = await this.prisma.dramaEpisode.findUnique({
+      where: { id: episodeId },
+      select: { videoUrl: true, mediaStatus: true, hlsKey: true },
+    });
+    if (!ep?.videoUrl || ep.mediaStatus !== 'READY') {
+      throw new BizException(EC.AUDIT_PREVIEW_NOT_AVAILABLE);
+    }
+
+    const raw = (await this.cos.getObject(ep.videoUrl)).toString('utf8');
+    const dir = posix.dirname(ep.videoUrl);
+
+    try {
+      return rewritePlaylist(raw, dir, episodeId, {
+        signUrl: this.cdnSigner,
+        // ⚠️ 密钥走**本模块自己的端点**，不能指向 c05 的 ——
+        //    那边要求集 `APPROVED + ONLINE`，而待审集必然不满足，
+        //    结果是「播放列表拿到了、密钥拿不到」→ 黑屏
+        keyUri:
+          ep.hlsKey !== null
+            ? (eid) => `${this.publicBase}/api/admin/audit/key/${eid}?token=${token}`
+            : () => null,
+      });
+    } catch (e) {
+      // ⚠️ 纯函数抛的是 `PlaylistRewriteError`（它不能硬编码业务码，
+      //    因为 c05 也在用同一个函数），在这里转成本模块的码
+      if (e instanceof PlaylistRewriteError) {
+        throw new BizException(EC.AUDIT_PREVIEW_NOT_AVAILABLE, e.message);
+      }
+      throw e;
+    }
+  }
+
+  /**
+   * ③ 加密集的密钥（`@Public()`）。
+   *
+   * ⚠️ **逐字照抄 c05 的三个坑**（`c05-play.md` §5.3.1）：
+   * 返回 `Buffer` 而不是字符串、要设 `Content-Length`、
+   * controller 侧要 `@Res()` 手写响应。
+   */
+  async serveKey(episodeId: number, token: string): Promise<Buffer> {
+    await this.verifyPreviewToken(episodeId, token);
+
+    const ep = await this.prisma.dramaEpisode.findUnique({
+      where: { id: episodeId },
+      select: { hlsKey: true },
+    });
+    if (!ep?.hlsKey) {
+      throw new BizException(EC.AUDIT_KEY_UNAVAILABLE);
+    }
+    return Buffer.from(ep.hlsKey);
+  }
+
+  /**
+   * 验预览凭证。**四道检查，缺一不可。**
+   *
+   * | 检查 | 不做会怎样 |
+   * |---|---|
+   * | 签名与有效期 | 任何人都能构造 token |
+   * | `type === 'preview'` | C 端的 playlist token 能拿来调审核接口（反之亦然） |
+   * | `eid === 路径参数` | 拿 A 集的 token 取 B 集 |
+   * | **回查 `aid` 的当前角色** | token 有 5 分钟窗口，期间管理员可能被降级 —— `AdminAuthGuard` 专门强调过「不信 token 里的 role」 |
+   */
+  private async verifyPreviewToken(
+    episodeId: number,
+    token: string,
+  ): Promise<void> {
+    let payload: PreviewJwtPayload;
+    try {
+      payload = await this.jwt.verifyAsync<PreviewJwtPayload>(token, {
+        secret: this.keys.playlistSecret,
+      });
+    } catch {
+      throw new BizException(EC.AUDIT_PREVIEW_TOKEN_INVALID);
+    }
+
+    if (payload.type !== 'preview' || payload.eid !== episodeId) {
+      throw new BizException(EC.AUDIT_PREVIEW_TOKEN_INVALID);
+    }
+
+    const admin = await this.prisma.adminUser.findUnique({
+      where: { id: payload.aid },
+      select: { role: true, status: true },
+    });
+    if (
+      !admin ||
+      admin.status !== 'ACTIVE' ||
+      (admin.role !== 'SUPER_ADMIN' && admin.role !== 'ADMIN')
+    ) {
+      throw new BizException(EC.AUDIT_PREVIEW_TOKEN_INVALID);
+    }
+  }
 }
 // ────────────────────────── 响应契约 ──────────────────────────
 
@@ -555,3 +734,11 @@ export interface AuditLogVo {
   remark: string | null;
   createdAt: Date;
 }
+
+/**
+ * 预览凭证的有效期。
+ *
+ * ⚠️ **5 分钟**，不是 C 端播放 token 的 2 小时 ——
+ * 审核预览是一次性的，缩短泄露窗口。
+ */
+const PREVIEW_TTL_SECONDS = 300;

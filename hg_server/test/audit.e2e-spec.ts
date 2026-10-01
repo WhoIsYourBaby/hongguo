@@ -7,6 +7,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { AppModule } from '../src/app.module.js';
 import { configureApp } from '../src/bootstrap.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
+import { CosService } from '../src/common/storage/cos.service.js';
+import { JwtService } from '@nestjs/jwt';
+import { JwtKeyService } from '../src/common/auth/jwt-key.service.js';
 
 /**
  * 审核（`b04-audit`）e2e —— **唯一的写入口 `POST /review`**。
@@ -24,6 +27,7 @@ import { PrismaService } from '../src/prisma/prisma.service.js';
 describe('AdminAudit (e2e)', { timeout: 30_000 }, () => {
   let app: INestApplication;
   let prisma: PrismaService;
+  let cos: CosService;
 
   const API = '/api/admin/audit';
   const suffix = Date.now().toString(36);
@@ -119,7 +123,40 @@ describe('AdminAudit (e2e)', { timeout: 30_000 }, () => {
       .send(body);
   }
 
+  /** 本用例上传到 COS 的 m3u8 键，跑完清理 */
+  const uploadedObjects: string[] = [];
+
+  /**
+   * 造一个**真实存在**的 m3u8。
+   *
+   * ⚠️ 预览接口的判据是「真的从 COS 读出了 m3u8 并改写」——
+   * 不真上传的话测不到它想测的东西。
+   */
+  async function makePlaylist(encrypted: boolean): Promise<string> {
+    const key = `hls/b04/${suffix}-${uploadedObjects.length}/index.m3u8`;
+    const lines = [
+      '#EXTM3U',
+      '#EXT-X-VERSION:3',
+      '#EXT-X-PLAYLIST-TYPE:VOD',
+      ...(encrypted
+        ? ['#EXT-X-KEY:METHOD=AES-128,URI="{KEY_URI}",IV=0x00112233445566778899aabbccddeeff']
+        : []),
+      '#EXTINF:6.000,',
+      'seg_0000.ts',
+      '#EXT-X-ENDLIST',
+      '',
+    ];
+    await cos.putObject(key, Buffer.from(lines.join('\n')), 'application/vnd.apple.mpegurl');
+    uploadedObjects.push(key);
+    return key;
+  }
+
   beforeAll(async () => {
+    // ⚠️ **必须在建 TestingModule 之前设** —— service 在构造时读它们
+    process.env.PUBLIC_BASE_URL = 'http://test.local';
+    process.env.CDN_BASE = 'https://cdn.test.local';
+    process.env.CDN_AUTH_KEY = 'test-cdn-key';
+
     const moduleFixture: TestingModule = await Test.createTestingModule({
       imports: [AppModule],
     }).compile();
@@ -129,6 +166,7 @@ describe('AdminAudit (e2e)', { timeout: 30_000 }, () => {
     await app.listen(0);
 
     prisma = app.get(PrismaService);
+    cos = app.get(CosService);
 
     const sup = await makeAccount('SUPER_ADMIN', 'super');
     const adm = await makeAccount('ADMIN', 'admin');
@@ -141,6 +179,9 @@ describe('AdminAudit (e2e)', { timeout: 30_000 }, () => {
   });
 
   afterAll(async () => {
+    for (const key of uploadedObjects) {
+      await cos.deleteObject(key).catch(() => undefined);
+    }
     // ⚠️ 顺序遵循外键方向（都是 RESTRICT）
     const eps = await prisma.dramaEpisode.findMany({
       where: { dramaId: { in: dramaIds } },
@@ -784,6 +825,199 @@ describe('AdminAudit (e2e)', { timeout: 30_000 }, () => {
       const dramaId = await seedDrama();
       const res = await recompute(adminToken, [dramaId]);
       expect(res.body.code).toBe(20102);
+    });
+  });
+
+  // ══════════════════════════ 预览（批 4）══════════════════════════
+
+  describe('⚠️ 审核预览', () => {
+    /** 造一部待审的剧 + 一集，并上传真实 m3u8 */
+    async function seedReviewable(encrypted = false) {
+      const dramaId = await seedDrama();
+      const epId = await seedEpisode(dramaId, { epNo: 1 });
+      const key = await makePlaylist(encrypted);
+      await prisma.dramaEpisode.update({
+        where: { id: epId },
+        data: {
+          videoUrl: key,
+          ...(encrypted ? { hlsKey: Buffer.from('0123456789abcdef') } : {}),
+        },
+      });
+      return epId;
+    }
+
+    async function issue(token: string, epId: number) {
+      return request(app.getHttpServer())
+        .get(`${API}/episodes/${epId}/preview`)
+        .set('Authorization', `Bearer ${token}`);
+    }
+
+    it('签发预览凭证 → `playUrl` 用 `PUBLIC_BASE_URL` 拼**绝对地址**', async () => {
+      // ⚠️ 相对路径不行 —— 后台 SPA 与 API 通常不同源，
+      //    hls.js 会按页面的 origin 解析 → 404
+      const epId = await seedReviewable();
+      const res = await issue(superToken, epId);
+
+      expect(res.body.code).toBe(0);
+      expect(res.body.data.playUrl).toMatch(
+        /^http:\/\/test\.local\/api\/admin\/audit\/playlist\/\d+\?token=/,
+      );
+      expect(res.body.data.expiresInSeconds).toBe(300);
+    });
+
+    it('非待审的集 → `20503`（已过审的走正常播放，不该用审核通道）', async () => {
+      const dramaId = await seedDrama();
+      const epId = await seedEpisode(dramaId, { auditStatus: 'APPROVED' });
+
+      const res = await issue(superToken, epId);
+      expect(res.body.code).toBe(20503);
+    });
+
+    it('切片未就绪 → `20507`', async () => {
+      const dramaId = await seedDrama();
+      const epId = await seedEpisode(dramaId, { mediaStatus: 'PENDING' });
+
+      const res = await issue(superToken, epId);
+      expect(res.body.code).toBe(20507);
+    });
+
+    it('`CREATOR` 签发预览 → `20102`', async () => {
+      const epId = await seedReviewable();
+      const res = await issue(creatorToken, epId);
+      expect(res.body.code).toBe(20102);
+    });
+
+    it('⚠️ **不带 `Authorization` 头也能取播放列表**（`@Public()`）', async () => {
+      // ⚠️ 播放器（hls.js）**不带 `Authorization` 头** ——
+      //    这条路由要是漏了 `@Public()`，必然 401
+      const epId = await seedReviewable();
+      const issueRes = await issue(superToken, epId);
+      const url = new URL(issueRes.body.data.playUrl as string);
+      const token = url.searchParams.get('token');
+
+      const res = await request(app.getHttpServer()).get(
+        `${url.pathname}?token=${token}`,
+      );
+      expect(res.status, '不该是 401').toBe(200);
+    });
+
+    it('⚠️ 返回的是**裸 m3u8**，不是 `{code,message,data}` 信封', async () => {
+      // ⚠️ `return string` 会被全局 `ResponseInterceptor` 包成 JSON，
+      //    播放器收到 JSON 后 HLS 立刻失败
+      const epId = await seedReviewable();
+      const issueRes = await issue(superToken, epId);
+      const url = new URL(issueRes.body.data.playUrl as string);
+      const token = url.searchParams.get('token');
+
+      const res = await request(app.getHttpServer()).get(
+        `${url.pathname}?token=${token}`,
+      );
+      expect(res.text.startsWith('#EXTM3U'), '应直接是 m3u8 文本').toBe(true);
+      expect(res.text).not.toContain('"code"');
+      expect(res.headers['content-type']).toContain('vnd.apple.mpegurl');
+    });
+
+    it('⚠️ 切片行被改写成**带签名的 CDN 绝对地址**', async () => {
+      const epId = await seedReviewable();
+      const issueRes = await issue(superToken, epId);
+      const url = new URL(issueRes.body.data.playUrl as string);
+
+      const res = await request(app.getHttpServer()).get(
+        `${url.pathname}?token=${url.searchParams.get('token')}`,
+      );
+      expect(res.text).toContain('https://cdn.test.local/hls/b04/');
+      expect(res.text, '原始相对路径不该残留').not.toMatch(/^seg_0000\.ts$/m);
+      expect(res.text).toMatch(/\?sign=[0-9a-f]{32}&t=\d+/);
+    });
+
+    it('⚠️ 加密集：密钥行指向**本模块自己的**端点', async () => {
+      const epId = await seedReviewable(true);
+      const issueRes = await issue(superToken, epId);
+      const url = new URL(issueRes.body.data.playUrl as string);
+
+      const res = await request(app.getHttpServer()).get(
+        `${url.pathname}?token=${url.searchParams.get('token')}`,
+      );
+      expect(res.text, '占位符必须被替换').not.toContain('{KEY_URI}');
+      expect(res.text).toContain('http://test.local/api/admin/audit/key/');
+    });
+
+    it('⚠️ 加密集：`/key/:id` 返回**裸二进制**', async () => {
+      const epId = await seedReviewable(true);
+      const issueRes = await issue(superToken, epId);
+      const url = new URL(issueRes.body.data.playUrl as string);
+      const token = url.searchParams.get('token');
+
+      const res = await request(app.getHttpServer()).get(
+        `${API}/key/${epId}?token=${token}`,
+      );
+      expect(res.status).toBe(200);
+      expect(res.headers['content-type']).toContain('octet-stream');
+      expect(Buffer.from(res.body as Buffer).toString(), '应是原始密钥字节')
+        .toBe('0123456789abcdef');
+    });
+
+    it('未加密的集请求密钥 → `20508`', async () => {
+      const epId = await seedReviewable(false);
+      const issueRes = await issue(superToken, epId);
+      const token = new URL(issueRes.body.data.playUrl as string).searchParams.get('token');
+
+      const res = await request(app.getHttpServer()).get(
+        `${API}/key/${epId}?token=${token}`,
+      );
+      expect(res.body.code).toBe(20508);
+    });
+
+    it('⚠️ 无效 token → `20506`', async () => {
+      const epId = await seedReviewable();
+      const res = await request(app.getHttpServer()).get(
+        `${API}/playlist/${epId}?token=garbage`,
+      );
+      expect(res.body.code).toBe(20506);
+    });
+
+    it('⚠️ **拿 A 集的 token 取 B 集 → `20506`**', async () => {
+      const a = await seedReviewable();
+      const b = await seedReviewable();
+      const issueRes = await issue(superToken, a);
+      const token = new URL(issueRes.body.data.playUrl as string).searchParams.get('token');
+
+      const res = await request(app.getHttpServer()).get(
+        `${API}/playlist/${b}?token=${token}`,
+      );
+      expect(res.body.code).toBe(20506);
+    });
+
+    it('⚠️ **过期的 token → `20506`**（用 `expiresIn: -1s` 签）', async () => {
+      // ⚠️ 不是「把 exp 改到过去」—— 那需要密钥，测试里做不到
+      const epId = await seedReviewable();
+      const jwt = app.get(JwtService);
+      const keys = app.get(JwtKeyService);
+      const expired = await jwt.signAsync(
+        { eid: epId, aid: 1, type: 'preview' },
+        { secret: keys.playlistSecret, expiresIn: '-1s' },
+      );
+
+      const res = await request(app.getHttpServer()).get(
+        `${API}/playlist/${epId}?token=${expired}`,
+      );
+      expect(res.body.code).toBe(20506);
+    });
+
+    it('⚠️ **拿 C 端的 playlist token（`type` 不对）→ `20506`**', async () => {
+      // 防「C 端播放列表 token 拿来调审核接口（反之亦然）」
+      const epId = await seedReviewable();
+      const jwt = app.get(JwtService);
+      const keys = app.get(JwtKeyService);
+      const wrongType = await jwt.signAsync(
+        { eid: epId, uid: 1, type: 'playlist' },
+        { secret: keys.playlistSecret, expiresIn: '5m' },
+      );
+
+      const res = await request(app.getHttpServer()).get(
+        `${API}/playlist/${epId}?token=${wrongType}`,
+      );
+      expect(res.body.code).toBe(20506);
     });
   });
 

@@ -23,9 +23,10 @@ const FULL: NodeJS.ProcessEnv = {
   STS_SECRET_KEY: 'sts-key',
   CDN_BASE: 'https://cdn.example.com',
   CDN_AUTH_KEY: 'cdn-key',
+  PUBLIC_BASE_URL: 'https://api.example.com',
 };
 
-/** 九个必填项 —— 与 `bootstrap.ts` 的清单一一对应 */
+/** 十个必填项 —— 与 `bootstrap.ts` 的清单一一对应 */
 const REQUIRED = [
   'COS_BUCKET',
   'COS_REGION',
@@ -36,6 +37,7 @@ const REQUIRED = [
   'STS_SECRET_KEY',
   'CDN_BASE',
   'CDN_AUTH_KEY',
+  'PUBLIC_BASE_URL',
 ] as const;
 
 function envWithout(...keys: string[]): NodeJS.ProcessEnv {

@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { JwtModule } from '@nestjs/jwt';
 
 import { AdminContentModule } from '../content/admin-content.module.js';
 import { AdminAuditController } from './admin-audit.controller.js';
@@ -15,7 +16,9 @@ import { AdminAuditService } from './admin-audit.service.js';
  * （它也要调用同一个派生服务），形成循环。
  */
 @Module({
-  imports: [AdminContentModule],
+  // ⚠️ `JwtModule` 空配置 —— 密钥在 `signAsync` 时逐次传入
+  //    （`playlistSecret` 走 `JwtKeyService`，同 `s01-upload` 的做法）
+  imports: [AdminContentModule, JwtModule.register({})],
   controllers: [AdminAuditController],
   providers: [AdminAuditService],
   exports: [AdminAuditService],

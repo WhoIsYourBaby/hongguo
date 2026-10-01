@@ -129,6 +129,10 @@ export function assertProductionConfig(
     ['STS_SECRET_KEY', '签发上传临时凭证用的密钥。缺失时 init 无法签发'],
     ['CDN_BASE', 'CDN 域名。缺失会导致播放地址拼不出来'],
     ['CDN_AUTH_KEY', 'CDN 鉴权密钥。缺失会导致所有切片请求 403'],
+    // ⚠️ 不能用 `req.headers.host` 代替它：Host 头可伪造，
+    //    且反向代理后拿到的是内网地址。缺了它，播放地址与
+    //    m3u8 里的密钥端点都拼不出来
+    ['PUBLIC_BASE_URL', '本服务的公网基址。缺失时播放/预览地址拼不出来'],
   ];
 
   // ⚠️ **必须 trim。** 用 `!env[k]` 判空的话，`COS_BUCKET=" "` 能通过启动断言，
