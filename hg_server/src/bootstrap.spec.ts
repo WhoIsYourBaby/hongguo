@@ -26,7 +26,7 @@ const FULL: NodeJS.ProcessEnv = {
   PUBLIC_BASE_URL: 'https://api.example.com',
 };
 
-/** 九个必填项 —— 与 `bootstrap.ts` 的清单一一对应（CDN 是可选的） */
+/** 六个必填项 —— 与 `bootstrap.ts` 的清单一一对应（`STS_*` 与 CDN 都是可选的） */
 const REQUIRED = [
   'COS_BUCKET',
   'COS_REGION',

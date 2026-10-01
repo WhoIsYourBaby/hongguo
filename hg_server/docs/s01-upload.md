@@ -644,11 +644,20 @@ const policy = {
     condition: {
       // 服务端硬限单个对象大小（客户端申报的 size 拦不住任何东西）
       numeric_less_than_equal: { 'cos:content-length': 64 * 1024 * 1024 },
-      // 把对象 ACL 钉死。没有它，持有凭证的人可以用 `x-cos-acl: public-read`
-      // 把对象改成公有读 —— 绕开「私有桶 + 签名」整个模型，且过期也吊销不掉
-      string_equal: { 'cos:x-cos-acl': 'private' },
-      // 「可以不带，带了就必须是空」—— 禁止把权限授予他人
+      // 把对象 ACL 限成 private。没有它，持有凭证的人可以用
+      // `x-cos-acl: public-read` 把对象改成公有读 —— 绕开「私有桶 + 签名」
+      // 整个模型，且过期也吊销不掉。
+      //
+      // ⚠️⚠️ **必须是 `string_equal_if_exist`，绝不能写成 `string_equal`。**
+      //   两者语义不同，而后者会让**每一次正常上传都 403 AccessDenied**：
+      //     · `string_equal`          = 「**必须带**这个头，且等于该值」
+      //     · `string_equal_if_exist` = 「可以不带；带了就必须等于该值」
+      //   客户端（cos-js-sdk-v5）默认**不带** `x-cos-acl`。
+      //   真桶实测：`string_equal` → 普通 PUT 403；`string_equal_if_exist`
+      //   → 普通 PUT 200 且 `public-read` 仍被拒。**改动前务必实测。**
       string_equal_if_exist: {
+        'cos:x-cos-acl': 'private',
+        // 「可以不带，带了就必须是空」—— 禁止把权限授予他人
         'cos:x-cos-grant-full-control': '',
         'cos:x-cos-grant-read': '',
         'cos:x-cos-grant-write': '',
@@ -776,7 +785,7 @@ if (ep.auditStatus === 'APPROVED' || ep.auditStatus === 'PENDING') {
 | **9** | **加密一致性**（见 6.12）：m3u8 有 `EXT-X-KEY` ⇔ 请求体带 `key` | `10416` / `10417` |
 | **10** | **`EXT-X-KEY` 的 `URI` 必须是字面量 `{KEY_URI}`**，不能是绝对地址 | `10418` |
 | **11** | **m3u8 里的 `IV` 与提交的 `ivHex` 一致** | `10419` |
-| **12** | **文件清单里不得出现 `*.key`**（密钥在本地切片目录里是正常的，**传上来才是事故**——这是上传端漏过滤的兜底闸，见 3.4.1） | `10420` |
+| **12** | **文件清单里不得出现 `*.key` 或 `*.manifest.json`**（两者都**承载密钥材料**：前者是 16 字节裸密钥，后者的 `keyBase64` 是同一把密钥的 base64 —— 见 3.4.1 / 3.4.3。它们在本地切片目录里是正常的，**传上来才是事故**；这是上传端漏过滤的兜底闸） | `10420` |
 | **13** | **密钥材料本身合法**：`keyBase64` 能按标准 base64 解开、**解码后恰好 16 字节** | `10421` |
 
 #### ⚠️ 校验 12 必须是「**删除 + 拒绝**」，不能只拒绝
@@ -1460,9 +1469,11 @@ res.send(keyBytes);
       即不存在「内容公开可播 → 重传」的路径。**这是"密钥放 DB 单行"
       能成立的全部理由**：没有公开流量，就没有"在播会话拿到被覆盖的密钥"。
       若哪天放宽 6.3 允许重传已过审内容，本节需重新评审（见 6.12）
-- [ ] **生产环境缺任一 COS / STS 配置时，服务启动失败**（`assertProductionConfig`）——
+- [ ] **生产环境缺任一 COS 配置时，服务启动失败**（`assertProductionConfig`）——
       本期**没有**本地降级模式（见 6.10），所以这些变量缺失不是"少个功能"，
       而是上传模块整个不可用
+      ⚠️ **`STS_SECRET_ID/KEY` 不在这条里** —— 它们缺省回退到 `COS_*`（见 0.3）。
+      列成必填会让「只用一把密钥」的部署生产起不来，而那是**合法配置**。
 
 ## 九、待确认
 

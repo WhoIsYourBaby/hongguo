@@ -965,8 +965,9 @@ const KEY_ENDPOINT = `${PUBLIC_BASE_URL}/api/user/play/key`;
 的部署直接起不来，而那是合法配置。同理 `CDN_BASE` / `CDN_AUTH_KEY` 也不在
 （没配时切片走 COS 预签名，见 `common/play/slice-url.ts`）。
 
-> ⚠️ 这些变量之所以**全部**进必填清单，是因为本期**没有**本地降级模式
+> ⚠️ 上面这几项之所以进必填清单，是因为本期**没有**本地降级模式
 > （`s01-upload` 6.10）：缺任一项不是"少个功能"，而是上传模块整个不可用。
+> （不在此列的两组 —— `STS_*` 与 `CDN_*` —— 都有明确的缺省行为，见上。）
 
 > ⚠️ **漏配的后果是静默的**：本仓库**没有** fail-closed 的环境变量校验
 > （`config-schema.ts` 管的是 `sys_config` 表，不是 env；`env.ts` 只管 `NODE_ENV`）。

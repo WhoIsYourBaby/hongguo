@@ -177,7 +177,7 @@ describe('StsService.signUpload', () => {
         'cos:content-length'
       ];
       expect(typeof limit).toBe('number');
-      // 单片约 2.5MB、m3u8 上限 8MB —— 上限必须显著大于它们，
+      // 单片约 2.5MB、m3u8 上限 2MB —— 上限必须显著大于它们，
       // 否则正常上传会被 COS 拒（表现为「传大文件必失败」）
       expect(limit as number).toBeGreaterThanOrEqual(8 * 1024 * 1024);
       expect(limit as number).toBeLessThanOrEqual(1024 * 1024 * 1024);
