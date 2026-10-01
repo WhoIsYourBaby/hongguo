@@ -10,6 +10,7 @@ import {
 } from 'class-validator';
 
 import { PageQueryDto } from '../../../../common/dto/pagination.dto.js';
+import { AuditStatus } from '../../../../generated/prisma/enums.js';
 
 /**
  * 审核模块的请求体。
@@ -91,4 +92,39 @@ export class QueueQueryDto extends PageQueryDto {
   @IsInt()
   @Min(1)
   dramaId?: number;
+}
+
+// ────────────────────────── 批 3：详情 / 记录 / 重算 ──────────────────────────
+
+/**
+ * 重算剧状态（`b04-audit` 6.10）。
+ *
+ * ⚠️ **这不是审核动作，是修复接口** —— 用于「人工改库、脚本出错」之后
+ * 把 `drama.auditStatus` 与集状态的一致性修回来。
+ * 它写 `admin_operation_log` 但**不写** `drama_audit_log`
+ * （后者记的是「谁审了什么」，这里没有审核发生）。
+ */
+export class RecomputeDto {
+  @IsArray()
+  @ArrayNotEmpty()
+  @IsInt({ each: true })
+  dramaIds!: number[];
+}
+
+/** 审核记录查询 */
+export class ListLogsDto extends PageQueryDto {
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  dramaId?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  auditorId?: number;
+
+  /** 只看「通过」或「驳回」 */
+  @IsOptional()
+  @IsEnum(AuditStatus)
+  action?: AuditStatus;
 }

@@ -4,13 +4,16 @@ import { BizException } from '../../../common/exceptions/biz.exception.js';
 import { EC } from '../../../common/constants/error-code.js';
 import { PrismaService } from '../../../prisma/prisma.service.js';
 import { Prisma } from '../../../generated/prisma/client.js';
+import { isNotFound } from '../../../common/prisma-error.js';
 import type { CurrentAdminEntity } from '../../../common/auth/current-actor.js';
 import { DramaStatusService, type DramaStatusVo } from '../content/drama-status.service.js';
 import type { PageResult } from '../../../common/dto/pagination.dto.js';
 import { pageResult } from '../../../common/dto/pagination.dto.js';
 import {
   ReviewAction,
+  type ListLogsDto,
   type QueueQueryDto,
+  type RecomputeDto,
   type ReviewDto,
 } from './dto/audit.dto.js';
 
@@ -327,6 +330,143 @@ export class AdminAuditService {
     return pageResult(list, total, query);
   }
 
+  // ══════════════════════════ 详情 / 记录 / 重算（批 3）══════════════════════════
+
+  /**
+   * 待审详情：剧 + 它的全部剧集。
+   *
+   * ⚠️ **返回全部集**（不只待审的）—— 审核员要看的是「这部剧整体长什么样」，
+   * 只给待审集的话他看不到已有内容，无法判断新增集与旧集是否连贯。
+   *
+   * ⚠️ **不在这里签发预览地址** —— 预览走 `GET /episodes/:id/preview`
+   * 单独签发（见 6.8）。一次给 N 个集签 N 个 token 会让它们同时开始计时，
+   * 而审核员可能只看其中一集。
+   */
+  async getDramaDetail(dramaId: number): Promise<AuditDramaDetailVo> {
+    const drama = await this.prisma.drama.findUnique({
+      where: { id: dramaId },
+      include: {
+        creator: { select: { id: true, nickname: true } },
+        episodes: { orderBy: { epNo: 'asc' } },
+      },
+    });
+    if (!drama) {
+      throw new BizException(EC.AUDIT_EPISODE_NOT_FOUND, `剧不存在：${dramaId}`);
+    }
+
+    return {
+      dramaId: drama.id,
+      title: drama.title,
+      cover: drama.cover,
+      description: drama.description,
+      creatorId: drama.creator.id,
+      creatorName: drama.creator.nickname,
+      auditStatus: drama.auditStatus,
+      shelfStatus: drama.shelfStatus,
+      publishedAt: drama.publishedAt,
+      episodePriceCoin: drama.episodePriceCoin,
+      freeEpisodeCount: drama.freeEpisodeCount,
+      pendingCount: drama.episodes.filter((e) => e.auditStatus === 'PENDING').length,
+      episodes: drama.episodes.map((e) => ({
+        episodeId: e.id,
+        epNo: e.epNo,
+        title: e.title,
+        durationMs: e.durationMs,
+        segmentCount: e.segmentCount,
+        mediaStatus: e.mediaStatus,
+        auditStatus: e.auditStatus,
+        shelfStatus: e.shelfStatus,
+        auditRemark: e.auditRemark,
+        approvedAt: e.approvedAt,
+        /** 是否已加密产物的**快速判据**（前端据此决定要不要等密钥） */
+        encrypted: e.hlsKey !== null,
+      })),
+    };
+  }
+
+  /** 审核记录（`drama_audit_log`）。逐集粒度，所以整剧审核会产生 N 条 */
+  async listLogs(query: ListLogsDto): Promise<PageResult<AuditLogVo>> {
+    const where: Prisma.DramaAuditLogWhereInput = {
+      ...(query.dramaId !== undefined ? { dramaId: query.dramaId } : {}),
+      ...(query.auditorId !== undefined ? { auditorId: query.auditorId } : {}),
+      ...(query.action !== undefined ? { action: query.action } : {}),
+    };
+
+    const [rows, total] = await Promise.all([
+      this.prisma.dramaAuditLog.findMany({
+        where,
+        orderBy: { createdAt: 'desc' },
+        skip: query.skip,
+        take: query.take,
+        include: {
+          auditor: { select: { nickname: true } },
+          drama: { select: { title: true } },
+        },
+      }),
+      this.prisma.dramaAuditLog.count({ where }),
+    ]);
+
+    return pageResult(
+      rows.map((r) => ({
+        id: r.id,
+        dramaId: r.dramaId,
+        dramaTitle: r.drama.title,
+        episodeId: r.episodeId,
+        auditorId: r.auditorId,
+        auditorName: r.auditor.nickname,
+        action: r.action,
+        remark: r.remark,
+        createdAt: r.createdAt,
+      })),
+      total,
+      query,
+    );
+  }
+
+  /**
+   * 重算剧状态 —— **修复接口，不产生审核动作**。
+   *
+   * ⚠️ **不存在的 `dramaId` 必须返回 `20505`，不能让它冒成 500。**
+   * `recompute` 内部用 `findUniqueOrThrow`，id 不存在时抛 `P2025` ——
+   * 全局过滤器会把它映射成 `90002` + HTTP 500。
+   * 一个「修复状态」的接口对着不存在的 id 报「数据库操作异常」不可接受。
+   */
+  async recompute(dto: RecomputeDto): Promise<{ dramas: DramaStatusVo[] }> {
+    const ids = [...new Set(dto.dramaIds)];
+
+    // ⚠️ **传 `allowPublish: true`，尽管这是「修复」而不是「审核」。**
+    //
+    //    最初写成 `false`（想法是「修复工具不该产生不可逆副作用」），
+    //    但那让修复**不完整**：`recompute` 分支 ⑤ 要求 `allowPublish` 才上线，
+    //    于是「全部集都已过审、剧状态却被改成了 `DRAFT`」这种脏数据
+    //    **修不回来** —— 而它恰恰是最需要修的一种。
+    //
+    //    传 `true` 是安全的，因为这里不会「错误地上线」：
+    //    · 已上线且过审的剧 → 分支 ① 早退，不动
+    //    · 被下架的剧（`APPROVED + OFFLINE`）→ 同样早退，**不会被重新上架**
+    //    · 只有「集全部过审、剧却在下面」的才会上线 —— 那本就是它该在的位置
+    //    · 上线时 `publishedAt` 用 `?? new Date()`，已有值不会被刷新
+    return this.prisma.$transaction(async (tx) => {
+      const exists = await tx.drama.count({ where: { id: { in: ids } } });
+      if (exists !== ids.length) {
+        throw new BizException(EC.AUDIT_EPISODE_NOT_FOUND, '有剧不存在');
+      }
+
+      const dramas: DramaStatusVo[] = [];
+      for (const id of ids) {
+        try {
+          dramas.push(
+            await this.dramaStatus.recompute(tx, id, { allowPublish: true }),
+          );
+        } catch (e) {
+          // 兜底：上面的 count 与这里的 recompute 之间有并发窗口
+          if (isNotFound(e)) throw new BizException(EC.AUDIT_EPISODE_NOT_FOUND);
+          throw e;
+        }
+      }
+      return { dramas };
+    });
+  }
 }
 // ────────────────────────── 响应契约 ──────────────────────────
 
@@ -374,4 +514,44 @@ export interface EpisodeQueueVo {
 function waitHours(since: Date): number {
   const ms = Date.now() - since.getTime();
   return Math.round((ms / 3_600_000) * 10) / 10;
+}
+
+export interface AuditDramaDetailVo {
+  dramaId: number;
+  title: string;
+  cover: string;
+  description: string | null;
+  creatorId: number;
+  creatorName: string;
+  auditStatus: string;
+  shelfStatus: string;
+  publishedAt: Date | null;
+  episodePriceCoin: number;
+  freeEpisodeCount: number;
+  pendingCount: number;
+  episodes: Array<{
+    episodeId: number;
+    epNo: number;
+    title: string | null;
+    durationMs: number;
+    segmentCount: number;
+    mediaStatus: string;
+    auditStatus: string;
+    shelfStatus: string;
+    auditRemark: string | null;
+    approvedAt: Date | null;
+    encrypted: boolean;
+  }>;
+}
+
+export interface AuditLogVo {
+  id: number;
+  dramaId: number;
+  dramaTitle: string;
+  episodeId: number | null;
+  auditorId: number;
+  auditorName: string;
+  action: string;
+  remark: string | null;
+  createdAt: Date;
 }
