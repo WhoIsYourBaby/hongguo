@@ -10,6 +10,11 @@ import {
   type EpisodeQueueVo
 } from "@/api/audit";
 import type { PageQuery } from "@/api/types";
+import type {
+  QueueDramaQuery,
+  QueueEpisodeQuery,
+  QueueLevel
+} from "@/api/audit";
 import StatusTag from "@/views/content/_shared/StatusTag.vue";
 
 /**
@@ -37,27 +42,37 @@ import StatusTag from "@/views/content/_shared/StatusTag.vue";
 
 const router = useRouter();
 
-/** 当前口径。初始 `drama` —— 先看有哪些剧积压，再决定钻哪一部 */
-const level = ref<"drama" | "episode">("drama");
-
+/**
+ * ⚠️⚠️ **`query.level` 是唯一事实来源**，不要再建一个 `level` ref。
+ *
+ * 这里踩过一个坑：原先是 `const level = ref("drama")` 绑 tab，而请求发的
+ * 是 `query.level`（`initialQuery` 里写死 `"drama"`、**之后再没人写过它**）。
+ * 两个 API 函数打的是**同一条 URL、同一份 `params`** —— 所以「选函数」
+ * 根本不构成分流，切换 tab 只换了渲染的列，**请求仍然是 `level=drama`**。
+ *
+ * 后果很直观但很难自查：点「按集」后表头是按集的列、数据却是 `DramaQueueVo[]`，
+ * 于是「第 undefined 集」「切片数空」；反向 F5 打开 `?level=episode` 时
+ * tab 又显示成「按剧」。**tab 绑 ref、请求发 query，两者必须是一个东西。**
+ */
 /** 队列查询。`level` 是唯一的分流键，服务端同一条路由靠它改口径 */
 interface QueueQuery extends PageQuery {
-  level: "drama" | "episode";
+  level: QueueLevel;
 }
 
 const { loading, list, total, query, fetchList, onSearch, onReset } =
   usePagedList<DramaQueueVo | EpisodeQueueVo, QueueQuery>({
     /**
-     * ⚠️ 分流在这里，**不在 `initialQuery`** —— `level` 是可变的，
-     * 写死在 initialQuery 里切 tab 就失效了。
+     * ⚠️ 分流读 **`q.level`**（请求参数本身），不是外部的某个 ref ——
+     * 这样「发出去的参数」与「选中的分支」永远是同一个值。
      *
-     * ⚠️ 这里 `as never` 是必要的：两个 fetcher 的参数类型不同
-     * （`QueueDramaQuery` vs `QueueEpisodeQuery`），而 `usePagedList`
-     * 只接受一个 `Q`。把它断言成 `never` 比断言成二者的联合更安全 ——
-     * 联合会让两边都编译不过（各自只接受自己那半）。
+     * ⚠️ 两侧各自断言成自己那半：两个 fetcher 的参数类型不同
+     * （`QueueDramaQuery` vs `QueueEpisodeQuery`），断言成联合会让两边
+     * 都编译不过（各自只接受自己那半）。返回类型自然是二者的联合。
      */
     fetcher: q =>
-      (level.value === "drama" ? listDramaQueue : listEpisodeQueue)(q as never),
+      q.level === "drama"
+        ? listDramaQueue(q as QueueDramaQuery)
+        : listEpisodeQueue(q as QueueEpisodeQuery),
     initialQuery: { page: 1, pageSize: 20, level: "drama" },
     fallbackMessage: "加载待审队列失败",
     syncQueryToUrl: true,
@@ -65,12 +80,15 @@ const { loading, list, total, query, fetchList, onSearch, onReset } =
   });
 
 // 切 tab：回到第 1 页再拉 —— 否则第 2 个 tab 会从一个它没有的页码开始
-watch(level, () => {
-  query.page = 1;
-  fetchList();
-});
+watch(
+  () => query.level,
+  () => {
+    query.page = 1;
+    fetchList();
+  }
+);
 
-const isDrama = computed(() => level.value === "drama");
+const isDrama = computed(() => query.level === "drama");
 
 function openDetail(row: DramaQueueVo | EpisodeQueueVo) {
   const id = isDrama.value
@@ -79,15 +97,19 @@ function openDetail(row: DramaQueueVo | EpisodeQueueVo) {
   router.push(`/audit/dramas/${id}`);
 }
 
+/**
+ * ⚠️ **不要在这里手写 `query.level = "drama"`** —— `onReset()` 会把 query
+ * 还原成 `initialQuery`（其中已含 `level: "drama"`），watch 会据此再拉一次。
+ * 手写会触发**两次** `fetchList`（onReset 内一次 + watch 一次）。
+ */
 function onResetTab() {
   onReset();
-  level.value = "drama";
 }
 </script>
 
 <template>
   <div class="p-4">
-    <el-tabs v-model="level" class="mb-2">
+    <el-tabs v-model="query.level" class="mb-2">
       <el-tab-pane label="按剧（首次上架）" name="drama" />
       <el-tab-pane label="按集（增量集）" name="episode" />
     </el-tabs>

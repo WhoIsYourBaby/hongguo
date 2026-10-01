@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { ref } from "vue";
+import { ElMessageBox } from "element-plus";
 import { message } from "@/utils/message";
 import { httpErrorMessage } from "@/utils/http-error";
+import { fmtTime } from "@/utils/format";
 import { recomputeDramas } from "@/api/audit";
 import type { DramaStatusVo } from "@/api/content";
 import StatusTag from "@/views/content/_shared/StatusTag.vue";
@@ -17,14 +19,19 @@ import StatusTag from "@/views/content/_shared/StatusTag.vue";
  * 它写 `admin_operation_log`，但**不写** `drama_audit_log` ——
  * 后者记的是「谁审了什么」，而这里没有审核发生。
  *
- * ## ⚠️⚠️ 它**不会把剧推上线**
+ * ## ⚠️⚠️ 它**会**把剧推上线 —— 而且那是不可逆的
  *
- * 服务端内部固定传 `{ allowPublish: false }`。原因是硬规则：
- * **`publishedAt` 一旦落库，定价与免费集数就永久锁死**（`b03-content` 5.1）。
- * 一个修复工具不该有这种不可逆的副作用。
+ * 服务端传的是 **`allowPublish: true`**（`admin-audit.service.ts` 的
+ * `recompute`，注释解释过为什么从最初的 `false` 改成 `true`：传 `false`
+ * 会让「集全部过审、剧却被改成 `DRAFT`」这种脏数据**修不回来**）。
  *
- * 所以「重算完还是没上线」是**正确行为**，不是 bug。本页必须把这点写在
- * 操作区旁边 —— 否则超管会反复点，并以为工具坏了。
+ * ⚠️ **`admin-audit.controller.ts` 的 JSDoc 至今还写着 `false`，那是过期注释。**
+ * 本页曾经照抄它、把「不会推上线」写进了文案 —— **方向正好说反**，
+ * 而这个错误的方向恰好是「把不可逆的副作用说小了」。
+ *
+ * 上线时**会写 `publishedAt`**（`?? new Date()`，已有值不刷新），
+ * 而 `publishedAt` 一落库，**定价与免费集数就永久锁死**（`b03-content` 5.1）。
+ * 所以 `run()` 必须给确认框，且文案要如实说「可能上线并锁死定价」。
  */
 
 /** 文本框输入，用逗号/空格/换行分隔 —— 超管通常是从别处粘一列 id 过来 */
@@ -52,7 +59,36 @@ async function run() {
     message("请先填写至少一个合法的剧 ID", { type: "warning" });
     return;
   }
-  // ⚠️ 二次确认：它是写操作，且会改剧的审核/上架状态
+  /**
+   * ⚠️ **必须二次确认。** 这不是「礼貌性」的确认框：
+   *
+   * 服务端传 `allowPublish: true`，所以「集全部过审、剧却在下面」的剧会被
+   * **直接推上线并写入 `publishedAt`** —— 而 `publishedAt` 一落库，
+   * 定价与免费集数就**永久锁死**，没有回退路径。
+   *
+   * 文案要**如实说这件事**，不能含糊成「确定要重算吗」：超管需要知道
+   * 自己可能正在触发一个不可逆操作，而不是一次普通的状态刷新。
+   */
+  try {
+    await ElMessageBox.confirm(
+      `将对 ${ids.length} 部剧重算状态。<br/><br/>` +
+        `⚠️ 其中「<b>全部剧集已过审、剧本身却还在草稿/被驳回</b>」的剧会被` +
+        `<b>直接上线</b>，并写入上架时间 —— 上架时间一旦落库，` +
+        `<b>定价与免费集数将永久锁死，无法回退</b>。<br/><br/>` +
+        `确定继续吗？`,
+      "确认重算",
+      {
+        // ⚠️ 用 `dangerouslyUseHTMLString` 是为了让上面那几句加粗生效 ——
+        //    这是全仓唯一一处，因为它承载的是「不可逆」这个警告
+        dangerouslyUseHTMLString: true,
+        type: "warning",
+        confirmButtonText: "确认重算",
+        cancelButtonText: "取消"
+      }
+    );
+  } catch {
+    return;
+  }
   running.value = true;
   try {
     const res = await recomputeDramas({ dramaIds: ids });
@@ -81,11 +117,11 @@ async function run() {
         只在<b>人工改库、脚本出错</b>之后，用来把剧的
         <code>auditStatus</code> 与它各集的状态重新对齐。
         <br />
-        ⚠️ <b>它不会把剧推上线</b>（服务端固定
-        <code>allowPublish: false</code>）：<code>publishedAt</code>
-        一落库，<b>定价与免费集数就永久锁死</b>，修复工具不该有这种不可逆副作用。
+        ⚠️ <b>它会把符合条件的剧推上线</b>：「全部剧集已过审、剧本身却还在
+        草稿/被驳回」的剧会被直接上线，并写入上架时间。
+        <b>上架时间一旦落库，定价与免费集数就永久锁死</b>，没有回退路径。
         <br />
-        所以「重算完还是<code>OFFLINE</code>」是<b>正确行为</b>，不是工具坏了。
+        已上线且过审的剧、以及被下架的剧<b>不受影响</b>（重算不会重新上架它们）。
         <br />
         它也不写审核记录 —— 这里没有审核发生，只写操作日志。
       </div>
@@ -128,7 +164,7 @@ async function run() {
         <el-table-column label="上架时间">
           <template #default="{ row }">
             <span :class="row.publishedAt ? '' : 'text-gray-400'">
-              {{ row.publishedAt ?? "从未上架" }}
+              {{ row.publishedAt ? fmtTime(row.publishedAt) : "从未上架" }}
             </span>
           </template>
         </el-table-column>

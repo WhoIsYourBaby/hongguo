@@ -1,6 +1,11 @@
 import { http } from "@/utils/http";
 import type { ApiResult, PageQuery, PageResult } from "./types";
-import type { AuditStatus, MediaStatus } from "./enums";
+import type {
+  AuditStatus,
+  MediaStatus,
+  QueueLevel,
+  ReviewAction
+} from "./enums";
 import type { DramaStatusVo } from "./content";
 
 /**
@@ -33,13 +38,17 @@ import type { DramaStatusVo } from "./content";
 // ────────────────────────── 队列 ──────────────────────────
 
 /**
- * 队列的两种口径。
+ * ⚠️ `QueueLevel` / `ReviewAction` 定义在 **`api/enums.ts`**，这里只引用。
  *
- * ⚠️ **服务端是同一个 `GET /queue`，靠这个参数分流**，
- * 且两条分支的**响应类型完全不同**（`DramaQueueVo` vs `EpisodeQueueVo`）。
- * 用交叉类型糊在一起会丢掉这个区别，所以下面拆成两个函数。
+ * 服务端是同一个 `GET /queue` 靠 `level` 分流，且两条分支的**响应类型完全
+ * 不同**（`DramaQueueVo` vs `EpisodeQueueVo`）—— 用交叉类型糊在一起会丢掉
+ * 这个区别，所以下面拆成两个函数。
+ *
+ * ⚠️ 但**拆函数不等于分流**：两个函数打的是同一条 URL、同一份 `params`，
+ * 真正决定服务端走哪条分支的是 `params.level`。调用方必须保证
+ * 「选中的分支」与「发出去的 level」是同一个值（见 `queue/index.vue`）。
  */
-export type QueueLevel = "drama" | "episode";
+export type { QueueLevel };
 
 /** 按**剧**聚合的待办（队列列表页） */
 export interface DramaQueueVo {
@@ -160,12 +169,10 @@ export const getAuditDrama = (id: number) =>
 // ────────────────────────── 审核（唯一写入口）──────────────────────────
 
 /**
- * 审核动作。
- *
- * ⚠️ **不是 Prisma 枚举** —— 它是接口层的语义，落库时才映射成
- * `AuditStatus.APPROVED` / `REJECTED`。**小写**。
+ * ⚠️ `ReviewAction` 同样定义在 `api/enums.ts`（**不是 Prisma 枚举** ——
+ * 它是接口层的语义，落库时才映射成 `AuditStatus.APPROVED`/`REJECTED`，小写）。
  */
-export type ReviewAction = "approve" | "reject";
+export type { ReviewAction };
 
 export interface ReviewBody {
   /**
@@ -248,11 +255,28 @@ export interface RecomputeBody {
  *
  * ⚠️ **这不是审核动作，是修复工具** —— 用于「人工改库、脚本出错」之后
  * 把 `drama.auditStatus` 与集状态的一致性修回来。
+ * 它写 `admin_operation_log`（`REBUILD_COUNTS`），但**不写**
+ * `drama_audit_log` —— 后者记的是「谁审了什么」，这里没有审核发生。
  *
- * ⚠️ 它**不会把剧推上线**：服务端内部固定传 `{ allowPublish: false }`。
- * 原因是 `publishedAt` 一落库，**定价就永久锁死**了（`b03-content` 5.1）。
- * 一个修复工具不该有这种副作用 —— UI 上要把这点讲清楚，
- * 否则超管会以为「重算一下就能上线」。
+ * ## ⚠️⚠️ 它**会**把剧推上线 —— 而且那是不可逆的
+ *
+ * 服务端传的是 **`allowPublish: true`**（`admin-audit.service.ts` 的
+ * `recompute`，那里有一段注释解释为什么从最初的 `false` 改成了 `true`：
+ * 传 `false` 会让「集全部过审、剧却被改成 `DRAFT`」这种脏数据**修不回来**，
+ * 而那恰恰是最需要修的一种）。
+ *
+ * ⚠️ **`admin-audit.controller.ts` 的 JSDoc 至今还写着 `false`，那是过期注释。**
+ * 前端曾经照抄它，把「不会推上线」写进了页面文案 —— **方向正好说反**。
+ * 以 service 的实现为准。
+ *
+ * 触发条件是收敛的（服务端注释列了四条）：只有「集全部过审、剧却在下面」
+ * 的才会上线；已上线且过审的、以及被下架的剧都会在「分支 ①」早退，
+ * **不会被重新上架**。
+ *
+ * ⚠️ 但上线时**会写 `publishedAt`**（`?? new Date()`，已有值不刷新），
+ * 而 `publishedAt` 一落库，**定价与免费集数就永久锁死**（`b03-content` 5.1）。
+ * 所以这是一个**可能产生不可逆副作用**的工具 —— UI 必须给确认框，
+ * 不能让它变成一个点一下就发生的事。
  */
 export const recomputeDramas = (body: RecomputeBody) =>
   http.request<ApiResult<{ dramas: DramaStatusVo[] }>>(

@@ -45,7 +45,10 @@ export const REJECT_TEMPLATES = [
  * 而且会让人以为那条路径是被处理的（其实是被 `catch` 里的
  * 服务端文案「该内容已被其他管理员处理」接走了）。
  *
- * 换言之：`skipped <= processed` 恒成立，且 `processed >= 1`。
+ * 有保证的只有 **`processed >= 1`**（`done` 是 `eps` 的子集）。
+ * ⚠️ **`skipped <= processed` 并不成立** —— 反例：请求 20 集，快照之后
+ * 另一个审核员抢先批了 19 集，本事务 `FOR UPDATE` 只锁到 1 行
+ * → `processed=1, skipped=19`。别把这条当成不变量。
  */
 export function reviewResultText(
   processed: number,

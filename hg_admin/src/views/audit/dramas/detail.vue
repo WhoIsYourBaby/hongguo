@@ -48,19 +48,33 @@ const submitting = ref(false);
 /** 选中的集 id。**只可能包含待审的集** —— `:selectable` 挡住了其余的 */
 const selected = ref<number[]>([]);
 
+/**
+ * 「真能审的集」= `PENDING` **且** `READY`。
+ *
+ * ⚠️ **必须与服务的 `pendingCount` 同口径**（`admin-audit.service.ts` 明写
+ * 「只数真能审的」）。只判 `PENDING` 会出两种错：
+ *
+ * 1. 同屏「待审 N 集」（服务端给的，含 READY 条件）与「全选待审（M）」（这里算的）
+ *    是两个数，审核员会以为漏了
+ * 2. 更糟的是**点了必失败**：通过时只要 target 里有一集非 `READY`，
+ *    服务端整批抛 `20504`（不是跳过那一集）
+ *
+ * 那种集审不了，得先让创作者重新上传。
+ */
+function reviewable(e: AuditEpisodeVo): boolean {
+  return e.auditStatus === "PENDING" && e.mediaStatus === "READY";
+}
+
 const pendingEpisodes = computed(
-  () => detail.value?.episodes.filter(e => e.auditStatus === "PENDING") ?? []
+  () => detail.value?.episodes.filter(reviewable) ?? []
 );
 
 /**
- * 只有 `PENDING` 的集能审。
- *
- * ⚠️ 服务端对非 `PENDING` 的集是**跳过**（进 `skipped`）而不是报错 ——
- * 所以选错不会失败，只会让「已被他人处理」的数字虚高，反而更难查。
- * 这里提前拦住。
+ * ⚠️ 非 `PENDING` 的集服务端是**跳过**（进 `skipped`）而不是报错 ——
+ * 选错不会失败，只会让「已被他人处理」的数字虚高，反而更难查。提前拦住。
  */
 function selectable(row: AuditEpisodeVo): boolean {
-  return row.auditStatus === "PENDING";
+  return reviewable(row);
 }
 
 /**

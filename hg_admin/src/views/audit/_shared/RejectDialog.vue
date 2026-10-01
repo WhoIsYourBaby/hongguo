@@ -46,9 +46,26 @@ const visible = computed({
   set: v => emit("update:modelValue", v)
 });
 
-/** 模板是**起手式**：点一下追加，已有内容时换行拼接而不是覆盖 */
+/**
+ * 模板是**起手式**：点一下追加，已有内容时换行拼接而不是覆盖。
+ *
+ * ⚠️ **拼接后必须截断。** `el-input` 的 `maxlength` 只拦键入与粘贴，
+ * **拦不住程序性赋值** —— 先手打 250 字再点两个模板，就会超过服务端
+ * `ReviewDto.remark` 的 `@MaxLength(255)`，拿到的是通用的 `10001`
+ * （HTTP 400）而不是可读的 `20501`。
+ */
+const REMARK_MAX = 255;
+
 function applyTemplate(t: string) {
-  remark.value = remark.value.trim() ? `${remark.value.trim()}\n${t}` : t;
+  const cur = remark.value.trim();
+  if (!cur) {
+    remark.value = t.slice(0, REMARK_MAX);
+    return;
+  }
+  // 留出换行符的位置
+  const budget = REMARK_MAX - cur.length - 1;
+  if (budget <= 0) return; // 已经满了，点了也不动
+  remark.value = `${cur}\n${t.slice(0, budget)}`;
 }
 
 function confirm() {
