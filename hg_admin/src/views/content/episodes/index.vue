@@ -20,6 +20,7 @@ import StatusTag from "../_shared/StatusTag.vue";
 import { AUDIT_STATUS, toOptions } from "../_shared/dict";
 import EpisodeEditDialog from "./components/EpisodeEditDialog.vue";
 import EpisodeReorderDialog from "./components/EpisodeReorderDialog.vue";
+import EpisodeUploadWizard from "./components/EpisodeUploadWizard.vue";
 
 /**
  * 剧集管理（隐藏路由 `/content/dramas/:id/episodes`）。
@@ -134,6 +135,22 @@ async function onDelete(row: EpisodeVo) {
 // ────────────────────────── 重排 ──────────────────────────
 
 const reorderVisible = ref(false);
+
+// ────────────────────────── 上传切片 ──────────────────────────
+
+const uploadVisible = ref(false);
+/** 正在上传哪一集（`null` = 向导没打开） */
+const uploading = ref<EpisodeVo | null>(null);
+
+function openUpload(row: EpisodeVo) {
+  uploading.value = row;
+  uploadVisible.value = true;
+}
+
+function onUploaded() {
+  fetchList();
+  loadDrama();
+}
 
 function onReordered() {
   fetchList();
@@ -275,6 +292,14 @@ function onReordered() {
       <el-table-column label="操作" width="140" fixed="right">
         <template #default="{ row }">
           <el-button
+            v-perms="CAP.episodeUpload.perms"
+            link
+            type="primary"
+            @click="openUpload(row)"
+          >
+            上传
+          </el-button>
+          <el-button
             v-perms="CAP.episodeWrite.perms"
             link
             type="primary"
@@ -319,6 +344,14 @@ function onReordered() {
       :episode="editing"
       :drama-audit-status="dramaAuditStatus"
       @saved="fetchList"
+    />
+
+    <EpisodeUploadWizard
+      v-if="uploading"
+      v-model="uploadVisible"
+      :episode-id="uploading.id"
+      :media-status="uploading.mediaStatus"
+      @uploaded="onUploaded"
     />
 
     <EpisodeReorderDialog
