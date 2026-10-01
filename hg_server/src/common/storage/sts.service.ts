@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, type OnModuleInit } from '@nestjs/common';
 import STS from 'qcloud-cos-sts';
 
 import { BizException } from '../exceptions/biz.exception.js';
@@ -29,6 +29,14 @@ export interface SignUploadOptions {
 
 /** 临时凭证有效期。切片总量不大，30 分钟足够传完一集（见 `s01-upload` 6.2） */
 const DURATION_SECONDS = 1800;
+
+/**
+ * 播放列表的固定文件名。
+ *
+ * ⚠️ **必须与 `upload.service.ts` 的 `PLAYLIST_NAME` 一致** ——
+ * 那边用它定位、这边用它放行，不一致会让 `index.m3u8` 传不上去（403）。
+ */
+const PLAYLIST_NAME = 'index.m3u8';
 
 /**
  * 单个对象的大小上限（字节）—— 由 **policy 在 COS 侧强制**，不是声明式校验。
@@ -90,23 +98,33 @@ export function readStsConfig(
 /**
  * 允许客户端对**上传目录**执行的动作。
  *
- * ⚠️ **这个列表是安全边界，增删都要想清楚：**
+ * ## ⚠️ **只有 `PutObject` —— 三个 `Multipart*` 是刻意删掉的**
  *
- * - 三个 `Multipart*` 是**分片上传必需**的：`cos-js-sdk-v5` 对超过 `SliceSize`
- *   （约 8 MB）的文件自动改走分片上传，缺这三个会报权限错误，
- *   而且错误信息极难定位（表现为"上传 m3u8 成功、传大 ts 失败"）。
- * - **没有 `GetObject`** —— 校验需要的 m3u8 内容由服务端用自己的密钥读。
- *   给客户端读权限反而变成横向读取他人切片的入口。
- * - **没有 `DeleteObject`** —— 删除只能走服务端接口（且服务端在
- *   `complete` 里确实要删，见校验 12），避免客户端误删已上线内容。
+ * 早先留着它们是因为「`cos-js-sdk-v5` 的大文件会自动走分片上传」。
+ * 但分片会打开三条真实的口子：
+ *
+ * 1. **大小上限被绕过** —— `cos:content-length` 限的是**单次请求**，不是单个
+ *    对象。分片下最多可拼出 `10000 × 64MB ≈ 640GB` 的对象，
+ *    `MAX_OBJECT_BYTES` 形同虚设（那正是要防的成本攻击）。
+ * 2. **`InitiateMultipartUpload` 同样接受 `x-cos-acl`** —— 而那条 condition
+ *    是否对该动作求值**未经验证**，是唯一「动作被允许、条件是否生效存疑」的组合。
+ * 3. **`UploadPartCopy`** 是另一条服务端复制路径，同样未被实测覆盖。
+ *
+ * 而这三个动作**本项目根本用不到**：实测单片约 2.5 MB、`index.m3u8` 上限
+ * 2 MB —— 客户端用**单对象的 `putObject`** 即可（COS 简单 PUT 支持到 5 GB）。
+ *
+ * > ⚠️ **客户端必须用 `putObject`，不能用 `cos-js-sdk-v5` 的 `uploadFile`。**
+ * > 后者默认 `SliceSize` 是 1 MB，会把每个切片都拆成分片上传 → 全部 403，
+ * > 且报错是 `AccessDenied`、看起来像权限没配好。
+ *
+ * ## 另外三个「没有」同样是有意的
+ *
+ * - **没有 `GetObject`** —— 校验需要的 m3u8 由**服务端用自己的密钥**读。
+ *   给客户端读权限，`x-cos-copy-source` 就能借签名者身份读任意对象。
+ * - **没有 `DeleteObject`** —— 删除走服务端接口（`complete` 的校验 12 要删）。
  * - **没有 `ListBucket`** —— 列目录由服务端做。
  */
-const ALLOWED_ACTIONS = [
-  'cos:PutObject',
-  'cos:InitiateMultipartUpload',
-  'cos:UploadPart',
-  'cos:CompleteMultipartUpload',
-];
+const ALLOWED_ACTIONS = ['cos:PutObject'];
 
 /**
  * COS 临时凭证（STS）签发。**全项目唯一的签发点**。
@@ -118,15 +136,18 @@ const ALLOWED_ACTIONS = [
  * 没有本地降级路径 —— 未配置时直接抛 `10414`（见 `s01-upload` 6.10）。
  */
 @Injectable()
-export class StsService {
+export class StsService implements OnModuleInit {
   private readonly logger = new Logger(StsService.name);
   private readonly secretId: string;
   private readonly secretKey: string;
+  /** 签发密钥的来源。`'cos'` = 走兜底 */
+  private readonly source: 'sts' | 'cos' | null;
 
   constructor(private readonly cos: CosService) {
     const config = readStsConfig();
     this.secretId = config?.secretId ?? '';
     this.secretKey = config?.secretKey ?? '';
+    this.source = config?.source ?? null;
 
     if (!config) {
       this.logger.warn(
@@ -141,6 +162,53 @@ export class StsService {
         config.source === 'sts'
           ? 'STS 签发密钥：STS_SECRET_ID'
           : 'STS 签发密钥：回退到 COS_SECRET_ID（未配置 STS_SECRET_ID/KEY）',
+      );
+    }
+  }
+
+  /**
+   * 启动期**探一次** `GetFederationToken`，把「密钥不能签发」这件事
+   * 提前到启动时暴露。
+   *
+   * ⚠️ 为什么需要它：`bootstrap.ts` 的 `assertProductionConfig` 自述的原则是
+   * **「宁可起不来，也不要上线后才发现」** —— 但 `STS_*` 回退到 `COS_*` 之后，
+   * 一个「有 COS 数据面权限、没有 `sts:GetFederationToken`」的部署
+   * **能正常启动**，直到创作者点「上传」才炸。那正是这条原则要避免的。
+   *
+   * ⚠️ **只记日志、不抛错**（否则一个网络抖动就会让服务起不来，比问题本身更糟）。
+   * 未配置 COS 时跳过 —— 那种情况下 `init` 本来就返回 10414，
+   * 是另一条已经写清楚的失败路径。
+   */
+  async onModuleInit(): Promise<void> {
+    if (!this.source || !this.cos.configured || !this.cos.bucket) return;
+
+    // 用一个**必然匹配不到任何对象**的资源做探针：只验证「能不能签发」，
+    // 不给任何真实前缀授权（万一这个凭证泄漏也没有可写的东西）
+    try {
+      await STS.getCredential({
+        secretId: this.secretId,
+        secretKey: this.secretKey,
+        region: this.cos.region,
+        durationSeconds: 60,
+        policy: {
+          version: '2.0',
+          statement: [
+            {
+              effect: 'allow',
+              action: ['name/cos:PutObject'],
+              resource: [
+                `qcs::cos:${this.cos.region}:uid/${this.cos.appId}:${this.cos.bucket}/__sts_probe__/*`,
+              ],
+            },
+          ],
+        },
+      });
+      this.logger.log('STS 签发自检通过');
+    } catch (e) {
+      this.logger.error(
+        `⚠️ STS 签发自检**失败**（用的是 ${this.source === 'sts' ? 'STS_SECRET_ID' : 'COS_SECRET_ID 兜底'}）：` +
+          `${e instanceof Error ? e.message : String(e)} —— ` +
+          '上传接口会在 init 时失败。常见原因：这把密钥没有 sts:GetFederationToken 权限。',
       );
     }
   }
@@ -164,9 +232,33 @@ export class StsService {
     }
 
     const resourcePrefix = opts.resourcePrefix ?? opts.prefix;
-    const resource = [
-      `qcs::cos:${this.cos.region}:uid/${this.cos.appId}:${this.cos.bucket}/${resourcePrefix}*`,
-    ];
+    const base = `qcs::cos:${this.cos.region}:uid/${this.cos.appId}:${this.cos.bucket}/${resourcePrefix}`;
+
+    /**
+     * ## ⚠️ 资源**收窄成白名单形态**，不是 `{prefix}*`
+     *
+     * 早先是 `{prefix}*` —— 那允许往目录里写**任何**文件名，包括
+     * `<videoId>.key`（16 字节裸密钥）与 `*.manifest.json`（含 `keyBase64`）。
+     * 服务端只能在 `complete` 时事后发现并删除（校验 12），而那条路径
+     * **作用域更窄**：凭证可写「整集」，校验 12 只列「当前版本目录」——
+     * 传进同集**其它版本目录**的密钥，任何一次 `complete` 都不会列到它。
+     *
+     * 收窄成只允许 `.ts` 与 `index.m3u8` 之后，密钥类文件**根本写不进去**，
+     * 不依赖任何事后清理。真桶实测（`hongguo` 桶）：
+     *
+     * | 目标 key | 结果 |
+     * |---|---|
+     * | `{版本目录}/seg_0000.ts` | 200 |
+     * | `{版本目录}/index.m3u8` | 200 |
+     * | **另一版本目录**的 `.ts`（重传要用） | 200 |
+     * | `{版本目录}/evil.key` / `.manifest.json` / `movie.mp4` / `other.m3u8` | **403** |
+     *
+     * ⚠️ `*` **会跨 `/`**（实测），所以子目录里的 `.ts` 也被放行 —— 可接受，
+     * 校验 2 只认「直接子文件」，子目录里的切片不会污染清单。
+     *
+     * ⚠️ 两个模式缺一不可：只留 `*.ts` 会让 `index.m3u8` 传不上去。
+     */
+    const resource = [`${base}*.ts`, `${base}*${PLAYLIST_NAME}`];
 
     const policy = {
       version: '2.0' as const,

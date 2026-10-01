@@ -101,7 +101,7 @@
 - `admin_operation_log`（通过 `@LogAction` 拦截器记录，见 6.9）
 
 > ⚠️ **新增环境变量 `CDN_AUTH_KEY`**：`signUrl` 需要它做 CDN 签名
-> （`CDN_BASE` 在 `bootstrap.ts:130` 已有）。要同时改
+> （`CDN_BASE` 在 `bootstrap.ts:135` 已有）。要同时改
 > `.env.example` / `s00-common.md` 的环境变量表 / `bootstrap.ts` 的生产断言
 > —— 三处缺一不可（`s00-common.md` 有明文的强制要求）。
 

@@ -103,33 +103,57 @@ describe('StsService.signUpload', () => {
       const svc = new StsService(fakeCos());
       await svc.signUpload({ prefix: 'hls/12/88/179-a1b2c3/' });
 
+      // ⚠️ **不是 `{prefix}*`** —— 白名单形态，密钥类文件根本写不进去（见下）
       expect(statement().resource).toEqual([
-        'qcs::cos:ap-guangzhou:uid/1300000000:hongguo-1300000000/hls/12/88/179-a1b2c3/*',
+        'qcs::cos:ap-guangzhou:uid/1300000000:hongguo-1300000000/hls/12/88/179-a1b2c3/*.ts',
+        'qcs::cos:ap-guangzhou:uid/1300000000:hongguo-1300000000/hls/12/88/179-a1b2c3/*index.m3u8',
       ]);
     });
 
-    it('⚠️ 结尾的 `*` 必须在（少了它只能写"目录名"这一个对象）', async () => {
+    /**
+     * ⚠️ **这条是「服务端拒绝密钥文件」那道闸的落点**（§3.4.1）。
+     * 收窄成白名单形态之后，`.key` / `.manifest.json` 是**根本写不进去**，
+     * 不依赖 `complete` 事后清理 —— 而那条清理的作用域（当前版本目录）
+     * 比凭证的可写范围（整集）窄，传进别的版本目录就永远查不到。
+     */
+    it('❗资源是白名单形态：只放行 *.ts 与 *index.m3u8', async () => {
       const svc = new StsService(fakeCos());
-      await svc.signUpload({ prefix: 'cover/42/' });
-      const r = statement().resource[0]!;
-      // 少了 `*` 的表现是**所有上传都 403，而策略看起来完全正确**
-      expect(r.endsWith('cover/42/*')).toBe(true);
-      expect(r.endsWith('cover/42/')).toBe(false);
+      await svc.signUpload({ prefix: 'hls/12/88/' });
+
+      const [ts, m3u8] = statement().resource;
+      expect(ts!.endsWith('hls/12/88/*.ts')).toBe(true);
+      expect(m3u8!.endsWith('hls/12/88/*index.m3u8')).toBe(true);
+      // ⚠️ 绝不能退化成裸 `{prefix}*` —— 那会连 `.key` 一起放行
+      expect(statement().resource).not.toContain(
+        'qcs::cos:ap-guangzhou:uid/1300000000:hongguo-1300000000/hls/12/88/*',
+      );
     });
 
-    it('⚠️ 动作恰好是「PutObject + 三个 Multipart」（多一个都是权限放大）', async () => {
+    it('⚠️ 动作**只有** `PutObject`（三个 Multipart 是刻意删掉的）', async () => {
       const svc = new StsService(fakeCos());
       await svc.signUpload({ prefix: 'p/' });
 
-      expect(statement().action.sort()).toEqual(
-        [
-          'cos:CompleteMultipartUpload',
-          'cos:InitiateMultipartUpload',
-          'cos:PutObject',
-          'cos:UploadPart',
-        ].sort(),
-      );
+      expect(statement().action).toEqual(['cos:PutObject']);
       expect(statement().effect).toBe('allow');
+    });
+
+    /**
+     * ⚠️ **分片会打开三条口子**，所以三个 `Multipart*` 必须不在白名单里。
+     * 删掉它们的理由见 `ALLOWED_ACTIONS` 的注释；这里钉住「不许加回来」。
+     */
+    it('⚠️ **不含**任何 Multipart / Copy 动作', async () => {
+      const svc = new StsService(fakeCos());
+      await svc.signUpload({ prefix: 'p/' });
+
+      for (const forbidden of [
+        'cos:InitiateMultipartUpload',
+        'cos:UploadPart',
+        'cos:CompleteMultipartUpload',
+        'cos:AbortMultipartUpload',
+        'cos:UploadPartCopy',
+      ]) {
+        expect(statement().action, forbidden).not.toContain(forbidden);
+      }
     });
 
     it('⚠️ **不含** GetObject / DeleteObject / ListBucket', async () => {

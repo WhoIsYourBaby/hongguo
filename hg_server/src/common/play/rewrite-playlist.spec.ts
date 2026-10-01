@@ -226,4 +226,30 @@ describe('rewritePlaylist（b04 与 c05 共用）', () => {
       expect(out).toContain('?sign=abc');
     });
   });
+
+describe('⚠️ 切片名形态校验（纯函数不能假设上游替它把关）', () => {
+  const deps = { signUrl: (k: string) => `https://cdn/${k}`, keyUri: () => null };
+  const playlist = (name: string) =>
+    ['#EXTM3U', '#EXT-X-PLAYLIST-TYPE:VOD', '#EXTINF:6.000,', name, '#EXT-X-ENDLIST'].join('\n');
+
+  it('纯文件名照常放行', () => {
+    expect(rewritePlaylist(playlist('seg_0000.ts'), 'hls/1/2/v', 88, deps)).toContain(
+      'https://cdn/hls/1/2/v/seg_0000.ts',
+    );
+  });
+
+  it('❗含 `../` → 抛错（否则签名可能越过 dir）', () => {
+    expect(() => rewritePlaylist(playlist('../../../etc/passwd'), 'hls/1/2/v', 88, deps)).toThrow(
+      PlaylistRewriteError,
+    );
+  });
+
+  it('❗含 `/` 或 `\\` 或 `:` → 抛错', () => {
+    for (const bad of ['sub/seg.ts', 'a\\b.ts', 'http://evil/x.ts']) {
+      expect(() => rewritePlaylist(playlist(bad), 'hls/1/2/v', 88, deps), bad).toThrow(
+        PlaylistRewriteError,
+      );
+    }
+  });
+});
 });
