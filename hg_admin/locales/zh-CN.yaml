@@ -65,6 +65,20 @@ menus:
   pureAccount: 账号管理
   pureCreators: 创作者管理
   pureAdmins: 管理员管理
+  # ── b03 内容生产（仅 SUPER_ADMIN + CREATOR 可见）──
+  pureContent: 内容管理
+  pureDramas: 剧库
+  pureEpisodes: 剧集管理
+  # ── b04 审核（仅 SUPER_ADMIN + ADMIN 可见）──
+  pureAudit: 审核中心
+  pureAuditQueue: 待审队列
+  pureAuditLogs: 审核记录
+  pureAuditDetail: 审核详情
+  # ── b03 运营配置（仅 SUPER_ADMIN + ADMIN 可见）──
+  pureOperation: 运营配置
+  pureCategories: 分类管理
+  pureTags: 标签管理
+  pureBanners: 运营位
   pureHome: 首页
   pureLogin: 登录
   pureEmpty: 无Layout页

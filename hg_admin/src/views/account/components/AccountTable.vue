@@ -2,6 +2,8 @@
 import { ref, reactive, computed, onMounted } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { message } from "@/utils/message";
+// ⚠️ 已抽到公共 utils —— 新增的列表页都用它，不要再复制一份
+import { httpErrorMessage } from "@/utils/http-error";
 
 import AccountFormDialog from "./AccountFormDialog.vue";
 import ResetPasswordDialog from "./ResetPasswordDialog.vue";
@@ -79,15 +81,6 @@ async function fetchList() {
   } finally {
     loading.value = false;
   }
-}
-
-/** 把 HTTP 层错误也转成可读文案 —— 否则表现为「点了没反应」 */
-function httpErrorMessage(error: any): string {
-  const body = error?.response?.data;
-  if (body?.message) return `${body.message}（${body.code}）`;
-  const status = error?.response?.status;
-  if (status) return `请求失败（HTTP ${status}）`;
-  return "无法连接服务器，请确认后端已启动";
 }
 
 function onSearch() {

@@ -65,6 +65,17 @@ menus:
   pureAccount: Accounts
   pureCreators: Creators
   pureAdmins: Admins
+  pureContent: Content
+  pureDramas: Dramas
+  pureEpisodes: Episodes
+  pureAudit: Audit
+  pureAuditQueue: Review Queue
+  pureAuditLogs: Audit Logs
+  pureAuditDetail: Audit Detail
+  pureOperation: Operations
+  pureCategories: Categories
+  pureTags: Tags
+  pureBanners: Banners
   pureHome: Home
   pureLogin: Login
   pureEmpty: Empty Page

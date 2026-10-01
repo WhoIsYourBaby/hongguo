@@ -16,6 +16,9 @@
 const home = 0, // 平台规定只有 home 路由的 rank 才能为 0
   // ── 业务模块 1–99 ──
   account = 1, // 后台账号管理（b02）
+  content = 2, // 内容管理（b03）—— 仅 SUPER_ADMIN + CREATOR
+  audit = 3, // 审核中心（b04）—— 仅 SUPER_ADMIN + ADMIN
+  operation = 4, // 运营配置（b03 分类/标签/运营位）—— 仅 SUPER_ADMIN + ADMIN
   frame = 11,
   permission = 13,
   system = 14,
@@ -48,6 +51,9 @@ const home = 0, // 平台规定只有 home 路由的 rank 才能为 0
 export {
   home,
   account,
+  content,
+  audit,
+  operation,
   chatai,
   vueflow,
   ganttastic,

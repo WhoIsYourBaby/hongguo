@@ -1,0 +1,107 @@
+import { hasPerms } from "@/utils/auth";
+import { useUserStoreHook } from "@/store/modules/user";
+
+/**
+ * 按钮级能力表 —— **与 `hg_server` 各 controller 的 `@RequireRole` 逐条对齐**。
+ *
+ * ## 为什么要有这张表
+ *
+ * 模板里做按钮级权限有两种散写法：`v-perms="['xxx']"` 直接在模板里写权限串、
+ * 或者 `v-if` 里临时判角色。前者的问题是**权限串散落在几十个模板里**，
+ * 改一处漏一处；后者的问题更严重 —— 它绕过了服务端的权限体系。
+ *
+ * 这张表把「UI 能力 → 服务端判据」的映射**集中到一处**，
+ * 于是「和 `@RequireRole` 对不上」这件事**只有一处可能出错**。
+ *
+ * ## `perms` 与 `roles` 的分工
+ *
+ * · **`perms`**：服务端 `permissions.ts` 里的权限串。**优先用它** ——
+ *   超管的通配符 `*` 已在服务端 `permissionsOf()` 里展开成具体串，
+ *   前端不需要处理通配符。
+ * · **`roles`**：**逃生口**。只在服务端「有 `@RequireRole` 但没有对应权限串」
+ *   时使用，且**必须注释原因**。
+ *
+ * ⚠️ **前端权限不是安全边界。** 服务端才是（`RolesGuard` + 逐接口 `@RequireRole`）。
+ * 这里藏起来的按钮，服务端也必须拒 —— 现状已经如此。
+ */
+export const CAP = {
+  // ── 内容生产（服务端：SUPER_ADMIN, CREATOR）──
+  dramaCreate: { perms: ["drama:write:own"] },
+  dramaUpdate: { perms: ["drama:write:own"] },
+  dramaDelete: { perms: ["drama:write:own"] },
+  dramaSubmit: { perms: ["drama:submit"] },
+  episodeWrite: { perms: ["episode:write:own"] },
+  episodeUpload: { perms: ["episode:write:own"] },
+
+  // ── 仅超管 ──
+  /**
+   * 上下架（`PUT /dramas/:id/shelf`）。
+   * 服务端 `content:offline` 是「仅超管通过通配符获得」的权限串。
+   */
+  dramaShelf: { perms: ["content:offline"] },
+
+  /**
+   * ⚠️ **调整免费集数（`PUT /dramas/:id/free-episodes`）—— 这里有一条缝。**
+   *
+   * 服务端是 `@RequireRole(SUPER_ADMIN)`，但 `permissions.ts` 里
+   * **没有对应的权限串**（`content:offline` 的语义是下架、`plan:write` 是套餐定价）。
+   *
+   * ⚠️ **不要借用 `content:offline`** —— 语义不同，将来给某个角色
+   * 加上下架权时会**连带把免费集数也开出去**，而免费集数是转化率杠杆。
+   *
+   * 这是本表里**唯一**用 `roles` 的地方。服务端哪天补了权限串，把它换过去。
+   */
+  dramaFreeEpisodes: { roles: ["SUPER_ADMIN"] },
+
+  /**
+   * 重算剧状态（`POST /audit/recompute`）。服务端 `system:manage` 是超管专属。
+   */
+  auditRecompute: { perms: ["system:manage"] },
+
+  // ── 运营配置（服务端：SUPER_ADMIN, ADMIN）──
+  dramaSort: { perms: ["drama:sort"] },
+  categoryWrite: { perms: ["category:write"] },
+  tagWrite: { perms: ["tag:write"] },
+  bannerWrite: { perms: ["banner:write"] },
+
+  // ── 审核（服务端：SUPER_ADMIN, ADMIN）──
+  auditReview: { perms: ["audit:review"] }
+} as const;
+
+export type CapKey = keyof typeof CAP;
+
+interface CapRule {
+  perms?: readonly string[];
+  roles?: readonly string[];
+}
+
+/**
+ * 判断当前登录账号是否具备某项能力。
+ *
+ * 用法：
+ * ```vue
+ * <!-- 有权限串的：保留指令形式，便于全局检索 -->
+ * <el-button v-perms="CAP.dramaShelf.perms">下架</el-button>
+ *
+ * <!-- 缝里的那一条： -->
+ * <el-button v-if="can('dramaFreeEpisodes')">调整免费集数</el-button>
+ * ```
+ *
+ * ⚠️ **`v-perms` 是 `mounted` 钩子，不响应权限变化**（模板自己的注释就写了
+ * 「该方式不能动态修改权限」）。本项目的权限只在登录时变，变则整页重载，可接受。
+ *
+ * ⚠️ **`v-perms` 做的是 `el.parentNode.removeChild(el)`** ——
+ * 不要把它加在一个 `v-for` 的根元素上（会连带删掉同级的其他元素）。
+ * 安全形态见 `views/account/components/AccountTable.vue` 的
+ * 「`el-tooltip` 包 `span` 包 `el-button`」。
+ */
+export function can(cap: CapKey): boolean {
+  const rule = CAP[cap] as CapRule;
+
+  if (rule.perms) return hasPerms([...rule.perms]);
+
+  // roles 逃生口：`SET_ROLES` 已强制数组化（store/modules/user.ts:62），
+  // 所以这里不会踩 `isOneOfArray` 的「任一侧不是数组就返回 true」那个 fail-open
+  const { roles } = useUserStoreHook();
+  return (rule.roles ?? []).some(r => roles.includes(r));
+}
