@@ -63,6 +63,10 @@ src/common/
 │   ├── pagination.dto.ts           PageQueryDto / CursorQueryDto
 │   │                               + pageResult / cursorResult / encode/decodeCursor
 │   └── validation.factory.ts       class-validator 错误树 → `{字段: [文案]}`（递归拍平）
+├── play/                           ✅ 播放侧共用（`c05-play` 与 `b04-audit` 都注入）
+│   ├── slice-url.ts                切片地址签名：CDN TypeD / COS 预签名**按配置自动选**
+│   ├── cdn-url.ts                  CDN TypeD 签名（`t` 是**生成时刻**，不是过期时刻）
+│   └── rewrite-playlist.ts         改写 m3u8 下发（纯函数，切片名自校验）
 └── storage/                        ✅ `s01-upload` 已落地
     ├── cos.service.ts              服务端 COS 客户端（读 / ListObjects / 写 / 删）
     │                               ⚠️ **不碰密钥** —— 密钥存 drama_episode.hls_key
@@ -838,8 +842,8 @@ function track(list: number[], res: { body?: { data?: { id?: unknown } } }): num
 | `JWT_EXPIRES_IN` | ✅ | 默认 `7d` |
 | `PLAYLIST_SECRET` | ✅ | **播放列表 token 密钥**（`c05` 5.3）。**必须与两个 JWT 密钥都不同** |
 | `PUBLIC_BASE_URL` | ✅ | **本服务的公网基址**，如 `https://api.example.com`（不带尾斜杠、不含路径）。见 11.2 |
-| `CDN_BASE` | ✅ | CDN 域名，如 `https://cdn.example.com`（`c05` 5.3） |
-| `CDN_AUTH_KEY` | ✅ | CDN TypeD 鉴权密钥（`c05` 5.3）。**仅服务端持有** |
+| `CDN_BASE` | ⭕ | CDN 域名，如 `https://cdn.example.com`（`c05` 5.3）。**可选** —— 没配时切片走 COS 预签名 |
+| `CDN_AUTH_KEY` | ⭕ | CDN TypeD 鉴权密钥（`c05` 5.3）。**仅服务端持有**。与 `CDN_BASE` 同进同出（只配一个等于没配）|
 | `COS_REGION` | ✅ | 如 `ap-guangzhou` |
 | `COS_BUCKET` | ✅ | 如 `hongguo-media-1300000000` |
 | `COS_SECRET_ID` / `COS_SECRET_KEY` | ✅ | **服务端自己的密钥**（读 m3u8、ListObjects），与 STS 临时凭证不同。**切片密钥不经它读写** —— 密钥存 `drama_episode.hls_key`，见 `s01` 0.1 |
