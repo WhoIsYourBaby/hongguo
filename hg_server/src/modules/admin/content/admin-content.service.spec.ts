@@ -217,9 +217,9 @@ function makeService(opts: {
       return { count: matches.length };
     },
   );
-  const auditLogCreate = vi.fn(async () => ({}));
+  const auditLogCreate = vi.fn(async (..._args: unknown[]) => ({}));
   const opLogCreate = vi.fn(async () => ({}));
-  const auditLogCreateMany = vi.fn(async () => ({ count: 0 }));
+  const auditLogCreateMany = vi.fn(async (..._args: unknown[]) => ({ count: 0 }));
   const epFindMany = vi.fn(async () => epList);
 
   // 删剧时降级运营位的调用记录（见 `banner: { updateMany }` 的 stub）
@@ -279,7 +279,8 @@ function makeService(opts: {
   const prisma = {
     drama: {
       findFirst: vi.fn(async () => drama),
-      findMany: vi.fn(async () => (drama ? [drama] : [])),
+      // ⚠️ 形参要声明 —— 有断言读 `mock.calls[0]![0]` 检查 where
+      findMany: vi.fn(async (..._args: unknown[]) => (drama ? [drama] : [])),
       count: vi.fn(async () => (drama ? 1 : 0)),
       create,
       update: dramaUpdate,
@@ -772,7 +773,12 @@ describe('删除集（5.12 的有序判定链）', () => {
       episode: episodeRow({
         approvedAt: new Date('2026-01-01'),
         auditStatus: 'PENDING',
-        drama: { id: 12, auditStatus: 'PENDING', freeEpisodeCount: 2 },
+        drama: {
+          id: 12,
+          auditStatus: 'PENDING',
+          shelfStatus: 'OFFLINE',
+          freeEpisodeCount: 2,
+        },
       }),
     });
     await expectBiz(service.deleteEpisode(CREATOR, 88), EC.EPISODE_ALREADY_APPROVED);
@@ -781,7 +787,12 @@ describe('删除集（5.12 的有序判定链）', () => {
   it('② 剧 `PENDING` → 20410（先撤回整剧）', async () => {
     const { service } = makeService({
       episode: episodeRow({
-        drama: { id: 12, auditStatus: 'PENDING', freeEpisodeCount: 2 },
+        drama: {
+          id: 12,
+          auditStatus: 'PENDING',
+          shelfStatus: 'OFFLINE',
+          freeEpisodeCount: 2,
+        },
       }),
     });
     await expectBiz(
@@ -908,7 +919,12 @@ describe('编辑集', () => {
     const { service } = makeService({
       episode: episodeRow({
         auditStatus: 'DRAFT',
-        drama: { id: 12, auditStatus: 'PENDING', freeEpisodeCount: 2 },
+        drama: {
+          id: 12,
+          auditStatus: 'PENDING',
+          shelfStatus: 'OFFLINE',
+          freeEpisodeCount: 2,
+        },
       }),
     });
     await expectBiz(
@@ -1013,13 +1029,16 @@ describe('submit（5.4）', () => {
     expect(r.auditStatus).toBe('PENDING');
   });
 
-  it.each([
+  it.each<[string, Record<string, unknown>, number]>([
     ['20402 一集都没有', { episodeList: [], totalEpisodes: 0 }, EC.DRAMA_NEEDS_EPISODE],
     ['20403 封面为空', { drama: dramaRow({ cover: '' }) }, EC.DRAMA_COVER_REQUIRED],
     ['20407 没有分类', { drama: dramaRow({ categoryId: null }) }, EC.DRAMA_CATEGORY_REQUIRED],
     ['20405 定价为 0', { drama: dramaRow({ episodePriceCoin: 0 }) }, EC.DRAMA_PRICE_REQUIRED],
     ['20406 免费集数超总数', { drama: dramaRow({ freeEpisodeCount: 9 }) }, EC.FREE_EPISODES_EXCEED_TOTAL],
-  ] as const)('%s', async (_, override, code) => {
+    // ⚠️ 这里**不能加 `as const`** —— 它会把 `episodeList: []` 推成
+    //    `readonly []`，与 `makeService` 要的 `FakeEpisode[]` 不兼容（TS2345）。
+    //    元组的元素类型用显式泛型给，效果一样且不冻结字面量
+  ])('%s', async (_, override, code) => {
     // ⚠️ 基础夹具要有 **2 集**且 `freeEpisodeCount = 2` —— 只有 1 集的话
     //    `2 > 1` 会让 `20406` 先触发，测的就不是目标那条了
     const base = {

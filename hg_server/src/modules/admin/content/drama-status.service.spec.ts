@@ -325,7 +325,8 @@ describe('DramaStatusService.recompute', () => {
       const r = await service().recompute(tx, 12, PUBLISH);
       for (const k of ['dramaId', 'auditStatus', 'shelfStatus', 'publishedAt']) {
         expect(r, k).toHaveProperty(k);
-        expect((r as Record<string, unknown>)[k], k).not.toBeUndefined();
+        // ⚠️ 要跨 `unknown` —— `DramaStatusVo` 没有索引签名，直接转会 TS2352
+        expect((r as unknown as Record<string, unknown>)[k], k).not.toBeUndefined();
       }
     });
   });

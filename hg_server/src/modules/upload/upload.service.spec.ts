@@ -44,18 +44,27 @@ const CREATOR = {
 
 const SUPER = { id: 1, role: AdminRole.SUPER_ADMIN } as never;
 
+/**
+ * 一份合法的剧集行。
+ *
+ * ⚠️ **枚举字段上的 `as` 不能省。** 不加的话 TS 把它们推成**字面量类型**
+ * （`AuditStatus.DRAFT` / `MediaStatus.PENDING`），于是下面
+ * `Partial<typeof OK_EPISODE>` 的这两个字段**只接受那一个字面量** ——
+ * 测试里传 `AuditStatus.APPROVED` 会编译报错（TS2322），
+ * 而运行时根本没有这回事。`npm run build` 排除了 spec，所以一直没暴露。
+ */
 const OK_EPISODE = {
   id: EPISODE_ID,
   dramaId: DRAMA_ID,
-  auditStatus: AuditStatus.DRAFT,
-  mediaStatus: MediaStatus.PENDING,
+  auditStatus: AuditStatus.DRAFT as AuditStatus,
+  mediaStatus: MediaStatus.PENDING as MediaStatus,
   segmentCount: 0,
   durationMs: 0,
   videoSize: null as bigint | null,
   videoUrl: null as string | null,
   hlsKey: null as Uint8Array | null,
   updatedAt: new Date('2026-09-29T10:00:00Z'),
-  drama: { auditStatus: AuditStatus.DRAFT },
+  drama: { auditStatus: AuditStatus.DRAFT as AuditStatus },
 };
 
 function episode(over: Partial<typeof OK_EPISODE> = {}) {
@@ -122,7 +131,10 @@ function makeService(
   const update = vi.fn(
     async (_args: { where: unknown; data: Record<string, unknown> }) => undefined,
   );
-  const findFirst = vi.fn(async () => {
+// ⚠️ 形参必须声明 —— 下面多处要读 `mock.calls[0]![0]` 断言入参，
+//    写成 0 参 `vi.fn(async () => …)` 会让那些行报 `TS2493:
+//    Tuple type '[]' of length '0' has no element at index '0'`
+  const findFirst = vi.fn(async (..._args: unknown[]) => {
     if (opts.findError) throw opts.findError;
     return opts.episode === undefined ? episode() : opts.episode;
   });
@@ -141,7 +153,7 @@ function makeService(
   const deleteObject = vi.fn(async () => undefined);
   const putObject = vi.fn(async () => undefined);
 
-  const signAsync = vi.fn(async () => 'signed.upload.token');
+  const signAsync = vi.fn(async (..._args: unknown[]) => 'signed.upload.token');
   const verifyAsync = vi.fn(async () => {
     if (opts.verifyError) throw opts.verifyError;
     return (
@@ -154,7 +166,7 @@ function makeService(
     );
   });
 
-  const signUpload = vi.fn(async () => ({
+  const signUpload = vi.fn(async (..._args: unknown[]) => ({
     tmpSecretId: 'tmp-id',
     tmpSecretKey: 'tmp-key',
     sessionToken: 'session',
