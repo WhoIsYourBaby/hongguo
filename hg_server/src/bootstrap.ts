@@ -122,8 +122,16 @@ export function assertProductionConfig(
     //    （接口一律返回 10414）。生产环境宁可起不来。
     ['COS_BUCKET', '对象存储桶。缺失时上传模块全部接口返回 10414'],
     ['COS_REGION', 'COS 地域。缺失时 SDK 无法构造桶域名'],
-    ['COS_SECRET_ID', '服务端 COS 密钥。缺失时读不了 m3u8、列不了对象，也签不出上传 URL'],
+    ['COS_APP_ID', 'COS APPID。缺失时拼不出 STS 的 Resource 前缀'],
+    ['COS_SECRET_ID', '服务端 COS 密钥。缺失时读不了 m3u8、列不了对象'],
     ['COS_SECRET_KEY', '服务端 COS 密钥。缺失时读不了 m3u8、列不了对象'],
+    // ⚠️ **`STS_SECRET_ID` / `STS_SECRET_KEY` 不在这里** —— 它们缺省时
+    //    回退到 `COS_SECRET_ID` / `COS_SECRET_KEY`（见 `sts.service.ts`
+    //    的 `readStsConfig`）。列成必填会让「只想用一把密钥」的部署
+    //    直接起不来，而那是一个**完全合法**的配置。
+    //
+    //    回退不放大权限：签发用的密钥只决定「这次签发能不能成功」，
+    //    临时凭证的能力**完全由 policy 决定**（`PutObject` + 三条 condition）。
     // ⚠️ **`CDN_BASE` / `CDN_AUTH_KEY` 不在必填清单里** —— CDN 是**可选的**。
     //    桶是私有读写，切片地址必须带签名，但签名有两种实现
     //    （见 `common/play/slice-url.ts`）：

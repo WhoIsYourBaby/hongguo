@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 
 import { Injectable, Logger } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
@@ -12,6 +12,10 @@ import type {
   CurrentUserEntity,
 } from '../../common/auth/current-actor.js';
 import { CosService, type CosObjectInfo } from '../../common/storage/cos.service.js';
+import {
+  StsService,
+  type StsCredentialVo,
+} from '../../common/storage/sts.service.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import {
   AdminRole,
@@ -28,8 +32,7 @@ import { resolveScene, type ResolvedScene } from './upload-scene.js';
 import type {
   CompleteEpisodeUploadDto,
   InitEpisodeUploadDto,
-  SignEpisodeFilesDto,
-  SignUploadDto,
+  UploadStsDto,
 } from './dto/upload.dto.js';
 
 /** 播放列表的固定文件名。**只认它**，多码率的 master playlist 本期不支持 */
@@ -39,85 +42,32 @@ const PLAYLIST_NAME = 'index.m3u8';
 const SEGMENT_EXT = '.ts';
 
 /**
- * 密钥文件扩展名。**绝不能上传**（§3.4.1）。
+ * **承载密钥材料、绝不允许上传**的文件名后缀（§3.4.1 / §3.4.3）。
  *
- * ⚠️ 抽成常量是为了让 `sign` 与 `complete` 的判定**同源** ——
- * 两处各写一遍 `.key` 的话，将来只改一处就会留下一条能上传密钥的缝。
+ * ⚠️ 两处判定**必须同源** —— 各写各的必然漏一个：
+ * `complete` 的校验 12 用它做「删除 + 拒绝」，而这里也是它的唯一定义处。
  */
-const KEY_FILE_EXT = '.key';
+const SECRET_FILE_SUFFIXES = ['.key', '.manifest.json'];
 
-/**
- * `uploadToken` 有效期（**秒**）。
- *
- * ⚠️ 用数字而不是 `'2h'` 字符串：jwt 的 `expiresIn` 两种都收（数字按秒解释），
- * 而响应的 `expiresAt` 与 e2e 的夹具都需要**秒**。写两份必然漂移 ——
- * e2e 里原本就硬编码了一个 `'2h'`，改 TTL 时它会静默不一致。
- */
-const UPLOAD_TOKEN_TTL_SECONDS = 2 * 60 * 60;
+/** `uploadToken` 有效期。比 STS 凭证（30 分钟）长，留出完整的上传时间 */
+const UPLOAD_TOKEN_TTL = '2h';
 
 /**
  * `index.m3u8` 的大小上限。
  *
- * 设上限的唯一目的是**不让 `complete` 把任意大的对象读进内存**（见校验 1b）——
- * 它**不是**业务约束：真实播放列表每切片约 60 字节，一部 100 集的剧每集
- * 二三十个切片，正常产物离上限差着三个数量级。
- *
- * ⚠️ 取 8 MB 是**与「单个对象的传输方式」对齐**：上传侧走预签名 PUT，
- * 客户端一个请求写一个对象（COS 简单 PUT 支持到 5 GB），所以 m3u8 只要
- * 不夸张就传得动。早先取 2 MB 是因为当时客户端用 `cos-js-sdk-v5`，
- * 超过 `SliceSize`（约 8 MB）会自动转分片上传 —— 把上限压在阈值之下
- * 就能保证**上传侧永远不触发分片**。那条依赖随 STS 一起去掉了（见
- * `cos.service.ts` 的 `getSignedPutUrl`），阈值不再有对齐对象。
- *
- * ⚠️ `readPlaylist` 的 `maxBytes` 用的是同一个常量，两处必须一致 ——
- * 否则会出现「校验 1b 放行、读取时被截断」这种自相矛盾的状态。
+ * 真实播放列表每切片约 60 字节，2 MB 够放三万多条。设上限的唯一目的是
+ * **不让 `complete` 把任意大的对象读进内存** —— 见校验 1b。
  */
-export const MAX_PLAYLIST_BYTES = 8 * 1024 * 1024;
-
-/**
- * 预签名 URL 的有效期（秒）。
- *
- * 与 `UPLOAD_TOKEN_TTL_SECONDS`（2 小时）**刻意不同**：URL 是**写入授权**，
- * 越短越好；token 只是「这批文件属于我」的凭据，长一点无妨。
- *
- * ⚠️ 两者的差是**设计的一部分**：URL 过期后客户端拿**同一个 token**
- * 去 `episode/sign` 换一批新 URL（前缀不变），而不是重新 `init` ——
- * 重新 init 会生成新前缀，已传的文件全成孤儿。
- */
-const UPLOAD_URL_TTL_SECONDS = 1800;
-
-/** 一次 `episode/sign` 最多签多少个文件。防「一次签上万条」 */
-const MAX_SIGN_FILES = 500;
-
-/**
- * 切片目录里允许上传的文件名后缀。
- *
- * ⚠️ `.manifest.json` 是工具侧的产物，**本地读它取密钥材料**（见 3.4.3），
- * 上不上传都行；放进白名单是免得客户端「整个目录一起传」时被拒。
- */
-const ALLOWED_UPLOAD_SUFFIXES = ['.ts', '.m3u8', '.manifest.json'];
+const MAX_PLAYLIST_BYTES = 2 * 1024 * 1024;
 
 export interface InitEpisodeUploadVo {
   episodeId: number;
   /** 带时间戳的版本化前缀，**每次 init 都不同**（见 6.7） */
   prefix: string;
   uploadToken: string;
-  /** `uploadToken` 的过期时刻（Unix 秒）。客户端据此判断要不要重新 init */
-  expiresAt: number;
-}
-
-/** 一个文件换一个预签名 PUT URL */
-export interface SignedFileVo {
-  /** 文件名（**不含前缀**）。客户端要 PUT 的完整 key 是 `prefix + name` */
-  name: string;
-  /** ⚠️ **只对这一个 key、只对 PUT 有效**。可重复 PUT（重试路径） */
-  url: string;
-}
-
-export interface SignedFilesVo {
-  files: SignedFileVo[];
-  /** URL 的过期时刻（Unix 秒）。过期后**用同一个 token 再调一次 sign** */
-  expiresAt: number;
+  region: string;
+  bucket: string;
+  credentials: StsCredentialVo;
 }
 
 export interface CompleteEpisodeUploadVo {
@@ -139,22 +89,18 @@ export interface EpisodeMediaStatusVo {
   updatedAt: Date;
 }
 
-/**
- * 通用上传场景（封面 / 反馈图）的签发结果。
- *
- * ⚠️ **对象名由服务端定**（`{uuid}.{ext}`），不再是「客户端拼 prefix + 文件名」。
- * 好处：① 客户端无法决定写进桶里的名字，杜绝覆盖与奇怪文件名；
- * ② 客户端把 `key` 原样交给 `b03-content` 当 `cover` 即可，不用自己拼。
- */
-export interface SignedUploadVo {
-  /** ⚠️ **桶内完整相对路径**（含服务端选定的文件名），如 `cover/12/{uuid}.jpg` */
-  key: string;
-  /** 只对这一个 key、只对 PUT 有效的预签名 URL */
-  url: string;
-  expiresAt: number;
+export interface StsSceneVo {
+  prefix: string;
+  region: string;
+  bucket: string;
+  credentials: StsCredentialVo;
   /**
    * 该场景的公开访问域名。**两个场景目前都是 `null`** ——
-   * 封面/反馈图还没有配公开域名（见 6.6）。
+   * 封面/反馈图还没有配公开域名。
+   *
+   * 客户端拼对象名的依据是返回的 `prefix` + 它自己选的文件名：
+   * 提交给 `b03-content` 的 `cover` 就是 `cover/{adminId}/{文件名}`，
+   * 与 `videoUrl` 存相对路径是同一套约定（见 6.6）。
    */
   publicUrl: string | null;
 }
@@ -175,15 +121,13 @@ export class UploadService {
     private readonly jwt: JwtService,
     private readonly keys: JwtKeyService,
     private readonly cos: CosService,
+    private readonly sts: StsService,
   ) {}
 
   // ────────────────────────── ① init ──────────────────────────
 
   /**
-   * 对**已存在的剧集**开一次上传会话：定前缀、发 `uploadToken`。
-   *
-   * ⚠️ **本接口不签发任何 URL** —— 那是 `signEpisodeFiles` 的事。
-   * 分开的理由见那个方法的注释（重签不能换前缀）。
+   * 对**已存在的剧集**签发直传凭证。
    *
    * ⚠️ **本接口不创建剧集记录**（见 6.11）。建行是 `b03-content` 的职责，
    * 两个入口都建行会撞 `UNIQUE(dramaId, epNo)`。
@@ -208,108 +152,24 @@ export class UploadService {
 
     const uploadToken = await this.jwt.signAsync(
       { type: 'upload', eid: ep.id, prefix, uid: admin.id } satisfies UploadJwtPayload,
-      { secret: this.keys.adminSecret, expiresIn: UPLOAD_TOKEN_TTL_SECONDS },
+      { secret: this.keys.adminSecret, expiresIn: UPLOAD_TOKEN_TTL },
     );
+
+    const credentials = await this.sts.signUpload({
+      prefix,
+      // 权限边界放宽到「这一集」而不是「这一版」：创作者重传时不该再申请一次
+      // 新凭证，而同一集的所有历史版本目录本来就归同一个人
+      resourcePrefix: `hls/${ep.dramaId}/${ep.id}/`,
+    });
 
     return {
       episodeId: ep.id,
       prefix,
       uploadToken,
-      // ⚠️ 必须回给客户端：客户端靠它决定何时重新 `sign`。
-      //    STS 时代对应的是 `credentials.expiredTime`，那个字段没有了
-      expiresAt: Math.floor(Date.now() / 1000) + UPLOAD_TOKEN_TTL_SECONDS,
+      region: this.cos.region,
+      bucket: this.cos.bucket,
+      credentials,
     };
-  }
-
-  // ────────────────────────── ①b sign ──────────────────────────
-
-  /**
-   * 给一批文件签发**预签名 PUT URL**。
-   *
-   * ## ⚠️ 为什么是独立接口，而不是把文件清单塞进 `init`
-   *
-   * `init` 每次都生成**新前缀**（见 6.7「每次重传路径都不同」）。而 URL 的有效期
-   * （30 分钟）**短于** `uploadToken`（2 小时）—— 上传中途过期、或某个分片重试
-   * 多次时，客户端需要**给同一个前缀**换一批新 URL。
-   *
-   * 若那时再调 `init`，前缀一变，**已经传上去的文件全成孤儿**，
-   * 而客户端会以为传完了 —— 静默错，最难查。所以「换 URL」必须是
-   * **以 token 为句柄、前缀不变**的独立操作。
-   *
-   * ## ⚠️ 这里也是 `*.key` 红线的**服务端那道闸**
-   *
-   * §3.4.1 要求上传端过滤掉切片目录里的 `<videoId>.key`（16 字节裸密钥）。
-   * 早先那只是客户端的自觉；现在客户端必须先报文件清单，服务端**可以拒绝签名** ——
-   * 拿不到 URL 就传不上去。客户端那道仍然保留（纵深防御），但不再是唯一。
-   *
-   * ⚠️ **任一名不合法就整体拒绝**，一条 URL 都不签 —— 部分签发会让客户端
-   * 拿到一个「看起来成功、实际少文件」的清单，正是本模块要消灭的那类静默错。
-   */
-  async signEpisodeFiles(
-    admin: CurrentAdminEntity,
-    dto: SignEpisodeFilesDto,
-  ): Promise<SignedFilesVo> {
-    const payload = await this.verifyUploadToken(dto.uploadToken);
-    if (payload.uid !== admin.id) {
-      throw new BizException(EC.UPLOAD_SESSION_INVALID);
-    }
-    // 归属与状态：与 `complete` 同一套守卫（token 可能签发后剧集被转走/状态变了）
-    const ep = await this.loadOwnedEpisode(admin, payload.eid);
-    this.assertUploadable(ep.auditStatus, ep.drama.auditStatus);
-    if (!payload.prefix.startsWith(`hls/${ep.dramaId}/${ep.id}/`)) {
-      throw new BizException(EC.UPLOAD_SESSION_INVALID);
-    }
-
-    if (dto.files.length > MAX_SIGN_FILES) {
-      throw new BizException(
-        EC.UNSUPPORTED_FILE_TYPE,
-        `一次最多签发 ${MAX_SIGN_FILES} 个文件，收到 ${dto.files.length} 个`,
-      );
-    }
-
-    // 先全部校验、再统一签发 —— 见上面「整体拒绝」
-    for (const f of dto.files) this.assertUploadableFileName(f.name);
-
-    const expiresAt = Math.floor(Date.now() / 1000) + UPLOAD_URL_TTL_SECONDS;
-    const files: SignedFileVo[] = dto.files.map((f) => ({
-      name: f.name,
-      // 同步调用，几十条也是零网络往返
-      url: this.cos.getSignedPutUrl(`${payload.prefix}${f.name}`, UPLOAD_URL_TTL_SECONDS),
-    }));
-
-    return { files, expiresAt };
-  }
-
-  /**
-   * 文件名校验。**这是安全边界，不是格式检查。**
-   *
-   * ⚠️ 顺序不能反：先判 `.key` 再判后缀 —— `.key` 会被后缀白名单拒掉，
-   * 但那样报的是 `10401`（「文件类型不支持」），而真正的原因是
-   * **客户端把密钥传上来了**，两者对运营的含义完全不同。
-   */
-  private assertUploadableFileName(name: string): void {
-    const lower = name.toLowerCase();
-
-    // ⓪ 密钥绝不允许上传（§3.4.1）。与 `complete` 的校验 12 同一个码
-    if (lower.endsWith(KEY_FILE_EXT)) {
-      throw new BizException(EC.KEY_FILE_IN_UPLOAD);
-    }
-
-    // ① 只允许纯文件名 —— 前缀由服务端拼，客户端无权决定写到哪
-    if (/[/\\]/.test(name) || name.includes('..')) {
-      throw new BizException(
-        EC.UNSUPPORTED_FILE_TYPE,
-        `文件名不能包含路径分隔符：${name}`,
-      );
-    }
-
-    // ② 后缀白名单
-    if (!ALLOWED_UPLOAD_SUFFIXES.some((s) => lower.endsWith(s))) {
-      throw new BizException(
-        EC.UNSUPPORTED_FILE_TYPE,
-        `不支持的文件类型：${name}（只允许 ${ALLOWED_UPLOAD_SUFFIXES.join(' / ')}）`,
-      );
-    }
   }
 
   // ────────────────────────── ② complete ──────────────────────────
@@ -364,12 +224,18 @@ export class UploadService {
     try {
       const files = await this.cos.listObjects(prefix);
 
-      // ── 校验 12：清单里出现 *.key → **删除 + 拒绝**（不只是拒绝）──
+      // ── 校验 12：清单里出现密钥类文件 → **删除 + 拒绝**（不只是拒绝）──
       //    删的理由有两个，缺一不可：① 密钥已在 CDN 加速前缀下，泄漏不可逆
-      //    ② 客户端拿不到删除授权（预签名 URL 只签 PUT），删不掉，而重试复用同一个 prefix
+      //    ② STS 凭证不给 DeleteObject，客户端删不掉，而重试复用同一个 prefix
       //    → 每一次 complete 都会再次命中 10420，创作者陷入无法自救的死循环
+      //
+      //  ⚠️ **`.manifest.json` 与 `.key` 同等对待。** 它同样**携带 `keyBase64`
+      //     明文密钥**（§3.4.3 原话「`manifest.json` 现在含密钥，是敏感文件」），
+      //     而它是切片目录的**兄弟文件**、本就不该出现在上传清单里。
+      //     原来只认 `.key` 的话，传上来的 manifest 会**静静留在桶里没人清理** ——
+      //     与 `.key` 泄漏是同一个事故，只是换了个文件名。
       const leakedKeys = files.filter((f) =>
-        f.key.toLowerCase().endsWith(KEY_FILE_EXT),
+        SECRET_FILE_SUFFIXES.some((s) => f.key.toLowerCase().endsWith(s)),
       );
       if (leakedKeys.length > 0) {
         // ⚠️ **先记日志再删。** 删除是网络调用，可能失败；
@@ -419,8 +285,7 @@ export class UploadService {
       //    下面要把它整个读进内存。ListObjects 已经给了 Size，这里顺手拦一道 ——
       //    没有上限的话，一个被塞进几百 MB 的 `index.m3u8` 会让进程直接 OOM，
       //    而 OOM 是 `AllExceptionsFilter` 兜不住的。
-      //    真实的播放列表是每切片约 60 字节，8 MB 够放十四万条 —— 正常产物
-      //    离上限差着三个数量级，这道闸只拦「被塞了个大文件」的异常情况。
+      //    真实的播放列表是每切片约 60 字节，2 MB 够放三万多条。
       if (playlist.size > MAX_PLAYLIST_BYTES) {
         throw new BizException(
           EC.M3U8_INVALID,
@@ -525,13 +390,13 @@ export class UploadService {
     };
   }
 
-  // ────────────────────────── ④ 通用场景（封面 / 反馈图）──────────────────────────
+  // ────────────────────────── ④ 通用凭证 ──────────────────────────
 
   /** B 端：`drama_cover` */
   async signAdminScene(
     admin: CurrentAdminEntity,
-    dto: SignUploadDto,
-  ): Promise<SignedUploadVo> {
+    dto: UploadStsDto,
+  ): Promise<StsSceneVo> {
     const scene = resolveScene(dto.scene, dto.contentType, dto.size, {
       end: 'admin',
       id: admin.id,
@@ -548,8 +413,8 @@ export class UploadService {
    */
   async signUserScene(
     user: CurrentUserEntity | null,
-    dto: SignUploadDto,
-  ): Promise<SignedUploadVo> {
+    dto: UploadStsDto,
+  ): Promise<StsSceneVo> {
     if (!user) throw new BizException(EC.UNAUTHORIZED);
 
     const scene = resolveScene(dto.scene, dto.contentType, dto.size, {
@@ -559,20 +424,19 @@ export class UploadService {
     return this.signSceneInternal(scene);
   }
 
-  private signSceneInternal(scene: ResolvedScene): SignedUploadVo {
-    // ⚠️ 对象名**由服务端定**（`{uuid}.{ext}`），客户端无权决定写进桶里的名字。
-    //    早先对象名由客户端给，前缀就必须以 `/` 结尾 —— 少了它，
+  private async signSceneInternal(scene: ResolvedScene): Promise<StsSceneVo> {
+    // ⚠️ 对象名由**客户端**定，所以前缀必须以 `/` 结尾 —— 少了它，
     //    `cover/42` 会与 `cover/4200/` 撞成一个前缀（`cover/420`），
-    //    创作者之间就此出现互相覆盖的能力。现在名字是服务端拼的，
-    //    那个坑结构上不存在了。
+    //    创作者之间就此出现互相覆盖的能力
     const prefix = scene.prefix.endsWith('/') ? scene.prefix : `${scene.prefix}/`;
-    const key = `${prefix}${randomUUID()}.${scene.ext}`;
+
+    const credentials = await this.sts.signUpload({ prefix });
 
     return {
-      key,
-      // 同步调用（`getObjectUrl` 同步返回），不引入任何网络往返
-      url: this.cos.getSignedPutUrl(key, UPLOAD_URL_TTL_SECONDS),
-      expiresAt: Math.floor(Date.now() / 1000) + UPLOAD_URL_TTL_SECONDS,
+      prefix,
+      region: this.cos.region,
+      bucket: this.cos.bucket,
+      credentials,
       publicUrl: null,
     };
   }
@@ -674,8 +538,8 @@ export class UploadService {
   private async readPlaylist(key: string): Promise<string> {
     // ⚠️ **有界读取，不是"先看 Size 再整个读"。**
     //    校验 1b 看的是 `ListObjects` 那一刻的 `Size`，而这次 `GetObject`
-    //    是之后另一次往返 —— 中间对象可以被覆盖（预签名 PUT URL 在 30 分钟内
-    //    可重复写，见 6.2）。只靠那次检查的话，一个在窗口里被
+    //    是之后另一次往返 —— 中间对象可以被覆盖（上传凭证 30 分钟有效、
+    //    权限边界是整集目录，见 6.2）。只靠那次检查的话，一个在窗口里被
     //    换成几 GB 的对象会直接把进程读 OOM，而 OOM 是全局过滤器兜不住的。
     //    `maxBytes` 走 HTTP `Range`，读多少由**这次请求自己**决定。
     const buf = await this.cos.tryGetObject(key, {

@@ -638,15 +638,11 @@ if (eps.length !== new Set(ids).size) {
 但早期文档只写了「§四 依赖 `s01-upload`（拿 `videoUrl` / `cover`）」——
 **`s01-upload` 没有任何接口返回 cover 值**：
 
-- `/admin/upload/sign` 的 `drama_cover` 场景只回 `key`（`cover/{adminId}/{uuid}.jpg`）、
-  预签名 `url` 与 `publicUrl: null`（`src/modules/upload/upload-scene.ts`）
+- `/admin/upload/sts` 的 `drama_cover` 场景只回 `prefix: "cover/{adminId}/"`
+  与 `publicUrl: null`（`src/modules/upload/upload-scene.ts:50-57`）
 - s01 **从不写 `drama` 表**（`upload.service.ts` 全文没有 `drama.update`）
-- **图片没有 `complete` 步骤**（s01 只有 `episode/{init,sign,complete,status}` 与 `/sign`），
+- **图片没有 `complete` 步骤**（s01 只有 `episode/init|complete|status|sts`），
   所以服务端手里**没有任何「封面已上传」的记录**
-
-> ⚠️ 客户端把 `sign` 返回的 **`key` 原样**当 `cover` 传回来即可 ——
-> 对象名（含 `{adminId}` 段与文件名）由服务端在签发时就定好，
-> 客户端拼不出别人的路径。
 
 （`s01-upload.md` 的「涉及数据表」里原写「`drama` | 改（`cover`）」，与该文档的实现不符 —— 实现里 s01 从不写 `drama`。**已一并修正为「只读」**。）
 

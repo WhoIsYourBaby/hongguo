@@ -27,15 +27,9 @@ const SENSITIVE_KEYS = new Set([
   'password',
   'oldPassword',
   'newPassword',
-  /**
-   * ⚠️ `tmpSecretId` / `tmpSecretKey` / `sessionToken` 已随 STS 一起删掉
-   * （上传改成预签名 PUT URL，见 `s01-upload` 6.2）。
-   * ⚠️ 但这里**故意留着 `url`**：预签名 URL 的 query 里带着签名，
-   * 目前拦截器只记请求体（不记响应），风险低；若哪天开始记响应，
-   * 一个 `uploadUrl` 字段就会把可写授权写进**删不掉的**审计库。
-   */
-  'url',
-  'uploadUrl',
+  'tmpSecretId',
+  'tmpSecretKey',
+  'sessionToken',
   'secretId',
   'secretKey',
   'accessKeySecret',

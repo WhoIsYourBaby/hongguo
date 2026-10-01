@@ -64,9 +64,9 @@ src/common/
 │   │                               + pageResult / cursorResult / encode/decodeCursor
 │   └── validation.factory.ts       class-validator 错误树 → `{字段: [文案]}`（递归拍平）
 └── storage/                        ✅ `s01-upload` 已落地
-    └── cos.service.ts              服务端 COS 客户端（读 / ListObjects / 写 / 删）
-                                    + 预签名签发（上传 PUT / 播放 GET）
-                                    ⚠️ **不碰密钥** —— 密钥存 drama_episode.hls_key
+    ├── cos.service.ts              服务端 COS 客户端（读 / ListObjects / 写 / 删）
+    │                               ⚠️ **不碰密钥** —— 密钥存 drama_episode.hls_key
+    └── sts.service.ts              STS 临时凭证签发（限定前缀的**只写**权限）
 ```
 
 **`src/modules/upload/`**（`00-OVERVIEW` 第 17 号共享模块，✅ 已落地）：
@@ -75,8 +75,8 @@ src/common/
 src/modules/upload/
 ├── upload.module.ts               两个 Controller 分端，共用一个 Service
 ├── admin-upload.controller.ts     /api/admin/upload/*  （SUPER_ADMIN / CREATOR）
-├── user-upload.controller.ts      /api/user/upload/sign （需登录）
-├── upload.service.ts              init / sign / complete / status
+├── user-upload.controller.ts      /api/user/upload/sts （需登录）
+├── upload.service.ts              init / complete / status / sts
 ├── upload-scene.ts                场景白名单（纯数据 + 纯函数）
 ├── m3u8.ts                        HLS 解析与校验（纯函数）
 └── dto/upload.dto.ts
@@ -754,6 +754,7 @@ export const ROLE_PERMISSIONS: Record<AdminRole, string[]> = {
 | `@nestjs/schedule` | 定时任务 | `c04` / `b08`（**注意 `app.module.ts` 尚未注册 `ScheduleModule`**） |
 | `class-validator` + `class-transformer` | DTO 校验 | 全局 |
 | `cos-nodejs-sdk-v5` | 服务端读 COS 对象（读 m3u8、列对象、删泄漏的 `.key`） | `s01` / `c05` |
+| `qcloud-cos-sts` | STS 临时凭证签发 | `s01` |
 | `dayjs` | 日期计算（VIP 天数叠加） | `c07` / `b05` |
 | `@nestjs/common` / `@nestjs/core` / `@nestjs/platform-express` | 框架 | 全局 |
 | `@prisma/client` + `@prisma/adapter-mariadb` | ORM（Prisma 7） | 全局 |
@@ -841,7 +842,9 @@ function track(list: number[], res: { body?: { data?: { id?: unknown } } }): num
 | `CDN_AUTH_KEY` | ✅ | CDN TypeD 鉴权密钥（`c05` 5.3）。**仅服务端持有** |
 | `COS_REGION` | ✅ | 如 `ap-guangzhou` |
 | `COS_BUCKET` | ✅ | 如 `hongguo-media-1300000000` |
-| `COS_SECRET_ID` / `COS_SECRET_KEY` | ✅ | **服务端自己的密钥**（读 m3u8、ListObjects），也用它**派生上传用的预签名 PUT URL** —— 不需要另配一组。**切片密钥不经它读写** —— 密钥存 `drama_episode.hls_key`，见 `s01` 0.1 |
+| `COS_SECRET_ID` / `COS_SECRET_KEY` | ✅ | **服务端自己的密钥**（读 m3u8、ListObjects），与 STS 临时凭证不同。**切片密钥不经它读写** —— 密钥存 `drama_episode.hls_key`，见 `s01` 0.1 |
+| `COS_APP_ID` | ✅ | 用于拼 STS policy 的 resource |
+| `STS_SECRET_ID` / `STS_SECRET_KEY` | ⭕ | 签发上传临时凭证用的密钥（`s01-upload`）。**缺省回退到 `COS_*`** —— 签发密钥只决定「这次签发能不能成功」，临时凭证的能力**完全由 policy 决定**，所以回退不放大权限。前提是 `COS_*` 能调 `GetFederationToken` |
 
 **限流阈值覆盖（可选）** —— 见 `src/common/throttle.ts`，留空用代码内默认值：
 
@@ -953,11 +956,13 @@ const KEY_ENDPOINT = `${PUBLIC_BASE_URL}/api/user/play/key`;
 > 表现为**播放列表能取到、密钥取不到**，且两处代码看起来都对。
 > 收敛成一个基址后这种不一致不可能发生。
 
-**启动断言**：`PUBLIC_BASE_URL` 要加进 `bootstrap.ts` 的
-`assertProductionConfig()` 必填清单。上传模块落地后该清单为**六项**
-（`COS_BUCKET` / `COS_REGION` / `COS_SECRET_ID` / `COS_SECRET_KEY` /
-`PUBLIC_BASE_URL`，另有 `JWT_*`），见 `s01-upload` 第八节最后一条验收。
-⚠️ `CDN_BASE` / `CDN_AUTH_KEY` **不在清单里** —— CDN 是可选的
+**启动断言**：`bootstrap.ts` 的 `assertProductionConfig()` 必填清单为
+**六项**：`COS_BUCKET` / `COS_REGION` / `COS_APP_ID` / `COS_SECRET_ID` /
+`COS_SECRET_KEY` / `PUBLIC_BASE_URL`，见 `s01-upload` 第八节最后一条验收。
+
+⚠️ **`STS_SECRET_ID` / `STS_SECRET_KEY` 刻意不在清单里** —— 它们缺省时回退到
+`COS_*`（见 `sts.service.ts` 的 `readStsConfig`）。列成必填会让「只用一把密钥」
+的部署直接起不来，而那是合法配置。同理 `CDN_BASE` / `CDN_AUTH_KEY` 也不在
 （没配时切片走 COS 预签名，见 `common/play/slice-url.ts`）。
 
 > ⚠️ 这些变量之所以**全部**进必填清单，是因为本期**没有**本地降级模式

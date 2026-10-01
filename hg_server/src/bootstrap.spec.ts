@@ -16,17 +16,21 @@ const FULL: NodeJS.ProcessEnv = {
   NODE_ENV: 'production',
   COS_BUCKET: 'hongguo-1300000000',
   COS_REGION: 'ap-guangzhou',
+  COS_APP_ID: '1300000000',
   COS_SECRET_ID: 'id',
   COS_SECRET_KEY: 'key',
+  STS_SECRET_ID: 'sts-id',
+  STS_SECRET_KEY: 'sts-key',
   CDN_BASE: 'https://cdn.example.com',
   CDN_AUTH_KEY: 'cdn-key',
   PUBLIC_BASE_URL: 'https://api.example.com',
 };
 
-/** 六个必填项 —— 与 `bootstrap.ts` 的清单一一对应（CDN 是可选的） */
+/** 九个必填项 —— 与 `bootstrap.ts` 的清单一一对应（CDN 是可选的） */
 const REQUIRED = [
   'COS_BUCKET',
   'COS_REGION',
+  'COS_APP_ID',
   'COS_SECRET_ID',
   'COS_SECRET_KEY',
   // ⚠️ `CDN_BASE` / `CDN_AUTH_KEY` **不在必填清单里** —— CDN 是可选的，

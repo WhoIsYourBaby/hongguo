@@ -24,6 +24,7 @@ export interface CosObjectInfo {
 export interface CosConfig {
   region: string;
   bucket: string;
+  appId: string;
   secretId: string;
   secretKey: string;
 }
@@ -33,11 +34,12 @@ export function readCosConfig(
 ): CosConfig | null {
   const region = readEnv(env, 'COS_REGION');
   const bucket = readEnv(env, 'COS_BUCKET');
+  const appId = readEnv(env, 'COS_APP_ID');
   const secretId = readEnv(env, 'COS_SECRET_ID');
   const secretKey = readEnv(env, 'COS_SECRET_KEY');
 
-  if (!region || !bucket || !secretId || !secretKey) return null;
-  return { region, bucket, secretId, secretKey };
+  if (!region || !bucket || !appId || !secretId || !secretKey) return null;
+  return { region, bucket, appId, secretId, secretKey };
 }
 
 /** COS 单次 `ListObjects` 的上限。**必须分页，理由见 `listObjects`** */
@@ -57,9 +59,9 @@ const MAX_LIST_PAGES = 100;
  * 切片密钥存在 `drama_episode.hls_key` 列里（见 `s01-upload` 0.1），
  * 早期设计里那个 `keys/` 前缀已废弃 —— 所以这里没有任何密钥相关的方法。
  *
- * ⚠️ 用的是**服务端自己的密钥**（`COS_SECRET_ID/KEY`），作用域是桶级。
- * 签发给客户端的是**限定到单个对象的预签名 URL**（见 `getSignedPutUrl`）——
- * 那是从这把密钥派生的、用完即弃的授权，不是另一套密钥。
+ * ⚠️ 用的是**服务端自己的密钥**（`COS_SECRET_ID/KEY`），作用域是桶级，
+ * 与签发给客户端的 STS 临时凭证（限定到单个剧集目录、只给 PutObject）
+ * 是两回事。后者见 `StsService`。
  */
 @Injectable()
 export class CosService {
@@ -68,6 +70,8 @@ export class CosService {
 
   readonly region: string;
   readonly bucket: string;
+  /** `bucket` 的后缀，用于拼 STS policy 的 resource */
+  readonly appId: string;
 
   constructor() {
     // 环境变量在**构造时**读一次。运行中变更不会生效，这是刻意的：
@@ -76,6 +80,7 @@ export class CosService {
 
     this.region = config?.region ?? '';
     this.bucket = config?.bucket ?? '';
+    this.appId = config?.appId ?? '';
 
     if (config) {
       this.client = new COS({
@@ -89,7 +94,7 @@ export class CosService {
       //    只让真正需要对象存储的接口报错。
       //    生产环境另有一道：`bootstrap.ts` 的 assertProductionConfig 直接拒绝启动。
       this.logger.warn(
-        'COS 未配置（COS_REGION / COS_BUCKET / COS_SECRET_ID / COS_SECRET_KEY 需全部就位），' +
+        'COS 未配置（COS_REGION / COS_BUCKET / COS_APP_ID / COS_SECRET_ID / COS_SECRET_KEY 需全部就位），' +
           '需要对象存储的接口将返回 10414',
       );
     }
@@ -121,51 +126,6 @@ export class CosService {
     });
   }
 
-  /**
-   * 生成一个**限定到单个对象的写入授权**（预签名 PUT URL）。
-   *
-   * 客户端拿它直接 `PUT` 字节到 COS，服务端不中转文件（见 `s01-upload` 6.1）。
-   *
-   * ## ⚠️ 这是上传侧的唯一凭证机制，它取代了早先的 STS 临时密钥
-   *
-   * 早先走 `qcloud-cos-sts` 签发**前缀级**的临时密钥（`hls/{dramaId}/{episodeId}/*`）。
-   * 换掉的理由：多两个环境变量、生产要建子账号、浏览器要装 `cos-js-sdk-v5`、
-   * 而且**签出去就吊销不了**。预签名 URL 没这些问题，且授权粒度更细：
-   *
-   * | | STS 临时密钥 | 预签名 PUT URL |
-   * |---|---|---|
-   * | 作用域 | 前缀（整个目录） | **单个对象** |
-   * | 动作 | PutObject + 三个 Multipart* | **只有 PutObject** |
-   * | 读取/删除 | 靠 policy 显式不给 | **结构上就不存在** |
-   * | 吊销 | ❌ 无接口 | 过期即失效 |
-   *
-   * 所以「换个 key 去 PUT」「拿它 GET」「拿它 DELETE」都会被 COS 拒 ——
-   * 不是因为 policy 写对了，而是因为**签名里只有一个 key、一个方法**。
-   *
-   * ## ⚠️ 签名只覆盖 key 与有效期，**不覆盖 `Content-Type`**
-   *
-   * 没有传 `Headers`，所以客户端 PUT 时可以带任意 `Content-Type`，COS 不校验。
-   * 这对切片无所谓（CDN 的缓存策略按**扩展名**判，见 6.9），
-   * 但如果哪天要按 Content-Type 做安全判定，必须把它签进去 ——
-   * 那时的表现会是「客户端漏传头就 403」，而不是静默放过。
-   *
-   * ⚠️ **同步**，与 `getSignedUrl` 同理（`getObjectUrl` 本身同步返回）。
-   * 上传侧一次要签几十条，同步意味着**零网络往返**。
-   */
-  getSignedPutUrl(key: string, expires: number): string {
-    const cos = this.assertConfigured();
-    return cos.getObjectUrl({
-      Bucket: this.bucket,
-      Region: this.region,
-      Key: key,
-      Sign: true,
-      // ⚠️ 少了它签出来的是 GET 授权：客户端 `PUT` 会 403，
-      //    而 URL 看起来完全正常 —— 这类错误只能靠集成测试发现
-      Method: 'PUT',
-      Expires: expires,
-    });
-  }
-
   /** 是否已配置。**不要在业务代码里用它做分支** —— 直接调方法，让 10414 抛出来 */
   get configured(): boolean {
     return this.client !== null;
@@ -191,7 +151,7 @@ export class CosService {
    * ⚠️ **`maxBytes` 给了就真的只读那么多，靠 HTTP `Range` 而不是靠"先看一眼大小"。**
    *
    * 「先用 `ListObjects` 拿到的 `Size` 判一下、再整个读进来」是**先检查后使用**：
-   * 两次调用之间对象可以被覆盖（预签名 PUT URL 在 30 分钟有效期内可重复写，
+   * 两次调用之间对象可以被覆盖（上传凭证有 30 分钟有效期、权限边界是整集目录，
    * 见 `s01-upload` 6.2），于是那次检查形同虚设，而后果是把一个几 GB 的对象
    * 读进内存 —— **OOM 是全局异常过滤器兜不住的，那是整进程死**。
    *
@@ -362,7 +322,7 @@ export class CosService {
    *
    * ⚠️ **不是可选的** —— `s01-upload` 校验 12 要求发现上传清单里有 `*.key`
    * 时「**删除 + 拒绝**」。不删的话密钥就静静躺在 CDN 加速的 `hls/` 前缀下，
-   * 而且客户端**拿不到删除授权**（预签名 URL 只签 PUT，见 6.2），
+   * 而且客户端**没有 `DeleteObject` 权限**（STS 刻意不给，见 6.2），
    * 重试时同一个 `prefix` 会永远命中同一条错误。
    */
   async deleteObject(key: string): Promise<void> {

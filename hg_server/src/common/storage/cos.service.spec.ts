@@ -27,20 +27,18 @@ const calls = {
   getBucket: [] as Array<Record<string, unknown>>,
   putObject: [] as Array<Record<string, unknown>>,
   deleteObject: [] as Array<Record<string, unknown>>,
-  getObjectUrl: [] as Array<Record<string, unknown>>,
 };
 
 type Cb<T> = (err: unknown, data: T) => void;
 
-/**
- * 由各用例设置的应答器。
- *
- * ⚠️ 键集合**从 `calls` 派生**，不要手写一遍 —— 手写的话 `calls` 加了新方法
- * 而这里没跟，`invoke` 的 `handlers[name]` 会报 TS2551（实测踩过）。
- */
-let handlers: Partial<
-  Record<keyof typeof calls, (params: Record<string, unknown>) => Promise<unknown> | unknown>
-> = {};
+/** 由各用例设置的应答器 */
+let handlers: {
+  getObject?: (params: Record<string, unknown>) => Promise<unknown> | unknown;
+  headObject?: (params: Record<string, unknown>) => Promise<unknown> | unknown;
+  getBucket?: (params: Record<string, unknown>) => Promise<unknown> | unknown;
+  putObject?: (params: Record<string, unknown>) => Promise<unknown> | unknown;
+  deleteObject?: (params: Record<string, unknown>) => Promise<unknown> | unknown;
+} = {};
 
 function invoke(name: keyof typeof calls, params: Record<string, unknown>, cb: Cb<unknown>) {
   calls[name].push(params);
@@ -74,14 +72,6 @@ vi.mock('cos-nodejs-sdk-v5', () => ({
     headObject(p: Record<string, unknown>, cb: Cb<unknown>) {
       invoke('headObject', p, cb);
     }
-    /**
-     * ⚠️ `getObjectUrl` 是**同步**的（无 callback，直接返回 string）——
-     * 桩必须照这个形状写，否则测出来的行为与真实 SDK 不符。
-     */
-    getObjectUrl(p: Record<string, unknown>) {
-      calls.getObjectUrl.push(p);
-      return `https://stub.cos.example.com/${String(p.Key)}?sign=stub`;
-    }
   },
 }));
 
@@ -91,6 +81,7 @@ const { CosService } = await import('./cos.service.js');
 function configureEnv(): void {
   process.env['COS_REGION'] = 'ap-guangzhou';
   process.env['COS_BUCKET'] = 'hongguo-1300000000';
+  process.env['COS_APP_ID'] = '1300000000';
   process.env['COS_SECRET_ID'] = 'secret-id';
   process.env['COS_SECRET_KEY'] = 'secret-key';
 }
@@ -99,6 +90,7 @@ function clearEnv(): void {
   for (const k of [
     'COS_REGION',
     'COS_BUCKET',
+    'COS_APP_ID',
     'COS_SECRET_ID',
     'COS_SECRET_KEY',
   ]) {
@@ -412,11 +404,6 @@ describe('⚠️ 未配置 COS 时', () => {
       () => svc.listObjects('p/'),
       () => svc.putObject('k', 'b'),
       () => svc.deleteObject('k'),
-      // ⚠️ 同步方法也在这一组里 —— `getSignedUrl` 与 `getSignedPutUrl` 是
-      //    同步返回 string 的（见它们的注释），漏在枚举外会让新增的
-      //    失败路径没有护栏
-      async () => svc.getSignedUrl('k'),
-      async () => svc.getSignedPutUrl('k', 60),
     ]) {
       const e = await call().then(
         () => null,
@@ -444,57 +431,6 @@ describe('⚠️ 未配置 COS 时', () => {
     const svc = new CosService();
     expect(svc.configured).toBe(true);
     expect(svc.bucket).toBe('hongguo-1300000000');
-  });
-});
-
-/**
- * ⚠️ 这一组补的是**比 `IsTruncated` 更早就存在的空洞**：
- * `getSignedUrl` 从写下来那天起就没有任何用例（`upload.service.spec.ts`
- * 把整个 `CosService` 换成了假对象）。而它是**上传侧唯一凭证机制**的落点。
- */
-describe('⚠️ CosService.getSignedPutUrl（上传侧唯一凭证）', () => {
-  beforeEach(() => {
-    clearEnv();
-    configureEnv();
-    for (const k of Object.keys(calls) as Array<keyof typeof calls>) calls[k].length = 0;
-  });
-
-  it('传给 SDK 的 `Method` 必须是 `PUT`', () => {
-    const svc = new CosService();
-    svc.getSignedPutUrl('hls/1/2/abc/seg_0000.ts', 1800);
-
-    const p = calls.getObjectUrl.at(-1)!;
-    // ⚠️ 少了它签出来的是 **GET** 授权：客户端 PUT 会 403，而 URL 看起来
-    //    完全正常 —— 这类错误只能靠这一条断言发现
-    expect(p['Method']).toBe('PUT');
-    expect(p['Sign']).toBe(true);
-  });
-
-  it('Key / Expires / 桶信息原样透传', () => {
-    const svc = new CosService();
-    svc.getSignedPutUrl('cover/42/x.jpg', 600);
-
-    const p = calls.getObjectUrl.at(-1)!;
-    expect(p['Key']).toBe('cover/42/x.jpg');
-    expect(p['Expires']).toBe(600);
-    expect(p['Bucket']).toBe('hongguo-1300000000');
-    expect(p['Region']).toBe('ap-guangzhou');
-  });
-
-  it('同步返回 string（调用方把它塞进同步的 map，不能变成 Promise）', () => {
-    const svc = new CosService();
-    const url = svc.getSignedPutUrl('a.ts', 60);
-    expect(typeof url).toBe('string');
-    expect(url).toContain('a.ts');
-  });
-
-  it('⚠️ 下载用的 `getSignedUrl` **不能**带 `Method: PUT`', () => {
-    const svc = new CosService();
-    svc.getSignedUrl('hls/1/2/abc/index.m3u8');
-
-    const p = calls.getObjectUrl.at(-1)!;
-    // 缺省即 GET。若有人「顺手」把两个方法合并成一个，这条会红
-    expect(p['Method']).toBeUndefined();
-    expect(p['Sign']).toBe(true);
+    expect(svc.appId).toBe('1300000000');
   });
 });
