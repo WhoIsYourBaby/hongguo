@@ -108,8 +108,21 @@ export class AdminAuditController {
    * ⚠️ **不产生审核动作** —— 写 `admin_operation_log`（`REBUILD_COUNTS`）
    * 但不写 `drama_audit_log`（那里记的是「谁审了什么」，这里没有审核发生）。
    *
-   * ⚠️ 内部传 `{ allowPublish: false }` —— 一个修复工具**不该把剧推上线**：
-   * `publishedAt` 一落库，定价就永久锁死了（见 `b03-content` 5.1 硬规则 2）。
+   * ⚠️⚠️ **它会把剧推上线**（service 里传的是 `allowPublish: true`）。
+   *
+   * 这里原本写着「传 `false`，修复工具不该把剧推上线」—— **那是过期注释**，
+   * 与 `admin-audit.service.ts` 的 `recompute` 实现相反。实现那边有一段
+   * 注释解释为什么从最初的 `false` 改成了 `true`：传 `false` 会让
+   * 「集全部过审、剧却被改成 `DRAFT`」这种脏数据**修不回来**，
+   * 而那恰恰是最需要修的一种。
+   *
+   * 这行过期注释已经造成过一次真实伤害 —— 前端照抄它、把「不会推上线」
+   * 写进了重算页的安全承诺，方向正好说反，而错误的方向恰好是
+   * **把不可逆的副作用说小了**。改动 `allowPublish` 时请同步这里。
+   *
+   * 上线时会写 `publishedAt`（`?? new Date()`，已有值不刷新），
+   * 而 `publishedAt` 一落库，**定价就永久锁死了**（见 `b03-content` 5.1 硬规则 2）。
+   * 所以调用方（前端）必须给出二次确认。
    */
   @RequireRole(AdminRole.SUPER_ADMIN)
   @LogAction({ action: 'REBUILD_COUNTS', targetType: 'drama' })
