@@ -202,17 +202,47 @@ const next = await prisma.dramaEpisode.findFirst({
 > 没人调用的死代码，还会让人误以为存在模块间调用。判定逻辑的唯一共享形式
 > 就是 `common/access/can-play.ts` 里那个纯函数。
 
-### 对外暴露的方法（**必须是 public**）
+### 与 `b04-audit` 共用的改写逻辑（**不在本模块**）
 
-| 方法 | 调用方 | 说明 |
-|---|---|---|
-| `rewritePlaylist(episodeId, uid)` | **`b04-audit` 的审核预览**（见 `b04-audit` 6.8） | 审核预览要复用**同一套**改写逻辑，但跳过付费闸门（审核员看的正是未上线的集） |
+改写内核是 **`src/common/play/rewrite-playlist.ts` 的纯函数**，
+**依赖全部参数化**，两个模块各传各的：
 
-> ⚠️ **`rewritePlaylist` 不能写成 `private`。** `b04-audit` 6.8 明确要求
-> "与 c05 共享同一个实现，**不要在两个模块各写一份**" —— 它解决的是审核预览时
-> 切片地址取不到的 403 死局。写成 private 会让 `b04` 直接编译失败。
+```ts
+export interface RewriteDeps {
+  /** 桶内 key → 可公开访问的地址（CDN 签名） */
+  signUrl: (key: string) => string;
+  /** 该集的密钥端点地址；返回 null 表示这一集没加密 */
+  keyUri: (episodeId: number) => string | null;
+}
+
+export function rewritePlaylist(
+  raw: string, dir: string, episodeId: number, deps: RewriteDeps,
+): string;
+```
+
+本模块调用时：
+
+```ts
+rewritePlaylist(raw, dir, episodeId, {
+  signUrl: (key) => this.signCdnUrl(key),
+  keyUri: (eid) =>
+    ep.hlsKey != null ? `${KEY_ENDPOINT}/${eid}?token=${keyToken}` : null,
+});
+```
+
+> ⚠️ **早期写法是「本模块必须导出 public 的 `rewritePlaylist(episodeId, uid)`，
+> 供 `b04-audit` 注入」—— 那解不开，已经改掉。**
 >
-> **除此之外不要导出别的 Service**：判定走共享纯函数，其余全是本模块内部逻辑。
+> 理由是**施工顺序**：`00-OVERVIEW.md` 把 `c05` 排在 `b04` **之后**，
+> 而 b04 的审核预览要复用这套改写 —— 那是「反向依赖 + 逆序施工」，
+> 两者不可能同时成立（c05 现在一行代码都没有）。
+> 下沉到 `common` 之后：b04 用 `keyUri` 指向自己的
+> `/api/admin/audit/key/:id`（**它不能复用本模块的密钥端点** ——
+> 那边要求集 `APPROVED + ONLINE`，而待审集必然不满足），
+> c05 用 `KEY_ENDPOINT`，**同一个函数、各传各的依赖**。
+>
+> 所以：**本模块不导出任何 Service 给 `b04`**。判定走共享纯函数
+> （`common/access/can-play.ts`），改写走共享纯函数，其余全是本模块内部逻辑。
 
 ---
 
@@ -304,6 +334,11 @@ const allowed = isFree || isVip(user) || unlockedIds.has(episode.id);
 ```
 
 **服务端只代理几 KB 的播放列表，完全不碰视频流。**
+
+> ⚠️ **下面这段是本模块自己的取数 + 签 token 逻辑；改写的内核在
+> `common/play/rewrite-playlist.ts`**（见第四节）。实现时把中间的
+> `.split().map().join()` 那段换成对 `rewritePlaylist(raw, dir, episodeId, deps)`
+> 的一次调用 —— **不要在本模块再写一份**。
 
 ```ts
 async rewritePlaylist(episodeId: number, uid: number): Promise<string> {

@@ -151,6 +151,16 @@ export const EC = {
   AUDIT_NOT_PENDING: 20503,
   AUDIT_MEDIA_NOT_READY: 20504,
   AUDIT_EPISODE_NOT_FOUND: 20505,
+  // 预览凭证无效或已过期（type 不对 / eid 与路径不符 / 超时）
+  // ⚠️ **不借 C 端的 `20804 PLAY_TOKEN_INVALID`** —— 每个模块独占 100 个码值，
+  //    跨段借会让 C 端与后台的错误处理表互相污染（见 20106 的说明）
+  AUDIT_PREVIEW_TOKEN_INVALID: 20506,
+  // 该集不可预览（`mediaStatus != READY`）
+  // ⚠️ 不复用 `20504`：那个的文案是「无法**通过**」，语义是审核动作被拒，
+  //    而这里是「预览不了」，客户端要做的事不同（一个去重传，一个去刷新状态）
+  AUDIT_PREVIEW_NOT_AVAILABLE: 20507,
+  // 该集没有加密密钥（却请求了密钥端点）
+  AUDIT_KEY_UNAVAILABLE: 20508,
 
   // ── c03-content 20600-20699 ──
   DRAMA_NOT_AVAILABLE: 20601,
@@ -319,6 +329,9 @@ export const ERROR_MESSAGE: Readonly<Record<number, string>> = {
   [EC.AUDIT_NOT_PENDING]: '该内容当前不是待审核状态',
   [EC.AUDIT_MEDIA_NOT_READY]: '存在切片未就绪的剧集，无法通过',
   [EC.AUDIT_EPISODE_NOT_FOUND]: '剧集不存在或不属于可审范围',
+  [EC.AUDIT_PREVIEW_TOKEN_INVALID]: '预览凭证无效或已过期',
+  [EC.AUDIT_PREVIEW_NOT_AVAILABLE]: '该剧集不可预览',
+  [EC.AUDIT_KEY_UNAVAILABLE]: '该剧集没有加密密钥',
 
   [EC.DRAMA_NOT_AVAILABLE]: '剧不存在或未上线',
   [EC.CATEGORY_NOT_FOUND]: '分类不存在',

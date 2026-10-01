@@ -235,8 +235,18 @@ HTTP 状态码：
 > `common/storage/cos.service.ts`。详见 `c05-play` 第四节。
 >
 > 早期这一行写的是 `content, trade` —— `c07-trade` **不注入本模块**，
-> 两边共用的是纯函数。另：`play` 对 `b04-audit` 有一个**反向**暴露
-> （`rewritePlaylist` 必须 public），见 `c05-play` 第四节。
+> 两边共用的是纯函数。
+>
+> ⚠️ **`rewritePlaylist` 不在本模块、也不由本模块导出** —— 它是
+> `src/common/play/rewrite-playlist.ts` 的**纯函数，依赖全部参数化**
+> （`signUrl` / `keyUri` 由调用方传）。
+>
+> 早期写的是「`play` 对 `b04-audit` 有一个**反向**暴露（`rewritePlaylist`
+> 必须 public）」，但**施工顺序是 `b04` 在 `c05` 之前** —— 那是
+> 「反向依赖 + 逆序施工」，两者不可能同时成立（c05 现在一行代码都没有）。
+> 下沉到 `common` 才解得开：b04 用 `keyUri` 指向自己的
+> `/api/admin/audit/key/:id`，c05 用 `KEY_ENDPOINT`，**同一个函数、各传各的依赖**。
+> 详见 `b04-audit` 6.8 与 `c05-play` 第四节。
 
 ### toB（前缀 `/api/admin`）
 
@@ -275,11 +285,13 @@ s01-upload（COS 直传 + 切片校验）← 先能收片
    ↓
 b03-content                    ← 再能建剧挂片
    ↓
-b04-audit                      ← 审核闭环
+common/play/rewrite-playlist   ← ⚠️ b04 与 c05 共用的纯函数，必须先落地
+   ↓                              （否则 b04 的审核预览没得复用，见 b04-audit 6.8）
+b04-audit                      ← 审核闭环（含审核预览）
    ↓
 c03-content + c04-feed         ← 用户能看到剧
    ↓
-c05-play（付费闸门）            ← 播放闭环
+c05-play（付费闸门）            ← 播放闭环（复用上面那个纯函数，不另写一份）
    ↓
 c07-trade → c05-play 打通      ← mock 支付 + 解锁
    ↓

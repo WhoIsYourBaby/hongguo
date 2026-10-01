@@ -36,15 +36,23 @@
 
 ## 三、接口清单
 
-| 方法 | 路径 | 说明 |
-|---|---|---|
-| GET | `/api/admin/audit/queue?level=drama` | 按**剧**聚合的待办（列表页） |
-| GET | `/api/admin/audit/queue?level=episode&dramaId=` | 按**集**展开的明细 |
-| GET | `/api/admin/audit/dramas/:id` | 待审详情（含全部剧集 + 预览地址） |
-| **POST** | **`/api/admin/audit/review`** | **唯一的写入口：通过 / 驳回** |
-| GET | `/api/admin/audit/logs` | 审核记录 |
-| GET | `/api/admin/audit/episodes/:id/preview` | 签发预览凭证（见 6.8） |
-| GET | `/api/admin/audit/playlist/:id` | 下发改写后的播放列表（见 6.8） |
+| 方法 | 路径 | 鉴权 | 说明 |
+|---|---|---|---|
+| GET | `/api/admin/audit/queue?level=drama` | Bearer | 按**剧**聚合的待办（列表页） |
+| GET | `/api/admin/audit/queue?level=episode[&dramaId=]` | Bearer | 按**集**展开的明细。**`dramaId` 可省略** —— 省略时是「全局待审增量集」（见 6.4 场景 B） |
+| GET | `/api/admin/audit/dramas/:id` | Bearer | 待审详情（含全部剧集 + 预览地址） |
+| **POST** | **`/api/admin/audit/review`** | Bearer | **唯一的写入口：通过 / 驳回** |
+| GET | `/api/admin/audit/logs` | Bearer | 审核记录 |
+| GET | `/api/admin/audit/episodes/:id/preview` | Bearer | 签发预览凭证（见 6.8①） |
+| GET | `/api/admin/audit/playlist/:id?token=` | **`@Public()`** | 下发改写后的播放列表（见 6.8②） |
+| GET | `/api/admin/audit/key/:id?token=` | **`@Public()`** | 加密集的密钥（见 6.8，自建，不复用 c05 的） |
+| POST | `/api/admin/audit/recompute` | 仅超管 | 修复剧状态（见 6.10） |
+
+> ⚠️ **两个 `@Public()` 的路由不能标 `@RequireRole`** —— 播放器不发
+> `Authorization` 头，鉴权完全由 query token 承担。详见 6.8 的三条约束。
+>
+> ⚠️ **`@Public()` 意味着「任何人都能打这个 URL」**，安全性全靠 token ——
+> 所以 8.2 的 token 绑定（`type` + `eid`）与 5 分钟有效期不是可选项。
 
 **写入口从 4 个减到 1 个。**
 
@@ -85,9 +93,17 @@
 
 ## 五、依赖
 
-- `b03-content`（读取剧与剧集数据）
-- `c05-play`（复用 `rewritePlaylist()`，见 6.8）
-- `admin_operation_log`（通过拦截器自动记录）
+- `b03-content`（读取剧与剧集数据；`DramaStatusService.recompute()`）
+- **`common/play/rewrite-playlist.ts`**（见 6.8）——
+  ⚠️ **不是依赖 `c05-play`**：c05 排在 b04 之后且尚未开工，
+  把改写下沉到 `common` 的纯函数才解得到这个顺序矛盾
+- `common/auth/jwt-payload.ts` 的 `PreviewJwtPayload`（**已存在**）+ `JwtKeyService.playlistSecret`
+- `admin_operation_log`（通过 `@LogAction` 拦截器记录，见 6.9）
+
+> ⚠️ **新增环境变量 `CDN_AUTH_KEY`**：`signUrl` 需要它做 CDN 签名
+> （`CDN_BASE` 在 `bootstrap.ts:130` 已有）。要同时改
+> `.env.example` / `s00-common.md` 的环境变量表 / `bootstrap.ts` 的生产断言
+> —— 三处缺一不可（`s00-common.md` 有明文的强制要求）。
 
 ---
 
@@ -101,67 +117,88 @@ async review(dto: ReviewDto, auditor: AdminUser) {
     throw new BizException(20501);                    // 驳回必填理由
   }
 
-  const result = await prisma.$transaction(async (tx) => {
-    // 1) 条件化捞出：只有仍是 PENDING 的才处理（防重复审）
-    const eps = await tx.dramaEpisode.findMany({
-      where: { id: { in: dto.episodeIds }, auditStatus: 'PENDING' },
-      // ⚠️ `approvedAt` 必须 select 出来 —— 下面 approve 分支要写
-      //    `approvedAt: ep.approvedAt ?? new Date()`（见 b03-content 0.1.1）
-      select: { id: true, dramaId: true, approvedAt: true },
-    });
-    const skipped = dto.episodeIds.length - eps.length;
-    if (eps.length === 0) throw new BizException(20502);   // 全部已被他人处理
+  // ⚠️ **先去重。** `[1,1,2]` 不去重的话 `skipped` 会多算 1，
+  //    前端提示「1 集已被他人处理」—— 与事实不符。
+  //    （`b03` 的 `submitEpisodes` 第一行就是 `[...new Set(dto.ids)]`，同例。）
+  const ids = [...new Set(dto.episodeIds)];
+  const approve = dto.action === 'approve';
+  const remark = dto.remark?.trim() ?? null;   // ⚠️ 落库也要 trim，别只在校验时 trim
 
-    const ids = eps.map((e) => e.id);
+  const result = await prisma.$transaction(async (tx) => {
+    // 1) 一次查全，区分「不存在」与「已被处理」—— 两者是不同的码
+    const all = await tx.dramaEpisode.findMany({
+      where: { id: { in: ids } },
+      // ⚠️ `approvedAt` 必须 select 出来（见 b03-content 0.1.1）
+      select: { id: true, dramaId: true, approvedAt: true, auditStatus: true },
+    });
+    if (all.length !== ids.length) throw new BizException(20505);  // id 不存在
+
+    const eps = all.filter((e) => e.auditStatus === 'PENDING');
+    if (eps.length === 0) throw new BizException(20502);           // 全部已被处理
+
+    const pendingIds = eps.map((e) => e.id);
     const dramaIds = [...new Set(eps.map((e) => e.dramaId))];
 
     // 2) 通过前校验切片就绪
-    if (dto.action === 'approve') {
+    if (approve) {
       const notReady = await tx.dramaEpisode.count({
-        where: { id: { in: ids }, mediaStatus: { not: 'READY' } },
+        where: { id: { in: pendingIds }, mediaStatus: { not: 'READY' } },
       });
       if (notReady > 0) throw new BizException(20504);
     }
 
     // 3) 改集
-    const approve = dto.action === 'approve';
-    if (approve) {
-      // ⚠️ **逐集写**，不能用 updateMany —— 要写 `approvedAt`。
-      //    它是 `drama_episode` 上「这一集播出过」这个事实的唯一载体，
-      //    而 b03 的删除保护（5.12 链①）依赖它。
-      //    用 `?? new Date()` 而不是 `new Date()`：字段语义是「**首次**通过」，
-      //    重复通过不能刷新它（会被刷新的时间戳撑不起「历史事实」这个角色）。
-      for (const ep of eps) {
-        await tx.dramaEpisode.update({
-          where: { id: ep.id },
-          data: {
-            auditStatus: 'APPROVED', shelfStatus: 'ONLINE', auditRemark: null,
-            approvedAt: ep.approvedAt ?? new Date(),
-          },
-        });
-      }
-    } else {
-      await tx.dramaEpisode.updateMany({
-        where: { id: { in: ids } },
-        data: { auditStatus: 'REJECTED', shelfStatus: 'OFFLINE', auditRemark: dto.remark },
+    //
+    //    ⚠️ **两条约束缺一不可**：
+    //
+    //    a) **逐集写**，不能一次 `updateMany` —— 要写 `approvedAt`，
+    //       而它逐集不同。它是「这一集播出过」这个事实的唯一载体，
+    //       `b03` 的删集保护（5.12 链①）依赖它。
+    //       用 `ep.approvedAt ?? new Date()` 而不是 `new Date()`：
+    //       字段语义是「**首次**通过」，重复通过不能刷新它。
+    //
+    //    b) **`where` 里再带一次 `auditStatus: 'PENDING'`。**
+    //       上面的 `findMany` 是快照读，两个管理员同时点通过时**双方都能捞到**；
+    //       真正的胜负由这条 `where` 在当前读下决定。少了它，
+    //       后提交的那个会**覆盖**前一个的结果 —— 而它的日志已经写下了，
+    //       出现「日志说 A 批的、数据是 B 改的」。
+    //       （同 `b03` reorder 的「校验过也再带一次条件」的纵深防御。）
+    const done: typeof eps = [];
+    for (const ep of eps) {
+      const r = await tx.dramaEpisode.updateMany({
+        where: { id: ep.id, auditStatus: 'PENDING' },   // ← 见上 b)
+        data: approve
+          ? {
+              auditStatus: 'APPROVED', shelfStatus: 'ONLINE', auditRemark: null,
+              approvedAt: ep.approvedAt ?? new Date(),
+            }
+          : { auditStatus: 'REJECTED', shelfStatus: 'OFFLINE', auditRemark: remark },
       });
+      if (r.count === 1) done.push(ep);
     }
+    if (done.length === 0) throw new BizException(20502);   // 全被别人抢先
 
-    // 4) 逐集写审核日志
+    // 4) 逐集写审核日志 —— ⚠️ 只给**真正改动成功**的那些集写
     await tx.dramaAuditLog.createMany({
-      data: eps.map((e) => ({
+      data: done.map((e) => ({
         dramaId: e.dramaId, episodeId: e.id, auditorId: auditor.id,
-        action: approve ? 'APPROVED' : 'REJECTED', remark: dto.remark ?? null,
+        action: approve ? 'APPROVED' : 'REJECTED', remark,
       })),
     });
 
     // 5) 重算受影响的剧（幂等，见 6.2）
+    //
+    //    ⚠️ `allowPublish: true` —— 审核通过是**显式的发布意图**，
+    //    是仅有的两个允许传 `true` 的调用点之一（另一个是 b03 的 `submit`）。
+    //    这个参数是必填的，漏了编译不过（刻意的，见 `drama-status.service.ts`）。
     const dramas = [];
     for (const dramaId of dramaIds) {
-      dramas.push(await this.dramaStatus.recompute(tx, dramaId));
+      dramas.push(
+        await this.dramaStatus.recompute(tx, dramaId, { allowPublish: true }),
+      );
     }
 
-    return { processed: eps.length, skipped, dramas };
+    return { processed: done.length, skipped: ids.length - done.length, dramas };
   });
 
   return result;
@@ -173,6 +210,10 @@ async review(dto: ReviewDto, auditor: AdminUser) {
 ### 6.2 重算剧状态
 
 **完整规则与实现见 `b03-content` 5.15。** 那是一个 **`b03` 导出、`b04` 注入调用**的服务方法。
+
+⚠️ **调用时必须传 `{ allowPublish: true }`**（`review` 是显式的发布意图）。
+该参数是 `RecomputeOptions` 的**必填**字段、无默认值 —— 这是刻意的编译期强制
+（「上线必须经过审核」）。b03 的 6 个调用点全部显式传了，本模块也不能例外。
 
 **为什么放在 `b03` 而不是本模块**：
 
@@ -213,31 +254,94 @@ for (const dramaId of dramaIds) {
 **理由**：「审核通过」是这部剧上线时的**一次性既成事实**，后来的新增集出问题
 不该回溯推翻它。新增集的问题在**集维度**体现，后台看「待审集」列表即可发现。
 
-**如果改成实时反映全剧集状态**，会得到一部 `auditStatus = REJECTED` 但
-`shelfStatus = ONLINE` 的剧 —— **状态自相矛盾**，且任何按
-`auditStatus = 'APPROVED'` 判断的逻辑都会误伤它：
+**如果改成实时反映全剧集状态**，后果是**整部剧在 C 端消失** ——
+`recompute` 的分支 ④ 会同时写 `auditStatus = REJECTED` **和**
+`shelfStatus = OFFLINE`（不是早期稿说的「`REJECTED` + `ONLINE` 自相矛盾」，
+那个组合**根本造不出来**）。而 `c05-play` 的剧级校验要求
+`剧 ONLINE + APPROVED`，于是：
 
-- `b03-content` 5.10 的重新上架（恢复 `APPROVED` 的集）
-- `b07-interaction` 5.4 的举报下架（置 `REJECTED` 后靠 `APPROVED` 条件排除）
-- `c03-content` / `c05-play` 的可见性校验
+- **一部已上线、攒了几百集播放量的剧，会因为新增的 1 集被驳回而整部下架**
+- `b03-content` 5.10 的重新上架要求剧 `auditStatus = 'APPROVED'`
+  —— 而它刚被推成 `REJECTED`，**超管点「重新上架」会被拒**，
+  得先走一遍「撤回 → 重新提审 → 全剧重审」
+- `b07-interaction` 5.4 的举报下架（置集 `REJECTED` 后靠 `APPROVED` 条件排除）
+  也会被牵连
 
-**判据用 `publishedAt IS NOT NULL`，不是当前状态** —— 因为「下架 → 撤回」后
-剧会变成 `DRAFT`，但它显然已经上线过了。
+结论不变（**剧状态不该被增量集推翻**），但论据是「整剧消失 + 重新上架被拒」，
+不是「状态自相矛盾」。
+
+⚠️ **判据是 `publishedAt IS NOT NULL` 且 `auditStatus = 'APPROVED'` 的合取**，
+**不是**只判 `publishedAt`。这正是 `recompute` 分支 ① 的早退条件
+（`drama-status.service.ts`，由 4 条 spec 锁死）：
+
+```ts
+// ✅ 实际实现：合取
+if (drama.publishedAt !== null && drama.auditStatus === 'APPROVED') return;
+
+// ❌ 只判 publishedAt —— 这会让「下架重审」**永久死锁**：
+//    剧上线过 → 下架 → 撤回（剧变 DRAFT，publishedAt 保留）→ 重新提审 →
+//    审核通过 → 每次都早退 → **剧永远回不到 APPROVED**，
+//    而重新上架要求 APPROVED、再撤回要求 PENDING/APPROVED+OFFLINE、
+//    提交因集已过审不命中、删除因有用户数据被拒 —— 没有任何出路。
+```
+
+⚠️ **不要照抄早期稿的「判据用 `publishedAt IS NOT NULL`」** ——
+那正是被修掉的那版规则，`b03-content` 5.15 花了一整段论证它为什么会死锁。
 
 ### 6.4 队列的过滤条件
 
 #### `level=drama`（按剧聚合）
 
+⚠️ **不能用 `groupBy`** —— 实测 Prisma 7 下它**既不支持关系计数、
+也不支持关系聚合**（`_count: { episodes: true }` 报
+`Unknown field 'episodes' for select statement on model DramaCountAggregateOutputType`），
+而响应样例要的 `title` / `cover` / `pendingCount` / `submittedAt`
+一个都拿不到。且一旦要分页就会撞上「带 `take` 时 `orderBy` 只能是 `by` 里的字段」。
+**用 `findMany` + 过滤的 `_count`**：
+
 ```ts
-await prisma.drama.groupBy({
-  by: ['id'],
+const pendingWhere = { auditStatus: 'PENDING', mediaStatus: 'READY' } as const;
+
+const rows = await prisma.drama.findMany({
   where: {
     auditStatus: 'PENDING',
-    // 至少有一集待审（避免出现空条目）
-    episodes: { some: { auditStatus: 'PENDING', mediaStatus: 'READY' } },
+    episodes: { some: pendingWhere },        // 至少有一集待审，避免空条目
   },
+  include: {
+    _count: { select: { episodes: { where: pendingWhere } } },   // → pendingCount
+    creator: { select: { nickname: true } },                     // → creatorName
+    // ⚠️ 取「最先提交的那一集」的时刻，用于排序与 waitHours
+    episodes: {
+      where: pendingWhere,
+      orderBy: { updatedAt: 'asc' },   // ⚠️ updatedAt，见 6.6
+      take: 1,
+      select: { updatedAt: true },
+    },
+  },
+  take: query.take,
+  skip: query.skip,
 });
 ```
+
+⚠️ **排序与分页**：`§6.6` 要求按等待时长升序，而它取自那个 `take: 1` 的子查询 ——
+`findMany` 的 `orderBy` **不能跨关系排序**。两个可行做法：
+
+- **A**：`dramaEpisode.groupBy({ by: ['dramaId'], _min: { updatedAt: true } })`
+  拿到每个剧的最早时刻（实测可用，**但不能带 `take`** —— 同上那条限制），
+  在内存里排序后再对 `dramaId` 列表分页，最后按 id 取剧的详情；
+- **B**：直接 `$queryRaw` 一条带 `JOIN` + `ORDER BY MIN(...)` 的 SQL。
+
+MVP 数据量下 A 够用，实现时**必须二选一并写清**，不能留白。
+
+⚠️ **已知全表扫描**：`drama_episode` 只有 `@@index([dramaId, shelfStatus])`，
+而这里按 `auditStatus + mediaStatus` 过滤。MVP 量级无所谓，
+量级上来后需要补索引 —— 免得后来者把它当 bug。
+
+> ⚠️ **一个可达的错位状态**：集已 `PENDING` 时剧被超管下架，
+> 该集**两个队列都不再匹配**（场景 A 要求剧 `PENDING`、场景 B 要求剧 `ONLINE`），
+> 但已打开页面的审核员仍能提交 `review` → 写出「剧 `OFFLINE` + 集 `ONLINE`」。
+> **不是漏洞**（`c05-play` 的剧级双保险会挡住播放，重新上架也会恢复它），
+> 在这里说明只是避免后来者误判成 bug。
 
 #### `level=episode`（按集展开）
 
@@ -287,7 +391,20 @@ where: {
 
 ### 6.6 审核列表按「等待时长」升序
 
-先提交的先审。用 `createdAt ASC`，列表展示「已等待 X 小时」，让管理员看到积压。
+先提交的先审。列表展示「已等待 X 小时」，让管理员看到积压。
+
+⚠️ **用 `updatedAt`，不是 `createdAt`。** `createdAt` 是**建集时间** ——
+增量集可以建好几天后才 `POST /episodes/submit`（那个接口只改
+`auditStatus`，不碰 `createdAt`），拿它算积压时长会**严重虚高**，
+而这一列的全部意义就是让管理员看到真实的积压。
+
+对**当前处于 `PENDING`** 的集，`updatedAt` 恰好等于它**进入 PENDING 的那一刻**：
+`submitDrama` 与 `submitEpisodes` 的 `updateMany` 都写这一行，
+**没有其他写入者**（b04 的 `review` 会把它改走，那时它也不再是 PENDING 了）。
+
+> schema 上**没有 `submittedAt` 列**。真要精确到「提交时刻」，
+> `drama_audit_log`（`action = 'PENDING'`，每集一条、带真实时间戳）是备选，
+> 但那要额外 join，MVP 不值得。
 
 ### 6.7 防重复审靠条件化，不靠锁
 
@@ -303,7 +420,7 @@ where: { id: { in: ids }, auditStatus: 'PENDING' },   // ← 只有仍是待审�
 —— 批量审 20 集时，可能 18 集成功、2 集已被处理。这时不该整体报错，
 应该返回 `{ processed: 18, skipped: 2 }` 让前端提示「18 集通过，2 集已被他人处理」。
 
-### 6.8 审核预览必须能播（**复用播放列表改写**）
+### 6.8 审核预览必须能播（**改写逻辑下沉到 `common/`**）
 
 「直接返回 `videoUrl`」是**播不了**的：
 
@@ -311,26 +428,96 @@ where: { id: { in: ids }, auditStatus: 'PENDING' },   // ← 只有仍是待审�
 - 即便拼上 CDN 域名，**m3u8 里的切片行是相对路径、不带签名** ——
   正是 `c05-play` 5.3 要解决的那个 403 死局
 
-**正确做法：复用 `c05-play` 的播放列表改写，但跳过付费闸门。**
+#### ⚠️ 先解决一个顺序矛盾：改写逻辑**必须**放在 `common/`
+
+`00-OVERVIEW.md` 的施工顺序是 **b03 → b04 → c03/c04 → c05**，
+而 c05 现在**一行代码都没有**（`src/modules/user/` 下只有 `auth`）。
+
+所以**不能**「由 c05 导出 `rewritePlaylist`」—— 那是反向依赖 + 逆序施工。
+改写逻辑放 `src/common/play/rewrite-playlist.ts`，**做成纯函数、依赖全部参数化**：
+
+```ts
+export interface RewriteDeps {
+  /** 把一个桶内 key 换成可公开访问的地址（CDN 签名）。b04 / c05 各传各的 */
+  signUrl: (key: string) => string;
+  /** 该集的密钥端点地址；返回 null 表示这一集没加密（m3u8 里没有 EXT-X-KEY） */
+  keyUri: (episodeId: number) => string | null;
+}
+
+export function rewritePlaylist(
+  raw: string,
+  dir: string,
+  episodeId: number,
+  deps: RewriteDeps,
+): string;
+```
+
+⚠️ **依赖必须走参数，不能在函数里读模块常量**（比如 c05 的 `KEY_ENDPOINT`
+或 CDN 配置）—— 那样两个模块就绑死了，又回到「谁导出谁」的问题。
+
+⚠️ **`c05-play.md` 的 §4「对外暴露的方法」与 §5.3 的示例要同步改**：
+那里现在写的是 `PlayService` 私有方法 + 模块常量。不改的话，c05 施工时
+**必然写第二份**，而这个函数的每一处细节（相对路径、签名、密钥行）都是踩过坑的。
+
+#### 预览的两个接口
 
 ```
-① GET /api/admin/audit/episodes/:id/preview
-     → 校验管理员身份 + 该集属于待审状态
-     → 签发 adminPreview token（含 eid + adminId + type:'preview'）
-     → 返回 { playUrl: "/api/admin/audit/playlist/:id?token=..." }
+① GET /api/admin/audit/episodes/:id/preview     ← 需要 Bearer（普通后台接口）
+     → 校验：该集存在、属于待审状态（auditStatus = PENDING）
+     → 签发 preview token
+     → 返回 { playUrl: `${PUBLIC_BASE_URL}/api/admin/audit/playlist/:id?token=...` }
 
-② GET /api/admin/audit/playlist/:id?token=...
-     → 验 token：type 必须是 'preview'，eid 必须等于路径参数
+② GET /api/admin/audit/playlist/:id?token=...   ← ⚠️ 见下面的三条约束
+     → 验 token：type 必须是 'preview'、eid 必须等于路径参数
      → **跳过 canPlay 判定**（管理员不受付费墙限制）
-     → 但**仍校验该集可播**（mediaStatus = READY）
-     → 调用与 c05 同一个 rewritePlaylist() 改写并返回
+     → 仍校验该集可播（mediaStatus = READY）→ 否则 20507
+     → 用 common 的 `rewritePlaylist()` 改写并返回
 ```
 
-**为什么不直接复用 C 端的 `/api/user/play/playlist`**：那个接口会对管理员
-跑付费闸门，管理员看到的是「未解锁」而不是视频。
+#### ⚠️ ② 有三条**照抄就会错**的约束
 
-**两个接口共享 `rewritePlaylist()` 实现，但鉴权与闸门逻辑分开。**
-这个方法放在 `common/` 或由 `c05-play` 导出，**不要在两个模块各写一份**。
+| 约束 | 不这么做会怎样 |
+|---|---|
+| **标 `@Public()`** | `AdminAuthGuard` 是全局守卫，对 `/api/admin/*` 一律要求 Bearer；而**播放器（hls.js）取播放列表时不带 `Authorization` 头** —— 接口必然 401 |
+| **不能同时标 `@RequireRole`** | `@Public()` 的路由没有 admin 身份，`RolesGuard` 会抛 `20003`。**鉴权完全由 token 承担** |
+| **用 `@Res()` 手写响应**（或 `StreamableFile`） | `ResponseInterceptor` 是全局的、只放行 `StreamableFile`，`return string` 会被包成 `{code:0,data:"#EXTM3U..."}` → **播放器收到 JSON，HLS 立刻失败**。同时要设 `Content-Type: application/vnd.apple.mpegurl` 与 `Cache-Control: no-store` |
+
+> **连带**：§八 的验收项「`CREATOR` 访问**任意**审核接口返回 `20102`」
+> 与 ② 的公开性冲突，必须改成逐接口列举（**除 `/playlist/:id` 外**）。
+
+#### ⚠️ 加密集还需要**自己的密钥端点**
+
+c05 的 `rewritePlaylist` 把 `#EXT-X-KEY` 行指向 C 端的
+`/api/user/play/key/:id`，而那个端点**必须复用 `assertPlayable`**
+（集要 `APPROVED + ONLINE`、剧要 `ONLINE + APPROVED`）。
+**待审集必然不满足** → 密钥请求被拒 → **播放列表拿到了、密钥拿不到 → 黑屏**。
+
+所以 b04 要自建 `GET /api/admin/audit/key/:id?token=`：
+
+- 同样 `@Public()` + 只认 `type: 'preview'` 的 token
+- 直接返回 `Buffer.from(episode.hlsKey)`，且**逐字照抄 c05 的三个坑**
+  （`c05-play.md:435-468`：`Buffer.from` 的入参形态、`Content-Length`、
+  `@Res()` 手写响应）
+- ⚠️ **不要**让 c05 的密钥端点接受 `type: 'preview'` —— 那等于在 c05 的
+  合规闸门上开一个口子
+
+#### token 用现成资产，不要另立第四把密钥
+
+```ts
+// src/common/auth/jwt-payload.ts 已定义 PreviewJwtPayload: { eid, aid, type: 'preview' }
+const token = this.jwt.sign(payload, {
+  secret: this.keys.playlistSecret,   // JwtKeyService 已有
+  expiresIn: '5m',                    // 审核预览是一次性的，缩短泄露窗口
+});
+```
+
+⚠️ **不新增密钥**：`JwtKeyService.assertDistinct` 只校验现有三把，
+加第四把要动 `common` 和启动断言；`type: 'preview'` 是第二道防线
+（同 `s01-upload` 复用 `adminSecret` 的先例）。
+
+⚠️ **② 回查 `aid` 的当前角色**，不能只靠 ① 签发时判 ——
+token 有 5 分钟窗口，期间管理员可能被降级
+（`AdminAuthGuard` 专门强调过「不信 token 里的 role」）。
 
 #### 安全约束
 
@@ -341,9 +528,28 @@ where: { id: { in: ids }, auditStatus: 'PENDING' },   // ← 只有仍是待审�
 | **有效期 5 分钟**（不是 2 小时） | 审核预览是一次性的，缩短泄露窗口 |
 | 仅 `SUPER_ADMIN` / `ADMIN` 可调 | `CREATOR` 不能审自己的剧 |
 
-> **「5 分钟后失效」可验证**：把 token 的 `exp` 改到过去后重放，应被拒。
+> **「5 分钟后失效」可验证**：用同一把密钥签发一个 `expiresIn: '-1s'` 的
+> token 重放，应被拒（`20506`）。
+> ⚠️ 不是「把 `exp` 改到过去」—— 那需要密钥，测试里做不到。
 
-### 6.9 审核日志
+### 6.9 两级日志：`admin_operation_log` + `drama_audit_log`
+
+#### 操作审计（`@LogAction`，`s00-common` 的强制项）
+
+`s00-common` §6.4 的高危清单里**明确列了 `AUDIT_REVIEW`**
+（「通过/驳回同一个动作码，`action` 记在 `detail` 里」），
+而 `log-action.decorator.ts` 的注释里就写着「批量接口（如 `POST /audit/review`）
+用不到 `targetIdParam`，留空即可」—— **契约早就为 b04 预留好了**。
+
+| 接口 | `action` | `targetType` |
+|---|---|---|
+| `POST /review` | `AUDIT_REVIEW` | `episode`（批量，`targetId` 为 null，方向记在 `detail.body.action`） |
+| `POST /recompute` | `REBUILD_COUNTS` | `drama` |
+
+⚠️ **不要给 `@LogAction` 加 `targetIdParam`** —— `review` 是批量的，
+路径里没有 id。
+
+#### 业务审计（`drama_audit_log`）
 
 `drama_audit_log` 逐集记录（`dramaId` / `episodeId` / `auditorId` / `action` / `remark`）。
 用 `createMany` 批量写，不要逐集 `create`。
@@ -362,7 +568,18 @@ POST /api/admin/audit/recompute   { "dramaIds": [12] }    // 仅超管
 
 **这个接口不产生审核动作，只修状态**，写 `admin_operation_log` 但不写 `drama_audit_log`。
 
+⚠️ **不存在的 `dramaId` 必须返回 `20505`，不能让它冒成 500。**
+`recompute` 内部用 `findUniqueOrThrow`，dramaId 不存在时抛 `P2025`
+—— 全局过滤器会把它映射成 **`90002` + HTTP 500**。
+一个「修复状态」的接口对着不存在的 id 报「数据库操作异常」不可接受。
+所以**调用前先查存在性**，或捕获 `isNotFound` 转成 `20505`。
+
 ## 七、错误码（本模块占用 `20500-20599`）
+
+### ⚠️ 先补 `error-code.ts`（本模块新增 7 个）
+
+`error-code.spec.ts` 有一条断言守着 `EC` 与 `ERROR_MESSAGE` 的**成对**关系，
+所以每个码都要**同时**加进两个对象。
 
 | 码 | 含义 |
 |---|---|
@@ -371,11 +588,33 @@ POST /api/admin/audit/recompute   { "dramaIds": [12] }    // 仅超管
 | `20503` | 该内容当前不是待审核状态 |
 | `20504` | 存在切片未就绪的剧集，无法通过 |
 | `20505` | 剧集不存在或不属于可审范围 |
+| **`20506`** | **预览凭证无效或已过期**（新增，见 6.8） |
+| **`20507`** | **该剧集不可预览**（`mediaStatus != READY`，新增） |
+| **`20508`** | **该剧集没有加密密钥**（新增，见 6.8 的密钥端点） |
+
+> ⚠️ **`20506`/`20507`/`20508` 不能借 C 端的 `20804`/`20805`/`20806`** ——
+> `error-code.ts` 反复申明「每个模块独占 100 个码值、禁止跨区间借码」，
+> 跨段借会让两个 App 的错误处理表互相污染。不补的后果是实现者要么借码、
+> 要么裸抛 → `90001` + HTTP 500。
+
+### ⚠️ `20503` / `20505` 必须真正接上（否则是孤儿码）
+
+早期稿只在 §6.1 用了 `20501`/`20502`/`20504`，`20503` 与 `20505`
+**任何流程都没触发过**；而 §6.1 对「id 不存在」也返回 `20502`，
+与 `20505` 的定义直接矛盾。约定：
+
+| 场景 | 用哪个码 |
+|---|---|
+| `episodeIds` 里的 id **在库里不存在** | `20505` |
+| id 存在但**不是 `PENDING`**（已被处理） | `20502` |
+| `20503` | 由 §6.8① 使用：该集存在、但不属于可预览的待审状态 |
 
 ## 八、验收标准
 
 - [ ] 通过一部剧的全部待审集后，**剧自动变 `APPROVED + ONLINE` + `publishedAt` 非空**
-- [ ] 通过后 App 端立即可搜到、可播放（无需任何其他操作）
+- [ ] **（待 c03/c08 落地后验证）** 通过后 App 端立即可搜到、可播放
+      —— ⚠️ 这两条现在**无法验证**：`c03-content` / `c08-search` 都还没实现。
+      本批能验证的是「剧变 `APPROVED + ONLINE` + `publishedAt` 非空」
 - [ ] **通过一部剧时只传了部分集的 id → 剧保持 `PENDING` + `OFFLINE`**（不可见）
 - [ ] 不填理由驳回返回 `20501`
 - [ ] 驳回某集后，该集 `auditStatus=REJECTED`、`shelfStatus=OFFLINE`、`auditRemark` 有值
@@ -390,9 +629,25 @@ POST /api/admin/audit/recompute   { "dramaIds": [12] }    // 仅超管
 - [ ] `level=drama` 的队列**不返回没有待审集的剧**
 - [ ] `level=episode` 的全局列表**不返回草稿剧的集**
 - [ ] 审核员点通过 100 集 → `drama_audit_log` **新增 100 条**（逐集粒度）
-- [ ] `CREATOR` 角色访问任意审核接口返回 `20102`
-- [ ] 审核预览地址 5 分钟后失效
+- [ ] **`CREATOR` 角色访问除 `/playlist/:id`、`/key/:id` 之外的审核接口返回 `20102`**
+      —— ⚠️ 不能写「任意接口」：那两个是 `@Public()`（播放器不发
+      `Authorization` 头），它们的安全性由 token 承担，见 6.8
+- [ ] **`/playlist/:id` 与 `/key/:id` 不带 `Authorization` 头也能访问**，且返回的是
+      **裸 m3u8 / 裸二进制**，不是 `{code,message,data}` 信封
+      —— 被 `ResponseInterceptor` 包成 JSON 的话播放器会立刻失败
+- [ ] 预览 token **用错 `type`**（拿 C 端的 playlist token 来调）→ `20506`
+- [ ] 预览 token **用同一把密钥、`expiresIn: '-1s'` 签发**后重放 → `20506`
+      （⚠️ 不是「把 `exp` 改到过去」—— 那需要密钥，测试里做不到）
+- [ ] 拿 A 集的 token 取 B 集 → `20506`
+- [ ] **签发后管理员被降级成 `CREATOR` → ② 回查角色时被拒**（不能只靠签发时判）
+- [ ] 加密集的 `/key/:id` 返回的密钥字节与库里 `hlsKey` 一致
 - [ ] `recompute` 接口能把人为改乱的剧状态修正回来
+- [ ] **`recompute` 传不存在的 `dramaId` → `20505`**（不是 `90002` + 500）
+- [ ] `POST /review` 写 `admin_operation_log`：`action = 'AUDIT_REVIEW'`、
+      `targetType = 'episode'`、`targetId` 为 `null`、方向在 `detail.body.action` 里
+- [ ] `POST /recompute` 写 `admin_operation_log`（`action = 'REBUILD_COUNTS'`）
+- [ ] **事务内并发纵深防御**：两个管理员同时通过同一集时，
+      只有一个写成功、且 `drama_audit_log` **只多一条**
 - [ ] **撤回一部「下架中」的剧后，剧状态是 `DRAFT`**（验证 5.5 的显式设置生效，没被 recompute 早退吃掉）
 - [ ] 撤回一部「待审」的剧后，剧状态同样是 `DRAFT`
 
