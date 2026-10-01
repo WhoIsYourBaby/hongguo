@@ -1,4 +1,5 @@
 import { reactive, ref, shallowRef, onMounted } from "vue";
+import { useRoute, useRouter } from "vue-router";
 
 import { message } from "@/utils/message";
 import { httpErrorMessage } from "@/utils/http-error";
@@ -31,6 +32,24 @@ export interface UsePagedListOptions<T, Q extends PageQuery> {
   fallbackMessage?: string;
   /** 是否在 `onMounted` 时自动拉一次。默认 `true` */
   immediate?: boolean;
+  /**
+   * 把筛选与分页**写进 URL query**，刷新（F5）后回到原来的位置。
+   *
+   * ⚠️ **默认关**。开启会改 URL，是**行为变化**，所以由调用方显式选择 ——
+   * 批 1 的三个页面先不动，避免「顺手加个功能」把已验证的页面改出回归。
+   *
+   * 为什么值得做：运营在几十页的剧库里翻到第 7 页，按一下 F5 就回第 1 页，
+   * 而 URL 里什么都没有、连分享给同事都做不到。
+   */
+  syncQueryToUrl?: boolean;
+  /**
+   * URL 上读回来的值**要转成数字**的键。
+   *
+   * ⚠️ 必须显式列 —— `query` 是字符串，而 `el-select` 的 `:value` 是数字，
+   * 不转的话「分类筛选」在刷新后会**显示为空**（值还在，只是选不中）。
+   * 只有那些**默认值是 `undefined`** 的键（如 `categoryId`）推断不出来，所以要手写。
+   */
+  numberKeys?: string[];
 }
 
 export function usePagedList<T, Q extends PageQuery>(
@@ -46,7 +65,42 @@ export function usePagedList<T, Q extends PageQuery>(
    */
   const list = shallowRef<T[]>([]);
 
-  const query = reactive({ ...opts.initialQuery }) as Q;
+  const router = useRouter();
+  const route = useRoute();
+
+  /**
+   * 初始值：**URL 优先**（刷新恢复），URL 上没有的键才用 `initialQuery`。
+   *
+   * ⚠️ 只认 `initialQuery` 里**声明过的键** —— 否则 URL 上随便挂个 `?foo=1`
+   * 都会被塞进请求参数发给服务端。
+   */
+  const initial = { ...opts.initialQuery } as Q;
+  if (opts.syncQueryToUrl) {
+    const numKeys = new Set(opts.numberKeys ?? []);
+    for (const k of Object.keys(initial)) {
+      const raw = route.query[k];
+      if (raw === undefined) continue;
+      const v = Array.isArray(raw) ? raw[0] : raw;
+      if (typeof v !== "string" || v === "") continue;
+      // 数字键转数字；其余保持字符串（枚举值本来就是字符串）
+      (initial as Record<string, unknown>)[k] =
+        numKeys.has(k) || typeof initial[k] === "number" ? Number(v) : v;
+    }
+  }
+
+  const query = reactive(initial) as Q;
+
+  /** 把当前筛选写回 URL。空的键不写，保持 URL 干净 */
+  function syncUrl() {
+    if (!opts.syncQueryToUrl) return;
+    const q: Record<string, string> = {};
+    for (const [k, v] of Object.entries(query)) {
+      if (v === undefined || v === null || v === "") continue;
+      q[k] = String(v);
+    }
+    // `replace` 而不是 `push` —— 翻页不该在浏览器历史里堆出一串记录
+    router.replace({ query: q });
+  }
 
   async function fetchList() {
     loading.value = true;
@@ -70,6 +124,9 @@ export function usePagedList<T, Q extends PageQuery>(
          */
         query.page = res.data.page;
         query.pageSize = res.data.pageSize;
+        // 写回后再同步 URL，否则 URL 上留的是**请求前**的越界值
+        // （服务端会夹取，例如 page=999 实际按最后一页处理）
+        syncUrl();
       } else {
         // 业务失败（20102 无权限 / 20408 分类被引用 等）—— 服务端 message 可直接展示
         list.value = [];

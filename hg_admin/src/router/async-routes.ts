@@ -1,5 +1,6 @@
 import {
   account,
+  content,
   operation,
   system,
   monitor,
@@ -415,6 +416,72 @@ const accountRouter = {
 };
 
 /**
+ * 内容管理（b03：剧库 / 剧集）。
+ *
+ * ⚠️ **受众是 `SUPER_ADMIN` + `CREATOR`** —— ADMIN 没有内容生产权
+ * （服务端 `20102`），放进来只会得到一个满是灰按钮的页面。
+ *
+ * ⚠️ `roles` **写在每一个子级上**（原因见文件头）。
+ *
+ * ⚠️ `/content/dramas/:id/episodes` 是**隐藏路由**（`showLink: false`）
+ * —— 它必须从剧库列表点进来，因为**离开 `:id` 就没有意义**。
+ * 而且它**必须 `keepAlive: false`**：列表页按路由 `name` 缓存，
+ * 同一个 `name` 配不同 `:id` 会互相污染，切剧时看到上一部剧的集。
+ * （`handleAliveRoute` 只认 `name`，不认 params。）
+ */
+const CONTENT_ROLES = ["SUPER_ADMIN", "CREATOR"];
+
+const contentRouter = {
+  path: "/content",
+  redirect: "/content/dramas",
+  meta: {
+    icon: "ri:film-line",
+    title: "menus.pureContent",
+    rank: content,
+    roles: CONTENT_ROLES
+  },
+  children: [
+    {
+      path: "/content/dramas",
+      component: "content/dramas/index",
+      name: "ContentDramas",
+      meta: {
+        icon: "ri:video-line",
+        title: "menus.pureDramas",
+        roles: CONTENT_ROLES,
+        /**
+         * ⚠️ **必须写。** 侧边栏有一条「只有一个可见子项时把父级折叠掉」的逻辑
+         * （`SidebarItem.vue` 的 `hasOneShowingChild`）—— 而 `/content` 目前
+         * **只有 `剧库` 一个可见子项**（剧集路由是 `showLink: false`）。
+         *
+         * 不写的话侧边栏会把「内容管理」整个吃掉，只留一个光秃秃的「剧库」，
+         * 于是三个业务分组里只有它不是分组（`账号管理`/`运营配置` 都有 ≥2 个子项），
+         * 看起来像是把「剧库」误放到了顶层。
+         *
+         * `showParent` 是模板给的逃生口（`SidebarItem.vue:95`）。
+         */
+        showParent: true
+      }
+    },
+    {
+      path: "/content/dramas/:id/episodes",
+      component: "content/episodes/index",
+      name: "ContentDramaEpisodes",
+      meta: {
+        title: "menus.pureEpisodes",
+        // ⚠️ 隐藏路由：不出现在侧边栏
+        showLink: false,
+        // ⚠️ 必须关掉 —— 见上面的说明
+        keepAlive: false,
+        // 高亮父菜单，否则进来后左侧没有任何选中项
+        activePath: "/content/dramas",
+        roles: CONTENT_ROLES
+      }
+    }
+  ]
+};
+
+/**
  * 运营配置（b03 批 3：分类 / 标签 / 运营位）。
  *
  * ⚠️ **为什么不并进「内容管理」**：这三类是**流量分配权**（与 `drama.sort`
@@ -494,6 +561,7 @@ const operationRouter = {
 
 export const localAsyncRoutes = [
   accountRouter,
+  contentRouter,
   operationRouter,
   systemManagementRouter,
   systemMonitorRouter,
