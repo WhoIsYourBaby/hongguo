@@ -1,0 +1,262 @@
+import { http } from "@/utils/http";
+import type { ApiResult, PageQuery, PageResult } from "./types";
+import type { AuditStatus, MediaStatus } from "./enums";
+import type { DramaStatusVo } from "./content";
+
+/**
+ * 审核中心（`b04-audit`）。
+ *
+ * 与后端 `admin-audit.controller.ts` 对应 —— **但只对应批 3 那 5 条**：
+ *
+ * | 本文件 | 服务端 | 说明 |
+ * |---|---|---|
+ * | `getQueue` | `GET /queue` | 两种口径共用一条路由 |
+ * | `getAuditDrama` | `GET /dramas/:id` | |
+ * | `reviewEpisodes` | `POST /review` | **本模块唯一的写入口** |
+ * | `listAuditLogs` | `GET /logs` | |
+ * | `recomputeDramas` | `POST /recompute` | **仅超管** |
+ *
+ * 另外三条（`episodes/:id/preview`、`playlist/:id`、`key/:id`）属于预览播放器，
+ * 不在这里 —— 它们是另一套鉴权模型（后两条是 `@Public()`），
+ * 混在一起会让「哪些要 Bearer」这件事变模糊。
+ *
+ * ## ⚠️ 审核的核心模型：**审核单元是「集」，不是「剧」**
+ *
+ * 这一点决定了本文件里几乎所有的形状：
+ *
+ * - `ReviewDto` **没有 `dramaId`** —— 剧的状态由服务端从集状态**派生**，
+ *   客户端不指定
+ * - 「整剧审核」不是另一种流程，只是「一次传该剧全部待审集的 id」
+ * - 所以 `ReviewVo.dramas` 回的是**派生后**的剧状态
+ */
+
+// ────────────────────────── 队列 ──────────────────────────
+
+/**
+ * 队列的两种口径。
+ *
+ * ⚠️ **服务端是同一个 `GET /queue`，靠这个参数分流**，
+ * 且两条分支的**响应类型完全不同**（`DramaQueueVo` vs `EpisodeQueueVo`）。
+ * 用交叉类型糊在一起会丢掉这个区别，所以下面拆成两个函数。
+ */
+export type QueueLevel = "drama" | "episode";
+
+/** 按**剧**聚合的待办（队列列表页） */
+export interface DramaQueueVo {
+  dramaId: number;
+  title: string;
+  cover: string;
+  creatorName: string;
+  /** 该剧还有多少集待审 */
+  pendingCount: number;
+  /**
+   * 该剧**最早**那集的提交时刻。
+   *
+   * ⚠️ 服务端用的是 `updatedAt` 而不是 `createdAt` —— `createdAt` 是**建集时间**，
+   * 增量集可以建好几天后才提交，拿它算积压会**严重虚高**。
+   */
+  submittedAt: string;
+  /** 已等待小时数（服务端算好的，前端**不要再自己算**） */
+  waitHours: number;
+}
+
+/** 按**集**展开的待审明细 */
+export interface EpisodeQueueVo {
+  episodeId: number;
+  dramaId: number;
+  dramaTitle: string;
+  epNo: number;
+  title: string | null;
+  durationMs: number;
+  segmentCount: number;
+  mediaStatus: MediaStatus;
+  submittedAt: string;
+  waitHours: number;
+}
+
+/** `GET /queue?level=drama` 的查询 */
+export interface QueueDramaQuery extends PageQuery {
+  level: "drama";
+}
+
+/**
+ * `GET /queue?level=episode` 的查询。
+ *
+ * ⚠️ **`dramaId` 可省略，且两种形态的过滤条件完全不同**：
+ *
+ * | `dramaId` | 场景 | 服务端过滤 |
+ * |---|---|---|
+ * | 给了 | 审某部剧的「首次上架」 | 要求**剧** `auditStatus = PENDING` |
+ * | 省略 | 全局的「待审新增集」 | 要求**剧** `ONLINE + APPROVED` |
+ *
+ * 所以「省略就是不带条件」是**错的** —— 它是一条独立的业务口径。
+ */
+export interface QueueEpisodeQuery extends PageQuery {
+  level: "episode";
+  dramaId?: number;
+}
+
+export const listDramaQueue = (query: QueueDramaQuery) =>
+  http.request<PageResult<DramaQueueVo>>("get", "/api/admin/audit/queue", {
+    params: query
+  });
+
+export const listEpisodeQueue = (query: QueueEpisodeQuery) =>
+  http.request<PageResult<EpisodeQueueVo>>("get", "/api/admin/audit/queue", {
+    params: query
+  });
+
+// ────────────────────────── 详情 ──────────────────────────
+
+export interface AuditEpisodeVo {
+  episodeId: number;
+  epNo: number;
+  title: string | null;
+  durationMs: number;
+  segmentCount: number;
+  mediaStatus: MediaStatus;
+  auditStatus: AuditStatus;
+  shelfStatus: string;
+  auditRemark: string | null;
+  /** 非 null 即「播出过」—— 也是不可删的判据（`20413`） */
+  approvedAt: string | null;
+  /** 是否加密切片。审核员据此知道要不要走 key 接口 */
+  encrypted: boolean;
+}
+
+/**
+ * 待审详情。
+ *
+ * ⚠️ **含「全部」剧集，不只待审的** —— 审核员要能看到这部剧已有的内容
+ * 来judge新集，只看待审的会失去上下文。
+ *
+ * ⚠️ **这里不含任何预览地址**。服务端刻意不签：一次签 N 个 token 会让它们
+ * **同时开始计时**，而审核员可能只看其中一集。预览按需走
+ * `GET /episodes/:id/preview`（批 6 接入）。
+ */
+export interface AuditDramaDetailVo {
+  dramaId: number;
+  title: string;
+  cover: string;
+  description: string | null;
+  creatorId: number;
+  creatorName: string;
+  auditStatus: AuditStatus;
+  shelfStatus: string;
+  publishedAt: string | null;
+  episodePriceCoin: number;
+  freeEpisodeCount: number;
+  /** 待审集数 */
+  pendingCount: number;
+  episodes: AuditEpisodeVo[];
+}
+
+export const getAuditDrama = (id: number) =>
+  http.request<ApiResult<AuditDramaDetailVo>>(
+    "get",
+    `/api/admin/audit/dramas/${id}`
+  );
+
+// ────────────────────────── 审核（唯一写入口）──────────────────────────
+
+/**
+ * 审核动作。
+ *
+ * ⚠️ **不是 Prisma 枚举** —— 它是接口层的语义，落库时才映射成
+ * `AuditStatus.APPROVED` / `REJECTED`。**小写**。
+ */
+export type ReviewAction = "approve" | "reject";
+
+export interface ReviewBody {
+  /**
+   * 要审的集。
+   *
+   * ⚠️ 服务端会**先去重**（`[...new Set(...)]`）。不去重的话 `skipped`
+   * 会多算，前端提示「N 集已被他人处理」就与事实不符。
+   * 前端仍然应该传干净的数组 —— 别依赖服务端兜底。
+   */
+  episodeIds: number[];
+  action: ReviewAction;
+  /** 驳回理由。**通过时忽略**；驳回不填 → `20501` */
+  remark?: string;
+}
+
+export interface ReviewVo {
+  /** 实际处理的集数 */
+  processed: number;
+  /** 已被他人处理的集数。**部分成功不是错误** */
+  skipped: number;
+  /** 受影响的剧的**派生后**状态，供前端直接刷新列表 */
+  dramas: DramaStatusVo[];
+}
+
+/**
+ * 通过 / 驳回。**本模块唯一的写入口。**
+ *
+ * ⚠️ **`skipped > 0` 不是失败** —— 它表示「别的审核员抢先处理了」。
+ * 提示要写成「N 集通过，M 集已被他人处理」，不要弹错误。
+ *
+ * ⚠️ 驳回**必须填理由**（`20501`）。服务端的理由是业务判定而不是 DTO 校验，
+ * 所以拿到的是 `20501` 而不是 `10001` —— 前端应当**提前拦住**空理由，
+ * 别让审核员点一次错一次。
+ */
+export const reviewEpisodes = (body: ReviewBody) =>
+  http.request<ApiResult<ReviewVo>>("post", "/api/admin/audit/review", {
+    data: body
+  });
+
+// ────────────────────────── 审核记录 ──────────────────────────
+
+export interface AuditLogVo {
+  id: number;
+  dramaId: number;
+  dramaTitle: string;
+  /** 整剧级的记录这里是 null（本模块的审核都是逐集的） */
+  episodeId: number | null;
+  auditorId: number;
+  auditorName: string;
+  /**
+   * ⚠️ 是**字符串**不是 `AuditStatus` —— 这张表(`drama_audit_log`)也记
+   * `PENDING` 这类**状态迁移**，不只记通过/驳回。筛选项只有两个值
+   * （`logs` 的 `action` 参数是 `AuditStatus`），但返回值比它宽。
+   */
+  action: string;
+  remark: string | null;
+  createdAt: string;
+}
+
+export interface ListAuditLogsQuery extends PageQuery {
+  dramaId?: number;
+  auditorId?: number;
+  /** 只看「通过」或「驳回」 */
+  action?: AuditStatus;
+}
+
+export const listAuditLogs = (query: ListAuditLogsQuery) =>
+  http.request<PageResult<AuditLogVo>>("get", "/api/admin/audit/logs", {
+    params: query
+  });
+
+// ────────────────────────── 重算（仅超管）──────────────────────────
+
+export interface RecomputeBody {
+  dramaIds: number[];
+}
+
+/**
+ * 重算剧状态。**仅超管**（`@RequireRole(SUPER_ADMIN)`）。
+ *
+ * ⚠️ **这不是审核动作，是修复工具** —— 用于「人工改库、脚本出错」之后
+ * 把 `drama.auditStatus` 与集状态的一致性修回来。
+ *
+ * ⚠️ 它**不会把剧推上线**：服务端内部固定传 `{ allowPublish: false }`。
+ * 原因是 `publishedAt` 一落库，**定价就永久锁死**了（`b03-content` 5.1）。
+ * 一个修复工具不该有这种副作用 —— UI 上要把这点讲清楚，
+ * 否则超管会以为「重算一下就能上线」。
+ */
+export const recomputeDramas = (body: RecomputeBody) =>
+  http.request<ApiResult<{ dramas: DramaStatusVo[] }>>(
+    "post",
+    "/api/admin/audit/recompute",
+    { data: body }
+  );

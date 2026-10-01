@@ -71,6 +71,7 @@ menus:
   pureAudit: Audit
   pureAuditQueue: Review Queue
   pureAuditLogs: Audit Logs
+  pureAuditRecompute: Recompute
   pureAuditDetail: Audit Detail
   pureOperation: Operations
   pureCategories: Categories

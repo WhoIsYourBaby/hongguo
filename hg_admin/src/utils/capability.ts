@@ -72,6 +72,10 @@ export const CAP = {
    * ⚠️ 本表里用 `roles` 的地方**不止一处**（还有 `dramaFinish`、
    *    `dramaWithdraw`）—— 它们都是「服务端只有 `@RequireRole`、没有对应
    *    权限串」的同一类。服务端哪天补了权限串，逐个换过去。
+   *
+   *    反例（**该用 `perms` 的时候别用 `roles`**）：`auditRecompute` 是
+   *    `@RequireRole(SUPER_ADMIN)`，而 `system:manage` 恰好就是超管专属的
+   *    权限串 —— 那就用权限串，不必开逃生口。
    */
   dramaFreeEpisodes: { roles: ["SUPER_ADMIN"] },
 
@@ -82,12 +86,27 @@ export const CAP = {
 
   // ── 运营配置（服务端：SUPER_ADMIN, ADMIN）──
   dramaSort: { perms: ["drama:sort"] },
+
+  // ────────────────────────── b04 审核中心 ──────────────────────────
+  //
+  // ⚠️ 服务端的 `admin-audit.controller.ts` 对 queue / review / logs / dramas/:id
+  //    都是 `@RequireRole(SUPER_ADMIN, ADMIN)`，而 `permissions.ts` 里
+  //    **只有 `audit:review` 一个权限串**覆盖这组角色 —— 所以这四条共用它。
+  //
+  //    这与「撤回借用 drama:submit」那条不同：那里是两个**语义不同**的动作
+  //    恰好同角色；这里 queue/logs 本来就是「审核权」的一部分
+  //    （有审核权才能看待审队列和审核记录），借它是**语义正确**的。
+
+  /** 待审队列（`GET /audit/queue`） */
+  auditQueue: { perms: ["audit:review"] },
+  /** 通过 / 驳回（`POST /audit/review`）—— 本模块唯一的写入口 */
+  auditReview: { perms: ["audit:review"] },
+  /** 审核记录（`GET /audit/logs`） */
+  auditLogs: { perms: ["audit:review"] },
+
   categoryWrite: { perms: ["category:write"] },
   tagWrite: { perms: ["tag:write"] },
-  bannerWrite: { perms: ["banner:write"] },
-
-  // ── 审核（服务端：SUPER_ADMIN, ADMIN）──
-  auditReview: { perms: ["audit:review"] }
+  bannerWrite: { perms: ["banner:write"] }
 } as const;
 
 export type CapKey = keyof typeof CAP;

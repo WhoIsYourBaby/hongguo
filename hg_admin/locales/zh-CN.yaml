@@ -73,6 +73,7 @@ menus:
   pureAudit: 审核中心
   pureAuditQueue: 待审队列
   pureAuditLogs: 审核记录
+  pureAuditRecompute: 重算剧状态
   pureAuditDetail: 审核详情
   # ── b03 运营配置（仅 SUPER_ADMIN + ADMIN 可见）──
   pureOperation: 运营配置

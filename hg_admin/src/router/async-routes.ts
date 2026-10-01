@@ -1,5 +1,6 @@
 import {
   account,
+  audit,
   content,
   operation,
   system,
@@ -482,6 +483,83 @@ const contentRouter = {
 };
 
 /**
+ * 审核中心（b04：待审队列 / 详情 / 记录 / 重算）。
+ *
+ * ⚠️ **受众是 `SUPER_ADMIN` + `ADMIN`** —— 与内容管理**正好互补**
+ * （那边是 SUPER_ADMIN + CREATOR）。审核员**只审不改**：
+ * 详情页不提供任何字段编辑，理由见 `audit/dramas/detail.vue`。
+ *
+ * ⚠️ `roles` **写在每一个子级上**（原因见文件头：`formatFlatteningRoutes`
+ * 会把父级 meta 丢掉，父级那份 `roles` 守不住 URL）。
+ *
+ * ⚠️ `recompute` 是**仅超管**的一项，所以它对 ADMIN 不可见 ——
+ * 于是 ADMIN 的可见子项是「待审队列 + 审核记录」共 **2 个**，
+ * 刚好躲开侧边栏「只有一个可见子项就折叠父级」的规则
+ * （`SidebarItem.vue` 的 `hasOneShowingChild`）。
+ */
+const AUDIT_ROLES = ["SUPER_ADMIN", "ADMIN"];
+
+const auditRouter = {
+  path: "/audit",
+  redirect: "/audit/queue",
+  meta: {
+    icon: "ri:shield-check-line",
+    title: "menus.pureAudit",
+    rank: audit,
+    roles: AUDIT_ROLES
+  },
+  children: [
+    {
+      path: "/audit/queue",
+      component: "audit/queue/index",
+      name: "AuditQueue",
+      meta: {
+        icon: "ri:inbox-archive-line",
+        title: "menus.pureAuditQueue",
+        roles: AUDIT_ROLES
+      }
+    },
+    {
+      path: "/audit/logs",
+      component: "audit/logs/index",
+      name: "AuditLogs",
+      meta: {
+        icon: "ri:history-line",
+        title: "menus.pureAuditLogs",
+        roles: AUDIT_ROLES
+      }
+    },
+    {
+      path: "/audit/recompute",
+      component: "audit/recompute/index",
+      name: "AuditRecompute",
+      meta: {
+        icon: "ri:refresh-line",
+        title: "menus.pureAuditRecompute",
+        // ⚠️ 仅超管 —— 与服务端 `@RequireRole(SUPER_ADMIN)` 一致
+        roles: ["SUPER_ADMIN"]
+      }
+    },
+    {
+      path: "/audit/dramas/:id",
+      component: "audit/dramas/detail",
+      name: "AuditDramaDetail",
+      meta: {
+        title: "menus.pureAuditDetail",
+        // ⚠️ 隐藏路由：必须从队列点进来，离开 `:id` 没有意义
+        showLink: false,
+        // ⚠️ 同剧集页：列表按路由 `name` 缓存，同一 name 配不同 `:id`
+        //    会互相污染，切剧时看到上一部剧的集
+        keepAlive: false,
+        // 高亮父菜单，否则进来后左侧没有任何选中项
+        activePath: "/audit/queue",
+        roles: AUDIT_ROLES
+      }
+    }
+  ]
+};
+
+/**
  * 运营配置（b03 批 3：分类 / 标签 / 运营位）。
  *
  * ⚠️ **为什么不并进「内容管理」**：这三类是**流量分配权**（与 `drama.sort`
@@ -562,6 +640,7 @@ const operationRouter = {
 export const localAsyncRoutes = [
   accountRouter,
   contentRouter,
+  auditRouter,
   operationRouter,
   systemManagementRouter,
   systemMonitorRouter,
