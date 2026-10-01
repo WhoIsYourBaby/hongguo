@@ -102,7 +102,10 @@ function makeService(
     if (opts.updateThrows) throw opts.updateThrows;
     return categoryRow({ ...opts.category, ...(args.data as Partial<FakeCategory>) });
   });
-  const categoryDelete = vi.fn(async () => {
+  // ⚠️ 形参要声明出来 —— 事务里的 wrapper 会把它连入参一起调用，
+  //    写成 0 参 `vi.fn(async () => …)` 会让下面的 `mock.calls[0]![0]`
+  //    变成 `TS2493: Tuple type '[]' of length '0' has no element at index '0'`
+  const categoryDelete = vi.fn(async (..._args: unknown[]) => {
     if (opts.deleteThrows) throw opts.deleteThrows;
     return categoryRow();
   });
@@ -122,7 +125,6 @@ function makeService(
 
   /** 事务内的调用顺序（删分类必须「先锁行 → 再数引用 → 后删除」） */
   const calls: string[] = [];
-  const txRef: { current: Record<string, unknown> | null } = { current: null };
 
   const prisma = {
     category: {
@@ -172,7 +174,6 @@ function makeService(
             }),
           },
         };
-        txRef.current = tx as unknown as Record<string, unknown>;
         return fn(tx);
       },
     ),
@@ -181,7 +182,6 @@ function makeService(
   return {
     service: new AdminTaxonomyService(prisma),
     calls,
-    txRef,
     categoryCreate,
     categoryUpdate,
     categoryDelete,
@@ -335,7 +335,9 @@ describe('AdminTaxonomyService', () => {
     it('⚠️ 更新时重名 → `20419`，且查重**排除自己**', async () => {
       // 改 icon 时把 name 原样回传是常见的前端行为；
       // 不排除自己的话「保存」会撞上自己的名字
-      const findFirst = vi.fn(async () => null);
+      // ⚠️ 形参要声明 —— 下面要读 `mock.calls[0]![0]` 断言 where 的内容，
+      //    写成 0 参 mock 会得到 `TS2493: Tuple type '[]' of length '0'`
+      const findFirst = vi.fn(async (..._args: unknown[]) => null);
       const prisma = {
         category: {
           findUnique: vi.fn(async () => categoryRow()),

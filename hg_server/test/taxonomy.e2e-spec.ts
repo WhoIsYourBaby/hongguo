@@ -28,7 +28,12 @@ import { CosService } from '../src/common/storage/cos.service.js';
  * `ResponseInterceptor` 统一了状态码 —— 写 201 会得到
  * 「expected 201, got 200」这种与被测逻辑无关的失败。
  */
-describe('AdminTaxonomy (e2e)', { timeout: 30_000, hookTimeout: 30_000 }, () => {
+// ⚠️ **`hookTimeout` 不能写在 `describe` 的 options 里** —— vitest 4 的
+//    `SuiteOptions` 只 extends `TestOptions`（`timeout` / `retry` / `tags` …），
+//    没有 `hookTimeout`。写了不会报运行时错，但被**静默忽略**，
+//    而且让 `tsc --noEmit` 在这一行变红（`nest build` 排除了 test/，
+//    所以一直没被发现）。`hookTimeout` 由 `vitest.config.e2e.ts` 统一设置。
+describe('AdminTaxonomy (e2e)', { timeout: 30_000 }, () => {
   let app: INestApplication;
   let prisma: PrismaService;
   let cos: CosService;
@@ -92,7 +97,10 @@ describe('AdminTaxonomy (e2e)', { timeout: 30_000, hookTimeout: 30_000 }, () => 
    *
    * 修法是**先登记、后断言** —— 请求发出去了，就要按「可能已经成功」处理。
    */
-  function track(list: number[], res: { body?: { data?: { id?: unknown } } }): number {
+  function track(
+    list: number[],
+    res: { body?: { code?: number; data?: { id?: unknown } } },
+  ): number {
     const id = res.body?.data?.id;
     if (typeof id === 'number') {
       list.push(id);
@@ -311,6 +319,11 @@ describe('AdminTaxonomy (e2e)', { timeout: 30_000, hookTimeout: 30_000 }, () => 
         .send({ title: `越权探针运营位-${suffix}`, image: img, position: 'HOME' })
         .expect(200);
       const bannerId = track(bannerIds, banner);
+      // ⚠️ 必须紧跟 `expect(code)` —— `track` 在「没有 data.id」时返回 undefined，
+      //    而后面的 `PUT /banners/undefined` 会被 `ParseIntPipe` 拦成 400，
+      //    断言打出「应被拒: expected 10001 to be 20102」，把锅甩给守卫。
+      //    真因是这次创建没成功，该由这一行来报
+      expect(banner.body.code).toBe(0);
 
       const probes: Array<[string, string, object?]> = [
         ['post', `${API}/categories`, { name: 'x' }],
@@ -453,6 +466,27 @@ describe('AdminTaxonomy (e2e)', { timeout: 30_000, hookTimeout: 30_000 }, () => 
         .expect(200);
 
       expect(res.body.code).toBe(20418);
+    });
+
+    it('⚠️ `{"tagIds": null}` = **清空全部标签**（不是 500，也不是忽略）', async () => {
+      // ⚠️ `tagIds` 是关联表（不是列），语义靠实现细节成立：
+      //    `new Set(null)` 是**空集**（不抛），于是「删光关联、不建新的」
+      //    —— 与 `categoryId: null` 的「清空」语义自洽。
+      //    钉住它，免得将来有人把 `dto.tagIds !== undefined` 改成 `!= null`
+      //    之后，「清空」悄悄变成「忽略」而没人发现。
+      const tagId = await makeTag(`待清空标签-${suffix}`);
+      const dramaId = await seedDrama();
+      await prisma.dramaTag.create({ data: { dramaId, tagId } });
+
+      const res = await request(app.getHttpServer())
+        .put(`${API}/dramas/${dramaId}`)
+        .set('Authorization', `Bearer ${superToken}`)
+        .send({ tagIds: null })
+        .expect(200);
+
+      expect(res.body.code).toBe(0);
+      const left = await prisma.dramaTag.count({ where: { dramaId } });
+      expect(left, '标签应被清空').toBe(0);
     });
 
     it('⚠️ 可空列的 `null` 仍要放行（它是「清空」的表达方式）', async () => {
@@ -752,6 +786,7 @@ describe('AdminTaxonomy (e2e)', { timeout: 30_000, hookTimeout: 30_000 }, () => 
         })
         .expect(200);
       const bannerId = track(bannerIds, created);
+      expect(created.body.code, '运营位没建成，后续断言不可信').toBe(0);
 
       const del = await request(app.getHttpServer())
         .delete(`${API}/dramas/${dramaId}`)
@@ -855,6 +890,7 @@ describe('AdminTaxonomy (e2e)', { timeout: 30_000, hookTimeout: 30_000 }, () => 
         .send({ title: `审计运营位-${suffix}`, image: img, position: 'HOME' })
         .expect(200);
       track(bannerIds, banner);
+      expect(banner.body.code, '运营位没建成，后续断言不可信').toBe(0);
 
       const bannerLog = await waitForLog(
         { action: 'CREATE_BANNER' },

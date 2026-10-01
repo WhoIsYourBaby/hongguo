@@ -28,7 +28,12 @@ import { CosService } from '../src/common/storage/cos.service.js';
 // ⚠️ 本 spec 连的是**远程** MySQL，一个用例动辄十几次往返 —— 5s 会掐断
 //    进行中的请求，而**掐断留下的数据库行锁会把 `afterAll` 也堵死**。
 //    只给这个文件放宽，不动全局配置（见 `vitest.config.e2e.ts` 的说明）。
-describe('AdminContent (e2e)', { timeout: 30_000, hookTimeout: 30_000 }, () => {
+// ⚠️ **`hookTimeout` 不能写在 `describe` 的 options 里** —— vitest 4 的
+//    `SuiteOptions` 只 extends `TestOptions`（`timeout` / `retry` / `tags` …），
+//    没有 `hookTimeout`。写了不报运行时错，但被**静默忽略**，
+//    且让 `tsc --noEmit` 在这一行变红（`nest build` 排除了 `test/`，
+//    所以一直没被发现）。hook 超时由 `vitest.config.e2e.ts` 统一设置。
+describe('AdminContent (e2e)', { timeout: 30_000 }, () => {
   let app: INestApplication;
   let prisma: PrismaService;
   let cos: CosService;
@@ -241,6 +246,17 @@ describe('AdminContent (e2e)', { timeout: 30_000, hookTimeout: 30_000 }, () => {
           [method as 'post'](path)
           .set('Authorization', `Bearer ${adminToken}`)
           .send(body ?? {});
+
+        // ⚠️ **守卫失灵时 `POST /dramas` 会真的建出一部剧**（那正是探针的用途），
+        //    不登记的话 `afterAll` 删不掉它，会跨轮累积 —— 而且没有任何唯一
+        //    约束拦得住同名剧。这与 `taxonomy.e2e-spec.ts` 里修的是同一类问题。
+        //    （同循环里的 `POST /dramas/:id/episodes` 会建集，但它靠
+        //    `dramaEpisode.deleteMany({ dramaId: { in: dramaIds } })` 兜住了。）
+        const createdId = res.body?.data?.id;
+        if (path.endsWith('/dramas') && typeof createdId === 'number') {
+          dramaIds.push(createdId);
+        }
+
         expect(res.body.code, `${method.toUpperCase()} ${path}`).toBe(20102);
       }
     });

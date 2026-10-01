@@ -49,14 +49,29 @@ class ProbeDto {
   note?: string;
 }
 
-/** 跑一遍真实的 transform + validate（与 `ValidationPipe` 同一条路径） */
+/**
+ * 跑一遍真实的 transform + validate（与 `ValidationPipe` 同一条路径）。
+ *
+ * ⚠️ **必须把实例也返回出去。** `whitelist: true` 会把 DTO 上不存在的属性
+ * **整个剥掉**，于是「某字段被改名/删掉」时 `errorsOf(cls, {[field]: null})`
+ * 会返回 `[]` —— 在 `nullable`（期望放行）那一侧，`not.toContain(field)`
+ * 就成了**恒真**，守卫无声失效。返回实例才能先确认字段真的在。
+ */
+async function probeOf(
+  cls: new () => object,
+  body: Record<string, unknown>,
+): Promise<{ instance: object; fields: string[] }> {
+  const instance = plainToInstance(cls, body);
+  const errors = await validate(instance, { whitelist: true });
+  return { instance, fields: errors.map((e) => e.property) };
+}
+
+/** 只要错误字段列表时的简写 */
 async function errorsOf(
   cls: new () => object,
   body: Record<string, unknown>,
 ): Promise<string[]> {
-  const instance = plainToInstance(cls, body);
-  const errors = await validate(instance, { whitelist: true });
-  return errors.map((e) => e.property);
+  return (await probeOf(cls, body)).fields;
 }
 
 describe('IsOptionalButNotNull', () => {
@@ -152,7 +167,17 @@ describe('⚠️ 各 DTO 的 NOT NULL 列都拒绝 `null`（回归守卫）', ()
   it.each(cases)(
     '%s.%s（%s）',
     async (cls, field, nullable) => {
-      const fields = await errorsOf(cls, { [field]: null });
+      const { instance, fields } = await probeOf(cls, { [field]: null });
+
+      // ⚠️ **先确认字段真的存在**。`whitelist: true` 会剥掉 DTO 上不存在的
+      //    属性，字段一旦被改名/删掉，下面 `nullable` 那一侧的
+      //    `not.toContain` 就变成恒真 —— 这条守卫会**无声失效**，
+      //    而它守的恰恰是「可空列不能被误改成拒绝 null」。
+      expect(
+        Object.hasOwn(instance, field),
+        `${field} 不在 ${cls.name} 上（被改名或删掉了？）`,
+      ).toBe(true);
+
       if (nullable) {
         // 可空列：`null` 必须放行 —— 它是「清空」的表达方式
         expect(fields, `${field} 是可空列，不该拒绝 null`).not.toContain(field);
