@@ -38,6 +38,18 @@ export const CAP = {
    * **没有对应的权限串** —— 与 `dramaFreeEpisodes` 同一种情况，用 `roles` 逃生口。
    */
   dramaFinish: { roles: ["SUPER_ADMIN", "CREATOR"] },
+
+  /**
+   * 撤回审核（`POST /dramas/:id/withdraw`）。
+   *
+   * ⚠️ **不要图省事借用 `dramaSubmit`。** 两者今天恰好是同一组角色
+   * (`SUPER_ADMIN, CREATOR`)，但那是**巧合**，不是约束：
+   * 服务端撤回只有 `@RequireRole`、**没有对应权限串**，而 `drama:submit`
+   * 是「提交」的权限。将来若把 `drama:submit` 加给第三个角色，
+   * 撤回会**跟着一起打开**，而服务端仍然只认超管与创作者
+   * —— 那就变成了真正的「显示可点、点了必 20102」。
+   */
+  dramaWithdraw: { roles: ["SUPER_ADMIN", "CREATOR"] },
   episodeWrite: { perms: ["episode:write:own"] },
   episodeUpload: { perms: ["episode:write:own"] },
 
@@ -57,7 +69,9 @@ export const CAP = {
    * ⚠️ **不要借用 `content:offline`** —— 语义不同，将来给某个角色
    * 加上下架权时会**连带把免费集数也开出去**，而免费集数是转化率杠杆。
    *
-   * 这是本表里**唯一**用 `roles` 的地方。服务端哪天补了权限串，把它换过去。
+   * ⚠️ 本表里用 `roles` 的地方**不止一处**（还有 `dramaFinish`、
+   *    `dramaWithdraw`）—— 它们都是「服务端只有 `@RequireRole`、没有对应
+   *    权限串」的同一类。服务端哪天补了权限串，逐个换过去。
    */
   dramaFreeEpisodes: { roles: ["SUPER_ADMIN"] },
 

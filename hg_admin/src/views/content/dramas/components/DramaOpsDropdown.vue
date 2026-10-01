@@ -61,7 +61,7 @@ function hint(a: { ok: boolean; reason: string }): string {
 
         <!-- 撤回 -->
         <el-dropdown-item
-          v-if="ops.can('dramaSubmit')"
+          v-if="ops.can('dramaWithdraw')"
           :disabled="!avail.withdraw.ok"
           :title="hint(avail.withdraw)"
           :command="() => ops.withdraw(props.drama)"

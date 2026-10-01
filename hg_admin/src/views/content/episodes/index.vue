@@ -150,9 +150,27 @@ function deletable(row: EpisodeVo): boolean {
  * `mediaStatus !== 'READY'` 是整批抛 `20414`（`admin-content.service.ts`），
  * 而不是跳过那一行。判据就在行数据里（同表「切片」列展示的就是它），
  * 与同表 `deletable()` 对删除的提前置灰保持一致。
+ *
+ * ⚠️ 已知瑕疵（element-plus 内部行为，**不是本页的 bug**）：
+ * 当**整表一行都不可勾**时（例如新建的剧一集都没传切片），点表头全选会让
+ * 复选框显示成「已勾」但实际什么都没选中 —— `_toggleAllSelection` 会先无条件
+ * `isAllSelected = true`，随后因 `selectable` 一行都加不进去，而
+ * `updateAllSelected()` 要等 data 变化才回正。**仅视觉**：
+ * 「提交增量集」按钮绑的是 `selected.length`，仍然正确置灰。
  */
 function selectable(row: EpisodeVo): boolean {
   return row.mediaStatus === "READY";
+}
+
+/**
+ * 「重置」= 清筛选 + **重拉剧**。
+ *
+ * ⚠️ 重拉剧是这按钮的一半职责：`loadDrama` 网络失败时会留在原页
+ * （不跳转是有意的），`drama` 为 null 会让「提交增量集」「调整顺序」永久置灰。
+ */
+function onReload() {
+  onReset();
+  loadDrama();
 }
 
 async function onDelete(row: EpisodeVo) {
@@ -317,7 +335,13 @@ function onReordered() {
         <el-button type="primary" :loading="loading" @click="onSearch">
           查询
         </el-button>
-        <el-button @click="onReset">重置</el-button>
+        <!--
+          ⚠️ 这里**顺带重拉剧**，不是多余的。`loadDrama` 网络失败时会**留在原页**
+             （这是有意的，见其注释），此时 `drama` 为 null，
+             `canSubmitEpisodes` / `reorderable` 会一直是 false ——
+             没有这个重试口，运营得整页刷新才能恢复。
+        -->
+        <el-button @click="onReload">重置</el-button>
       </el-form-item>
     </el-form>
 
