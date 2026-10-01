@@ -33,7 +33,11 @@ import {
  * | `CREATOR` | 创作者，只能管自己的作品 |
  *
  * 路由守卫（`src/router/index.ts`）与 `filterNoPermissionTree` 都按这个
- * 数组与登录后存下的 `roles` 求交集，**对不上就整条菜单不出现**。
+ * 数组与登录后存下的 `roles` 求交集。
+ *
+ * ⚠️ **`roles` 要写在每一个子级（叶子）路由的 `meta` 上。** 只写父级的话
+ * 菜单会正确隐藏、但**直接输 URL 能进** —— 原因见 `operationRouter` 的注释
+ * （`formatFlatteningRoutes` 会拍平嵌套，父级不进 `to.matched`）。
  */
 
 /** 演示页（iframe / tabs / 权限演示）对三个角色都开放 */
@@ -417,15 +421,34 @@ const accountRouter = {
  * 的推荐加权同类），受众是 ADMIN + 超管；而内容生产只给 CREATOR + 超管。
  * 服务端三个 controller 同挂 `/api/admin/content`，但**前端菜单按角色受众切**。
  *
- * ⚠️ `roles` **只写在父级**。Vue Router 4 的 `route.meta` 是 matched 记录
- * **合并**的结果（子覆盖父）—— 子级再写一次会静默打开父级的限制。
- * （`accountRouter` 写在了子级，效果是父菜单对无权限角色仍在、点进去是空的，
- * 那是既有的小瑕疵，新路由不沿用。）
+ * ⚠️⚠️ `roles` **必须写在每一个子级上**，父级那份**守不住 URL**。
  *
- * ⚠️ 父级**必须显式写 `redirect`**：`router/utils.ts` 的 `addAsyncRoutes`
- * 会在角色过滤**之前**把没写 redirect 的父级指向 `children[0].path` ——
- * 那是角色盲的，将来调整 children 顺序会让某个角色被送进 403。
+ * 机制（实测，2026-10-01）：`router/utils.ts` 的 `formatFlatteningRoutes`
+ * 会在注册前把嵌套路由**拍平**，父子各自 `addRoute` 成**平级**记录。
+ * 于是访问 `/operation/categories` 时 `to.matched` 里**只有子路由**，
+ * 父级的 `meta` 根本不参与合并 —— Vue Router 4 那句「子覆盖父」在这里
+ * **不成立**，因为压根没有「父」。
+ *
+ * 而守卫是这么写的（`router/index.ts:171`）：
+ * ```ts
+ * if (to.meta?.roles && !isOneOfArray(to.meta.roles, userInfo?.roles)) next({path:"/error/403"})
+ * ```
+ * 子级没写 `roles` → `to.meta.roles` 是 `undefined` → **整个条件短路，直接放行**。
+ * 实测：CREATOR 直接输 `#/operation/categories` 能**完整渲染出分类管理页**
+ * （`accountRouter` 因为写在子级，同样条件下正确落到 403）。
+ *
+ * 菜单侧不受影响 —— `filterNoPermissionTree` 跑在**未拍平**的树上，
+ * 父级那份 `roles` 照常生效，所以症状是「菜单里看不见，但输 URL 能进」。
+ *
+ * ⚠️ 前端拦住也只是 UX（给出 403 页而不是「页面能开、接口全报错」），
+ * **真正的边界永远是服务端的 `@RequireRole`**。
+ *
+ * ⚠️ 父级**必须显式写 `redirect`**：`addAsyncRoutes` 会在角色过滤**之前**
+ * 把没写 redirect 的父级指向 `children[0].path` —— 那是角色盲的，
+ * 将来调整 children 顺序会让某个角色被送进 403。
  */
+const OPERATION_ROLES = ["SUPER_ADMIN", "ADMIN"];
+
 const operationRouter = {
   path: "/operation",
   redirect: "/operation/categories",
@@ -433,26 +456,38 @@ const operationRouter = {
     icon: "ri:apps-2-line",
     title: "menus.pureOperation",
     rank: operation,
-    roles: ["SUPER_ADMIN", "ADMIN"]
+    roles: OPERATION_ROLES
   },
   children: [
     {
       path: "/operation/categories",
       component: "content/categories/index",
       name: "OperationCategories",
-      meta: { icon: "ri:price-tag-3-line", title: "menus.pureCategories" }
+      meta: {
+        icon: "ri:price-tag-3-line",
+        title: "menus.pureCategories",
+        roles: OPERATION_ROLES
+      }
     },
     {
       path: "/operation/tags",
       component: "content/tags/index",
       name: "OperationTags",
-      meta: { icon: "ri:hashtag", title: "menus.pureTags" }
+      meta: {
+        icon: "ri:hashtag",
+        title: "menus.pureTags",
+        roles: OPERATION_ROLES
+      }
     },
     {
       path: "/operation/banners",
       component: "content/banners/index",
       name: "OperationBanners",
-      meta: { icon: "ri:image-2-line", title: "menus.pureBanners" }
+      meta: {
+        icon: "ri:image-2-line",
+        title: "menus.pureBanners",
+        roles: OPERATION_ROLES
+      }
     }
   ]
 };
