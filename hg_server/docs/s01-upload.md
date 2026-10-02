@@ -652,6 +652,33 @@ async upload(@UploadedFile() file: Express.Multer.File) { ... }
 
 正确：服务端只签发**限定前缀**的临时凭证，客户端直传 COS。
 
+> ⚠️ **前置条件：桶上必须配 CORS 规则**。没配的表现：**浏览器直传全部失败** ——
+> 预检（OPTIONS）被 COS 直接 `403 AccessForbidden`
+> （「…not whitelisted by the resource's CORS spec」）+ 控制台一条 CORS error；
+> 而服务端侧一切正常（init 照常签发），排起来像玄学。
+> 2026-10-03 实测（`hongguo-1253701301` 桶未配时，`PUT` 与 `GET` 预检都 403）。
+>
+> 最少要放行的：管理后台的**源**（dev `http://localhost:8848`、e2e `http://localhost:8862`，
+> 按环境追加）、方法 `PUT`/`GET`/`HEAD`、请求头（`*` 最省事，至少要覆盖
+> `content-type` 与 `x-cos-security-token`）、暴露头 `ETag`。
+> **审核预览的 hls.js 直接取 COS 分片，吃同一条规则的 `GET`/`HEAD`。**
+>
+> ```jsonc
+> // 控制台：存储桶 → 安全管理 → 跨域访问 CORS 设置；或 PUT /?cors
+> { "CORSRules": [{
+>     "AllowedOrigins": ["http://localhost:8848", "http://localhost:8862"],
+>     "AllowedMethods": ["PUT", "GET", "HEAD", "POST"],
+>     "AllowedHeaders": ["*"],
+>     "ExposeHeaders": ["ETag", "x-cos-request-id"],
+>     "MaxAgeSeconds": 600
+> }] }
+> ```
+>
+> ⚠️ **别拿 e2e 绿推断浏览器可用**：`hg_admin` 的 e2e 上传走 `cos-nodejs-sdk-v5`
+> （Node 不执行 CORS），预览套件里对分片的检查也只看到 HTTP 状态码 ——
+> 两条路都能在「桶没配 CORS」时保持绿色，**只有真实浏览器会红**
+> （这正是 2026-10-03 那次「所有切片上传都失败」瞒过 e2e 的原因）。
+
 ### 6.2 ⚠️ 临时凭证必须限定到「单个剧集目录」
 
 ```ts
