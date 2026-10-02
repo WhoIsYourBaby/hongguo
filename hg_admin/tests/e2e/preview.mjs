@@ -190,9 +190,14 @@ try {
 
   // 分片真的能取到，且字节与上传一致
   const one = await fetchWithOrigin(segLines[0]);
+  // ⚠️ **必须连带断言 ACAO。** Node 的 fetch **不执行 CORS** —— 只看 status 的话，
+  //    「桶没配 CORS」时这条依然全绿（2026-10-03 实测踩过：浏览器直传全 403、
+  //    播放器也取不到分片，而这里一直绿）。响应头里有没有 ACAO 才是
+  //    浏览器能不能读这份响应的判据。
   check(
-    "⚠️ 分片跨源可取到（**这条挂了就说明桶的 CORS 没配**）",
-    one.status === 200 || one.status === 206,
+    "⚠️ 分片跨源可取到**且带 CORS 头**（没配桶 CORS 时这条必须红）",
+    (one.status === 200 || one.status === 206) &&
+      (one.acao === BROWSER_ORIGIN || one.acao === "*"),
     `status=${one.status} acao=${one.acao}`
   );
   check(
