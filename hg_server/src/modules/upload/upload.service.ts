@@ -42,7 +42,11 @@ const PLAYLIST_NAME = 'index.m3u8';
 const SEGMENT_EXT = '.ts';
 
 /**
- * **承载密钥材料、绝不允许上传**的文件名后缀（§3.4.1 / §3.4.3）。
+ * **绝不允许上传**的文件名后缀（§3.4.1 / §3.4.5）。
+ *
+ * `.key` 是 16 字节裸密钥（密钥唯一的本机载体）；`.manifest.json` 是工具产出的
+ * **本地清单**、不属于产物集 —— 2026-10-02 起它不再含 `keyBase64`，但**旧版
+ * 工具**产出的清单仍含，所以照旧一刀切排除。
  *
  * ⚠️ 上传端（**不在本仓库**，见 `s01-upload` 3.4.1 的两道防线表）也要按
  * 同一份名单过滤。服务端这边只有校验 12 一处消费点 —— 它是**兜底闸**，
@@ -161,6 +165,11 @@ export class UploadService {
       // 权限边界放宽到「这一集」而不是「这一版」：创作者重传时不该再申请一次
       // 新凭证，而同一集的所有历史版本目录本来就归同一个人
       resourcePrefix: `hls/${ep.dramaId}/${ep.id}/`,
+      // 切片产物只有这两类 —— 密钥类文件（`.key` / `.manifest.json`）
+      // 在 COS 层就写不进去（见 StsService.signUpload 的说明）。
+      // ⚠️ 用 `SEGMENT_EXT` 而不是字面量 `.ts`：凭证**放行**的后缀与
+      //    complete **识别**切片的后缀必须是同一个事实来源
+      suffixes: [SEGMENT_EXT, PLAYLIST_NAME],
     });
 
     return {
@@ -230,11 +239,11 @@ export class UploadService {
       //    ② STS 凭证不给 DeleteObject，客户端删不掉，而重试复用同一个 prefix
       //    → 每一次 complete 都会再次命中 10420，创作者陷入无法自救的死循环
       //
-      //  ⚠️ **`.manifest.json` 与 `.key` 同等对待。** 它同样**携带 `keyBase64`
-      //     明文密钥**（§3.4.3 原话「`manifest.json` 现在含密钥，是敏感文件」），
-      //     而它是切片目录的**兄弟文件**、本就不该出现在上传清单里。
+      //  ⚠️ **`.manifest.json` 与 `.key` 同等对待。** 它是切片目录的**兄弟
+      //     文件**、不属于上传产物集；**旧版工具**产出的清单里还含 `keyBase64`
+      //     明文密钥（2026-10-02 起工具已删该字段，但旧产物仍可能在外）。
       //     原来只认 `.key` 的话，传上来的 manifest 会**静静留在桶里没人清理** ——
-      //     与 `.key` 泄漏是同一个事故，只是换了个文件名。
+      //     旧格式与 `.key` 泄漏是同一个事故，只是换了个文件名。
       const leakedKeys = files.filter((f) =>
         SECRET_FILE_SUFFIXES.some((s) => f.key.toLowerCase().endsWith(s)),
       );
@@ -431,7 +440,14 @@ export class UploadService {
     //    创作者之间就此出现互相覆盖的能力
     const prefix = scene.prefix.endsWith('/') ? scene.prefix : `${scene.prefix}/`;
 
-    const credentials = await this.sts.signUpload({ prefix });
+    // ⚠️ 图片场景的凭证**按 scene 表推导的后缀白名单**放行（jpg/png/webp）——
+    //    在 `resolveScene` 里与 `contentTypes` 同源推导，改 scene 表即改 policy。
+    //    这组后缀不能省：白名单写死过 `.ts` + `index.m3u8`，那期间图片场景签出来的
+    //    凭证**一张图都传不上去**（COS 层 403，见 StsService.signUpload）
+    const credentials = await this.sts.signUpload({
+      prefix,
+      suffixes: scene.suffixes,
+    });
 
     return {
       prefix,

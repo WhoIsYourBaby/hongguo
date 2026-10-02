@@ -70,6 +70,14 @@ export interface ResolvedScene {
   prefix: string;
   /** 按申报的 MIME 推出的扩展名 */
   ext: string;
+  /**
+   * 该场景签发凭证时的**后缀白名单**（见 `StsService.signUpload` 的 `suffixes`）。
+   *
+   * ⚠️ 由 `contentTypes` 推导而不是各调用点自己拼 —— 这张表是「客户端能写
+   * 什么」的唯一事实来源，改表即改 policy。曾经它在签发处被硬编码成切片的
+   * `.ts`/`index.m3u8`，图片场景整类传不上去（COS 层 403、服务端无感）。
+   */
+  suffixes: string[];
 }
 
 /**
@@ -117,5 +125,10 @@ export function resolveScene(
     );
   }
 
-  return { spec, prefix: spec.prefix(actor.id), ext };
+  return {
+    spec,
+    prefix: spec.prefix(actor.id),
+    ext,
+    suffixes: Object.values(spec.contentTypes).map((e) => `.${e}`),
+  };
 }

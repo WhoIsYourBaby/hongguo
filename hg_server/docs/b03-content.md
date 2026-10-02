@@ -88,7 +88,7 @@ for (const ep of eps) {
 #### ② 执行端：`s01-upload` —— **不需要改**（已核对）
 
 **真正拦住"替换视频"的代码在 s01，不在本模块**（见 5.1 的说明）。
-核对结论：`upload.service.ts:513` 的 `assertUploadable` 与 5.1 的判据
+核对结论：`upload.service.ts` 的 `assertUploadable`（init 与 complete 共用）与 5.1 的判据
 **是同一句话**（不是"恰好安全"），所以一个字都不用动：
 
 ```ts
@@ -434,7 +434,7 @@ DRAMA_TAXONOMY_INVALID: 20418,
 >
 > ⚠️ **早期草稿把「传不了新的」的理由写成「重传要求 `mediaStatus != READY`，
 > 而它已是 READY」—— 那条规则在 `s01-upload` 里根本不存在。**
-> `episode/init` 的前置只检查 `auditStatus`（`upload.service.ts:513-530`），
+> `episode/init` 的前置只检查 `auditStatus`（`upload.service.ts` 的 `assertUploadable`），
 > **从不读 `mediaStatus`**。所以那个死锁前提是错的。
 > 真正的理由是：**审核单元是剧集，要修一集不该被迫撤回整部在架的剧**
 > —— 这跟切片状态无关。把错误理由留在文档里很危险：它很可能被照抄成一条

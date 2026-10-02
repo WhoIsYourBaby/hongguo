@@ -23,20 +23,29 @@ export interface SignUploadOptions {
   /**
    * 权限边界。默认与 `prefix` 相同；`episode/init` 传更宽的
    * `hls/{dramaId}/{episodeId}/` —— 一集的所有历史版本目录都归同一个创作者。
+   *
+   * 结尾 `/` 缺了会被自动补上（不补的话 `*` 跨 `/`，兄弟目录会被误放行）。
    */
   resourcePrefix?: string;
+  /**
+   * 可写文件名的**后缀白名单**，每条被原样拼成 policy 资源 `{base}*{条目}`。
+   * 条目**不得为空、不得含 `*` 或 `/`**（会抛错，见 `signUpload`）。
+   *
+   * ⚠️ **必填，刻意没有默认值。** 白名单是「密钥类文件在 COS 层就写不进去」
+   * 那道闸的落点（见 `signUpload` 里的说明）：给错/漏给的表现全是
+   * **客户端 403**，服务端看起来一切正常。必填让「漏给」在编译期暴露，
+   * 空串/通配这类「给错」由 `signUpload` 的条目校验兜住。
+   *
+   * 两个调用方的取值：
+   * · `episode/init` → `['.ts', 'index.m3u8']`（切片产物只有这两类）
+   * · 通用场景（`/sts`）→ 该 scene 的图片扩展名（`.jpg` / `.png` / `.webp`），
+   *   在 `upload-scene.ts` 的 `resolveScene` 里与 `contentTypes` 同源推导
+   */
+  suffixes: readonly string[];
 }
 
 /** 临时凭证有效期。切片总量不大，30 分钟足够传完一集（见 `s01-upload` 6.2） */
 const DURATION_SECONDS = 1800;
-
-/**
- * 播放列表的固定文件名。
- *
- * ⚠️ **必须与 `upload.service.ts` 的 `PLAYLIST_NAME` 一致** ——
- * 那边用它定位、这边用它放行，不一致会让 `index.m3u8` 传不上去（403）。
- */
-const PLAYLIST_NAME = 'index.m3u8';
 
 /**
  * 单个对象的大小上限（字节）—— 由 **policy 在 COS 侧强制**，不是声明式校验。
@@ -216,8 +225,9 @@ export class StsService implements OnModuleInit {
   /**
    * 签发限定到 `prefix` 的**只写**凭证。
    *
-   * `resource` 用 `{bucket}/{resourcePrefix}*` 的形式 —— 结尾的 `*` 是必须的，
-   * 少了它只能写 `.../hls/12/88/1790000000000/` 这一个"对象"（一个目录名），
+   * `resource` 的每条是 `{bucket}/{resourcePrefix}*{后缀}` 的形式 ——
+   * `{base}` 后面的 `*` 是必须的，少了它只能写
+   * `.../hls/12/88/1790000000000/` 这一个"对象"（一个目录名），
    * 而客户端要写的是它下面的文件。这个 `*` 漏掉的表现是所有上传都 403，
    * 但策略看起来完全正确。
    */
@@ -231,20 +241,30 @@ export class StsService implements OnModuleInit {
       );
     }
 
-    const resourcePrefix = opts.resourcePrefix ?? opts.prefix;
+    // ⚠️ 前缀必须以 `/` 结尾再拼 `*`：少了它 `hls/12/88` 会拼成 `hls/12/88*`，
+    //    而 `*` 跨 `/`（实测）—— 另一集目录 `hls/12/880/…` 会被一并放行。
+    //    归属校验在服务端做，凭证却越了界；调用方忘了给结尾斜杠就这里补上。
+    const declared = opts.resourcePrefix ?? opts.prefix;
+    // 空前缀会拼出谁都匹配不上的策略（该场景每次上传都 403，而策略看起来
+    // 完全正确）—— 与本文件其他守卫同一理由：静默失败换响亮失败
+    if (!declared) {
+      throw new Error('prefix / resourcePrefix 不能为空：会签出一张全拒的凭证');
+    }
+    const resourcePrefix = declared.endsWith('/') ? declared : `${declared}/`;
     const base = `qcs::cos:${this.cos.region}:uid/${this.cos.appId}:${this.cos.bucket}/${resourcePrefix}`;
 
     /**
-     * ## ⚠️ 资源**收窄成白名单形态**，不是 `{prefix}*`
+     * ## ⚠️ 资源是**调用方给定的后缀白名单**，不是 `{prefix}*`
      *
      * 早先是 `{prefix}*` —— 那允许往目录里写**任何**文件名，包括
-     * `<videoId>.key`（16 字节裸密钥）与 `*.manifest.json`（含 `keyBase64`）。
-     * 服务端只能在 `complete` 时事后发现并删除（校验 12），而那条路径
-     * **作用域更窄**：凭证可写「整集」，校验 12 只列「当前版本目录」——
-     * 传进同集**其它版本目录**的密钥，任何一次 `complete` 都不会列到它。
+     * `<videoId>.key`（16 字节裸密钥）与 `*.manifest.json`（本地清单，
+     * 旧版工具里还含 `keyBase64`）。服务端只能在 `complete` 时事后发现并
+     * 删除（校验 12），而那条路径**作用域更窄**：凭证可写「整集」，
+     * 校验 12 只列「当前版本目录」—— 传进同集**其它版本目录**的密钥，
+     * 任何一次 `complete` 都不会列到它。
      *
-     * 收窄成只允许 `.ts` 与 `index.m3u8` 之后，密钥类文件**根本写不进去**，
-     * 不依赖任何事后清理。真桶实测（`hongguo` 桶）：
+     * 收窄成白名单之后，密钥类文件**根本写不进去**，不依赖任何事后清理。
+     * 真桶实测（`hongguo` 桶，后缀为 `['.ts', 'index.m3u8']`）：
      *
      * | 目标 key | 结果 |
      * |---|---|
@@ -253,12 +273,38 @@ export class StsService implements OnModuleInit {
      * | **另一版本目录**的 `.ts`（重传要用） | 200 |
      * | `{版本目录}/evil.key` / `.manifest.json` / `movie.mp4` / `other.m3u8` | **403** |
      *
+     * ⚠️ 白名单**按调用方给**（`suffixes`）：切片是 `.ts` + `index.m3u8`，
+     * 图片场景是 `.jpg` / `.png` / `.webp`。它曾经写死成前一组，于是
+     * 图片场景（`drama_cover` / `feedback_image`）签出来的凭证**一张图都
+     * 传不上去**（每次上传都 403，而服务端看起来一切正常）—— 这正是
+     * `suffixes` 必填、由调用方按场景决定的原因。
+     *
      * ⚠️ `*` **会跨 `/`**（实测），所以子目录里的 `.ts` 也被放行 —— 可接受，
      * 校验 2 只认「直接子文件」，子目录里的切片不会污染清单。
      *
-     * ⚠️ 两个模式缺一不可：只留 `*.ts` 会让 `index.m3u8` 传不上去。
+     * ⚠️ 同理 `*index.m3u8` 是**子串模式**：`evilindex.m3u8` 也会被放行。
+     * 它不含密钥、也没有任何读取路径，可接受；要更紧可把条目换成
+     * `/index.m3u8`，但那会让 6.2 的真桶实测表失效、需要重测（见 `s01-upload` 6.2）。
+     *
+     * ⚠️ 切片路径两个后缀缺一不可：只留 `*.ts` 会让 `index.m3u8` 传不上去。
      */
-    const resource = [`${base}*.ts`, `${base}*${PLAYLIST_NAME}`];
+    // ⚠️ 白名单条目会被**原样**拼成 `{base}*{条目}`：空串会退化成裸 `{base}*`
+    //    （正是收窄掉的那个洞 —— 密钥类文件又能写进来了），含 `*` 或 `/` 的
+    //    条目要么把白名单扩大化、要么拼出谁都匹配不上的策略（全 403）。
+    //    两类都是调用方的编码错误：抛出去（500）比静默签一张过宽/全拒的
+    //    凭证强 —— 后者的表现与本次修掉的故障同形，排查成本极高。
+    if (opts.suffixes.length === 0) {
+      throw new Error('后缀白名单不能为空：签一张什么都写不进去的凭证一定是编码错误');
+    }
+    for (const suffix of opts.suffixes) {
+      if (!suffix || suffix.includes('*') || suffix.includes('/')) {
+        throw new Error(
+          `非法的后缀白名单条目 ${JSON.stringify(suffix)}：不得为空、不得含 "*" 或 "/"`,
+        );
+      }
+    }
+
+    const resource = opts.suffixes.map((suffix) => `${base}*${suffix}`);
 
     const policy = {
       version: '2.0' as const,

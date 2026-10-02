@@ -244,10 +244,13 @@ describe('initEpisodeUpload', () => {
     expect(payload['prefix']).toBe(r.prefix);
 
     // ⚠️ 权限边界是**整集**（`…/88/`）而不是**这一版**（`…/88/179…/`）——
-    //    否则创作者重传时还得再要一次凭证
+    //    否则创作者重传时还得再要一次凭证。
+    //    后缀白名单只有切片的 `.ts` + `index.m3u8` —— 密钥类文件在
+    //    COS 层就写不进去（见 StsService.signUpload 的说明）
     expect(signUpload.mock.calls[0]![0]).toEqual({
       prefix: r.prefix,
       resourcePrefix: `hls/${DRAMA_ID}/${EPISODE_ID}/`,
+      suffixes: ['.ts', 'index.m3u8'],
     });
   });
 
@@ -498,11 +501,12 @@ describe('completeEpisodeUpload', () => {
     });
 
     /**
-     * ⚠️ **`.manifest.json` 与 `.key` 同等对待** —— 它同样携带 `keyBase64`
-     * 明文密钥（§3.4.3）。只认 `.key` 的话，传上来的 manifest 会**静静留在
-     * 桶里没人清理**，与 `.key` 泄漏是同一个事故、只换了个文件名。
+     * ⚠️ **`.manifest.json` 与 `.key` 同等对待** —— 它是切片目录的兄弟文件、
+     * 不属于产物集；**旧版工具**产出的清单里还含 `keyBase64` 明文密钥
+     * （2026-10-02 起工具已删该字段）。只认 `.key` 的话，传上来的 manifest
+     * 会**静静留在桶里没人清理**，旧格式与 `.key` 泄漏是同一个事故。
      */
-    it('❗`.manifest.json` 也要删 + 拒（它同样含明文密钥）', async () => {
+    it('❗`.manifest.json` 也要删 + 拒（本地清单，旧格式还含明文密钥）', async () => {
       const { service, deleteObject } = makeService({
         objects: [
           ...defaultObjects(),
@@ -1250,7 +1254,12 @@ describe('signAdminScene / signUserScene', () => {
     const { service, signUpload } = makeService();
     const r = await service.signAdminScene(CREATOR, dto);
     expect(r.prefix).toBe(`cover/${CREATOR_ID}/`);
-    expect(signUpload).toHaveBeenCalledWith({ prefix: `cover/${CREATOR_ID}/` });
+    // ⚠️ 后缀白名单**必须**是 scene 表的图片扩展名 —— 缺了它（或写成切片
+    //    的 `.ts`）凭证在 COS 层一张图都写不进去，而这里看起来一切正常
+    expect(signUpload).toHaveBeenCalledWith({
+      prefix: `cover/${CREATOR_ID}/`,
+      suffixes: ['.jpg', '.png', '.webp'],
+    });
     expect(r.publicUrl).toBeNull();
   });
 
@@ -1276,7 +1285,10 @@ describe('signAdminScene / signUserScene', () => {
       size: 1,
     });
     expect(r.prefix).toBe('feedback/99/');
-    expect(signUpload).toHaveBeenCalledWith({ prefix: 'feedback/99/' });
+    expect(signUpload).toHaveBeenCalledWith({
+      prefix: 'feedback/99/',
+      suffixes: ['.jpg', '.png', '.webp'],
+    });
   });
 
   it('⚠️ user 为 null → 20003（不能拿 null.id 拼出 feedback/null/）', async () => {

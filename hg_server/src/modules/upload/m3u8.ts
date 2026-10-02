@@ -261,7 +261,9 @@ export function normalizeIv(iv: string): string {
  * `drama_episode.hls_key`，直到**播放时**才在密钥端点炸出一个非业务码的 500。
  *
  * 用的是**标准 base64**（不是 base64url），且必须带 `=` padding ——
- * 与工具侧 `manifest.json` 的约定一致。`Buffer.from(x, 'base64')` 对非法输入
+ * 与上传端从 `<videoId>.key` 读出字节后的编码约定一致
+ * （`hg_admin/src/utils/hls-key.ts` 的 `keyBytesToBase64`）。
+ * `Buffer.from(x, 'base64')` 对非法输入
  * **不抛错**（它会静默丢弃无法识别的字符），所以必须先做字符集与长度校验，
  * 否则 `"@@@@"` 会被安静地解成一个空 buffer。
  */

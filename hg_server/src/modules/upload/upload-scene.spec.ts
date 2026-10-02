@@ -169,5 +169,31 @@ describe('resolveScene', () => {
         expect(spec.roles ?? [], name).not.toContain(AdminRole.ADMIN);
       }
     });
+
+    /**
+     * ⚠️ 凭证的**后缀白名单**由 `contentTypes` 推导（`resolveScene` 返回，
+     * `signSceneInternal` 原样交给 `signUpload`）—— 这条把「改表即改 policy」
+     * 钉在纯函数层：将来新增 scene 或改扩展名时写错值（空串、带前导点），
+     * 必须在这里红，而不是让客户端拿着必 403 的凭证去撞 COS。
+     */
+    it('⚠️ suffixes 由 contentTypes 同源推导，且每个都形如 ".ext"', () => {
+      for (const [name, spec] of Object.entries(UPLOAD_SCENES)) {
+        // 从表自身造一个合法调用者，新场景无需在这里登记
+        const actor =
+          spec.end === 'admin'
+            ? { end: 'admin' as const, id: 1, role: spec.roles![0]! }
+            : { end: 'user' as const, id: 99 };
+        const contentType = Object.keys(spec.contentTypes)[0]!;
+        const r = resolveScene(name, contentType, 0, actor);
+
+        expect(r.suffixes, name).toEqual(
+          Object.values(spec.contentTypes).map((e) => `.${e}`),
+        );
+        for (const s of r.suffixes) {
+          // 空串会让 policy 退化成裸 `{base}*`；`..png` 这类会被 signUpload 抛错
+          expect(s, name).toMatch(/^\.\w+$/);
+        }
+      }
+    });
   });
 });

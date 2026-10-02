@@ -40,9 +40,12 @@ export class InitEpisodeUploadDto {
  */
 export class KeyMaterialDto {
   /**
-   * 工具侧 `manifest.json` 里的 `videoId`。
+   * 切片目录里 `<videoId>.key` 的文件名（去后缀），上传端本地读出。
    * **仅作溯源，不参与任何寻址** —— 密钥存在 `drama_episode.hls_key` 列里，
    * COS 上既没有也永远不会有 `keys/` 前缀（见 `s01-upload` 0.1、6.12）。
+   *
+   * ⚠️ `@MaxLength(64)`：上传端派生这个值时必须守着（超长会被 ValidationPipe
+   * 拦成 10001，而不是走到业务校验）。工具自产的 videoId 是 UUID（36 字符）。
    */
   @IsOptional()
   @IsString()

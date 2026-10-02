@@ -95,9 +95,9 @@ Prisma 7 + `@prisma/adapter-mariadb`（`src/prisma/prisma.adapter.ts`，`PrismaS
 
 **服务端不做转码** —— 切片由同仓库的离线桌面工具 `hls_tool` 生成，创作者在浏览器里持 STS 临时凭证直传 COS，文件不流经服务端。服务端侧的约定：
 
-- `init` 返回**带时间戳的版本化前缀** `hls/{dramaId}/{episodeId}/{stamp}/`（每次 `init` 都不同，否则 CDN 的 immutable 缓存会混播旧切片），并签发**限定前缀的只写**临时凭证（`StsService`，policy 只放行 `{prefix}*.ts` 与 `{prefix}*index.m3u8`，三条 condition 见 `docs/s01-upload.md` 6.2）。
+- `init` 返回**带时间戳的版本化前缀** `hls/{dramaId}/{episodeId}/{stamp}/`（每次 `init` 都不同，否则 CDN 的 immutable 缓存会混播旧切片），并签发**限定前缀的只写**临时凭证（`StsService`，policy 只放行**调用方给的后缀白名单**：切片是 `{prefix}*.ts` 与 `{prefix}*index.m3u8`，图片场景是 `*.jpg`/`*.png`/`*.webp`；`suffixes` 必填，三条 condition 见 `docs/s01-upload.md` 6.2）。
 - **密钥不上 COS**：AES-128 密钥存在数据库列 `drama_episode.hls_key`（`Bytes? @db.VarBinary(16)`），随 `complete` 的请求体提交；"是否加密"由该列是否为 null 派生，不另设布尔字段。
-- **上传清单不得含密钥材料**：`*.key` 与 `*.manifest.json`（后者也带 `keyBase64`）都要排除。三层防线：① 凭证 policy 让 COS 直接 403，② 上传端过滤，③ `complete` 的 `ListObjects` 校验兜底（`10420`，**发现即删除对象再拒绝**）。注意「切片目录 ⊃ 上传清单」—— 本地切片目录里**本来就有** `<videoId>.key`，那是工具的设计，服务端看不到它，`10420` 检查的是 COS 清单。
+- **上传清单不得含密钥材料**：`*.key`（16 字节裸密钥）与 `*.manifest.json`（本地清单，不属于产物集；旧版工具里还带 `keyBase64`）都要排除。三层防线：① 凭证 policy 让 COS 直接 403，② 上传端过滤，③ `complete` 的 `ListObjects` 校验兜底（`10420`，**发现即删除对象再拒绝**）。注意「切片目录 ⊃ 上传清单」—— 本地切片目录里**本来就有** `<videoId>.key`（密钥存 DB 的唯一本机来源，上传端直读它交给 `complete`），服务端看不到它，`10420` 检查的是 COS 清单。
 - m3u8 里的密钥 URI 必须是**字面量占位符** `URI="{KEY_URI}"`（大小写敏感、每个 m3u8 恰好一次），违反报 `10418`；带域名的绝对地址会被 `complete` 拒掉。另外 m3u8 必须满足：切片路径为纯文件名、有 `#EXT-X-PLAYLIST-TYPE:VOD`、结尾有 `#EXT-X-ENDLIST`。
 - `complete` 的**判定依据是 m3u8 里有没有 `EXT-X-KEY`，不是请求体里有没有 `key`**，四种组合分别报 `10416` / `10417`（DTO 里 `keyBase64` / `ivHex` 都是 `@IsOptional()`，就是为了让这些输入走到 Service 判而不是被管道拦成通用的 `10001`）。
 - 能否传片的判据是集的 `auditStatus`（`DRAFT` / `REJECTED` 才可传），**不是 `shelfStatus`** —— 用 `shelfStatus` 判会开出绕过审核的路径（`10409` 已因此删除，不要补回来）。

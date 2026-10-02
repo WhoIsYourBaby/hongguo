@@ -97,11 +97,22 @@ function statement(): {
   return policy.statement[0]!;
 }
 
+/**
+ * 本文件各用例自用的**输入夹具**：切片产物的后缀白名单。
+ *
+ * ⚠️ 它与生产值没有编译期联系（生产侧 `PLAYLIST_NAME` 未导出）；init 真实
+ * 传的那一份由 `upload.service.spec.ts` 的精确 `toEqual` 钉住。
+ */
+const HLS_SUFFIXES = ['.ts', 'index.m3u8'] as const;
+
 describe('StsService.signUpload', () => {
   describe('⚠️ policy 的形状（拼错了只会表现为客户端 403）', () => {
-    it('resource 的格式：qcs::cos:{region}:uid/{appId}:{bucket}/{prefix}*', async () => {
+    it('resource 的格式：qcs::cos:{region}:uid/{appId}:{bucket}/{prefix}*{后缀}', async () => {
       const svc = new StsService(fakeCos());
-      await svc.signUpload({ prefix: 'hls/12/88/179-a1b2c3/' });
+      await svc.signUpload({
+        prefix: 'hls/12/88/179-a1b2c3/',
+        suffixes: HLS_SUFFIXES,
+      });
 
       // ⚠️ **不是 `{prefix}*`** —— 白名单形态，密钥类文件根本写不进去（见下）
       expect(statement().resource).toEqual([
@@ -116,9 +127,9 @@ describe('StsService.signUpload', () => {
      * 不依赖 `complete` 事后清理 —— 而那条清理的作用域（当前版本目录）
      * 比凭证的可写范围（整集）窄，传进别的版本目录就永远查不到。
      */
-    it('❗资源是白名单形态：只放行 *.ts 与 *index.m3u8', async () => {
+    it('❗资源是白名单形态：只放行调用方给的后缀（切片刻意只有 .ts 与 index.m3u8）', async () => {
       const svc = new StsService(fakeCos());
-      await svc.signUpload({ prefix: 'hls/12/88/' });
+      await svc.signUpload({ prefix: 'hls/12/88/', suffixes: HLS_SUFFIXES });
 
       const [ts, m3u8] = statement().resource;
       expect(ts!.endsWith('hls/12/88/*.ts')).toBe(true);
@@ -129,9 +140,32 @@ describe('StsService.signUpload', () => {
       );
     });
 
+    /**
+     * ⚠️ **回归用例：白名单按调用方给，图片场景是 `.jpg/.png/.webp`。**
+     *
+     * 白名单曾**写死**成 `.ts` + `index.m3u8`，于是图片场景
+     * （`drama_cover` / `feedback_image`）签出来的凭证写图片必 403；
+     * 而当时的断言 `toContain('cover/42/*')` 是子串匹配，恰好被
+     * `cover/42/*.ts` 满足，bug 从单测眼皮底下溜了过去。这里断言
+     * **精确的**模式列表 —— 写死任何一组都会让它变红。
+     */
+    it('⚠️ 图片场景：后缀照单展开，别写死成切片白名单', async () => {
+      const svc = new StsService(fakeCos());
+      await svc.signUpload({
+        prefix: 'cover/42/',
+        suffixes: ['.jpg', '.png', '.webp'],
+      });
+
+      expect(statement().resource).toEqual([
+        'qcs::cos:ap-guangzhou:uid/1300000000:hongguo-1300000000/cover/42/*.jpg',
+        'qcs::cos:ap-guangzhou:uid/1300000000:hongguo-1300000000/cover/42/*.png',
+        'qcs::cos:ap-guangzhou:uid/1300000000:hongguo-1300000000/cover/42/*.webp',
+      ]);
+    });
+
     it('⚠️ 动作**只有** `PutObject`（三个 Multipart 是刻意删掉的）', async () => {
       const svc = new StsService(fakeCos());
-      await svc.signUpload({ prefix: 'p/' });
+      await svc.signUpload({ prefix: 'p/', suffixes: HLS_SUFFIXES });
 
       expect(statement().action).toEqual(['cos:PutObject']);
       expect(statement().effect).toBe('allow');
@@ -143,7 +177,7 @@ describe('StsService.signUpload', () => {
      */
     it('⚠️ **不含**任何 Multipart / Copy 动作', async () => {
       const svc = new StsService(fakeCos());
-      await svc.signUpload({ prefix: 'p/' });
+      await svc.signUpload({ prefix: 'p/', suffixes: HLS_SUFFIXES });
 
       for (const forbidden of [
         'cos:InitiateMultipartUpload',
@@ -158,7 +192,7 @@ describe('StsService.signUpload', () => {
 
     it('⚠️ **不含** GetObject / DeleteObject / ListBucket', async () => {
       const svc = new StsService(fakeCos());
-      await svc.signUpload({ prefix: 'p/' });
+      await svc.signUpload({ prefix: 'p/', suffixes: HLS_SUFFIXES });
 
       const actions = statement().action;
       for (const forbidden of [
@@ -173,13 +207,13 @@ describe('StsService.signUpload', () => {
 
     it('policy 版本是 2.0', async () => {
       const svc = new StsService(fakeCos());
-      await svc.signUpload({ prefix: 'p/' });
+      await svc.signUpload({ prefix: 'p/', suffixes: HLS_SUFFIXES });
       expect((lastOptions!['policy'] as { version: string }).version).toBe('2.0');
     });
 
     it('durationSeconds 是 1800（与文档 6.2 的 30 分钟一致）', async () => {
       const svc = new StsService(fakeCos());
-      await svc.signUpload({ prefix: 'p/' });
+      await svc.signUpload({ prefix: 'p/', suffixes: HLS_SUFFIXES });
       expect(lastOptions!['durationSeconds']).toBe(1800);
     });
   });
@@ -192,10 +226,60 @@ describe('StsService.signUpload', () => {
    * 三条条件各自堵一个真实的口子，缺哪条都能被利用 —— 所以每条都要能被
    * 变异实验证伪（把对应那行删掉，这里必须变红）。
    */
+  /**
+   * ⚠️ 白名单条目是**原样**拼进 policy 的（`{base}*{条目}`），「给错」必须在
+   * 这里响亮失败：空串会退化成裸 `{base}*`（正是收窄掉的那个洞，密钥类文件
+   * 又能写进来），含通配/斜杠会拼出谁都匹配不上的策略（该场景全 403）。
+   * 两者的表现都是「客户端出错、服务端看似正常」，与本次修掉的故障同形 ——
+   * 必填只兜住「漏给」，兜不住「给错」，所以条目要逐项校验。
+   */
+  describe('⚠️ 后缀白名单的条目校验', () => {
+    it.each(['', '*', 'a/b', 'sub/'])(
+      '非法条目 %j → 抛错，且不调 SDK',
+      async (bad) => {
+        const svc = new StsService(fakeCos());
+        const e = await svc
+          .signUpload({ prefix: 'p/', suffixes: [bad] })
+          .then(
+            () => null,
+            (err: unknown) => err,
+          );
+        expect(e).toBeInstanceOf(Error);
+        // 调用方编码错误 → 500，不是业务码
+        expect(e).not.toBeInstanceOf(BizException);
+        expect(getCredential).not.toHaveBeenCalled();
+      },
+    );
+
+    it('空数组 → 抛错（签一张什么都写不进去的凭证一定是编码错误）', async () => {
+      const svc = new StsService(fakeCos());
+      await expect(
+        svc.signUpload({ prefix: 'p/', suffixes: [] }),
+      ).rejects.toThrow(/后缀白名单/);
+    });
+
+    it('空前缀 → 抛错（会拼出全拒的策略，同样是静默 403 一类）', async () => {
+      const svc = new StsService(fakeCos());
+      await expect(
+        svc.signUpload({ prefix: '', suffixes: HLS_SUFFIXES }),
+      ).rejects.toThrow(/不能为空/);
+      expect(getCredential).not.toHaveBeenCalled();
+    });
+
+    it('合法条目照旧：`.ts` / `index.m3u8` / `.jpg` 都不含通配与斜杠', async () => {
+      const svc = new StsService(fakeCos());
+      await svc.signUpload({
+        prefix: 'p/',
+        suffixes: ['.ts', 'index.m3u8', '.jpg'],
+      });
+      expect(statement().resource).toHaveLength(3);
+    });
+  });
+
   describe('⚠️ policy 的条件（预签名 URL 表达不了的那部分）', () => {
     it('⚠️ 硬限单个对象大小（客户端申报的 size 拦不住）', async () => {
       const svc = new StsService(fakeCos());
-      await svc.signUpload({ prefix: 'p/' });
+      await svc.signUpload({ prefix: 'p/', suffixes: HLS_SUFFIXES });
 
       const limit = statement().condition?.['numeric_less_than_equal']?.[
         'cos:content-length'
@@ -209,7 +293,7 @@ describe('StsService.signUpload', () => {
 
     it('⚠️ 把对象 ACL 钉成 private（否则可改成公有读、且吊销不掉）', async () => {
       const svc = new StsService(fakeCos());
-      await svc.signUpload({ prefix: 'p/' });
+      await svc.signUpload({ prefix: 'p/', suffixes: HLS_SUFFIXES });
 
       // ⚠️ **必须是 `string_equal_if_exist`。** 用 `string_equal` 会让
       //    每一次正常上传都 403 —— 它要求客户端**必须带**这个头，
@@ -223,7 +307,7 @@ describe('StsService.signUpload', () => {
 
     it('⚠️ 禁止授予他人权限（五个 grant-* 必须为空）', async () => {
       const svc = new StsService(fakeCos());
-      await svc.signUpload({ prefix: 'p/' });
+      await svc.signUpload({ prefix: 'p/', suffixes: HLS_SUFFIXES });
 
       const ifExist = statement().condition?.['string_equal_if_exist'] ?? {};
       for (const h of [
@@ -241,7 +325,7 @@ describe('StsService.signUpload', () => {
 
     it('⚠️ 条件挂在**那唯一一条 allow** 上（挂错地方等于没写）', async () => {
       const svc = new StsService(fakeCos());
-      await svc.signUpload({ prefix: 'p/' });
+      await svc.signUpload({ prefix: 'p/', suffixes: HLS_SUFFIXES });
 
       const st = statement();
       expect(st.effect).toBe('allow');
@@ -250,10 +334,15 @@ describe('StsService.signUpload', () => {
   });
 
   describe('resourcePrefix', () => {
-    it('缺省时与 prefix 相同', async () => {
+    it('缺省时与 prefix 相同；结尾斜杠缺了会被补上', async () => {
+      // ⚠️ 不补斜杠的话 `*` 跨 `/`，`hls/12/88*` 会把另一集 `hls/12/880/…`
+      //    一起放行 —— 归属校验在服务端做，凭证却越了界
       const svc = new StsService(fakeCos());
-      await svc.signUpload({ prefix: 'cover/42/' });
-      expect(statement().resource[0]).toContain('cover/42/*');
+      await svc.signUpload({ prefix: 'hls/12/88', suffixes: HLS_SUFFIXES });
+      expect(statement().resource).toEqual([
+        'qcs::cos:ap-guangzhou:uid/1300000000:hongguo-1300000000/hls/12/88/*.ts',
+        'qcs::cos:ap-guangzhou:uid/1300000000:hongguo-1300000000/hls/12/88/*index.m3u8',
+      ]);
     });
 
     it('⚠️ 给了就以它为准（init 用它把权限放宽到整集）', async () => {
@@ -261,6 +350,7 @@ describe('StsService.signUpload', () => {
       await svc.signUpload({
         prefix: 'hls/12/88/179-a1b2c3/',
         resourcePrefix: 'hls/12/88/',
+        suffixes: HLS_SUFFIXES,
       });
       // 边界是整集，而不是这一版 —— 否则创作者重传时还得再要一次凭证
       expect(statement().resource[0]).toContain('hls/12/88/*');
@@ -271,7 +361,7 @@ describe('StsService.signUpload', () => {
   describe('返回值', () => {
     it('把 SDK 的 credentials 摊平，并保留 expiredTime', async () => {
       const svc = new StsService(fakeCos());
-      const r = await svc.signUpload({ prefix: 'p/' });
+      const r = await svc.signUpload({ prefix: 'p/', suffixes: HLS_SUFFIXES });
       expect(r).toEqual({
         tmpSecretId: 'tmp-id',
         tmpSecretKey: 'tmp-key',
@@ -282,7 +372,7 @@ describe('StsService.signUpload', () => {
 
     it('不把 requestId / startTime 泄给客户端', async () => {
       const svc = new StsService(fakeCos());
-      const r = await svc.signUpload({ prefix: 'p/' });
+      const r = await svc.signUpload({ prefix: 'p/', suffixes: HLS_SUFFIXES });
       expect(r).not.toHaveProperty('requestId');
       expect(r).not.toHaveProperty('startTime');
     });
@@ -291,7 +381,7 @@ describe('StsService.signUpload', () => {
   describe('⚠️ 密钥来源', () => {
     it('用 STS_SECRET_ID / STS_SECRET_KEY', async () => {
       const svc = new StsService(fakeCos());
-      await svc.signUpload({ prefix: 'p/' });
+      await svc.signUpload({ prefix: 'p/', suffixes: HLS_SUFFIXES });
       expect(lastOptions!['secretId']).toBe('sts-id');
       expect(lastOptions!['secretKey']).toBe('sts-key');
     });
@@ -302,7 +392,7 @@ describe('StsService.signUpload', () => {
       process.env['COS_SECRET_KEY'] = 'cos-key';
 
       const svc = new StsService(fakeCos());
-      await svc.signUpload({ prefix: 'p/' });
+      await svc.signUpload({ prefix: 'p/', suffixes: HLS_SUFFIXES });
 
       // 回退是安全的：签发用的密钥只决定「这次签发能不能成功」，
       // 临时凭证的能力**完全由 policy 决定**（见下面「policy 的条件」那组）
@@ -315,14 +405,14 @@ describe('StsService.signUpload', () => {
       process.env['COS_SECRET_KEY'] = 'cos-key';
 
       const svc = new StsService(fakeCos());
-      await svc.signUpload({ prefix: 'p/' });
+      await svc.signUpload({ prefix: 'p/', suffixes: HLS_SUFFIXES });
       expect(lastOptions!['secretId']).toBe('sts-id');
     });
 
     it('⚠️ 两套都没有 → 10414，且**根本没调 SDK**', async () => {
       setStsEnv(false);
       const svc = new StsService(fakeCos());
-      const e = await svc.signUpload({ prefix: 'p/' }).then(
+      const e = await svc.signUpload({ prefix: 'p/', suffixes: HLS_SUFFIXES }).then(
         () => null,
         (err: unknown) => err,
       );
@@ -343,7 +433,7 @@ describe('StsService.signUpload', () => {
       process.env['STS_SECRET_ID'] = '   ';
       process.env['STS_SECRET_KEY'] = '   ';
       const svc = new StsService(fakeCos());
-      await expect(svc.signUpload({ prefix: 'p/' })).rejects.toBeInstanceOf(
+      await expect(svc.signUpload({ prefix: 'p/', suffixes: HLS_SUFFIXES })).rejects.toBeInstanceOf(
         BizException,
       );
     });
@@ -352,7 +442,7 @@ describe('StsService.signUpload', () => {
   describe('⚠️ COS 未就绪时提前拦下', () => {
     it('COS 未配置 → 10414，且不调 SDK', async () => {
       const svc = new StsService(fakeCos({ configured: false }));
-      const e = await svc.signUpload({ prefix: 'p/' }).then(
+      const e = await svc.signUpload({ prefix: 'p/', suffixes: HLS_SUFFIXES }).then(
         () => null,
         (err: unknown) => err,
       );
@@ -365,7 +455,7 @@ describe('StsService.signUpload', () => {
       for (const bad of [{ bucket: '' }, { region: '' }]) {
         getCredential.mockClear();
         const svc = new StsService(fakeCos(bad));
-        await expect(svc.signUpload({ prefix: 'p/' })).rejects.toBeInstanceOf(
+        await expect(svc.signUpload({ prefix: 'p/', suffixes: HLS_SUFFIXES })).rejects.toBeInstanceOf(
           BizException,
         );
         expect(getCredential).not.toHaveBeenCalled();
@@ -377,7 +467,7 @@ describe('StsService.signUpload', () => {
     it('向上抛（不吞成业务码 —— 那是云 API 故障，不是业务失败）', async () => {
       getCredential.mockRejectedValue(new Error('STS 服务不可用'));
       const svc = new StsService(fakeCos());
-      const e = await svc.signUpload({ prefix: 'p/' }).then(
+      const e = await svc.signUpload({ prefix: 'p/', suffixes: HLS_SUFFIXES }).then(
         () => null,
         (err: unknown) => err,
       );
