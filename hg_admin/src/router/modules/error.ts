@@ -6,7 +6,9 @@ export default {
   redirect: "/error/403",
   meta: {
     icon: "ri/information-line",
-    // showLink: false,
+    // 403/404/500 是框架兜底页（守卫与 pathMatch 都会跳这里），路由必须保留；
+    // 但「异常页面」菜单入口是模板演示，不展示给业务角色。
+    showLink: false,
     title: $t("menus.pureAbnormal"),
     rank: error
   },

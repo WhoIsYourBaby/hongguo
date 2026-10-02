@@ -199,9 +199,12 @@ token 失效的路径改为：**服务端回 `20003` → 响应拦截器统一�
 服务端 `/auth/me` 返回**单个** `role`，前端统一包成数组存进
 `roles`（`roles: [me.data.role]`）。
 
-当前静态表里 `/system/*` 与 `/monitor/*` 都限 `SUPER_ADMIN` —— 对应服务端的
-`account:manage` / `system:manage`。ADMIN 和 CREATOR 登录后只会看到
-演示页（权限示例 / iframe / tabs），因为**红果的业务页面还没建**。
+当前静态表里 `/account/*` 仅 `SUPER_ADMIN`、`/content/*` 限
+`SUPER_ADMIN` + `CREATOR` —— 与服务端各 controller 的 `@RequireRole` 逐条对齐。
+
+⚠️ **2026-10-02 更新**：模板演示模块（含原举例的 `/system/*`、`/monitor/*`）
+已归档、不注册（见 `src/router/demo/README.md`）——「业务页面还没建、
+登录后只能看到演示页」的阶段已结束，菜单只剩四个业务模块。
 
 ### 按钮级权限
 

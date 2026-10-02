@@ -107,6 +107,7 @@ husky + lint-staged 在 pre-commit 跑 prettier/eslint/stylelint；commit-msg �
 ### 三、路由与菜单
 
 - 入口链路：`main.ts` → `router.beforeEach`（`src/router/index.ts`）→ `initRouter()`（`src/router/utils.ts`）→ **`getAsyncRoutes()`（`src/api/routes.ts`）** → `handleAsyncRoutes()`。菜单当前来自**本地静态表** `src/router/async-routes.ts`，终态是服务端下发 —— 切换时**只改 `src/api/routes.ts` 这一个接缝**，不要在别处 import `localAsyncRoutes`。
+- **模板演示模块不在路由里**（2026-10-02 起）：21 个静态路由模块归档在 `src/router/demo/modules/`（`index.ts` 的 glob 只扫 `src/router/modules/`，靠**目录边界**保证不注册，不用维护排除名单），5 个动态条目归档在 `src/router/demo/async-routes.ts`。页面源码保留在 `src/views/` 下作编码参考，转正方法见 `src/router/demo/README.md`；`tests/unit/routes.test.ts` 有两处断言钉住它们不回流。
 - `meta.roles` 用**服务端角色名** `SUPER_ADMIN` / `ADMIN` / `CREATOR`（不是模板的 admin/common）。角色分工：ADMIN 只有审核权，CREATOR 只有内容生产权，内容管理与审核中心**正好互补**。
 - ⚠️ **`roles` 必须写在每一个叶子路由上。** `formatFlatteningRoutes` 会把嵌套路由拍平后各自 `addRoute`，父级 meta 根本不进 `to.matched` —— 只写父级的话菜单会正确隐藏、但**直接输 URL 能进**。同理父级必须显式写 `redirect`（`addAsyncRoutes` 在过滤前把没写 redirect 的父级指向 `children[0]`，那是角色盲的）。
 - 排序在 `src/router/enums.ts` 的 rank 常量：**0 被 `home` 独占**，业务模块用 1–99（account=1, content, audit, operation, system=14, monitor=15, tabs=16），模板演示模块统一在 100+。改 rank 只改 `enums.ts`，`modules/*.ts` 里是标识符引用。

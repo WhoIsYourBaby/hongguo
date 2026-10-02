@@ -1,3 +1,7 @@
+import { readdirSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
 import { describe, expect, it } from "vitest";
 import type { RouteRecordRaw } from "vue-router";
 
@@ -60,10 +64,19 @@ function collectLeaves(
 const leaves = collectLeaves(localAsyncRoutes as RouteRecordRaw[]);
 
 describe("路由表：roles 必须写在每个叶子路由上", () => {
-  it("路由表非空（防止导入方式变了导致整份测试空转）", () => {
+  it("顶层恰好是四个业务模块（演示模块已归档，不得回到这张表）", () => {
     // ⚠️ 这条不是凑数：如果哪天 `localAsyncRoutes` 改名或改成默认导出，
-    //    上面的 `collectLeaves` 会得到一个空数组，于是**后面的断言全部空过**。
-    expect(leaves.length).toBeGreaterThan(10);
+    //    `collectLeaves` 会**当场抛错**（整个文件 FAIL，不会静默空过）；
+    //    如果它被清空或掺进演示模块，这条精确断言会立刻红。
+    //    2026-10-02 起改为精确断言：演示模块（system/monitor/permission/
+    //    frame/tabs）已归档到 `src/router/demo/async-routes.ts`（见那里的 README），
+    //    这张表只允许有四个业务模块。
+    expect((localAsyncRoutes as RouteRecordRaw[]).map(r => r.path)).toEqual([
+      "/account",
+      "/content",
+      "/audit",
+      "/operation"
+    ]);
   });
 
   it("⚠️ 没有任何叶子**依赖继承来的角色限制**（拍平之后父级 meta 会丢）", () => {
@@ -73,6 +86,8 @@ describe("路由表：roles 必须写在每个叶子路由上", () => {
      * 第一版我写的是「任何 `own === null && inherited !== null` 都算违规」，
      * 结果它立刻报了 `/permission/button/router` 与 `/permission/button/login`
      * ——它们的父级 roles 是**全部三个角色**。
+     * （这两条来自模板的权限演示模块，该模块已于 2026-10-02 归档到
+     *  `src/router/demo/async-routes.ts`；当前表里已无这种形态。）
      *
      * 那两条**不是 bug**：父级放行所有人 ⇒ 子级继承到「无限制」⇒
      * 丢掉了也照样没人被挡住，与「不写 roles」完全等价。
@@ -101,7 +116,9 @@ describe("路由表：roles 必须写在每个叶子路由上", () => {
   });
 
   it("父级「放行全部角色」时，子级不写 roles 是允许的（否则会天天报假警）", () => {
-    // 把上面那条的边界钉住：这两条是**已知且无害**的，不该被算作违规
+    // 把上面那条的边界钉住：这种形态是**已知且无害**的，不该被算作违规。
+    // ⚠️ 演示模块（/permission/button/*）归档后，当前表里已无这种形态 ——
+    //    集合为空是预期的；留着这条是为了在归档模块被重新启用时继续定义边界。
     const permissiveParentLeaves = leaves.filter(
       l =>
         l.own === null &&
@@ -141,5 +158,32 @@ describe("路由表：roles 必须写在每个叶子路由上", () => {
     expect(parents.length).toBeGreaterThan(0); // 同样防空转
     const broken = parents.filter(p => !allPaths.has(p.redirect as string));
     expect(broken.map(p => `${p.path} → ${p.redirect}`)).toEqual([]);
+  });
+});
+
+describe("演示模块归档（src/router/demo/）", () => {
+  it("src/router/modules/ 只含承重模块 —— 把演示模块放回去会当场红", () => {
+    /**
+     * `src/router/index.ts` 用 `import.meta.glob("./modules/**")` 自动注册 ——
+     * 「哪些模块上线」由**目录内容**决定，不靠名单。演示模块 2026-10-02
+     * 归档到 `src/router/demo/modules/`（说明见那里的 README.md），
+     * 所以这里只允许剩下三个承重文件：
+     *  - home.ts   全仓唯一的 `/` 路由
+     *  - error.ts  /error/403 是守卫的跳转目标
+     *  - remaining.ts  登录 / 重定向 / 账户设置
+     *
+     * ⚠️ 这是**白名单**：将来在 `modules/` 里新增**业务**模块（正常开发）时，
+     * 这行断言会红 —— 请自行判断是「演示模块回流」（要拒绝）还是
+     * 「新业务模块」（把文件名加进下面的数组即可）。
+     */
+    const modulesDir = path.resolve(
+      path.dirname(fileURLToPath(import.meta.url)),
+      "../../src/router/modules"
+    );
+    expect(
+      readdirSync(modulesDir)
+        .filter(f => f.endsWith(".ts"))
+        .sort()
+    ).toEqual(["error.ts", "home.ts", "remaining.ts"]);
   });
 });

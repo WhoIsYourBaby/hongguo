@@ -54,15 +54,7 @@ export default [
       title: $t("buttons.pureAccountSettings"),
       showLink: false
     }
-  },
-  // 下面是一个无layout菜单的例子（一个全屏空白页面），因为这种情况极少发生，所以只需要在前端配置即可（配置路径：src/router/modules/remaining.ts）
-  {
-    path: "/empty",
-    name: "Empty",
-    component: () => import("@/views/empty/index.vue"),
-    meta: {
-      title: $t("menus.pureEmpty"),
-      showLink: false
-    }
   }
+  // ⚠️ 无 layout 全屏页示例（原 `/empty`）已按「演示模块不注册」摘除，
+  //    页面保留在 src/views/empty/ —— 需要时照原样加回。
 ] satisfies Array<RouteConfigsTable>;
