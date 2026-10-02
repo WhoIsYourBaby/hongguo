@@ -244,6 +244,41 @@ export const listAuditLogs = (query: ListAuditLogsQuery) =>
     params: query
   });
 
+// ────────────────────────── 预览（批 6）──────────────────────────
+
+/**
+ * 签发预览凭证。
+ *
+ * ## ⚠️ 这里的鉴权模型与全站相反，别照着别的接口抄
+ *
+ * 返回的 `playUrl` 指向 `GET /api/admin/audit/playlist/:id?token=` ——
+ * 那条路是 **`@Public()`** 的：hls.js 取播放列表与分片时**不带
+ * `Authorization` 头**，鉴权完全由 query token 承担。
+ *
+ * 两个直接推论：
+ *
+ * 1. **`playUrl` 本身就是凭证**，谁拿到谁能播 —— 不要写进日志、上报或 URL
+ * 2. **不要给它加 `Authorization`** —— 加了会因为 CORS 预检失败而播不了
+ *
+ * ⚠️ **有效期只有 5 分钟**（`PREVIEW_TTL_SECONDS`，不是 C 端播放 token 的
+ * 2 小时）—— 审核预览是一次性的，刻意缩短泄露窗口。一集 1～3 分钟、审一部剧
+ * 要看十几集，**token 大概率在中途过期**，播放器必须处理（见 `PreviewDialog`）。
+ *
+ * 服务端只给 **`PENDING` + `READY`** 的集签：非待审 → `20503`，
+ * 切片未就绪 → `20507`。所以按钮要照这个门控，否则点了必失败。
+ */
+export interface PreviewTicketVo {
+  /** 绝对地址（服务端用 `PUBLIC_BASE_URL` 拼的）—— 后台 SPA 与它通常不同源 */
+  playUrl: string;
+  expiresInSeconds: number;
+}
+
+export const getPreviewTicket = (episodeId: number) =>
+  http.request<ApiResult<PreviewTicketVo>>(
+    "get",
+    `/api/admin/audit/episodes/${episodeId}/preview`
+  );
+
 // ────────────────────────── 重算（仅超管）──────────────────────────
 
 export interface RecomputeBody {

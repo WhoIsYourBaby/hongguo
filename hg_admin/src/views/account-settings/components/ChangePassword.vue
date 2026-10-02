@@ -1,0 +1,186 @@
+<script setup lang="ts">
+import { computed, reactive, ref } from "vue";
+import type { FormInstance, FormRules } from "element-plus";
+import { message } from "@/utils/message";
+import { httpErrorMessage } from "@/utils/http-error";
+import { changePassword } from "@/api/user";
+
+/**
+ * 修改自己的密码（`PUT /api/admin/auth/password`）。
+ *
+ * ## ⚠️ 强度规则**以服务端为准**，前端这份只是省一次往返
+ *
+ * 服务端的 `checkPassword`（`common/constants/password-policy.ts`）判三件事：
+ * 长度 ≥ 8、不能全是数字、UTF-8 字节数 ≤ 72。这里照抄一份做**预检**，
+ * 但**失败提示一律用服务端返回的 message** —— 两边的判据一旦漂移，
+ * 只有服务端那句是真的。
+ *
+ * ⚠️ 特别地，「不能全是数字」这条**看起来像多余的**（`12345678` 也是 8 位），
+ * 但它是服务端真实存在的规则，前端不预检的话用户会白跑一次网络。
+ *
+ * ## ⚠️ 「原密码」与「新密码」不能相同
+ *
+ * 这是服务端的 `20105`。前端**不**预检这条 —— 它需要一次 `bcrypt.compare`，
+ * 前端做不到，硬猜只会猜错。
+ */
+
+const PASSWORD_MIN = 8;
+/** 服务端按 UTF-8 **字节**算上限（bcrypt 的 72 字节） */
+const PASSWORD_MAX_BYTES = 72;
+
+const formRef = ref<FormInstance>();
+const submitting = ref(false);
+
+const form = reactive({
+  oldPassword: "",
+  newPassword: "",
+  confirmPassword: ""
+});
+
+/** 与服务端 `checkPassword` 对齐的预检。返回 null 表示通过 */
+function precheck(pw: string): string | null {
+  if (pw.length < PASSWORD_MIN) return `密码至少 ${PASSWORD_MIN} 位`;
+  if (/^\d+$/.test(pw)) return "密码不能全是数字";
+  // ⚠️ 按**字节**算，不是字符数 —— 64 个汉字 = 192 字节，会被 bcrypt 截断
+  if (new TextEncoder().encode(pw).length > PASSWORD_MAX_BYTES) {
+    return "密码过长（含多字节字符时请缩短）";
+  }
+  return null;
+}
+
+const rules: FormRules = {
+  oldPassword: [{ required: true, message: "请输入原密码", trigger: "blur" }],
+  newPassword: [
+    { required: true, message: "请输入新密码", trigger: "blur" },
+    {
+      validator: (_r, v: string, cb) => {
+        const p = precheck(v ?? "");
+        p ? cb(new Error(p)) : cb();
+      },
+      trigger: "blur"
+    }
+  ],
+  confirmPassword: [
+    { required: true, message: "请再输入一次新密码", trigger: "blur" },
+    {
+      validator: (_r, v: string, cb) => {
+        // ⚠️ 只在前端拦「两次不一致」—— 服务端没有这个字段，无从校验
+        v !== form.newPassword ? cb(new Error("两次输入的新密码不一致")) : cb();
+      },
+      trigger: "blur"
+    }
+  ]
+};
+
+const canSubmit = computed(
+  () => !!form.oldPassword && !!form.newPassword && !!form.confirmPassword
+);
+
+/**
+ * ⚠️ **两类失败都要接**（本项目业务失败是 HTTP 200）：
+ * `20104` / `20105` / `20106` 走 `success === false`，
+ * 网络/框架失败才是真抛。
+ */
+async function onSubmit() {
+  if (!formRef.value) return;
+  const ok = await formRef.value.validate().catch(() => false);
+  if (!ok) return;
+
+  submitting.value = true;
+  try {
+    const res = await changePassword({
+      oldPassword: form.oldPassword,
+      newPassword: form.newPassword
+    });
+    if (!res?.success) {
+      // ⚠️ **原样展示服务端文案** —— `20106` 的「至少 8 位 / 不能全是数字 /
+      //    过长」三种原因只有服务端分得清
+      message(`${res?.message ?? "修改失败"}（${res?.code}）`, {
+        type: "error"
+      });
+      return;
+    }
+    message("密码已修改，下次登录请使用新密码", { type: "success" });
+    formRef.value.resetFields();
+  } catch (e) {
+    message(httpErrorMessage(e), { type: "error" });
+  } finally {
+    submitting.value = false;
+  }
+}
+</script>
+
+<template>
+  <el-card shadow="never">
+    <template #header>
+      <div class="font-medium">修改密码</div>
+    </template>
+
+    <!--
+      ⚠️ 这条不是装饰：服务端在 `passwordChangedAt IS NULL` 时会下发
+         `mustChangePassword`，登录后会**强制跳到这里**。
+         不说明的话用户会以为系统出了问题。
+    -->
+    <el-alert type="info" :closable="false" class="mb-4">
+      <div class="text-sm">
+        如果你使用的是<b>初始密码</b>，登录后会被直接带到本页 —— 这是有意的，
+        初始密码在交给使用者之前是共享的，不改掉等于没有账号保护。
+        <br />
+        改完之后服务端的 <code>mustChangePassword</code> 会变为
+        false，不再强制跳转。
+      </div>
+    </el-alert>
+
+    <el-form
+      ref="formRef"
+      :model="form"
+      :rules="rules"
+      label-width="100px"
+      class="max-w-[460px]"
+      @submit.prevent
+    >
+      <el-form-item label="原密码" prop="oldPassword">
+        <el-input
+          v-model="form.oldPassword"
+          type="password"
+          show-password
+          autocomplete="current-password"
+        />
+      </el-form-item>
+      <el-form-item label="新密码" prop="newPassword">
+        <el-input
+          v-model="form.newPassword"
+          type="password"
+          show-password
+          autocomplete="new-password"
+        />
+      </el-form-item>
+      <el-form-item label="确认新密码" prop="confirmPassword">
+        <el-input
+          v-model="form.confirmPassword"
+          type="password"
+          show-password
+          autocomplete="new-password"
+          @keyup.enter="onSubmit"
+        />
+      </el-form-item>
+      <el-form-item>
+        <el-button
+          type="primary"
+          :loading="submitting"
+          :disabled="!canSubmit"
+          @click="onSubmit"
+        >
+          保存
+        </el-button>
+      </el-form-item>
+    </el-form>
+
+    <el-descriptions :column="1" border class="max-w-[460px] mt-2">
+      <el-descriptions-item label="强度要求">
+        至少 {{ PASSWORD_MIN }} 位；不能全是数字；含多字节字符时不超过
+        {{ PASSWORD_MAX_BYTES }} 字节
+      </el-descriptions-item>
+    </el-descriptions>
+  </el-card>
+</template>

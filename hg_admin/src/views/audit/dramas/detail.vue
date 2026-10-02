@@ -12,6 +12,7 @@ import {
 import StatusTag from "@/views/content/_shared/StatusTag.vue";
 import { useReview } from "../_shared/review";
 import RejectDialog from "../_shared/RejectDialog.vue";
+import PreviewDialog from "../_shared/PreviewDialog.vue";
 
 /**
  * 待审详情。
@@ -116,6 +117,21 @@ function selectAllPending() {
 }
 
 const rejectVisible = ref(false);
+
+/**
+ * 预览。
+ *
+ * ⚠️ 服务端只给 **`PENDING` + `READY`** 的集签（非待审 → `20503`，
+ * 切片未就绪 → `20507`）—— 按钮照这个门控，否则点了必失败。
+ * 已过审的集走正常播放，不该占用审核通道。
+ */
+const previewVisible = ref(false);
+const previewEp = ref<AuditEpisodeVo | null>(null);
+
+function openPreview(row: AuditEpisodeVo) {
+  previewEp.value = row;
+  previewVisible.value = true;
+}
 
 const { submit } = useReview(() => {
   // 成功后清空选中并重拉 —— 重拉是必须的：被审掉的集状态变了，
@@ -328,6 +344,26 @@ function onRejectConfirm(remark: string) {
             </span>
           </template>
         </el-table-column>
+        <el-table-column label="预览" width="80" fixed="right">
+          <template #default="{ row }">
+            <!--
+              ⚠️ 用 v-if 而不是 disabled：服务端对非 PENDING/非 READY 的集
+                 一律拒绝，「置灰但可点」只会让审核员点一次错一次。
+                 不渲染则一眼看出这集没得看。
+            -->
+            <el-button
+              v-if="
+                row.auditStatus === 'PENDING' && row.mediaStatus === 'READY'
+              "
+              link
+              type="primary"
+              @click="openPreview(row)"
+            >
+              预览
+            </el-button>
+            <span v-else class="text-xs text-gray-400">—</span>
+          </template>
+        </el-table-column>
         <el-table-column label="通过时间" width="170">
           <template #default="{ row }">
             <span :class="row.approvedAt ? '' : 'text-gray-400'">
@@ -342,6 +378,12 @@ function onRejectConfirm(remark: string) {
       v-model="rejectVisible"
       :count="selected.length"
       @confirm="onRejectConfirm"
+    />
+
+    <PreviewDialog
+      v-model="previewVisible"
+      :episode-id="previewEp?.episodeId ?? null"
+      :ep-no="previewEp?.epNo ?? null"
     />
   </div>
 </template>

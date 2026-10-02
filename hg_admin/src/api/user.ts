@@ -1,5 +1,6 @@
 import { http } from "@/utils/http";
 import { decodeJwtExpires } from "@/utils/auth";
+import type { ApiResult } from "./types";
 
 /**
  * ⚠️ **本文件里的路径都带 `/api` 前缀**，其余业务模块（`system.ts` 等）
@@ -257,3 +258,37 @@ export const getMine = async (data?: object) => {
 export const getMineLogs = (data?: object) => {
   return http.request<ResultTable>("get", "/mine-logs", { data });
 };
+
+// ────────────────────────── 改密（b01-auth）──────────────────────────
+
+export interface ChangePasswordBody {
+  oldPassword: string;
+  newPassword: string;
+}
+
+/**
+ * 改**自己**的密码（超管重置他人密码走 `b02-account`）。
+ *
+ * ## ⚠️ 三个错误码都要接，且要展示服务端文案
+ *
+ * | 码 | 文案 | 什么时候 |
+ * |---|---|---|
+ * | `20104` | 原密码不正确 | `oldPassword` 对不上 |
+ * | `20105` | 新密码不能与原密码相同 | |
+ * | `20106` | 密码强度不足 | **文案由服务端给出具体原因**（见下） |
+ *
+ * ⚠️ **`20106` 的具体原因不要在前端重写。** 服务端用的是
+ * `common/constants/password-policy.ts` 的 `checkPassword`，返回
+ * `too_short` / `all_digits` / `too_long_bytes` 三种，各自有文案
+ * （「密码至少 8 位」「密码不能全是数字」「密码过长（含多字节字符时请缩短）」）。
+ *
+ * 前端**可以**做同样的预检以减少一次往返，但**必须把服务端的 message
+ * 原样展示** —— 两边的判据一旦漂移，只有服务端那句是真的。
+ *
+ * ⚠️ 强度校验**刻意不放进 DTO**（服务端注释写明）：放进去会被
+ * `ValidationPipe` 拦成通用的 `10001`，拿不到「密码至少 8 位」这种可操作提示。
+ *
+ * 成功后服务端会写 `passwordChangedAt`，`mustChangePassword` 随之变 false。
+ */
+export const changePassword = (data: ChangePasswordBody) =>
+  http.request<ApiResult>("put", "/api/admin/auth/password", { data });

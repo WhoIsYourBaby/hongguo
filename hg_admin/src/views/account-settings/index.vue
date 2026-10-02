@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { getMine } from "@/api/user";
-import { useRouter } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
 import { ref, onBeforeMount } from "vue";
 import { ReText } from "@/components/ReText";
 import Profile from "./components/Profile.vue";
@@ -8,6 +8,7 @@ import Preferences from "./components/Preferences.vue";
 import SecurityLog from "./components/SecurityLog.vue";
 import { useGlobal, deviceDetection } from "@pureadmin/utils";
 import AccountManagement from "./components/AccountManagement.vue";
+import ChangePassword from "./components/ChangePassword.vue";
 import { useDataThemeChange } from "@/layout/hooks/useDataThemeChange";
 import LaySidebarTopCollapse from "@/layout/components/lay-sidebar/components/SidebarTopCollapse.vue";
 
@@ -16,6 +17,7 @@ import ProfileIcon from "~icons/ri/user-3-line";
 import PreferencesIcon from "~icons/ri/settings-3-line";
 import SecurityLogIcon from "~icons/ri/window-line";
 import AccountManagementIcon from "~icons/ri/profile-line";
+import LockPasswordIcon from "~icons/ri/lock-password-line";
 
 defineOptions({
   name: "AccountSettings"
@@ -57,9 +59,31 @@ const panes = [
     label: "账户管理",
     icon: AccountManagementIcon,
     component: AccountManagement
+  },
+  {
+    key: "password",
+    label: "修改密码",
+    icon: LockPasswordIcon,
+    component: ChangePassword
   }
 ];
-const witchPane = ref("profile");
+
+/**
+ * ⚠️ **支持用 `?tab=password` 直接落到「修改密码」。**
+ *
+ * 登录后若服务端下发 `mustChangePassword`，会被**强制跳到这里** ——
+ * 那时用户需要直接看到改密表单，而不是先落在「个人信息」再自己找。
+ *
+ * ⚠️ 只认 `panes` 里**声明过的 key** —— 否则 URL 上随便挂个
+ * `?tab=xxx` 会让内容区空白。
+ */
+const route = useRoute();
+const requested = route.query.tab;
+const witchPane = ref(
+  typeof requested === "string" && panes.some(p => p.key === requested)
+    ? requested
+    : "profile"
+);
 
 getMine().then(res => {
   userInfo.value = res.data;

@@ -92,23 +92,27 @@ const onLogin = async (formEl: FormInstance | undefined) => {
             // 获取后端路由
             return initRouter().then(() => {
               disabled.value = true;
+              /**
+               * ⚠️ 服务端下发了 `mustChangePassword`（还在用初始密码）→
+               * **直接进改密页，不进首页**（`?tab=password` 让它落在改密表单上）。
+               *
+               * 这不是"提醒一下"级别的措施：初始密码在交给使用者之前是**共享**的，
+               * 不改掉等于这个账号没有保护。原来只弹一句警告（那时改密页还没做），
+               * 用户点掉就过去了 —— 现在闭环了。
+               */
+              const target = res.data?.mustChangePassword
+                ? "/account-settings?tab=password"
+                : getTopMenu(true).path;
               router
-                .push(getTopMenu(true).path)
+                .push(target)
                 .then(() => {
-                  message(t("login.pureLoginSuccess"), { type: "success" });
-                  /**
-                   * ⚠️ 服务端下发了 `mustChangePassword`（还在用初始密码），
-                   * 但**目前没有「修改密码」页面**，无法强制跳转 ——
-                   * 只能先把风险摆到明面上。
-                   *
-                   * 完整闭环：补一个改密页调 `PUT /api/admin/auth/password`，
-                   * 然后在这里改成强制跳转（见 `hg_admin/docs/server-integration.md`）。
-                   */
                   if (res.data?.mustChangePassword) {
-                    message(
-                      "当前使用的是初始密码，请尽快修改（修改密码功能尚未开放）",
-                      { type: "warning", duration: 8000 }
-                    );
+                    message("当前使用的是初始密码，请先修改后再使用", {
+                      type: "warning",
+                      duration: 8000
+                    });
+                  } else {
+                    message(t("login.pureLoginSuccess"), { type: "success" });
                   }
                 })
                 .finally(() => (disabled.value = false));
