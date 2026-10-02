@@ -24,6 +24,8 @@ pnpm build:staging          # vite build --mode staging
 pnpm report                 # 打包分析，产出 report.html
 pnpm preview                # 预览已构建产物
 pnpm typecheck              # tsc --noEmit && vue-tsc --noEmit --skipLibCheck
+pnpm test                   # vitest run（单元测试，秒级）
+pnpm test:watch             # vitest（改代码自动重跑）
 pnpm lint                   # = lint:eslint && lint:prettier && lint:stylelint（三者都带 --fix）
 pnpm lint:eslint            # 可单独跑
 pnpm svgo                   # 原地优化 svg
@@ -39,9 +41,38 @@ pnpm test:e2e               # 三个套件全跑
 pnpm test:e2e preview       # 只跑某一个（audit / preview / password）
 ```
 
-`tests/e2e/run.sh` 只负责编排**测试专用的** vite（8862）与无头 Chrome（CDP 9227）；**服务端与数据库由你自己起**（`cd hg_server && npm run start:dev` + 可达的 DATABASE_URL）。还需要 ffmpeg（生成 HLS 夹具）和 Chrome（可用 `CHROME_BIN` 覆盖）。仓库里**没有单元测试脚本**（没有 vitest 入口），唯一的自动化测试入口就是 `test:e2e`。
+`tests/e2e/run.sh` 只负责编排**测试专用的** vite（8862）与无头 Chrome（CDP 9227）；**服务端与数据库由你自己起**（`cd hg_server && npm run start:dev` + 可达的 DATABASE_URL）。还需要 ffmpeg（生成 HLS 夹具）和 Chrome（可用 `CHROME_BIN` 覆盖）。断言纪律见 `tests/e2e/README.md` —— 最核心的两条：**业务失败是 HTTP 200，
+判「被拒」要看响应体不能看状态码**；**断言结果而非过程**（数请求全绿而播放器
+一个字节没播过）。
 
-⚠️ 这些测试**会写真实数据**（造剧、传 COS、调审核接口）：必须 `finally` 清理；**绝不 DELETE 任何审计表**；不打印 JWT。断言纪律见 `tests/e2e/README.md`——最核心的两条：**业务失败是 HTTP 200，判「被拒」要看响应体不能看状态码**；**断言结果而非过程**（数请求全绿而播放器一个字节没播过）。
+⚠️ 这些测试**会写真实数据**（造剧、传 COS、调审核接口）：必须 `finally` 清理；**绝不 DELETE 任何审计表**；不打印 JWT。
+
+### 单元测试
+
+```bash
+pnpm test                   # vitest run
+pnpm test:watch
+```
+
+用例在 `tests/unit/`，配置 `vitest.config.ts`（**别名直接复用 `build/utils.ts` 导出的那一份**，
+不抄第二份）。环境是 `node` 而不是 `jsdom` —— 这里只放**纯函数与纯数据**；
+真需要测组件再加，但先问一句：那段逻辑能不能拎出来变成纯函数？
+
+**跟 e2e 的分工，别搞混：**
+
+| | 单元（`tests/unit/`） | 端到端（`tests/e2e/`） |
+|---|---|---|
+| 跑什么 | 纯函数、纯数据 | 真服务端 + 真数据库 + 真浏览器 |
+| 速度 | 秒级 | 分钟级 |
+| 抓得到 | 分支、边界、**全表扫描**（如路由 `roles`） | 权限门控、跨源、播放器、时序 |
+| 抓不到 | **任何需要真跑起来的东西** | —— |
+
+⚠️ 本项目的几个大坑（切 tab 没换请求、预览全绿但一个字节没播、迟到响应覆盖列表）
+**单元测试一个都抓不到** —— 别指望它能替代 e2e，反之亦然。
+
+⚠️ 版本与 `hg_server` **不同**（这边 vitest 5、那边 4），这是有意的：
+`hg_admin` 的 vite 7 是一等依赖，`vitest@5` 的 peer 明确覆盖它；`hg_server` 没有自己的 vite。
+「同一个工具」指 API 一致，不是版本号相同。理由写在 `vitest.config.ts` 里了。
 
 ### 提交规范
 

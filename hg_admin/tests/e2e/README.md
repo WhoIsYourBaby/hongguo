@@ -8,12 +8,12 @@
 | 仓库 | 单元测试 | 端到端 |
 |---|---|---|
 | **hg_server** | ✅ `vitest`，33 个 spec，`npm test` | `npm run test:e2e` |
-| **hg_admin** | ❌ **没有** —— 无 vitest 依赖、无 `test` 脚本、无 `.spec` 文件 | ✅ 就是这个目录，`pnpm test:e2e` |
+| **hg_admin** | ✅ `vitest`，`tests/unit/`，`pnpm test` | ✅ 就是这个目录，`pnpm test:e2e` |
 
-也就是说 `hg_admin` 这一侧**只有** `typecheck` / `lint` 和这套 e2e。
-纯函数（比如 `prunedQuery` 的裁剪规则、`reviewResultText` 的分支）本该有
-单元测试，现在没有 —— 它们目前只被 e2e **间接**覆盖。哪天要补，
-`vitest` 是现成的选择（与 `hg_server` 保持一致）。
+**两边选的版本不同**（这边 5、那边 4），这是有意的：`hg_admin` 的 vite 7 是
+一等依赖，`vitest@5` 的 peer 明确覆盖它；`hg_server` 没有自己的 vite。
+「同一个工具」指 API 一致（`describe`/`it`/`expect`/`vi.fn` 4→5 没变），
+不是版本号相同。理由写在 `vitest.config.ts` 里。
 
 ```bash
 pnpm test:e2e              # 全部
