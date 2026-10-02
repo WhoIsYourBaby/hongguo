@@ -83,8 +83,25 @@ export function usePagedList<T, Q extends PageQuery>(
       const v = Array.isArray(raw) ? raw[0] : raw;
       if (typeof v !== "string" || v === "") continue;
       // 数字键转数字；其余保持字符串（枚举值本来就是字符串）
-      (initial as Record<string, unknown>)[k] =
-        numKeys.has(k) || typeof initial[k] === "number" ? Number(v) : v;
+      const isNum = numKeys.has(k) || typeof initial[k] === "number";
+      if (isNum) {
+        /**
+         * ⚠️ **转不出数字就丢弃，别把 `NaN` 塞进 query。**
+         *
+         * `?dramaId=abc` 会被 `Number("abc")` 变成 `NaN`，`qs` 序列化成
+         * `dramaId=NaN`，服务端 `enableImplicitConversion` 转不成整数 →
+         * HTTP 400「请求参数不合法」。症状是「手输一个 URL / 改一下地址栏
+         * 就整页报错」，而且**刷新也修不好**（URL 里还是那个脏值）。
+         *
+         * 丢弃之后它会退回 `initialQuery` 的默认值（通常是 `undefined`），
+         * 页面照常可用 —— 这是「坏输入不该让整页不可用」。
+         */
+        const n = Number(v);
+        if (!Number.isFinite(n)) continue;
+        (initial as Record<string, unknown>)[k] = n;
+      } else {
+        (initial as Record<string, unknown>)[k] = v;
+      }
     }
   }
 
@@ -129,10 +146,30 @@ export function usePagedList<T, Q extends PageQuery>(
     return out as Q;
   }
 
+  /**
+   * 请求序号 —— **只有最新那次的结果才允许写回**。
+   *
+   * ⚠️ **不加这个，迟到的响应会覆盖新列表。** 实测：在 `?level=drama` 点「按集」
+   * （把该请求扣住 2.5 秒），60ms 后点回「按剧」（立即返回）—— 结果是 tab 和列
+   * 都是「按剧」，**表格里却是按集响应里的数据**，分页 total 也跟着错。
+   *
+   * 触发窗口 ≈ 一次响应时延内点两下，生产网络下不难碰到；连点两次「查询」
+   * 同样能触发。**这是 7 个列表页共有的问题**（hook 层），不是某一个页面的。
+   *
+   * ⚠️ 用序号而不是 `AbortController`：被丢弃的响应仍然要**正常走完**
+   * `finally`（它不该把 `loading` 关掉——那时可能已有更新的请求在飞），
+   * 所以判据放在「写回之前」，而不是取消请求。
+   */
+  let reqSeq = 0;
+
   async function fetchList() {
+    const seq = ++reqSeq;
     loading.value = true;
     try {
       const res = await opts.fetcher(prunedQuery());
+
+      // ⚠️ **写回前先验号**：在我 await 期间又发了新请求，我这份就是废的
+      if (seq !== reqSeq) return;
 
       if (res?.success && res.data) {
         list.value = res.data.list;
@@ -163,12 +200,17 @@ export function usePagedList<T, Q extends PageQuery>(
         });
       }
     } catch (error: unknown) {
+      // ⚠️ **过期请求的失败同样要丢掉** —— 否则切走之后弹出一个
+      //    属于上一个筛选的错误 toast，用户完全无法理解
+      if (seq !== reqSeq) return;
       // ⚠️ 框架级失败走 HTTP 错误，**不进上面的分支**，必须单独接住
       list.value = [];
       total.value = 0;
       message(httpErrorMessage(error), { type: "error" });
     } finally {
-      loading.value = false;
+      // ⚠️ 只在**还是最新请求**时关 loading。否则先发的那条先回来会把
+      //    loading 关掉，而用户眼前那次请求其实还在飞。
+      if (seq === reqSeq) loading.value = false;
     }
   }
 

@@ -45,37 +45,41 @@ const detail = ref<AuditDramaDetailVo | null>(null);
 const loading = ref(false);
 const submitting = ref(false);
 
-/** 选中的集 id。**只可能包含待审的集** —— `:selectable` 挡住了其余的 */
+/** 选中的集 id。只可能包含 `PENDING` 的集 —— `:selectable` 挡住了其余的 */
 const selected = ref<number[]>([]);
 
 /**
- * 「真能审的集」= `PENDING` **且** `READY`。
+ * 能不能勾选 = **只要还是 `PENDING`**。
  *
- * ⚠️ **必须与服务的 `pendingCount` 同口径**（`admin-audit.service.ts` 明写
- * 「只数真能审的」）。只判 `PENDING` 会出两种错：
+ * ⚠️⚠️ **这里刻意**不**加 `mediaStatus === 'READY'`。** 我第一版加了，
+ * 那是个功能收窄：
  *
- * 1. 同屏「待审 N 集」（服务端给的，含 READY 条件）与「全选待审（M）」（这里算的）
- *    是两个数，审核员会以为漏了
- * 2. 更糟的是**点了必失败**：通过时只要 target 里有一集非 `READY`，
- *    服务端整批抛 `20504`（不是跳过那一集）
+ * - 服务端只在 **通过** 时要求切片就绪（`if (approve)` → `20504`）；
+ * - **驳回不要求** —— 「切片传坏了」恰恰是驳回的正当理由之一。
  *
- * 那种集审不了，得先让创作者重新上传。
+ * 加了 `READY` 之后，那种集**连选都选不中**，审核员就没法驳回它了 ——
+ * 只能干看着。所以判据放宽，改在**通过前**拦（见 `notReadySelected`）。
  */
-function reviewable(e: AuditEpisodeVo): boolean {
-  return e.auditStatus === "PENDING" && e.mediaStatus === "READY";
+function selectable(row: AuditEpisodeVo): boolean {
+  return row.auditStatus === "PENDING";
 }
 
+/** 全部待审集（含切片未就绪的）—— 「全选待审」按它选 */
 const pendingEpisodes = computed(
-  () => detail.value?.episodes.filter(reviewable) ?? []
+  () => detail.value?.episodes.filter(selectable) ?? []
 );
 
 /**
- * ⚠️ 非 `PENDING` 的集服务端是**跳过**（进 `skipped`）而不是报错 ——
- * 选错不会失败，只会让「已被他人处理」的数字虚高，反而更难查。提前拦住。
+ * 选中的集里**切片没就绪**的那些 —— 它们能驳回、不能通过。
+ *
+ * ⚠️ 服务端对 target 里任一非 `READY` 的集是**整批**抛 `20504`，
+ * 不是跳过那一集。所以必须在这里提前拦，把「哪几集不行」说出来。
  */
-function selectable(row: AuditEpisodeVo): boolean {
-  return reviewable(row);
-}
+const notReadySelected = computed(() =>
+  (detail.value?.episodes ?? []).filter(
+    e => selected.value.includes(e.episodeId) && e.mediaStatus !== "READY"
+  )
+);
 
 /**
  * ⚠️ **两类失败要分开**（同 `episodes/index.vue`）：
@@ -130,6 +134,19 @@ async function doReview(action: "approve" | "reject", remark?: string) {
   //    否则对话框还开着、按钮已经在转圈了
   if (action === "reject" && remark === undefined) {
     rejectVisible.value = true;
+    return;
+  }
+  /**
+   * ⚠️ **通过前必须拦「切片未就绪」** —— 服务端对 target 里任一非 `READY`
+   * 的集是**整批**抛 `20504`（不是跳过那一集），会让审核员以为是系统坏了。
+   * 这里提前说明是哪几集、以及它们**仍然可以被驳回**。
+   */
+  if (action === "approve" && notReadySelected.value.length) {
+    const nos = notReadySelected.value.map(e => `第 ${e.epNo} 集`).join("、");
+    message(
+      `${nos} 的切片尚未就绪，无法通过（可以先单独驳回它们，或取消勾选后再通过其余的）`,
+      { type: "warning", duration: 6000 }
+    );
     return;
   }
   submitting.value = true;
@@ -206,6 +223,20 @@ function onRejectConfirm(remark: string) {
         <el-button @click="selectAllPending">
           全选待审（{{ pendingEpisodes.length }}）
         </el-button>
+        <!--
+          ⚠️ 「全选待审」的数是**全部 PENDING**，而服务端的 `pendingCount`
+          只数 `PENDING && READY` —— 两者在多出「切片未就绪」的集时**不相等**。
+          不说清楚审核员会以为按钮漏数了，所以这里显式点出来。
+        -->
+        <el-tooltip
+          v-if="pendingEpisodes.length > detail.pendingCount"
+          :content="`其中 ${pendingEpisodes.length - detail.pendingCount} 集切片未就绪：可以驳回，不能通过`"
+          placement="top"
+        >
+          <el-tag type="warning" size="small" class="cursor-help">
+            {{ pendingEpisodes.length - detail.pendingCount }} 集切片未就绪
+          </el-tag>
+        </el-tooltip>
         <div class="flex-1" />
         <span class="text-sm text-gray-500">
           已选 {{ selected.length }} 集

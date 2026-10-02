@@ -78,8 +78,11 @@ async function run() {
         `确定继续吗？`,
       "确认重算",
       {
-        // ⚠️ 用 `dangerouslyUseHTMLString` 是为了让上面那几句加粗生效 ——
-        //    这是全仓唯一一处，因为它承载的是「不可逆」这个警告
+        // ⚠️ 用 `dangerouslyUseHTMLString` 是为了让上面那几句加粗生效。
+        //    **不是全仓唯一一处**（模板自带的 `system/user`、`system/role`、
+        //    `utils/message.ts` 等处也在用）—— 先前的注释这么写是错的。
+        //    这里唯一需要留意的是：插值只有 `${ids.length}`（数字），
+        //    没有任何用户可控字符串进入 HTML，所以没有 XSS 面
         dangerouslyUseHTMLString: true,
         type: "warning",
         confirmButtonText: "确认重算",
@@ -121,7 +124,13 @@ async function run() {
         草稿/被驳回」的剧会被直接上线，并写入上架时间。
         <b>上架时间一旦落库，定价与免费集数就永久锁死</b>，没有回退路径。
         <br />
-        已上线且过审的剧、以及被下架的剧<b>不受影响</b>（重算不会重新上架它们）。
+        已上线（<code>publishedAt</code>
+        非空）且过审的剧<b>不受影响</b>，早退不处理。
+        <br />
+        ⚠️ 但注意：一部 <code>APPROVED</code> + <code>OFFLINE</code> 却
+        <b><code>publishedAt</code> 为空</b
+        >的剧（正常流程走不出来，只有人工改库会造成）， <b>会被重新上架</b> ——
+        早退条件要求「上架时间非空」，它不满足。
         <br />
         它也不写审核记录 —— 这里没有审核发生，只写操作日志。
       </div>

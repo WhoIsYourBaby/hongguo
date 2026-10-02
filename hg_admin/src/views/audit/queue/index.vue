@@ -98,9 +98,16 @@ function openDetail(row: DramaQueueVo | EpisodeQueueVo) {
 }
 
 /**
- * ⚠️ **不要在这里手写 `query.level = "drama"`** —— `onReset()` 会把 query
- * 还原成 `initialQuery`（其中已含 `level: "drama"`），watch 会据此再拉一次。
- * 手写会触发**两次** `fetchList`（onReset 内一次 + watch 一次）。
+ * ⚠️ **不要在这里手写 `query.level = "drama"`** —— `onReset()` 内部已经
+ * `fetchList()` 一次，而它同时会把 `query` 还原成 `initialQuery`
+ * （含 `level: "drama"`），level 变化又让上面的 watch 再拉一次。
+ *
+ * ⚠️ **那两次与「手不手写」无关**，是 `onReset` 自身的结构决定的；手写只会
+ * 更糟（可能三次）。实测：在「按集」上点重置会发出 **3** 个相同请求
+ * （onReset 内 1 + watch 1 + 布局按 `fullPath` 重挂载 1）。
+ *
+ * 重复请求本身无害（结果一致、有 `reqSeq` 兜住写回顺序），但**别在此基础上
+ * 再加**——要优化就得先动 `onReset` 的结构或布局的 `:key`。
  */
 function onResetTab() {
   onReset();
