@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { getMine } from "@/api/user";
 import { useRoute, useRouter } from "vue-router";
-import { ref, onBeforeMount } from "vue";
+import { ref, onBeforeMount, watch } from "vue";
 import { ReText } from "@/components/ReText";
 import Profile from "./components/Profile.vue";
 import Preferences from "./components/Preferences.vue";
@@ -78,11 +78,29 @@ const panes = [
  * `?tab=xxx` 会让内容区空白。
  */
 const route = useRoute();
-const requested = route.query.tab;
-const witchPane = ref(
-  typeof requested === "string" && panes.some(p => p.key === requested)
-    ? requested
-    : "profile"
+
+/** 只认 `panes` 里声明过的 key —— 否则 `?tab=xxx` 会让内容区空白 */
+function paneFromQuery(): string {
+  const q = route.query.tab;
+  return typeof q === "string" && panes.some(p => p.key === q) ? q : "profile";
+}
+
+const witchPane = ref(paneFromQuery());
+
+/**
+ * ⚠️ **必须监听 `route.query.tab`，不能只在 setup 读一次。**
+ *
+ * `/account-settings` 是 `remaining.ts` 的静态路由，根 `<router-view />`
+ * 没有 `key` —— 用户**已经在本页**时再跳到 `?tab=password`，
+ * **组件不会重建**，只读一次的话 tab 不会切。
+ *
+ * 今天从登录跳过来是全新挂载，所以看不出问题；但一旦按「强制改密」的设想
+ * 加上路由守卫，守卫触发时用户很可能就停在 account-settings 页上，
+ * 正好踩这个坑。
+ */
+watch(
+  () => route.query.tab,
+  () => (witchPane.value = paneFromQuery())
 );
 
 getMine().then(res => {

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive, ref } from "vue";
+import { computed, reactive, ref, watch } from "vue";
 import type { FormInstance, FormRules } from "element-plus";
 import { message } from "@/utils/message";
 import { httpErrorMessage } from "@/utils/http-error";
@@ -67,10 +67,33 @@ const rules: FormRules = {
         // ⚠️ 只在前端拦「两次不一致」—— 服务端没有这个字段，无从校验
         v !== form.newPassword ? cb(new Error("两次输入的新密码不一致")) : cb();
       },
-      trigger: "blur"
+      /**
+       * ⚠️ **触发源里必须带上 `change`**（不能只 `blur`）。
+       *
+       * 否则会出现「校验残留」：先让确认框报「不一致」，再回头把**新密码**
+       * 改成与确认框一致 —— 那个「不一致」的红字会一直留在那里，
+       * 直到用户再去 blur 一次确认框。用户看着是「明明一样却报不一致」。
+       *
+       * （不会错误提交 —— `onSubmit` 的 `validate()` 会重跑全部规则 ——
+       * 纯粹是显示问题，但足够让人困惑。）
+       */
+      trigger: ["blur", "change"]
     }
   ]
 };
+
+/**
+ * ⚠️ 改了「新密码」要**重新校验确认框** —— 它的校验依赖 `newPassword`，
+ * 而 element-plus 不会自动联动（见 `confirmPassword` 的 `trigger` 注释）。
+ */
+watch(
+  () => form.newPassword,
+  () => {
+    if (form.confirmPassword) {
+      formRef.value?.validateField("confirmPassword").catch(() => {});
+    }
+  }
+);
 
 const canSubmit = computed(
   () => !!form.oldPassword && !!form.newPassword && !!form.confirmPassword
@@ -127,7 +150,11 @@ async function onSubmit() {
         初始密码在交给使用者之前是共享的，不改掉等于没有账号保护。
         <br />
         改完之后服务端的 <code>mustChangePassword</code> 会变为
-        false，不再强制跳转。
+        false，不再跳转。
+        <br />
+        ⚠️ 目前它只是<b>登录时的引导</b>，不是硬门禁 —— 你仍然可以先去做别的事。
+        要让「必须先改密」真的拦得住，得在服务端或路由守卫上另加检查（见
+        <code>login/index.vue</code> 里的说明）。
       </div>
     </el-alert>
 

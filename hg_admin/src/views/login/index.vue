@@ -93,12 +93,35 @@ const onLogin = async (formEl: FormInstance | undefined) => {
             return initRouter().then(() => {
               disabled.value = true;
               /**
-               * ⚠️ 服务端下发了 `mustChangePassword`（还在用初始密码）→
-               * **直接进改密页，不进首页**（`?tab=password` 让它落在改密表单上）。
+               * 服务端下发了 `mustChangePassword`（还在用初始密码）→
+               * **登录后落在改密页 + 一句提示**（`?tab=password` 让它直接
+               * 打开改密表单）。原来只弹警告（那时改密页还没做）。
                *
-               * 这不是"提醒一下"级别的措施：初始密码在交给使用者之前是**共享**的，
-               * 不改掉等于这个账号没有保护。原来只弹一句警告（那时改密页还没做），
-               * 用户点掉就过去了 —— 现在闭环了。
+               * ## ⚠️⚠️ 这是**引导，不是门禁** —— 别在别处把它说成「强制」
+               *
+               * 核实过的现状（三处都没有拦）：
+               *
+               * | 位置 | 有没有拦 |
+               * |---|---|
+               * | 全局路由守卫（`router/index.ts`） | **没有** —— 只判 token / `meta.roles` / 白名单 |
+               * | 服务端 | **没有** —— 没有任何接口在 `passwordChangedAt IS NULL` 时拒绝请求 |
+               * | 本文件 | 只在**登录那一刻**跳一次 |
+               *
+               * 而且这个标志**不落盘**（`utils/auth.ts` 的 `setUserKey` 是白名单，
+               * `mustChangePassword` 被丢掉）—— **刷新页面后前端连「该强制」
+               * 都不知道**（`/auth/me` 会返回它，但没人再去读）。
+               *
+               * 所以绕过是容易的：改地址栏、点菜单、或关掉标签页重开
+               * （token 还在 → 根本不经过登录处理器 → 连这一次跳转都没有）。
+               *
+               * 要做成真门禁得二选一：**服务端在标志为 null 时拒绝业务请求**，
+               * 或**前端把标志持久化 + 在守卫里复查**（后者还要求
+               * `account-settings/index.vue` 监听 `route.query.tab`，
+               * 否则用户已在该页时守卫跳过来不会切 tab —— 那里已经补了）。
+               *
+               * ⚠️ 注意做成真门禁的**即时后果**：当前库里**全部 6 个账号**
+               * 的 `passwordChangedAt` 都是 NULL（含超管 `ligun123`），
+               * 也就是说所有人都必须立刻改一次密码才能继续用。
                */
               const target = res.data?.mustChangePassword
                 ? "/account-settings?tab=password"
