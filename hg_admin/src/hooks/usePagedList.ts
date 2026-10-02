@@ -2,6 +2,7 @@ import { reactive, ref, shallowRef, onMounted } from "vue";
 import { useRoute, useRouter } from "vue-router";
 
 import { message } from "@/utils/message";
+import { pruneEmpty } from "@/utils/query";
 import { httpErrorMessage } from "@/utils/http-error";
 import type { ApiResult, PageData, PageQuery } from "@/api/types";
 
@@ -119,33 +120,8 @@ export function usePagedList<T, Q extends PageQuery>(
     router.replace({ query: q });
   }
 
-  /**
-   * 去掉**空值**再发请求。
-   *
-   * ⚠️ **不清会 400，而且症状很难联想到这里。** `el-input` 的 `clearable`
-   * 在清空时 emit 的是**空串**（不是 `undefined`），`v-model.number` 也拦不住
-   * 这条路径（`element-plus` 的 clear 直接 `emit(UPDATE_MODEL_EVENT, "")`）。
-   * 空串被 `qs` 序列化成 `dramaId=`，而服务端的 `ValidationPipe` 开了
-   * `enableImplicitConversion` —— `""` 会被转成数字 **`0`**，于是
-   * `@Min(1)` 判定失败 → HTTP 400「请求参数不合法」。
-   *
-   * 结果：运营清空筛选框点「查询」，拿到的是报错 toast 且列表被清空。
-   *
-   * ⚠️ 放在这里而不是每个页面自己清 —— 所有列表请求都过这个函数，
-   * 一次修全站；散在各页必然漏。
-   *
-   * ⚠️ 传下去的是**浅拷贝**，不动 `query` 本身（它还要驱动表单和 URL）。
-   */
-  function prunedQuery(): Q {
-    const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(query)) {
-      // `""` 是这里唯一的真凶，`undefined`/`null` 顺带清掉
-      if (v === undefined || v === null || v === "") continue;
-      out[k] = v;
-    }
-    return out as Q;
-  }
-
+  // 请求前去掉空值 —— 实现与原因见 `@/utils/query` 的 `pruneEmpty`。
+  // ⚠️ 它必须**在这一层**做，不能各页自己清：所有列表请求都过这里，散在各页必然漏。
   /**
    * 请求序号 —— **只有最新那次的结果才允许写回**。
    *
@@ -166,7 +142,7 @@ export function usePagedList<T, Q extends PageQuery>(
     const seq = ++reqSeq;
     loading.value = true;
     try {
-      const res = await opts.fetcher(prunedQuery());
+      const res = await opts.fetcher(pruneEmpty(query) as Q);
 
       // ⚠️ **写回前先验号**：在我 await 期间又发了新请求，我这份就是废的
       if (seq !== reqSeq) return;

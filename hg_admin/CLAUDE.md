@@ -57,6 +57,15 @@ pnpm test:watch
 用例在 `tests/unit/`，配置 `vitest.config.ts`（**别名直接复用 `build/utils.ts` 导出的那一份**，
 不抄第二份）。环境是 `node` 而不是 `jsdom` —— 这里只放**纯函数与纯数据**；
 真需要测组件再加，但先问一句：那段逻辑能不能拎出来变成纯函数？
+（`pruneEmpty` 就是这么从 `usePagedList` 的闭包里拎到 `@/utils/query` 的。）
+
+⚠️ **`hg_admin` 的业务模块传递性地耦合到 app 启动流程**：`@/utils/http` 为了做
+401 登出 import 了 store，一路到 `@/router/index` 与 `@/plugins/i18n`。所以
+「测一个纯函数却报了个莫名其妙的错」是常态，两个真实撞过的坑
+（报 yaml 语法错、报 `undefined.split`）连同修法都写在 `vitest.config.ts` 里了。
+
+**首选修法是「在用例里 `vi.mock` 掉那条边」**，不是把 app 的插件表 / env / DOM
+搬进测试环境 —— 见 `tests/unit/review.test.ts`。现在这份配置**一个插件都不需要**。
 
 **跟 e2e 的分工，别搞混：**
 
