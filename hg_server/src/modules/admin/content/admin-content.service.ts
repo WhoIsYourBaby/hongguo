@@ -1316,6 +1316,18 @@ export class AdminContentService {
           ),
           ' ',
         );
+        //    ⚠️⚠️ **这里刻意 *不* 刷 `updated_at`。**
+        //       它是原生 SQL，Prisma 的 `@updatedAt` 不会生效，DDL 也没有
+        //       `ON UPDATE CURRENT_TIMESTAMP` —— 看起来像「漏了」，
+        //       但补上会**弄坏队列**：
+        //
+        //       队列的「已等待 X 小时」正是取 PENDING 集的 `updated_at`
+        //       （`b04-audit` 6.6，按它升序 = 先提交的先审）。重排若能刷新它，
+        //       一个等待中的待审集会被重置成「刚提交」，**掉到队尾**。
+        //
+        //       对照：`admin-audit.service.ts` 的 `review` 也用了原生 SQL，
+        //       但那里**必须**手写 `updated_at = NOW(3)` —— 因为状态派生的
+        //       分支④按它挑「最近一条驳回理由」。两处要求相反，别互相抄。
         const affected = await tx.$executeRaw(
           Prisma.sql`
             UPDATE drama_episode

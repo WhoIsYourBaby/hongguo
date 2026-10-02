@@ -184,19 +184,41 @@ export class AdminAuditService {
       //       字段语义是「**首次**通过」，重复通过（下架撤回后重审）
       //       不能刷新它 —— 它是「这一集播出过」这个历史事实的唯一载体，
       //       `b03` 的删集保护（5.12 链①）依赖它。
+      //
+      //    ⚠️⚠️ **`updated_at = NOW(3)` 必须手写，不能指望 Prisma。**
+      //       `@updatedAt` 是 **Prisma Client 层**的特性，这两条是 `$executeRaw`
+      //       原生 SQL —— 它不会替我们填。而 DDL 里 `updated_at` 是
+      //       `datetime(3) NOT NULL`，**没有 `ON UPDATE CURRENT_TIMESTAMP`**，
+      //       数据库也不会兜底。不写的话它会停在**建集时间**。
+      //
+      //       后果不是「时间戳不准」这么轻：状态派生的分支④按
+      //       `orderBy: { updatedAt: 'desc' }` 挑「最近一条驳回理由」挂到剧上
+      //       （供列表页展示「为什么被驳回」）—— 排序会**退化成建集顺序**，
+      //       剧上挂的可能是**另一集**的理由。
+      //
+      //    ⚠️ **`admin-content.service.ts` 的 reorder 也用了原生 SQL，但那里
+      //       *刻意不刷* `updated_at`** —— 队列的「已等待 X 小时」正是取
+      //       PENDING 集的 `updated_at`（`b04-audit` 6.6）。重排如果刷了它，
+      //       一个待审集的等待时长会被重置、掉到队尾，等于**插队**。
+      //
+      //       两个消费方看的是**不相交**的状态集合（④ 只看 `REJECTED`，
+      //       队列只看 `PENDING`），所以「review 刷、reorder 不刷」两边都对。
+      //       改这三条语句里的任何一条前，先把上面这段读完。
       if (approve) {
         await tx.$executeRaw(Prisma.sql`
           UPDATE drama_episode
              SET audit_status = 'APPROVED', shelf_status = 'ONLINE',
                  audit_remark = NULL,
-                 approved_at = COALESCE(approved_at, NOW(3))
+                 approved_at = COALESCE(approved_at, NOW(3)),
+                 updated_at = NOW(3)
            WHERE id IN (${Prisma.join(doneIds)})
         `);
       } else {
         await tx.$executeRaw(Prisma.sql`
           UPDATE drama_episode
              SET audit_status = 'REJECTED', shelf_status = 'OFFLINE',
-                 audit_remark = ${remark}
+                 audit_remark = ${remark},
+                 updated_at = NOW(3)
            WHERE id IN (${Prisma.join(doneIds)})
         `);
       }
