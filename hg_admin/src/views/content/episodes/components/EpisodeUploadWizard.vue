@@ -6,40 +6,57 @@ import { httpErrorMessage } from "@/utils/http-error";
 import {
   completeEpisodeUpload,
   initEpisodeUpload,
+  type InitEpisodeUploadVo,
   type KeyMaterial
 } from "@/api/upload";
 import {
   PLAYLIST_NAME,
-  isSecretFile,
   partitionFiles,
   uploadFiles,
   type UploadOutcome,
   type UploadProgress
 } from "@/utils/cos-upload";
+import {
+  KEY_BYTES,
+  isEncryptedPlaylist,
+  keyBytesToBase64,
+  parseIvHex,
+  videoIdOfKeyName
+} from "@/utils/hls-key";
 
 /**
  * 切片上传向导。
  *
- * ## 为什么是**两个**输入
+ * ## 只需要选**一样**东西：切片目录
  *
- * 切片目录与清单文件是**兄弟关系**，不在同一个目录里：
+ * 密钥材料的两半都在创作者本机、且**都在切片目录里**：
  *
  * ```
  * video/
- *   ├─ 第1集/                    ← ① 选这个目录（整目录上传）
- *   │    index.m3u8  seg_0000.ts  …
- *   └─ 第1集.manifest.json       ← ② 单独选这个（含密钥材料）
+ *   └─ 第1集/                    ← 选这个目录（整目录上传）
+ *        index.m3u8  seg_0000.ts  …
+ *        <videoId>.key           ← 16 字节裸密钥（本地读，**绝不上传**）
  * ```
  *
- * 清单**不上传**，它只用于把 `keyBase64` / `ivHex` 交给 `complete`
- * （密钥的原始字节在创作者本机，浏览器读不到任意路径 —— 见 §3.4.5）。
+ * `<videoId>.key` 要在 `partitionFiles` **之前**从全量文件列表里读出来
+ * （过滤后它就不在列表里了）；IV 从本地 `index.m3u8` 的 `#EXT-X-KEY` 行
+ * 解析。两者加文件名（仅溯源）组成 `complete` 的 `key` 对象。
  *
- * ## ⚠️ 加密与否由**本地 m3u8 有没有 `EXT-X-KEY`** 判定
+ * > 旧实现让用户额外选一份兄弟文件 `*.manifest.json` 来拿密钥材料；
+ * > 密钥改落切片目录后（hls_tool A5，2026-10-02 定案：「路径 A」）
+ * > 它是冗余载体，已弃用。见 `hg_server/docs/s01-upload.md` §3.4.5。
  *
- * 服务端就是这么判的（`10416` / `10417` 那条「⇔」），前端必须用**同一条判据**，
- * 否则会出现「前端以为不用传密钥、服务端以为必须传」的错配。
- * 所以这里读本地 `index.m3u8` 的文本，而不是「用户选没选清单」。
+ * ## ⚠️ 加密与否的判据必须与**服务端逐条对齐**
+ *
+ * `10416` / `10417` 那条「⇔」由服务端按 m3u8 判：大小写敏感的
+ * `#EXT-X-KEY:` 行、`METHOD=NONE` 不算、缺 `METHOD` 按加密处理。
+ * 这条判据已经收进 `@/utils/hls-key` 的 `isEncryptedPlaylist`，
+ * 前端**不许**再用别的近似写法（判错的方向要么白传一次、要么静默
+ * 把加密集存成未加密）。
  */
+
+/** 服务端 `KeyMaterialDto.videoId` 的 `@MaxLength`。超限就省略该字段（仅溯源） */
+const VIDEO_ID_MAX = 64;
 
 const props = defineProps<{
   modelValue: boolean;
@@ -55,19 +72,43 @@ const emit = defineEmits<{
 }>();
 
 const dirInput = ref<HTMLInputElement>();
-const manifestInput = ref<HTMLInputElement>();
 
 const picked = ref<File[]>([]);
 const skippedSecrets = ref<string[]>([]);
-const manifest = ref<KeyMaterial | null>(null);
-/** 本地 `index.m3u8` 里有没有 `EXT-X-KEY` —— 决定要不要交密钥材料 */
+/** 从切片目录本地读出的密钥材料（加密产物才有） */
+const keyMaterial = ref<KeyMaterial | null>(null);
+/** 本地 m3u8 是不是加密产物 —— 决定要不要交密钥材料（判据见文件头） */
 const encrypted = ref(false);
 
 const phase = ref<"idle" | "uploading" | "completing">("idle");
 const progress = ref<UploadProgress | null>(null);
 const outcomes = ref<UploadOutcome[]>([]);
 const missing = ref<string[]>([]);
-const errorText = ref("");
+
+/**
+ * 两类错误**分开存**，因为它们的门控语义相反：
+ *
+ * - `preflightError`：目录本身不可用（缺播放列表 / 缺 .key / IV 缺失 / 混入
+ *   多集产物…）。**参与 `canStart` 门控** —— 修好之前不该开始上传。
+ * - `runError`：上传/校验过程中的失败（init 失败 / 有文件没传上去 /
+ *   complete 失败）。**不门控** —— 用户按提示点「开始上传」就是重试。
+ *
+ * ⚠️ 合成一个 ref 曾让任何一次上传失败都把主按钮**永久禁用**，
+ * 而文案还写着「先重试它们再交作业」—— 唯一的出路是关掉弹窗重来。
+ */
+const preflightError = ref("");
+const runError = ref("");
+
+/**
+ * `init` 会话：**同一次「选目录 → 上传」期间只 init 一次**。
+ *
+ * ⚠️ 复用是「补传能收敛」的前提：`init` 每次签发**新**的版本化前缀，而
+ * `complete` 按 token 里的前缀 ListObjects。若每次重试都重新 init，
+ * 10406 补传只有缺的那几个切片会落进新前缀（连 index.m3u8 都没有），
+ * 永远收敛不了；且每轮都把上一批已成功的切片变成孤儿前缀。
+ * 凭证 30 分钟有效（s01 §6.2），过期（或换目录）才重新 init。
+ */
+const session = ref<InitEpisodeUploadVo | null>(null);
 
 const totalBytes = computed(() => picked.value.reduce((s, f) => s + f.size, 0));
 const failed = computed(() => outcomes.value.filter(o => !o.ok));
@@ -81,12 +122,14 @@ const percent = computed(() => {
 function reset() {
   picked.value = [];
   skippedSecrets.value = [];
-  manifest.value = null;
+  keyMaterial.value = null;
   encrypted.value = false;
   progress.value = null;
   outcomes.value = [];
   missing.value = [];
-  errorText.value = "";
+  preflightError.value = "";
+  runError.value = "";
+  session.value = null;
   phase.value = "idle";
 }
 
@@ -101,12 +144,27 @@ watch(
 async function onPickDir(e: Event) {
   const input = e.target as HTMLInputElement;
   const all = Array.from(input.files ?? []);
+  // 清空 value：否则重选**同一个目录**（「重切一次再传」的正常路径）
+  // 不会再触发 change，界面表现为「点了没反应」
+  input.value = "";
+
+  // 新目录 = 新会话：init 的前缀/凭证不能跨目录复用
+  session.value = null;
+  encrypted.value = false;
+  keyMaterial.value = null;
+  preflightError.value = "";
+  runError.value = "";
+  missing.value = [];
+  outcomes.value = [];
+  progress.value = null;
+
+  // ⚠️ 密钥要在 partitionFiles **之前**从全量列表里找 —— 过滤后它就不在列表里了
+  const keyFiles = all.filter(f => /\.key$/i.test(f.name));
+  const keyFile = keyFiles[0];
   const { uploadable, skipped } = partitionFiles(all);
 
   picked.value = uploadable;
   skippedSecrets.value = skipped;
-  missing.value = [];
-  outcomes.value = [];
 
   // ⚠️ 密钥类文件被跳过要说出来 —— 静默丢弃会变成「我明明选了 21 个」的疑问
   if (skipped.length > 0) {
@@ -116,93 +174,129 @@ async function onPickDir(e: Event) {
     );
   }
 
-  // 读本地 m3u8 判断加不加密
-  const playlist = uploadable.find(f => f.name.toLowerCase() === PLAYLIST_NAME);
-  if (!playlist) {
-    encrypted.value = false;
-    errorText.value = `目录里没有 ${PLAYLIST_NAME} —— 这不是一份完整的切片产物`;
+  // ⚠️ 选到**父目录**（含多集产物）时，各集的同名 `seg_*.ts` / `index.m3u8`
+  //    会并发传进同一个 prefix、后写覆盖先写，而 complete 看到的是
+  //    「引用的切片都在」→ 静默混播。密钥那份守卫（多个 .key）对未加密
+  //    产物不生效，这条对两种产物都生效。
+  const playlists = all.filter(f => f.name.toLowerCase() === PLAYLIST_NAME);
+  if (playlists.length > 1) {
+    preflightError.value =
+      `目录里有 ${playlists.length} 个 ${PLAYLIST_NAME} —— ` +
+      "疑似混入了多集产物，请选到单集的切片目录";
     return;
   }
-  errorText.value = "";
-  const text = await playlist.text();
-  encrypted.value = /#EXT-X-KEY/i.test(text);
-  if (encrypted.value && !manifest.value) {
-    message("这是**加密产物**，还需要选择同名的 manifest.json", {
-      type: "warning"
-    });
+  const playlist = playlists[0];
+  if (!playlist) {
+    preflightError.value = `目录里没有 ${PLAYLIST_NAME} —— 这不是一份完整的切片产物`;
+    return;
   }
-}
 
-async function onPickManifest(e: Event) {
-  const input = e.target as HTMLInputElement;
-  const file = input.files?.[0];
-  if (!file) return;
   try {
-    const raw = JSON.parse(await file.text()) as Record<string, unknown>;
-    manifest.value = {
-      videoId: typeof raw.videoId === "string" ? raw.videoId : undefined,
-      keyBase64: typeof raw.keyBase64 === "string" ? raw.keyBase64 : undefined,
-      ivHex: typeof raw.ivHex === "string" ? raw.ivHex : undefined
-    };
-    if (!manifest.value.keyBase64 || !manifest.value.ivHex) {
-      message("清单里缺少 keyBase64 或 ivHex", { type: "error" });
-      manifest.value = null;
+    // 读本地 m3u8：判加不加密（与服务端同判据），加密时顺带取 IV
+    const text = await playlist.text();
+    encrypted.value = isEncryptedPlaylist(text);
+    if (!encrypted.value) return;
+
+    // ── 加密产物：把密钥材料从目录里读出来（路径 A）──
+    // 三个失败口径都不许静默：它们是「目录不完整」的三张面孔，
+    // 让用户现在就看到，而不是等 complete 报一个对不上号的码。
+    if (!keyFile) {
+      preflightError.value =
+        "加密产物，但切片目录里没有 <videoId>.key —— 目录不完整，重切一次再传";
+      return;
     }
-  } catch {
-    message("清单文件不是合法 JSON", { type: "error" });
-    manifest.value = null;
+    if (keyFiles.length > 1) {
+      // 正常产物恰好一把密钥（hls_tool 每个切片目录只写一个 .key）。
+      // 多个说明目录里混了别的产物 —— 拿错密钥时服务端**验不出来**
+      // （IV 对账只能证明 IV 一致，证明不了密钥对得上），只能在这里拦。
+      preflightError.value =
+        `目录里有 ${keyFiles.length} 个 .key（${keyFiles.map(f => f.name).join("、")}）` +
+        " —— 疑似混入了别的切片产物，请选一个干净的目录";
+      return;
+    }
+    const bytes = new Uint8Array(await keyFile.arrayBuffer());
+    if (bytes.length !== KEY_BYTES) {
+      preflightError.value =
+        `${keyFile.name} 是 ${bytes.length} 字节，` +
+        `AES-128 密钥必须恰好 ${KEY_BYTES} 字节`;
+      return;
+    }
+    const ivHex = parseIvHex(text);
+    if (!ivHex) {
+      preflightError.value =
+        `${PLAYLIST_NAME} 的 #EXT-X-KEY 行里没有可用的 IV —— ` +
+        "产物不完整或工具版本不对";
+      return;
+    }
+    const videoId = videoIdOfKeyName(keyFile.name);
+    keyMaterial.value = {
+      // ⚠️ 超长（密钥文件被改过名）就**省略**这个字段：videoId 仅作溯源，
+      //    服务端 DTO 是 `@MaxLength(64)`，超限会让整个 complete 被
+      //    ValidationPipe 拦成通用的 10001（框架级失败，看不到 104xx）
+      videoId: videoId.length <= VIDEO_ID_MAX ? videoId : undefined,
+      keyBase64: keyBytesToBase64(bytes),
+      ivHex
+    };
+  } catch (e) {
+    // 读盘失败（权限/被占用/文件被换掉）不能裸奔：否则 encrypted 停在
+    // 半截状态、按钮可能还亮着，用户传完才会撞上 10416
+    preflightError.value = `读取目录内文件失败：${httpErrorMessage(e)} —— 请重选目录`;
   }
 }
 
 /** 未加密的产物**必须不传** `key`（服务端按 m3u8 判定，传了报 10417） */
 function keyPayload(): KeyMaterial | undefined {
   if (!encrypted.value) return undefined;
-  return manifest.value ?? undefined;
+  return keyMaterial.value ?? undefined;
 }
 
 const canStart = computed(
   () =>
     phase.value === "idle" &&
     picked.value.length > 0 &&
-    !errorText.value &&
-    (!encrypted.value || manifest.value !== null)
+    // 只看**预检**错误：运行期失败（runError）不门控，点按钮就是重试
+    !preflightError.value &&
+    (!encrypted.value || keyMaterial.value !== null)
 );
 
 async function onStart() {
-  errorText.value = "";
+  runError.value = "";
   outcomes.value = [];
   missing.value = [];
 
-  let prefix = "";
-  let uploadToken = "";
   try {
-    // ── ① init：定前缀 + 拿临时凭证（**只调一次**，重调会换前缀）──
-    const init = await initEpisodeUpload(props.episodeId);
-    if (!init?.success || !init.data) {
-      errorText.value = `${init?.message ?? "初始化失败"}（${init?.code}）`;
-      return;
+    // ── ① init：定前缀 + 拿临时凭证 ──
+    // ⚠️ **同一会话内复用**（见 `session` 的说明）：补传必须落在**同一个**
+    //    版本前缀里，重新 init 会换前缀、让补传永远收敛不了
+    let s = session.value;
+    if (!s || s.credentials.expiredTime * 1000 <= Date.now() + 60_000) {
+      const init = await initEpisodeUpload(props.episodeId);
+      if (!init?.success || !init.data) {
+        runError.value = `${init?.message ?? "初始化失败"}（${init?.code}）`;
+        return;
+      }
+      s = init.data;
+      session.value = s;
     }
-    prefix = init.data.prefix;
-    uploadToken = init.data.uploadToken;
 
     // ── ② 并发直传 ──
     phase.value = "uploading";
     outcomes.value = await uploadFiles(picked.value, {
-      credentials: init.data.credentials,
-      region: init.data.region,
-      bucket: init.data.bucket,
-      prefix,
+      credentials: s.credentials,
+      region: s.region,
+      bucket: s.bucket,
+      prefix: s.prefix,
       onProgress: p => (progress.value = p)
     });
 
     if (failed.value.length > 0) {
-      errorText.value = `有 ${failed.value.length} 个文件没传上去，先重试它们再交作业`;
+      runError.value = `有 ${failed.value.length} 个文件没传上去，点「开始上传」重试`;
       return;
     }
 
     // ── ③ complete：校验完整性 + 落库 ──
     phase.value = "completing";
-    const done = await completeEpisodeUpload(uploadToken, keyPayload());
+    const done = await completeEpisodeUpload(s.uploadToken, keyPayload());
     if (done?.success) {
       message(
         `上传完成：${done.data?.segmentCount ?? 0} 个切片，` +
@@ -215,11 +309,11 @@ async function onStart() {
     }
 
     // ⚠️ `10406`（缺切片）时服务端在 `data.missing` 里给出**缺了哪几个** ——
-    //    据此只补传缺的，不必整个目录重传
+    //    据此只补传缺的，不必整个目录重传。补传复用同一前缀（见 ① 与 session）
     const errData = done?.data as unknown as { missing?: string[] } | null;
     if (done?.code === 10406 && errData?.missing?.length) {
       missing.value = errData.missing;
-      errorText.value = `服务端说还缺 ${errData.missing.length} 个切片，补传后再试一次`;
+      runError.value = `服务端说还缺 ${errData.missing.length} 个切片，点「补传缺失切片」再试一次`;
       // 只留下缺的那些，用户点「开始上传」就是补传
       picked.value = picked.value.filter(f =>
         errData.missing!.includes(f.name)
@@ -228,9 +322,9 @@ async function onStart() {
       outcomes.value = [];
       return;
     }
-    errorText.value = `${done?.message ?? "校验失败"}（${done?.code}）`;
+    runError.value = `${done?.message ?? "校验失败"}（${done?.code}）`;
   } catch (e) {
-    errorText.value = httpErrorMessage(e);
+    runError.value = httpErrorMessage(e);
   } finally {
     phase.value = "idle";
   }
@@ -251,17 +345,16 @@ async function onStart() {
       :closable="false"
       show-icon
       class="mb-3"
-      title="需要选两样东西"
+      title="只需要选一样东西：切片目录"
     >
-      切片目录本身，以及它**旁边的** <code>manifest.json</code>
-      （清单不参与上传，只用来把密钥材料交给服务端）。目录里的
-      <code>*.key</code> 会被自动跳过。
+      密钥材料（目录里的 <code>&lt;videoId&gt;.key</code> 与 m3u8 里的 IV）会从
+      目录中<strong>本地读取</strong>后随校验一并交给服务端 ——
+      这两种文件都<strong>不会上传</strong>；<code>*.key</code> 会被自动跳过。
     </el-alert>
 
-    <!-- ① 切片目录 -->
+    <!-- 切片目录（唯一输入） -->
     <div class="mb-3">
       <div class="mb-1 flex items-center gap-2">
-        <el-tag size="small" type="primary">①</el-tag>
         <span>切片目录</span>
       </div>
       <input
@@ -282,31 +375,10 @@ async function onStart() {
         </el-tag>
         <el-tag v-else type="info" size="small" class="ml-2">未加密</el-tag>
       </span>
-    </div>
-
-    <!-- ② 清单 -->
-    <div class="mb-3">
-      <div class="mb-1 flex items-center gap-2">
-        <el-tag size="small" :type="encrypted ? 'danger' : 'info'"> ② </el-tag>
-        <span>
-          清单文件
-          <span class="text-xs text-gray-400">
-            （加密产物必选，未加密可跳过）
-          </span>
-        </span>
-      </div>
-      <input
-        ref="manifestInput"
-        type="file"
-        accept="application/json,.json"
-        class="hidden"
-        @change="onPickManifest"
-      />
-      <el-button :disabled="phase !== 'idle'" @click="manifestInput?.click()">
-        选择 manifest.json
-      </el-button>
-      <span v-if="manifest" class="ml-3 text-sm text-green-600">
-        已读取密钥材料{{ manifest.videoId ? `（${manifest.videoId}）` : "" }}
+      <span v-if="keyMaterial" class="ml-3 text-sm text-green-600">
+        已从目录读取密钥材料{{
+          keyMaterial.videoId ? `（${keyMaterial.videoId}）` : ""
+        }}
       </span>
     </div>
 
@@ -339,12 +411,22 @@ async function onStart() {
     </el-alert>
 
     <el-alert
-      v-if="errorText"
+      v-if="preflightError"
+      type="error"
+      :closable="false"
+      show-icon
+      class="mb-3"
+      :title="preflightError"
+    />
+
+    <!-- 运行期失败：**不门控**主按钮 —— 点「开始上传 / 补传缺失切片」就是重试 -->
+    <el-alert
+      v-if="runError"
       type="warning"
       :closable="false"
       show-icon
       class="mb-3"
-      :title="errorText"
+      :title="runError"
     >
       <div v-if="missing.length" class="max-h-[120px] overflow-y-auto text-xs">
         缺少：{{ missing.join("、") }}

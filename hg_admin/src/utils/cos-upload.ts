@@ -24,7 +24,9 @@ import type { StsCredential } from "@/api/upload";
  * ### 3. 上传前**过滤掉密钥类文件**
  *
  * 切片目录里有 `<videoId>.key`（16 字节裸密钥）与 `*.manifest.json`
- * （含同一把密钥的 base64）。**它们绝不能上传**（§3.4.1）。
+ * （本地清单，不属于产物集）。**它们绝不能上传**（§3.4.1）——
+ * 后者在 `hls_tool` 删掉 `keyBase64` 之后已不含密钥材料，但旧工具
+ * 产出的清单仍含，继续排除；`.key` 本身则始终是真密钥。
  *
  * > ⚠️ 服务端的凭证 policy 已经在 **COS 层**拒绝了这两个后缀
  * > （`resource` 只放行 `*.ts` 与 `*index.m3u8`）—— 也就是说漏过滤
@@ -38,13 +40,11 @@ import type { StsCredential } from "@/api/upload";
  */
 
 /**
- * 允许上传的后缀。**与 `hg_server` 的 policy `resource` 一一对应** ——
- * 这里放行了但服务端没放行的，会在 COS 层 403。
- */
-export const UPLOADABLE_SUFFIXES = [".ts", ".m3u8"] as const;
-
-/**
- * **绝不允许上传**的后缀（§3.4.1 / §3.4.3）。两者都承载密钥材料。
+ * **绝不允许上传**的后缀（§3.4.1 / §3.4.3）。
+ *
+ * `.key` 是 16 字节裸密钥（真密钥）；`.manifest.json` 是工具的本地清单，
+ * 不属于产物集 —— `hls_tool` 删掉 `keyBase64` 之后它已不含密钥材料，
+ * 但旧工具产出的清单仍含，继续一刀切排除。
  *
  * ⚠️ 与 `hg_server` 的 `SECRET_FILE_SUFFIXES` 保持同源。
  */
@@ -53,7 +53,7 @@ export const SECRET_SUFFIXES = [".key", ".manifest.json"] as const;
 /** 播放列表的固定文件名。服务端只认它（多码率的 master playlist 不支持） */
 export const PLAYLIST_NAME = "index.m3u8";
 
-/** 是不是承载密钥材料的文件（大小写不敏感 —— `.KEY` 也算） */
+/** 是不是密钥类文件（大小写不敏感 —— `.KEY` 也算） */
 export function isSecretFile(name: string): boolean {
   const lower = name.toLowerCase();
   return SECRET_SUFFIXES.some(s => lower.endsWith(s));
@@ -115,6 +115,11 @@ export interface UploadOptions {
   bucket: string;
   /** 服务端给的前缀，**以 `/` 结尾** */
   prefix: string;
+  /**
+   * 对象名生成器。缺省用文件名本身（切片流程）；
+   * 封面等场景用它换成安全名（见 `buildImageObjectName`）。
+   */
+  objectName?: (file: File) => string;
   /** 并发数。默认 3（实测 3–5 都在带宽与限流之间比较舒服） */
   concurrency?: number;
   /** **额外**重试次数。默认 2（即最多试 3 次） */
@@ -133,11 +138,60 @@ function isRetryable(err: unknown): boolean {
 
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 
-/** ContentType 按扩展名给（**不参与签名**，只是让桶里的元数据好看些） */
+/**
+ * 图片场景的 MIME → 扩展名。**与 `hg_server` 的 `upload-scene.ts` 的
+ * `IMAGE_TYPES` 保持同源** —— 这里放行了但服务端没放行的会被拒（`10401`）。
+ *
+ * ⚠️ 扩展名还决定 STS 凭证 policy 放行的文件名后缀（`.jpg` / `.png` / `.webp`），
+ * 所以对象名一律用这里的小写扩展名（`buildImageObjectName`）。
+ */
+export const IMAGE_EXT: Readonly<Record<string, string>> = {
+  "image/jpeg": "jpg",
+  "image/png": "png",
+  "image/webp": "webp"
+};
+
+/** 图片大小上限（字节）。**与 `hg_server` 的 `IMAGE_MAX_SIZE` 同源（5 MB）** */
+export const IMAGE_MAX_BYTES = 5 * 1024 * 1024;
+
+/**
+ * 生成图片的对象名。对象名**由客户端定**是契约允许的（s01 §四）；
+ * 时间戳 + 随机避免撞名与中文/怪字符，扩展名取 `IMAGE_EXT`（必须小写，
+ * 凭证 policy 按后缀白名单放行）。
+ *
+ * MIME 不在白名单时返回 `null`（调用方给可读提示）。
+ */
+export function buildImageObjectName(
+  mime: string,
+  now: number = Date.now(),
+  rand: string = Math.random().toString(36).slice(2, 8)
+): string | null {
+  const key = mime.toLowerCase();
+  // ⚠️ 必须用 `Object.hasOwn`：裸下标会命中 `Object.prototype` 上的键 ——
+  //    `IMAGE_EXT["constructor"]` 返回一个函数、`"__proto__"` 返回原型对象，
+  //    于是「不在白名单 → null」这条契约失效，拼出垃圾对象名直传，
+  //    最后在 COS 层吃一句看不懂的 AccessDenied。
+  if (!Object.hasOwn(IMAGE_EXT, key)) return null;
+  return `${now.toString(36)}-${rand}.${IMAGE_EXT[key]}`;
+}
+
+/**
+ * ContentType 按扩展名给（**不参与签名**，只是让桶里的元数据好看些 ——
+ * 但要让对象以后能被当图片渲染，就不能给图片塞 `video/mp2t`）。
+ */
+const CONTENT_TYPES: Readonly<Record<string, string>> = {
+  ".m3u8": "application/vnd.apple.mpegurl",
+  ".ts": "video/mp2t",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".png": "image/png",
+  ".webp": "image/webp"
+};
+
 function contentTypeOf(name: string): string {
-  return name.toLowerCase().endsWith(".m3u8")
-    ? "application/vnd.apple.mpegurl"
-    : "video/mp2t";
+  const dot = name.lastIndexOf(".");
+  const ext = dot === -1 ? "" : name.slice(dot).toLowerCase();
+  return CONTENT_TYPES[ext] ?? "application/octet-stream";
 }
 
 /**
@@ -155,6 +209,7 @@ export async function uploadFiles(
     region,
     bucket,
     prefix,
+    objectName,
     concurrency = 3,
     retries = 2,
     onProgress,
@@ -180,7 +235,8 @@ export async function uploadFiles(
 
   /** 单个文件：最多试 `retries + 1` 次 */
   const putOne = (file: File): Promise<UploadOutcome> => {
-    const key = `${prefix}${file.name}`;
+    const name = objectName?.(file) ?? file.name;
+    const key = `${prefix}${name}`;
     let attempts = 0;
 
     const attempt = (): Promise<UploadOutcome> =>
@@ -192,7 +248,7 @@ export async function uploadFiles(
             Region: region,
             Key: key,
             Body: file,
-            ContentType: contentTypeOf(file.name)
+            ContentType: contentTypeOf(name)
             // ⚠️ **刻意不传 ACL / GrantRead / GrantFullControl 等** ——
             //    见文件头约束 2，传了就是 403
           },
