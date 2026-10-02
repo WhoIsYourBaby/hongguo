@@ -1,0 +1,453 @@
+/**
+ * hg_admin 端到端测试的共享脚手架。
+ *
+ * ⚠️ **这不是单元测试**（那个用 vitest，见 `pnpm test`）。这里跑的是
+ * 「起真实服务端 + 真实数据库 + 真实浏览器」的端到端检查，覆盖那些
+ * **类型检查和 lint 抓不到**的东西：权限门控、跨源、播放器生命周期、
+ * 服务端契约。这些正是本项目历史上反复出问题的地方。
+ *
+ * ## 跑之前需要什么
+ *
+ * 1. `hg_server` 在 `API_BASE`（默认 3200）上跑着
+ * 2. `hg_admin` 的 vite 在 `WEB_BASE`（默认 8862）上跑着
+ * 3. 无头 Chrome 带 `--remote-debugging-port`（默认 9227）
+ * 4. 数据库可达（连接串从 `hg_server/.env` 读）
+ *
+ * 这些都由 `pnpm test:e2e` 负责编排，见 `tests/e2e/run.sh`。
+ */
+
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+/** 仓库根（`hg_admin/`） */
+export const REPO_ROOT = path.resolve(HERE, "../..");
+/** `hg_server/` —— 需要读它的 `.env` 与 `node_modules` */
+export const SERVER_ROOT =
+  process.env.HG_SERVER_ROOT ?? path.resolve(REPO_ROOT, "../hg_server");
+
+export const API_BASE = process.env.HG_API_BASE ?? "http://127.0.0.1:3200";
+export const WEB_BASE = process.env.HG_WEB_BASE ?? "http://localhost:8862";
+export const CDP_BASE = process.env.HG_CDP_BASE ?? "http://127.0.0.1:9227";
+
+/**
+ * 超管凭据。
+ *
+ * ⚠️ 默认值是 seed 里的初始超管（`hg_server/prisma/seed.ts`）——
+ * 它**本来就是仓库内公开的开发凭据**，不是这里新引入的秘密。
+ * 换个环境跑就覆盖环境变量。
+ */
+export const ADMIN_USER = process.env.HG_ADMIN_USER ?? "ligun123";
+export const ADMIN_PASS = process.env.HG_ADMIN_PASS ?? "Ligun5815";
+
+/** 临时账号（由 `ensureFixtures` 按需创建/启用） */
+export const CREATOR_USER = process.env.HG_CREATOR_USER ?? "PermTest_331244";
+export const CREATOR_PASS = process.env.HG_CREATOR_PASS ?? "Test12345";
+export const AUDITOR_USER = process.env.HG_AUDITOR_USER ?? "AuditTest_621971";
+export const AUDITOR_PASS = process.env.HG_AUDITOR_PASS ?? "Test12345";
+
+// ────────────────────────── 断言与结果 ──────────────────────────
+
+export function createChecker() {
+  let pass = 0,
+    fail = 0;
+  const rows = [];
+  const check = (label, ok, detail = "") => {
+    ok ? pass++ : fail++;
+    rows.push({ label, ok, detail });
+    console.log(
+      `  ${ok ? "✅" : "❌"} ${label}${!ok && detail ? `\n       ${detail}` : ""}`
+    );
+  };
+  const summary = () => {
+    console.log(`\n${pass} 通过 / ${fail} 失败`);
+    return fail;
+  };
+  return { check, summary, counts: () => ({ pass, fail }) };
+}
+
+// ────────────────────────── 环境 ──────────────────────────
+
+let _env = null;
+/** 读 `hg_server/.env`（测试要用库连接串与 COS 凭据） */
+export function serverEnv() {
+  if (_env) return _env;
+  _env = Object.fromEntries(
+    fs
+      .readFileSync(path.join(SERVER_ROOT, ".env"), "utf8")
+      .split("\n")
+      .filter(l => l.includes("=") && !l.trim().startsWith("#"))
+      .map(l => {
+        const i = l.indexOf("=");
+        return [
+          l.slice(0, i).trim(),
+          l
+            .slice(i + 1)
+            .trim()
+            .replace(/^["']|["']$/g, "")
+        ];
+      })
+  );
+  return _env;
+}
+
+/** 直连数据库。**用完必须 `close()`** */
+export async function openDb() {
+  const mariadb = await import(
+    path.join(SERVER_ROOT, "node_modules/mariadb/promise.js")
+  );
+  const u = new URL(serverEnv().DATABASE_URL);
+  const conn = await mariadb.createConnection({
+    host: u.hostname,
+    port: +u.port || 3306,
+    user: decodeURIComponent(u.username),
+    password: decodeURIComponent(u.password),
+    database: u.pathname.slice(1),
+    // ⚠️ 远程库偶有网络抖动，默认 1 秒太短
+    connectTimeout: 15000
+  });
+  return conn;
+}
+
+/**
+ * COS 客户端（**服务端密钥**，用来清理测试产生的对象）。
+ *
+ * ⚠️ 只用于**清理**与**校验**，不要用它替代临时凭证上传 ——
+ * 上传路径本身也要被测（见 `uploadEpisode`）。
+ */
+export async function openCos() {
+  const COS = (
+    await import(
+      path.join(SERVER_ROOT, "node_modules/cos-nodejs-sdk-v5/index.js")
+    )
+  ).default;
+  const env = serverEnv();
+  return new COS({
+    SecretId: env.COS_SECRET_ID,
+    SecretKey: env.COS_SECRET_KEY
+  });
+}
+
+// ────────────────────────── API ──────────────────────────
+
+export function api() {
+  const request = async (method, p, body, token) => {
+    const r = await fetch(API_BASE + p, {
+      method,
+      headers: {
+        "Content-Type": "application/json",
+        ...(token ? { Authorization: `Bearer ${token}` } : {})
+      },
+      body: body ? JSON.stringify(body) : undefined
+    });
+    return r.json();
+  };
+  return {
+    request,
+    get: (p, t) => request("GET", p, null, t),
+    post: (p, b, t) => request("POST", p, b, t),
+    put: (p, b, t) => request("PUT", p, b, t),
+    del: (p, t) => request("DELETE", p, null, t)
+  };
+}
+
+/**
+ * 登录并返回 `{ token, permissions, role }`。
+ *
+ * ⚠️ **不要把 token 打出来** —— 它是可用的活凭证。
+ */
+export async function login(username, password) {
+  const { post, get } = api();
+  const res = await post("/api/admin/auth/login", { username, password });
+  if (res.code !== 0)
+    throw new Error(`登录失败 ${username}: ${res.code} ${res.message}`);
+  const me = await get("/api/admin/auth/me", res.data.token);
+  return {
+    token: res.data.token,
+    permissions: me.data.permissions,
+    role: me.data.role
+  };
+}
+
+// ────────────────────────── 夹具 ──────────────────────────
+
+/**
+ * 造一集**真能播**的待审集。
+ *
+ * ⚠️⚠️ **必须用真实的 MPEG-TS 分片，不能用垃圾字节。**
+ * 用 `Buffer.alloc(N, 7)` 那种夹具只能验「网络链路」（请求发出、CORS 放行），
+ * hls.js 拿到会 `fragParsingError`、`appendBuffer` 永远是 0 ——
+ * **验不到「画面出来了没有」**，而那才是这个功能的意义。
+ *
+ * 素材由 `tests/e2e/fixtures/make-hls.sh` 用 ffmpeg 生成。
+ */
+export async function uploadEpisode({
+  dramaId,
+  creatorToken,
+  playlist,
+  assets
+}) {
+  const { post } = api();
+  const ep = (
+    await post(
+      `/api/admin/content/dramas/${dramaId}/episodes`,
+      {},
+      creatorToken
+    )
+  ).data.id;
+  const init = (
+    await post(
+      "/api/admin/upload/episode/init",
+      { episodeId: ep },
+      creatorToken
+    )
+  ).data;
+
+  // ⚠️ 用**临时凭证**传 —— 这条路径本身也要被测（STS 回退、策略收窄）
+  const COS = (
+    await import(
+      path.join(SERVER_ROOT, "node_modules/cos-nodejs-sdk-v5/index.js")
+    )
+  ).default;
+  const tmp = new COS({
+    SecretId: init.credentials.tmpSecretId,
+    SecretKey: init.credentials.tmpSecretKey,
+    SecurityToken: init.credentials.sessionToken
+  });
+  const put = (name, body) =>
+    new Promise((resolve, reject) =>
+      tmp.putObject(
+        {
+          Bucket: init.bucket,
+          Region: init.region,
+          Key: `${init.prefix}${name}`,
+          Body: body
+        },
+        e =>
+          e
+            ? reject(new Error(`上传 ${name} 失败: ${e.statusCode}`))
+            : resolve()
+      )
+    );
+
+  await put("index.m3u8", Buffer.from(playlist));
+  for (const [name, body] of Object.entries(assets)) await put(name, body);
+
+  const done = await post(
+    "/api/admin/upload/episode/complete",
+    { uploadToken: init.uploadToken },
+    creatorToken
+  );
+  if (done.code !== 0)
+    throw new Error(`complete 失败: ${JSON.stringify(done)}`);
+
+  return { episodeId: ep, prefix: init.prefix };
+}
+
+/** 删剧（**先置 DRAFT** —— 只有草稿与已驳回可删，否则 20410） */
+export async function deleteDrama({ db, dramaId, adminToken }) {
+  const { del } = api();
+  await db.query("UPDATE drama SET audit_status='DRAFT' WHERE id=?", [dramaId]);
+  return del(`/api/admin/content/dramas/${dramaId}`, adminToken);
+}
+
+/** 清 COS 前缀下的所有对象 */
+export async function purgePrefix(cos, prefix) {
+  const env = serverEnv();
+  const keys = await new Promise(r =>
+    cos.getBucket(
+      { Bucket: env.COS_BUCKET, Region: env.COS_REGION, Prefix: prefix },
+      (e, d) => r(e ? [] : (d.Contents || []).map(o => o.Key))
+    )
+  );
+  for (const k of keys)
+    await new Promise(r =>
+      cos.deleteObject(
+        { Bucket: env.COS_BUCKET, Region: env.COS_REGION, Key: k },
+        () => r()
+      )
+    );
+  return keys.length;
+}
+
+/**
+ * 按**用户名**启用/禁用后台账号。
+ *
+ * ⚠️ 按用户名查而不是硬编码 id —— id 在不同环境不一样，
+ * 写死会让这份测试只能在造它的那台机器上跑。
+ */
+export async function setAccountStatus(adminToken, username, status) {
+  const { get, put } = api();
+  for (const kind of ["creators", "admins"]) {
+    const list = await get(
+      `/api/admin/account/${kind}?page=1&pageSize=100`,
+      adminToken
+    );
+    const found = (list.data?.list ?? []).find(x => x.username === username);
+    if (found)
+      return put(
+        `/api/admin/account/${kind}/${found.id}/status`,
+        { status },
+        adminToken
+      );
+  }
+  throw new Error(`找不到账号 ${username}（先确认它存在）`);
+}
+
+/** 启用/禁用临时创作者 */
+export const setCreatorStatus = (adminToken, status) =>
+  setAccountStatus(adminToken, CREATOR_USER, status);
+
+// ────────────────────────── 无头浏览器（CDP）──────────────────────────
+
+/**
+ * 连到无头 Chrome 的一个标签页。
+ *
+ * ⚠️ 用 `Page.addScriptToEvaluateOnNewDocument` 可以在**页面加载前**挂钩 ——
+ * 验证「播放器有没有真的把数据喂进去」就是靠它挂 `SourceBuffer.appendBuffer`。
+ */
+export async function openBrowser() {
+  const targets = await (await fetch(`${CDP_BASE}/json/list`)).json();
+  const page = targets.find(t => t.type === "page");
+  if (!page) throw new Error(`CDP ${CDP_BASE} 上没有可用标签页`);
+
+  const ws = new WebSocket(page.webSocketDebuggerUrl);
+  await new Promise((res, rej) => {
+    ws.onopen = res;
+    ws.onerror = () => rej(new Error(`连不上 CDP ${CDP_BASE}`));
+  });
+
+  let seq = 0;
+  const pending = new Map();
+  /** 网络响应（`状态码 URL`） */
+  const responses = [];
+  /** 网络请求（`REQ URL`）—— ⚠️ 请求与响应要分开记：被 CORS 拦下的请求
+   *  **只有请求没有响应**，只记响应会误判成「压根没发」 */
+  const requests = [];
+  /** 加载失败（CORS 的真实信号在 `corsErrorStatus` 里） */
+  const failures = [];
+  const consoleErrors = [];
+
+  ws.onmessage = e => {
+    const m = JSON.parse(e.data);
+    if (m.id && pending.has(m.id)) {
+      const { resolve } = pending.get(m.id);
+      pending.delete(m.id);
+      resolve(m.result);
+    }
+    if (m.method === "Network.requestWillBeSent")
+      requests.push(m.params.request.url);
+    if (m.method === "Network.responseReceived")
+      responses.push({
+        status: m.params.response.status,
+        url: m.params.response.url
+      });
+    if (m.method === "Network.loadingFailed")
+      failures.push({
+        error: m.params.errorText,
+        cors: m.params.corsErrorStatus?.corsError ?? null
+      });
+    if (m.method === "Runtime.consoleAPICalled" && m.params.type === "error")
+      consoleErrors.push(
+        m.params.args
+          .map(a => a.value ?? a.description)
+          .join(" ")
+          .slice(0, 200)
+      );
+    if (m.method === "Runtime.exceptionThrown")
+      consoleErrors.push(
+        "EXC " +
+          (m.params.exceptionDetails?.exception?.description ?? "").split(
+            "\n"
+          )[0]
+      );
+  };
+
+  const send = (method, params = {}) =>
+    new Promise(resolve => {
+      const id = ++seq;
+      pending.set(id, { resolve });
+      ws.send(JSON.stringify({ id, method, params }));
+    });
+
+  const evaluate = async expression => {
+    const r = await send("Runtime.evaluate", {
+      expression,
+      returnByValue: true,
+      awaitPromise: true
+    });
+    if (r.exceptionDetails)
+      return {
+        __error: String(r.exceptionDetails.exception?.description).slice(0, 300)
+      };
+    return r.result.value;
+  };
+
+  await send("Page.enable");
+  await send("Runtime.enable");
+  await send("Network.enable");
+  await send("Emulation.setDeviceMetricsOverride", {
+    width: 1680,
+    height: 1000,
+    deviceScaleFactor: 1,
+    mobile: false
+  });
+
+  return {
+    send,
+    evaluate,
+    requests,
+    responses,
+    failures,
+    consoleErrors,
+    sleep: ms => new Promise(r => setTimeout(r, ms)),
+    /**
+     * 注入登录态并打开一条路由。
+     *
+     * ⚠️⚠️ **每次导航后都断言 `location.origin`** —— 本机常常同时跑着多个
+     * vite，`Page.navigate` 到的若不是你以为的那个，**测的就是旧代码而全绿**。
+     * 这个坑踩过，所以固化在这里，不要绕过。
+     */
+    async visit(user, hashPath, { settle = 6500 } = {}) {
+      await send("Page.navigate", { url: "about:blank" });
+      await new Promise(r => setTimeout(r, 300));
+      await send("Page.navigate", { url: WEB_BASE + "/" });
+      await new Promise(r => setTimeout(r, 2500));
+      await evaluate(`localStorage.setItem("user-info", JSON.stringify({
+        avatar:"", username:${JSON.stringify(user.username)}, nickname:"test",
+        roles:[${JSON.stringify(user.role)}], permissions:${JSON.stringify(user.permissions)},
+        accessToken:${JSON.stringify(user.token)}, refreshToken:${JSON.stringify(user.token)},
+        expires:Date.now()+7*24*3600*1000}));
+        document.cookie="multiple-tabs=true; path=/";
+        document.cookie="authorized-token="+encodeURIComponent(JSON.stringify({
+          accessToken:${JSON.stringify(user.token)}, refreshToken:${JSON.stringify(user.token)},
+          expires:Date.now()+7*24*3600*1000}))+"; path=/"; "ok"`);
+      await send("Page.navigate", { url: "about:blank" });
+      await new Promise(r => setTimeout(r, 250));
+      await send("Page.navigate", { url: `${WEB_BASE}/#${hashPath}` });
+      await new Promise(r => setTimeout(r, settle));
+      const origin = await evaluate("location.origin");
+      if (origin !== WEB_BASE)
+        throw new Error(
+          `页面来自 ${origin}，预期 ${WEB_BASE} —— 环境不干净（是不是有别的 vite 抢了端口？）`
+        );
+    },
+    /** 清掉登录态（验登录流程时必须先调） */
+    async logout() {
+      await send("Page.navigate", { url: WEB_BASE + "/" });
+      await new Promise(r => setTimeout(r, 2000));
+      await evaluate(
+        `localStorage.clear();document.cookie.split(";").forEach(c=>{document.cookie=c.replace(/^ +/,"").replace(/=.*/,"")+"=;expires="+new Date(0).toUTCString()+";path=/";});"ok"`
+      );
+    },
+    close: () => ws.close()
+  };
+}
+
+/** 从 CDP 请求里挑出匹配的（`requests` 是纯 URL 数组） */
+export const pickRequests = (browser, substr) =>
+  browser.requests.filter(u => u.includes(substr));
+/** 从 CDP 响应里挑出匹配的 */
+export const pickResponses = (browser, substr) =>
+  browser.responses.filter(r => r.url.includes(substr));
