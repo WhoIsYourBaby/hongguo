@@ -3,6 +3,18 @@
 起**真实服务端 + 真实数据库 + 真实浏览器**，跑那些类型检查和 lint 抓不到的东西：
 权限门控、跨源、播放器生命周期、服务端契约。
 
+## ⚠️ 测试体系现状（两个仓库不一样，别搞混）
+
+| 仓库 | 单元测试 | 端到端 |
+|---|---|---|
+| **hg_server** | ✅ `vitest`，33 个 spec，`npm test` | `npm run test:e2e` |
+| **hg_admin** | ❌ **没有** —— 无 vitest 依赖、无 `test` 脚本、无 `.spec` 文件 | ✅ 就是这个目录，`pnpm test:e2e` |
+
+也就是说 `hg_admin` 这一侧**只有** `typecheck` / `lint` 和这套 e2e。
+纯函数（比如 `prunedQuery` 的裁剪规则、`reviewResultText` 的分支）本该有
+单元测试，现在没有 —— 它们目前只被 e2e **间接**覆盖。哪天要补，
+`vitest` 是现成的选择（与 `hg_server` 保持一致）。
+
 ```bash
 pnpm test:e2e              # 全部
 pnpm test:e2e preview      # 只跑某一个
