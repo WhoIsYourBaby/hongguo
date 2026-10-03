@@ -365,7 +365,15 @@ async function onPickCover(e: Event) {
         />
       </el-form-item>
 
-      <el-form-item label="封面" prop="cover">
+      <!-- ⚠️ 星号是**纯视觉提示**（封面在提交审核时必填），刻意**不用**
+           `el-form-item` 的 `required` 属性：EP 会因此往 `normalizedRules`
+           里注入一条真的 `{required}` 校验规则，把「可留空先建草稿」堵死
+           （草稿允许无封面，`20403` 只在提交审核时判，前端预告在
+           `useDramaOps.ts` 的 `submitBlockers`）。 -->
+      <el-form-item prop="cover">
+        <template #label>
+          <span class="mr-1 text-[var(--el-color-danger)]">*</span>封面
+        </template>
         <div class="flex items-start gap-3">
           <div
             class="flex h-[120px] w-[90px] shrink-0 items-center justify-center overflow-hidden rounded border border-gray-200 bg-gray-50 text-center text-xs text-gray-400"
