@@ -14,7 +14,12 @@ import { RolesGuard } from './common/guards/roles.guard.js';
 import { validationExceptionFactory } from './common/dto/validation.factory.js';
 
 // ── C 端模块 ──
+// ⚠️ 按 09 的分工：模块由 Lead 统一注册（各模块 owner 不得改本文件）。
+//    每路交付后**立即**注册，否则该路跑 HTTP 断言必然 404。
 import { UserAuthModule } from './modules/user/auth/auth.module.js';
+import { UserContentModule } from './modules/user/content/content.module.js';
+import { FeedModule } from './modules/user/feed/feed.module.js';
+import { UserPlayModule } from './modules/user/play/play.module.js';
 
 // ── 共享模块（C 端与 B 端共用）──
 import { UploadModule } from './modules/upload/upload.module.js';
@@ -35,6 +40,12 @@ import { AdminAuditModule } from './modules/admin/audit/admin-audit.module.js';
 
     // C 端
     UserAuthModule,
+    // S1-1（c03-content）
+    UserContentModule,
+    // S1-2（c04-feed）
+    FeedModule,
+    // S1-3（c05-play）
+    UserPlayModule,
 
     // 共享
     UploadModule,
