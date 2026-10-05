@@ -174,6 +174,10 @@ export const EC = {
   PLAY_NOT_AVAILABLE: 20801,
   PLAY_MEDIA_NOT_READY: 20802,
   PLAY_HISTORY_NOT_FOUND: 20803,
+  PLAY_TOKEN_INVALID: 20804,
+  KEY_TOKEN_INVALID: 20805,
+  NOT_ENCRYPTED: 20806,
+  PLAYLIST_REWRITE_FAILED: 20807,
 
   // ── c06-interaction 20900-20999 ──
   COMMENT_SENSITIVE: 20901,
@@ -342,6 +346,10 @@ export const ERROR_MESSAGE: Readonly<Record<number, string>> = {
   [EC.PLAY_NOT_AVAILABLE]: '剧集不存在或已下线',
   [EC.PLAY_MEDIA_NOT_READY]: '视频文件尚未就绪',
   [EC.PLAY_HISTORY_NOT_FOUND]: '观看历史不存在',
+  [EC.PLAY_TOKEN_INVALID]: '播放凭证无效或已过期',
+  [EC.KEY_TOKEN_INVALID]: '密钥凭证无效或已过期',
+  [EC.NOT_ENCRYPTED]: '该集未加密，无需请求密钥',
+  [EC.PLAYLIST_REWRITE_FAILED]: '播放列表改写不完整',
 
   [EC.COMMENT_SENSITIVE]: '内容包含违规词，请修改后重试',
   [EC.COMMENT_NOT_FOUND_OR_FORBIDDEN]: '评论不存在或无权删除',
