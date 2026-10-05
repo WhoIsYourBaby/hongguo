@@ -25,8 +25,11 @@ class AppRoutes {
   // ── 后续批次登记（B2 起）──
   // ⚠️ 剧场 / 榜单 / 推荐 **不是路由** —— 它们是 shell 的 `IndexedStack` Tab 子视图
   //    （D2 的 4 Tab），所以这里**不该**给它们登记路由常量。
+  // ⚠️ **带参数的页面必须登记成「参数模式」，不能是裸路径**：
+  //    B1 的详情页跳播放页用的是具体路径 `Get.toNamed('/play/4485/7279')`，
+  //    若这里只登记裸 `/play`，GetX 匹配不上、会落到 `/notfound`。
+  // static const play = '/play/:dramaId/:episodeId';   // ← B2，必须是参数模式
   // static const search = '/search';
-  // static const play = '/play';
   // static const favorites = '/favorites';
   // static const history = '/history';
   // static const wallet = '/wallet';
