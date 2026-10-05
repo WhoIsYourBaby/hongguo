@@ -30,6 +30,13 @@ dependencies:
   # 本地存储：token、上次所在 Tab、deviceId（对应 specs 里各页的「本地恢复」语义）
   shared_preferences: ^2.5.5
 
+  # 播放器（D9 选型）。B2 批次开工前由 Lead 加入（09 的 S2 前置）。
+  # ⚠️ 加它**不会**扰动上面那对锁定：video_player 只依赖
+  #    video_player_platform_interface / flutter，不涉及 analyzer / source_gen。
+  #    加完已实测 retrofit 4.10.0 / retrofit_generator 10.2.9 / json_annotation 4.9.0
+  #    与 analyzer 10.0.1 全部未变。
+  video_player: ^2.11.1
+
 dev_dependencies:
   flutter_test:
     sdk: flutter
