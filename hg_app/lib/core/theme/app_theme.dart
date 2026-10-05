@@ -140,7 +140,9 @@ class AppTheme {
   }
 
   static OutlineInputBorder _inputBorder(Color color) => OutlineInputBorder(
-    borderRadius: BorderRadius.circular(8),
+    // 走 control 档位（=12，与稿子 `.input{border-radius:12px}` 一致），
+    // 不要写死数字 —— 见 YemeiRadius.control 的勘误注释。
+    borderRadius: BorderRadius.circular(YemeiRadius.control),
     borderSide: BorderSide(color: color),
   );
 }

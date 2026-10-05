@@ -117,7 +117,7 @@
 | 2px | 47 | 进度条等 |
 | 14px | 43 | 中等容器 |
 | 16px | 31 | 大卡片（规格说的"整块卡片"） |
-| 8px | 27 | 按钮/输入框 |
+| 8px | 27 | ⚠️ **勘误**：原标注「按钮/输入框」是错的 —— 实为 `:where(a,button,[tabindex]):focus-visible`（**焦点环**）、`.fb-thumb`、`.sk-cell`、`.paywall-cover img`。**按钮与输入框实为 12px**（`user_login.html:110` `.btn`、`:255` `.input,.textarea`） |
 | 18px | 23 | —— |
 | 28px | 22 | 设备框 |
 | `22px 22px 0 0` | 21 | **底部弹层**（B0 用的是 24） |

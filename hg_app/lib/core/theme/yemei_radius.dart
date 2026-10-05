@@ -43,8 +43,20 @@ class YemeiRadius {
   /// 6.0 —— 小徽标。
   static const double badge = 6.0;
 
-  /// 8.0 —— 按钮 / 输入框。
-  static const double control = 8.0;
+  /// 12.0 —— 按钮 / 输入框。
+  ///
+  /// ⚠️ **勘误（2026-10-05，S1-5 实施时发现）**：本档原为 `8.0`，依据是
+  /// `08` 第五节圆角分布表把「8px」标注成「按钮/输入框」。该标注**是错的** ——
+  /// 回查 22 页 html，8px 实际用在 `:where(a, button, [tabindex]):focus-visible`
+  /// （**焦点环**）、`.fb-thumb`、`.sk-cell`、`.paywall-cover img` 等，与按钮圆角无关。
+  ///
+  /// 按钮与输入框的真实取值是 **12px**，逐字见：
+  /// - `design/od/user_login.html:110` `.btn { … border-radius:12px }`
+  /// - `design/od/user_login.html:255` `.input, .textarea { … border-radius:12px }`
+  ///
+  /// 即与 [container] 同值。保留 `control` 这个**语义名**（≥3 处调用点按语义取值，
+  /// 将来设计若把按钮与卡片分开，只改本行）。
+  static const double control = 12.0;
 
   /// 10.0 —— 缩略图。
   static const double thumbnail = 10.0;
