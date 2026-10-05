@@ -1,0 +1,64 @@
+# 夜魅视觉稿（Open Design 产出）
+
+> 这是 **Open Design「红果UI」项目产出的逐页视觉稿**，2026-10-05 由用户授权从
+> `~/Library/Application Support/Open Design/namespaces/release-stable/data/projects/46985d78-…/`
+> **逐字节复制**进本仓库（校验见 `MANIFEST.json`），目的是：可 diff、可回溯、可 code review、离线可读。
+>
+> ⚠️ **权威边界（重要）**
+> - **视觉**以本目录的 HTML 稿 + `brand-spec.md` 为准；
+> - **功能与行为**仍以 [`docs/specs/*.yaml`](../../docs/specs/00-index.md) 为准（状态、错误码、接口、验收标准）；
+> - 两者冲突时**停下来上报**，不自行取舍。
+
+## 一、怎么看
+
+直接双击任意 `.html` 用浏览器打开即可（自我包含，无需构建）。建议入口：
+**[`yemei-pages.html`](yemei-pages.html)** —— 22 页总览（夜魅 × Open Design · 逐页视觉稿）。
+
+## 二、22 页清单（文件名 = `page_id` = 规格文件名）
+
+| # | page_id | 页面 | 对应规格 | 开发批次 |
+|---|---|---|---|---|
+| 1 | `app_splash` | 启动页 | `specs/app_splash.yaml` | **B0 ✅ 已有实现（待按稿改 view）** |
+| 2 | `user_login` | 登录 | `specs/user_login.yaml` | **B0 ✅ 同上** |
+| 3 | `user_register` | 注册 | `specs/user_register.yaml` | **B0 ✅ 同上** |
+| 4 | `account_settings` | 设置 | `specs/account_settings.yaml` | **B0 ✅ 同上** |
+| 5 | `content_drama_list` | 剧场（剧库） | `specs/content_drama_list.yaml` | B1 |
+| 6 | `content_ranking` | 榜单 | `specs/content_ranking.yaml` | B1 |
+| 7 | `content_drama_detail` | 剧详情 | `specs/content_drama_detail.yaml` | B1 |
+| 8 | `content_search` | 搜索 | `specs/content_search.yaml` | B4 |
+| 9 | `feed_home` | 沉浸式推荐流 | `specs/feed_home.yaml` | B2 |
+| 10 | `play_player` | 播放页 | `specs/play_player.yaml` | B2 |
+| 11 | `play_episode_picker` | 选集面板 | `specs/play_episode_picker.yaml` | B2 |
+| 12 | `play_watch_history` | 观看历史 | `specs/play_watch_history.yaml` | B2 |
+| 13 | `play_paywall_sheet` | 付费墙 + 解锁确认 | `specs/play_paywall_sheet.yaml` | B3 |
+| 14 | `trade_vip_plans` | 开通会员 | `specs/trade_vip_plans.yaml` | B3 |
+| 15 | `trade_coin_recharge` | 金币充值 | `specs/trade_coin_recharge.yaml` | B3 |
+| 16 | `trade_coin_wallet` | 金币钱包 | `specs/trade_coin_wallet.yaml` | B3 |
+| 17 | `trade_order_list` | 我的订单 | `specs/trade_order_list.yaml` | B3 |
+| 18 | `user_profile_home` | 个人中心 | `specs/user_profile_home.yaml` | B4 |
+| 19 | `account_feedback` | 意见反馈 | `specs/account_feedback.yaml` | B4 |
+| 20 | `interaction_favorites` | 我的收藏 | `specs/interaction_favorites.yaml` | B4 |
+| 21 | `interaction_comment_sheet` | 评论面板 | `specs/interaction_comment_sheet.yaml` | B4 |
+| 22 | `interaction_report_dialog` | 举报 | `specs/interaction_report_dialog.yaml` | B4 |
+
+每页还有同名 `<page_id>.artifact.json`，其 `metadata` 里回填了 `brief`（`docs/07` 的小节）、
+`spec`（规格文件）、`designSystem`、`pageName` —— **可直接当作"稿 ↔ 规格"的映射表**。
+
+## 三、`brand-spec.md` 是什么
+
+Open Design 会话归纳出的**夜魅视觉令牌规格**：6 核心 + 6 扩展令牌（含 OKLch 等值）、字体栈、
+5 条视觉规则（层次/对比度/圆角分档等）。
+
+⚠️ **它是"归纳描述"，与实际稿子存在偏差** —— 例如它说卡片圆角 16px，而 22 页实测 12px 用了 91 次
+（16px 只 31 次）；它登记的 15 个变量里有 3 个（`--bg/--fg/--border`）稿子从未使用，
+而稿子实际在用的 13 个变量（`--mono`、`--serif`、`--shade`、`--scrim`、`--hairline`…）没登记。
+**完整差异见 [`docs/08-design-audit.md`](../../docs/08-design-audit.md)**，theme 对齐以那份审计结论为准。
+
+## 四、没复制进来的东西（避免误用）
+
+同目录下还有 **6 个旧页**：`index.html`（夜魅·短剧首页）、`play.html`、`play-list.html`、
+`play-sheet.html`、`user.html` —— 它们是**第一次视觉探索**，IA 是"5 Tab（含任务/书架）+ 分享"，
+**与已定决策冲突**（D2 是 4 Tab；任务/分享后端没有接口）。
+
+> 已按"**只当视觉探索、不作为 IA 基线**"的决策**刻意不复制**。它们仍留在 Open Design 项目里，
+> 不要拿它们当参照；若以后要用，请先与 `docs/specs/` 对齐。

@@ -1,0 +1,659 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>登录 · 夜魅</title>
+  <style>
+/* 夜魅 UI Kit v1 —— 共享组件样式
+   令牌来源：docs/07-yemei-od-briefs.md 1.1「视觉体系：夜魅（沿用现有令牌，不要改）」
+   用法：整段保持在每页 <style> 的最前面，之后追加该页自己的样式。
+   硬约束：:root 之外不出现任何裸 hex；派生色一律用 color-mix()。 */
+
+/* OD-LAYOUT-PRIMITIVES v1 — structure only */
+@layer od-layout {
+  :where(.od-stack,.od-row,.od-cluster,.od-grid,.od-field,.od-stat,.od-tile) > :where(*) { min-width:0; }
+  .od-stack { display:flex; flex-direction:column; gap:var(--od-gap,8px); }
+  .od-row { display:flex; align-items:center; gap:var(--od-gap,8px); }
+  .od-cluster { display:flex; flex-wrap:wrap; align-items:center; gap:var(--od-gap,8px); }
+  .od-fill { flex:1 1 0; min-width:0; } .od-fixed { flex:none; }
+  .od-grid { display:grid; gap:var(--od-gap,12px); grid-template-columns:repeat(var(--od-cols,3),minmax(0,1fr)); }
+  .od-truncate { display:block; max-width:100%; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+  .od-nowrap { white-space:nowrap; }
+  .od-rail { display:flex; gap:var(--od-gap,8px); overflow-x:auto; scrollbar-width:none; }
+  .od-rail::-webkit-scrollbar { display:none; } .od-rail > * { flex:none; }
+  .od-touch { min-width:44px; min-height:44px; }
+}
+/* /OD-LAYOUT-PRIMITIVES v1 */
+
+:root {
+  --ink:#0b0a0e; --surface:#151217; --raised:#201b22; --quiet:#29232b;
+  --text:#f5f0ed; --muted:#b8aeb3; --silver:#d7cbd0; --line:#4b414b;
+  --accent:#a82d4a; --accent-hover:#c53b5c; --accent-soft:#3a1924; --success:#7dbb9b;
+
+  --serif:"Iowan Old Style",Baskerville,Georgia,"Songti SC","Noto Serif SC",serif;
+  --sans:ui-sans-serif,-apple-system,"Segoe UI","PingFang SC",sans-serif;
+  --mono:ui-monospace,"SF Mono",Menlo,monospace;
+
+  --hairline:1px solid var(--line);
+  --scrim:color-mix(in oklch, var(--ink) 84%, transparent);
+  --shade:color-mix(in oklch, black 62%, transparent);
+  --safe-t:env(safe-area-inset-top, 0px);
+  --safe-b:env(safe-area-inset-bottom, 0px);
+  color-scheme:dark;
+}
+
+* { box-sizing:border-box; }
+html, body { margin:0; min-height:100%; }
+body {
+  background:color-mix(in oklch, var(--ink) 82%, black);
+  color:var(--text); font-family:var(--sans);
+  -webkit-font-smoothing:antialiased; text-rendering:optimizeLegibility;
+}
+button { font:inherit; color:inherit; background:none; border:0; cursor:pointer; }
+a { color:inherit; text-decoration:none; }
+h1, h2, h3 { margin:0; font-family:var(--serif); font-weight:400; }
+p { margin:0; text-wrap:pretty; }
+img { display:block; max-width:100%; }
+:where(a, button, [tabindex]):focus-visible { outline:2px solid var(--silver); outline-offset:2px; border-radius:8px; }
+.num { font-family:var(--mono); font-variant-numeric:tabular-nums; }
+.meta { color:var(--muted); font-size:12px; }
+.divider { border:0; border-top:var(--hairline); margin:0; }
+
+/* ── 设备框 ─────────────────────────────────────────────────────── */
+.app { width:min(430px, 100%); margin:0 auto; background:var(--ink); }
+.screen {
+  position:relative; display:grid; grid-template-rows:auto minmax(0,1fr) auto;
+  height:100dvh; overflow:hidden; background:var(--ink);
+}
+.screen.is-plain { grid-template-rows:minmax(0,1fr); }
+@media (min-width:560px) {
+  body { display:grid; place-items:center; min-height:100dvh; padding:24px; }
+  .app { border:1px solid var(--line); border-radius:28px; overflow:hidden; box-shadow:0 30px 80px var(--shade); }
+  .screen { height:min(880px, calc(100dvh - 48px)); }
+}
+
+/* ── 顶栏 ───────────────────────────────────────────────────────── */
+.appbar {
+  display:grid; grid-template-columns:44px minmax(0,1fr) 44px; align-items:center; gap:4px;
+  padding:calc(10px + var(--safe-t)) 12px 4px;
+}
+.appbar h1 { font-size:20px; line-height:1.2; letter-spacing:.08em; text-align:center; }
+.appbar .appbar-slot { display:grid; place-items:center; width:44px; height:44px; }
+.icon-btn {
+  display:grid; place-items:center; width:44px; height:44px; border-radius:12px;
+  color:var(--silver); transition:background .18s ease, color .18s ease;
+}
+.icon-btn:hover { background:color-mix(in oklch, var(--raised) 86%, transparent); color:var(--text); }
+.icon-btn:active { background:var(--raised); }
+.icon-btn svg { width:22px; height:22px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+.icon-btn.is-sm svg { width:19px; height:19px; }
+
+/* ── 底部 4 Tab ────────────────────────────────────────────────── */
+.tabbar {
+  display:grid; grid-template-columns:repeat(4, minmax(0,1fr));
+  padding:8px 8px calc(8px + var(--safe-b));
+  border-top:var(--hairline); background:var(--surface);
+}
+.nav-item {
+  display:grid; justify-items:center; gap:3px; min-height:48px;
+  color:var(--muted); font-size:11px; letter-spacing:.06em; transition:color .18s ease;
+}
+.nav-item svg { width:22px; height:22px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
+.nav-item:hover { color:var(--silver); }
+.nav-item.is-active { color:var(--text); }
+.nav-item.is-active svg { stroke:var(--accent-hover); }
+
+/* ── 按钮 ──────────────────────────────────────────────────────── */
+.btn {
+  display:inline-flex; align-items:center; justify-content:center; gap:8px;
+  min-height:44px; padding:0 20px; border:1px solid var(--line); border-radius:12px;
+  color:var(--text); font-size:14px; transition:border-color .18s ease, background .18s ease, color .18s ease;
+}
+.btn:hover { border-color:var(--silver); background:color-mix(in oklch, var(--raised) 72%, transparent); }
+.btn:active { background:var(--raised); }
+.btn-primary { background:var(--accent); border-color:var(--accent); color:var(--text); font-weight:500; }
+.btn-primary:hover { background:var(--accent-hover); border-color:var(--accent-hover); color:var(--text); }
+.btn-ghost { border-color:transparent; color:var(--silver); padding-inline:10px; }
+.btn-ghost:hover { border-color:transparent; background:color-mix(in oklch, var(--raised) 80%, transparent); color:var(--text); }
+.btn-block { width:100%; }
+.btn[disabled], .btn[aria-disabled="true"] { color:var(--muted); border-color:var(--line); background:transparent; cursor:not-allowed; }
+.btn-primary[disabled] { background:color-mix(in oklch, var(--accent) 42%, var(--ink)); border-color:transparent; color:var(--muted); }
+
+/* ── Tab / 筛选条 / 标签 ───────────────────────────────────────── */
+.segmented { display:grid; grid-auto-flow:column; grid-auto-columns:1fr; padding:2px 8px 0; border-bottom:var(--hairline); }
+.segmented button {
+  position:relative; min-height:46px; padding:0 4px 12px; color:var(--muted);
+  font-family:var(--serif); font-size:16px; letter-spacing:.04em; transition:color .18s ease;
+}
+.segmented button::after {
+  content:""; position:absolute; left:50%; bottom:-1px; width:22px; height:2px; border-radius:2px;
+  background:var(--accent-hover); transform:translateX(-50%) scaleX(0); transition:transform .22s ease;
+}
+.segmented button:hover { color:var(--silver); }
+.segmented button[aria-selected="true"] { color:var(--text); }
+.segmented button[aria-selected="true"]::after { transform:translateX(-50%) scaleX(1); }
+.chips { --od-gap:8px; padding:12px 16px; }
+.chip {
+  display:inline-flex; align-items:center; min-height:38px; padding:0 14px;
+  border:1px solid var(--line); border-radius:999px; background:transparent;
+  color:var(--muted); font-size:13px; transition:color .18s ease, background .18s ease, border-color .18s ease;
+}
+.chip:hover { color:var(--text); border-color:var(--silver); }
+.chip[aria-selected="true"] { background:var(--accent-soft); border-color:var(--accent); color:var(--text); }
+.tag {
+  display:inline-flex; align-items:center; padding:3px 9px; border:1px solid var(--line);
+  border-radius:999px; color:var(--silver); font-size:11px;
+}
+.pill {
+  display:inline-flex; align-items:center; gap:5px; padding:2px 8px; border-radius:6px;
+  background:var(--quiet); color:var(--silver); font-size:11px; line-height:1.5;
+}
+.pill.is-done, .pill.is-muted { color:var(--muted); }
+.pill.is-vip { background:var(--accent-soft); color:var(--text); }
+.badge-dot { width:7px; height:7px; border-radius:50%; background:var(--accent-hover); }
+
+/* ── 列表行（Layout 7：上分隔线、无盒子） ──────────────────────── */
+.list { list-style:none; margin:0; padding:6px 16px 20px; }
+.list.is-flush { padding-inline:0; }
+.list-row + .list-row { border-top:var(--hairline); }
+.list-link {
+  display:grid; grid-template-columns:64px minmax(0,1fr) 16px; align-items:center; gap:12px;
+  padding:12px 8px; border-radius:14px; transition:background .18s ease;
+}
+.list-link.is-wide { grid-template-columns:78px minmax(0,1fr); }
+.list-link:hover { background:color-mix(in oklch, var(--raised) 74%, transparent); }
+.list-link:hover .row-chev { stroke:var(--text); }
+.thumb { position:relative; display:block; }
+.thumb img { width:100%; height:auto; border:1px solid var(--line); border-radius:10px; background:var(--raised); }
+.row-copy { display:grid; gap:6px; }
+.row-title { color:var(--text); font-size:15px; line-height:1.36; letter-spacing:.01em; text-wrap:balance; overflow-wrap:anywhere; }
+@supports not (text-wrap: balance) {
+  .row-title { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; }
+}
+.row-meta { display:flex; align-items:center; gap:8px; color:var(--muted); font-size:12px; line-height:1; }
+.row-tail { color:var(--muted); font-size:12px; line-height:1.4; text-align:right; }
+.row-chev { width:16px; height:16px; fill:none; stroke:var(--muted); stroke-width:2; stroke-linecap:round; stroke-linejoin:round; opacity:.75; transition:stroke .18s ease; }
+
+/* ── 卡片 / 面板 ───────────────────────────────────────────────── */
+.card { padding:16px; border:1px solid var(--line); border-radius:16px; background:var(--surface); }
+.card.is-raised { background:var(--raised); }
+.card.is-flat { border:0; background:transparent; padding:0; }
+.card-title { font-size:16px; letter-spacing:.03em; }
+.kv { display:flex; align-items:baseline; justify-content:space-between; gap:16px; padding:12px 0; }
+.kv + .kv { border-top:var(--hairline); }
+.kv dt { color:var(--muted); font-size:13px; }
+.kv dd { margin:0; color:var(--text); font-size:14px; }
+.money { font-family:var(--mono); font-variant-numeric:tabular-nums; color:var(--text); }
+.money.is-plus { color:var(--success); }
+
+/* ── 状态块（骨架 / 空 / 错误 / 加载） ─────────────────────────── */
+.state { display:grid; justify-items:center; gap:12px; padding:64px 32px; text-align:center; }
+.state svg { width:34px; height:34px; fill:none; stroke:var(--muted); stroke-width:1.5; stroke-linecap:round; stroke-linejoin:round; }
+.state h2 { font-size:17px; letter-spacing:.04em; color:var(--text); }
+.state p { max-width:26ch; color:var(--muted); font-size:13px; line-height:1.65; }
+.state .err-msg { color:var(--text); font-size:14px; }
+.state .btn { margin-top:6px; }
+.skeleton { padding:6px 16px 20px; }
+.sk-row { display:grid; grid-template-columns:64px minmax(0,1fr); gap:12px; align-items:center; padding:12px 8px; }
+.sk-row + .sk-row { border-top:var(--hairline); }
+.sk-thumb { width:64px; height:88px; border-radius:10px; }
+.sk-lines { display:grid; gap:8px; }
+.sk-line { height:12px; border-radius:6px; }
+.sk-line.w-82 { width:82%; } .sk-line.w-54 { width:54%; } .sk-line.w-38 { width:38%; }
+.sk-thumb, .sk-line {
+  background:linear-gradient(100deg, var(--quiet) 0%, var(--raised) 42%, var(--quiet) 84%);
+  background-size:220% 100%; animation:sk-sweep 1.5s ease-in-out infinite;
+}
+@keyframes sk-sweep { from { background-position:120% 0; } to { background-position:-40% 0; } }
+.spinner {
+  width:18px; height:18px; border:2px solid var(--quiet); border-top-color:var(--accent-hover);
+  border-radius:50%; animation:spin .8s linear infinite;
+}
+@keyframes spin { to { transform:rotate(360deg); } }
+
+/* ── 底部面板（付费墙 / 选集 / 评论） ──────────────────────────── */
+.sheet-backdrop {
+  position:absolute; inset:0; z-index:8; display:flex; align-items:flex-end; justify-content:center;
+  background:color-mix(in oklch, black 66%, transparent);
+  opacity:0; pointer-events:none; transition:opacity .22s ease;
+}
+.sheet-backdrop.is-open { opacity:1; pointer-events:auto; }
+.sheet {
+  width:100%; max-height:86%; overflow-y:auto;
+  padding:10px 20px calc(20px + var(--safe-b));
+  border-top:1px solid var(--line); border-radius:22px 22px 0 0; background:var(--raised);
+  transform:translateY(16px); transition:transform .24s ease;
+}
+.sheet-backdrop.is-open .sheet { transform:translateY(0); }
+.sheet-handle { width:36px; height:4px; margin:0 auto 16px; border-radius:9px; background:var(--line); }
+.sheet-head { display:grid; gap:6px; margin-bottom:16px; }
+.sheet-head h2 { font-size:19px; letter-spacing:.05em; }
+
+/* ── 对话框（举报 / 确认） ─────────────────────────────────────── */
+.dialog-backdrop {
+  position:absolute; inset:0; z-index:9; display:grid; place-items:center; padding:24px;
+  background:color-mix(in oklch, black 66%, transparent);
+  opacity:0; pointer-events:none; transition:opacity .2s ease;
+}
+.dialog-backdrop.is-open { opacity:1; pointer-events:auto; }
+.dialog {
+  width:100%; max-width:340px; padding:22px; border:1px solid var(--line); border-radius:18px;
+  background:var(--raised); transform:scale(.98); transition:transform .2s ease;
+}
+.dialog-backdrop.is-open .dialog { transform:scale(1); }
+.dialog h2 { font-size:18px; letter-spacing:.04em; margin-bottom:10px; }
+.dialog-actions { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:18px; }
+
+/* ── 表单 ──────────────────────────────────────────────────────── */
+.field { display:grid; gap:7px; }
+.field label { color:var(--muted); font-size:13px; }
+.field .hint { color:var(--muted); font-size:12px; line-height:1.5; }
+.field .error { color:var(--text); font-size:12px; }
+.input, .textarea {
+  width:100%; min-height:48px; padding:12px 14px;
+  border:1px solid var(--line); border-radius:12px; background:var(--surface);
+  color:var(--text); font:inherit; font-size:15px;
+}
+.input::placeholder, .textarea::placeholder { color:color-mix(in oklch, var(--muted) 78%, transparent); }
+.input:focus, .textarea:focus { outline:0; border-color:var(--silver); background:var(--raised); }
+.textarea { min-height:110px; resize:vertical; line-height:1.6; }
+.field.has-error .input, .field.has-error .textarea { border-color:var(--accent-hover); }
+.switch {
+  position:relative; width:46px; height:28px; border-radius:999px; background:var(--quiet);
+  border:1px solid var(--line); transition:background .18s ease, border-color .18s ease;
+}
+.switch::after {
+  content:""; position:absolute; top:3px; left:3px; width:20px; height:20px; border-radius:50%;
+  background:var(--silver); transition:transform .18s ease, background .18s ease;
+}
+.switch[aria-checked="true"] { background:var(--accent); border-color:var(--accent); }
+.switch[aria-checked="true"]::after { transform:translateX(18px); background:var(--text); }
+
+/* ── 进度 / 分钟数 ─────────────────────────────────────────────── */
+.progress { height:3px; border-radius:2px; background:var(--quiet); overflow:hidden; }
+.progress > i { display:block; height:100%; background:var(--accent-hover); }
+.progress.is-thin { height:2px; }
+
+/* ── 全屏画面（沉浸流 / 播放器，装饰性满铺） ───────────────────── */
+.media { position:absolute; inset:0; overflow:hidden; background:var(--ink); }
+.media img { width:100%; height:100%; object-fit:cover; }
+.media-scrim-top { position:absolute; left:0; right:0; top:0; height:32%;
+  background:linear-gradient(180deg, color-mix(in oklch, var(--ink) 78%, transparent), transparent); }
+.media-scrim-bottom { position:absolute; left:0; right:0; bottom:0; height:58%;
+  background:linear-gradient(0deg, var(--ink) 4%, color-mix(in oklch, var(--ink) 72%, transparent) 46%, transparent); }
+
+/* ── 轻提示 ────────────────────────────────────────────────────── */
+.toast {
+  position:absolute; left:50%; bottom:calc(86px + var(--safe-b)); z-index:20;
+  max-width:86%; padding:10px 14px; border:1px solid var(--line); border-radius:10px;
+  background:var(--raised); color:var(--text); font-size:13px; line-height:1.45; text-align:center;
+  opacity:0; pointer-events:none; transform:translate(-50%, 8px);
+  transition:opacity .2s ease, transform .2s ease;
+}
+.toast.is-visible { opacity:1; transform:translate(-50%, 0); }
+
+@media (prefers-reduced-motion:reduce) {
+  *, *::before, *::after { transition-duration:1ms !important; animation-duration:1ms !important; }
+}
+
+/* ══════════════════════════════════════════════════════════════════
+   user_login · 登录（页面自有样式，追加在 kit 之后）
+   规格：docs/specs/user_login.yaml ｜ 视觉：夜魅令牌，不引入任何新色
+   ══════════════════════════════════════════════════════════════════ */
+
+/* 本页无底栏：顶栏 + 内容两行（覆盖 kit 里 .is-plain 的单行模板） */
+.screen.is-plain { grid-template-rows:auto minmax(0,1fr); }
+
+.login-pane {
+  display:grid; align-content:start; gap:26px;
+  min-height:0; padding:12px 20px calc(28px + var(--safe-b));
+  overflow-y:auto; overscroll-behavior:contain; -webkit-overflow-scrolling:touch;
+}
+
+/* ── 品牌区（只做层级，不承载信息项） ─────────────────────────── */
+.login-brand { display:grid; gap:10px; padding:16px 0 0; }
+.login-brand .brand-mark {
+  font-family:var(--serif); font-size:32px; line-height:1.1;
+  letter-spacing:.22em; color:var(--text);
+}
+.login-brand .brand-line { max-width:23ch; color:var(--muted); font-size:13px; line-height:1.65; }
+
+/* ── 表单 ─────────────────────────────────────────────────────── */
+.login-form { display:grid; gap:18px; }
+.field .error { line-height:1.55; }
+.field-password .password-wrap { position:relative; }
+.field-password .input { padding-right:56px; }
+.field-password.has-error label { color:var(--silver); }
+.pw-toggle {
+  position:absolute; top:2px; right:2px;
+  display:grid; place-items:center; width:44px; height:44px; border-radius:10px;
+  color:var(--silver); transition:background .18s ease, color .18s ease;
+}
+.pw-toggle:hover { background:color-mix(in oklch, var(--raised) 86%, transparent); color:var(--text); }
+.pw-toggle:active { background:var(--raised); }
+.pw-toggle[aria-pressed="true"] { color:var(--text); }
+.pw-toggle svg { width:20px; height:20px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
+/* 图标随 aria-pressed 切换（<svg> 不是 HTML 元素，hidden 属性对它无效，用 CSS 控制） */
+.pw-toggle #eyeOff { display:none; }
+.pw-toggle[aria-pressed="true"] #eyeOpen { display:none; }
+.pw-toggle[aria-pressed="true"] #eyeOff { display:block; }
+
+/* 提交中：kit 的 .spinner + aria-busy，按钮禁用防重复点击 */
+.btn.is-loading { cursor:progress; }
+.btn.is-loading .spinner {
+  border-color:color-mix(in oklch, var(--silver) 30%, transparent);
+  border-top-color:var(--text);
+}
+
+/* ── 次级入口（注册 / 先逛逛） ─────────────────────────────────── */
+.login-secondary { display:grid; gap:14px; }
+.browse-btn { flex-direction:column; gap:3px; min-height:56px; padding-block:9px; }
+.browse-btn .browse-title { font-size:14px; }
+.browse-btn .browse-sub { color:var(--muted); font-size:11px; letter-spacing:.02em; transition:color .18s ease; }
+.browse-btn:hover .browse-sub { color:var(--silver); }
+  </style>
+</head>
+<body>
+  <main class="app" data-od-id="user-login-page">
+    <section class="screen is-plain" aria-label="登录">
+
+      <header class="appbar" data-od-id="login-app-bar">
+        <button class="icon-btn" id="backBtn" type="button" aria-label="返回上一页">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14.6 5-7 7 7 7"/></svg>
+        </button>
+        <h1>登录</h1>
+        <span class="appbar-slot" aria-hidden="true"></span>
+      </header>
+
+      <div class="login-pane" data-od-id="login-body">
+
+        <section class="login-brand" data-od-id="login-brand" aria-label="夜魅">
+          <p class="brand-mark">夜魅</p>
+          <p class="brand-line">登录后继续刚才被打断的操作，收藏与观看记录跟着账号走。</p>
+        </section>
+
+        <section data-od-id="login-form" aria-label="账号登录">
+          <form class="login-form" id="loginForm" novalidate>
+            <div class="field" data-od-id="field-username">
+              <label for="username">用户名</label>
+              <input class="input" id="username" name="username" type="text"
+                     autocomplete="username" autocapitalize="off" spellcheck="false"
+                     placeholder="请输入用户名">
+            </div>
+
+            <div class="field field-password" id="passwordField" data-od-id="field-password">
+              <label for="password">密码</label>
+              <div class="password-wrap">
+                <input class="input" id="password" name="password" type="password"
+                       autocomplete="current-password" placeholder="请输入密码"
+                       aria-describedby="formError">
+                <button class="pw-toggle" id="passwordToggle" type="button"
+                        aria-pressed="false" aria-label="显示密码" aria-controls="password">
+                  <svg id="eyeOpen" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M2.6 12S6 6.3 12 6.3 21.4 12 21.4 12 18 17.7 12 17.7 2.6 12 2.6 12Z"/>
+                    <circle cx="12" cy="12" r="3.1"/>
+                  </svg>
+                  <svg id="eyeOff" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M4 4.6 20 19.4"/>
+                    <path d="M9.6 6.7A9.9 9.9 0 0 1 12 6.3c6 0 9.4 5.7 9.4 5.7a17.4 17.4 0 0 1-3.1 3.8"/>
+                    <path d="M6.6 8.3A17.2 17.2 0 0 0 2.6 12S6 17.7 12 17.7c1 0 1.9-.2 2.7-.4"/>
+                    <path d="M10.2 10.4a2.6 2.6 0 0 0 3.6 3.6"/>
+                  </svg>
+                </button>
+              </div>
+              <!-- 错误位：只渲染服务端 message（占位），客户端不自造错误文案 -->
+              <p class="error" id="formError" role="alert" hidden></p>
+            </div>
+
+            <button class="btn btn-primary btn-block" id="submitBtn" type="button"
+                    data-od-id="login-submit" disabled aria-busy="false">
+              <span class="spinner" id="submitSpinner" hidden aria-hidden="true"></span>
+              <span id="submitLabel">登录</span>
+            </button>
+          </form>
+        </section>
+
+        <section class="login-secondary" data-od-id="login-secondary" aria-label="其他入口">
+          <button class="btn btn-ghost btn-block" id="registerEntry" type="button"
+                  data-od-id="register-entry">还没有账号？注册新账号</button>
+          <hr class="divider" aria-hidden="true">
+          <button class="btn btn-block browse-btn" id="browseEntry" type="button"
+                  data-od-id="browse-entry" aria-label="先逛逛，匿名浏览免费内容">
+            <span class="browse-title">先逛逛</span>
+            <span class="browse-sub">匿名浏览免费内容</span>
+          </button>
+        </section>
+
+      </div>
+
+      <div class="toast" id="toast" role="status" aria-live="polite" data-od-id="toast"></div>
+    </section>
+  </main>
+
+  <script>
+  (function () {
+    "use strict";
+
+    /* ════════════════════════════════════════════════════════════════
+       夜魅 · user_login（登录）
+       契约：docs/specs/user_login.yaml
+       本页只调 POST /api/user/auth/login，不请求任何其他接口。
+       ════════════════════════════════════════════════════════════════ */
+
+    /* 演示用「假服务端」——真实实现替换为 POST /api/user/auth/login
+       请求 {username, password}
+       响应 200 {code:0, data:{token, user{...}}} ｜ {code:20002|20004|20005, message}
+       响应 429 登录限流（10 次/分，同一 IP）｜ 5xx 或网络异常 → 可重试
+       为了让 spec 里每条状态都能被真的触发，这里按用户名约定分支：
+         offline          → 网络异常 / 5xx（可重试，不丢表单内容）
+         flood            → 429 限流
+         banned           → 20004 账号已被禁用（提示并停留，不写 token）
+         密码少于 6 位     → 20005 密码强度不足（服务端判定，客户端只校验非空）
+         demo / yemei1234 → code 0（成功）
+         其余             → 20002 账号或密码错误（不区分「用户不存在」与「密码错误」）
+       所有 message 都是「服务端 message」的占位，客户端不自造错误文案。 */
+    function mockLogin(username, password) {
+      if (username === "offline") { return { network: true, message: "网络异常，请稍后重试" }; }
+      if (username === "flood") { return { status: 429, message: "操作过于频繁，请稍后再试" }; }
+      if (username === "banned") { return { status: 200, code: 20004, message: "账号已被禁用" }; }
+      if (password.length < 6) { return { status: 200, code: 20005, message: "密码强度不足" }; }
+      if (username === "demo" && password === "yemei1234") {
+        return {
+          status: 200,
+          code: 0,
+          data: {
+            token: "mock-access-token",
+            user: { id: 110861162500, nickname: "夜魅看客", isVip: false, vipExpireAt: null, inviteCode: "YM8F2K" }
+          }
+        };
+      }
+      return { status: 200, code: 20002, message: "账号或密码错误" };
+    }
+
+    var SUBMIT_DELAY = 900;        /* 提交中态最短展示时长 */
+    var THROTTLE_COOLDOWN = 6000;  /* 429 后临时禁用提交的时长 */
+
+    var form = document.getElementById("loginForm");
+    var usernameEl = document.getElementById("username");
+    var passwordEl = document.getElementById("password");
+    var passwordField = document.getElementById("passwordField");
+    var toggleBtn = document.getElementById("passwordToggle");
+    var submitBtn = document.getElementById("submitBtn");
+    var submitLabel = document.getElementById("submitLabel");
+    var submitSpinner = document.getElementById("submitSpinner");
+    var errorEl = document.getElementById("formError");
+    var toastEl = document.getElementById("toast");
+    var backBtn = document.getElementById("backBtn");
+    var registerBtn = document.getElementById("registerEntry");
+    var browseBtn = document.getElementById("browseEntry");
+
+    var submitting = false;
+    var throttleTimer = null;
+    var toastTimer = null;
+
+    /* ── 通用 ─────────────────────────────────────────────────────── */
+    function toast(message) {
+      toastEl.textContent = message;
+      toastEl.classList.add("is-visible");
+      window.clearTimeout(toastTimer);
+      toastTimer = window.setTimeout(function () { toastEl.classList.remove("is-visible"); }, 2200);
+    }
+
+    function redirectArg() {
+      try {
+        var value = new URLSearchParams(window.location.search).get("redirect");
+        return value ? value : "";
+      } catch (e) { return ""; }
+    }
+
+    function redirectName() {
+      var value = redirectArg();
+      return value ? "「" + value + "」" : "首页推荐";
+    }
+
+    function canSubmit() {
+      /* 客户端只校验非空（密码强度由服务端判定），不做即时远程校验以免撞限流 */
+      return usernameEl.value.trim().length > 0 && passwordEl.value.length > 0;
+    }
+
+    function syncSubmitState() {
+      if (submitting || throttleTimer) { submitBtn.disabled = true; return; }
+      submitBtn.disabled = !canSubmit();
+    }
+
+    /* 错误位：只渲染服务端 message，客户端不生成任何错误文案 */
+    function showServerError(message) {
+      errorEl.textContent = message;            /* ← 渲染服务端 message（占位） */
+      errorEl.hidden = false;
+      passwordField.classList.add("has-error");
+    }
+
+    function clearError() {
+      errorEl.textContent = "";
+      errorEl.hidden = true;
+      passwordField.classList.remove("has-error");
+    }
+
+    /* ── 提交中态 ─────────────────────────────────────────────────── */
+    function setSubmitting(on) {
+      submitting = on;
+      submitBtn.classList.toggle("is-loading", on);
+      submitBtn.setAttribute("aria-busy", on ? "true" : "false");
+      submitLabel.textContent = on ? "登录中" : "登录";
+      submitSpinner.hidden = !on;
+      if (on) {
+        submitBtn.disabled = true;
+        usernameEl.disabled = true;
+        passwordEl.disabled = true;
+        return;
+      }
+      usernameEl.disabled = false;
+      passwordEl.disabled = false;
+      syncSubmitState();
+    }
+
+    /* ── 成功：落 token + 静默设备上报 + 按 redirect 回跳 ─────────── */
+    function saveSession(token, user) {
+      try {
+        window.localStorage.setItem("yemei.accessToken", token);
+        window.localStorage.setItem("yemei.user", JSON.stringify(user));
+      } catch (e) { /* 本地持久化失败不阻断登录 */ }
+    }
+
+    function reportDevice() {
+      /* 静默 POST /api/user/account/devices；deviceId 由客户端生成并本地持久化。
+         设备上报失败必须吞掉（例如后端返回 404），不能影响登录结果。 */
+      try {
+        var deviceId = window.localStorage.getItem("yemei.deviceId");
+        if (!deviceId) {
+          deviceId = "dev-" + Date.now();
+          window.localStorage.setItem("yemei.deviceId", deviceId);
+        }
+        /* fetch("/api/user/account/devices", { method: "POST" }).catch(function () {}); */
+        return deviceId;
+      } catch (e) { return null; }
+    }
+
+    function onSuccess(data) {
+      saveSession(data.token, data.user);
+      reportDevice();
+      setSubmitting(false);
+      toast("登录成功，正在返回" + redirectName());
+    }
+
+    function onBusinessError(code, message) {
+      setSubmitting(false);
+      if (code === 20002) { passwordEl.value = ""; }   /* 保留 username、清空 password */
+      showServerError(message);
+      syncSubmitState();
+    }
+
+    function onThrottled(message) {
+      setSubmitting(false);
+      showServerError(message);
+      toast(message);                                   /* 限流不是普通错误，额外提示一次 */
+      submitBtn.disabled = true;
+      window.clearTimeout(throttleTimer);
+      throttleTimer = window.setTimeout(function () {
+        throttleTimer = null;
+        syncSubmitState();
+      }, THROTTLE_COOLDOWN);
+    }
+
+    function submit() {
+      if (submitting || throttleTimer) { return; }      /* 禁止重复点击 */
+      if (!canSubmit()) { return; }
+      clearError();
+      setSubmitting(true);
+      var username = usernameEl.value.trim();
+      var password = passwordEl.value;
+      window.setTimeout(function () {
+        var res = mockLogin(username, password);
+        if (res.network) { setSubmitting(false); showServerError(res.message); return; }
+        if (res.status === 429) { onThrottled(res.message); return; }
+        if (res.code === 0) { onSuccess(res.data); return; }
+        onBusinessError(res.code, res.message);
+      }, SUBMIT_DELAY);
+    }
+
+    /* ── 绑定 ─────────────────────────────────────────────────────── */
+    usernameEl.addEventListener("input", function () { clearError(); syncSubmitState(); });
+    passwordEl.addEventListener("input", function () { clearError(); syncSubmitState(); });
+
+    submitBtn.addEventListener("click", submit);
+    form.addEventListener("submit", function (event) { event.preventDefault(); submit(); });
+    form.addEventListener("keydown", function (event) {
+      if (event.key === "Enter") { event.preventDefault(); submit(); }
+    });
+
+    toggleBtn.addEventListener("click", function () {
+      /* 只切换视觉遮蔽，不触发任何请求 */
+      var shown = passwordEl.type === "text";
+      passwordEl.type = shown ? "password" : "text";
+      toggleBtn.setAttribute("aria-pressed", shown ? "false" : "true");
+      toggleBtn.setAttribute("aria-label", shown ? "显示密码" : "隐藏密码");
+      try { passwordEl.focus({ preventScroll: true }); } catch (e) { passwordEl.focus(); }
+    });
+
+    backBtn.addEventListener("click", function () {
+      toast("返回上一页");
+    });
+
+    registerBtn.addEventListener("click", function () {
+      /* 压栈进入注册页并携带同一 redirect */
+      var value = redirectArg();
+      toast("进入注册页" + (value ? "（redirect=" + value + "）" : ""));
+    });
+
+    browseBtn.addEventListener("click", function () {
+      toast("已切换为匿名浏览");
+    });
+
+    /* 默认态：字段为空 → 提交按钮禁用 */
+    clearError();
+    syncSubmitState();
+  })();
+  </script>
+</body>
+</html>

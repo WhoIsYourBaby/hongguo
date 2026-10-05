@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "kind": "html",
+  "title": "trade_coin_wallet.html",
+  "entry": "trade_coin_wallet.html",
+  "renderer": "html",
+  "status": "complete",
+  "exports": [
+    "html",
+    "pdf",
+    "zip"
+  ],
+  "createdAt": "2026-10-05T09:10:02.880Z",
+  "updatedAt": "2026-10-05T09:10:02.880Z",
+  "metadata": {
+    "inferred": true,
+    "reconciled": true
+  }
+}

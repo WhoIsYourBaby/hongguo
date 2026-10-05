@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "kind": "html",
+  "title": "interaction_report_dialog.html",
+  "entry": "interaction_report_dialog.html",
+  "renderer": "html",
+  "status": "complete",
+  "exports": [
+    "html",
+    "pdf",
+    "zip"
+  ],
+  "createdAt": "2026-10-05T16:58:06.838Z",
+  "updatedAt": "2026-10-05T16:58:06.838Z",
+  "metadata": {
+    "pageId": "interaction_report_dialog",
+    "pageName": "举报",
+    "brief": "docs/07-yemei-od-briefs.md#21",
+    "spec": "docs/specs/interaction_report_dialog.yaml",
+    "designSystem": "夜魅（docs/07-yemei-od-briefs.md 1.1）",
+    "generatedBy": "OpenDesign 会话产出（夜魅逐页视觉稿）"
+  }
+}

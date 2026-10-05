@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "kind": "html",
+  "title": "trade_vip_plans.html",
+  "entry": "trade_vip_plans.html",
+  "renderer": "html",
+  "status": "complete",
+  "exports": [
+    "html",
+    "pdf",
+    "zip"
+  ],
+  "createdAt": "2026-10-05T17:12:00.000Z",
+  "updatedAt": "2026-10-05T17:12:00.000Z",
+  "metadata": {
+    "pageId": "trade_vip_plans",
+    "pageName": "开通会员",
+    "brief": "docs/07-yemei-od-briefs.md#13",
+    "spec": "docs/specs/trade_vip_plans.yaml",
+    "designSystem": "夜魅（docs/07-yemei-od-briefs.md 1.1）",
+    "generatedBy": "OpenDesign 会话产出（夜魅逐页视觉稿）"
+  }
+}

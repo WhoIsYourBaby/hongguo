@@ -1,0 +1,995 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>金币钱包 · 夜魅</title>
+  <style>
+/* 夜魅 UI Kit v1 —— 共享组件样式
+   令牌来源：docs/07-yemei-od-briefs.md 1.1「视觉体系：夜魅（沿用现有令牌，不要改）」
+   用法：整段保持在每页 <style> 的最前面，之后追加该页自己的样式。
+   硬约束：:root 之外不出现任何裸 hex；派生色一律用 color-mix()。 */
+
+/* OD-LAYOUT-PRIMITIVES v1 — structure only */
+@layer od-layout {
+  :where(.od-stack,.od-row,.od-cluster,.od-grid,.od-field,.od-stat,.od-tile) > :where(*) { min-width:0; }
+  .od-stack { display:flex; flex-direction:column; gap:var(--od-gap,8px); }
+  .od-row { display:flex; align-items:center; gap:var(--od-gap,8px); }
+  .od-cluster { display:flex; flex-wrap:wrap; align-items:center; gap:var(--od-gap,8px); }
+  .od-fill { flex:1 1 0; min-width:0; } .od-fixed { flex:none; }
+  .od-grid { display:grid; gap:var(--od-gap,12px); grid-template-columns:repeat(var(--od-cols,3),minmax(0,1fr)); }
+  .od-truncate { display:block; max-width:100%; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+  .od-nowrap { white-space:nowrap; }
+  .od-rail { display:flex; gap:var(--od-gap,8px); overflow-x:auto; scrollbar-width:none; }
+  .od-rail::-webkit-scrollbar { display:none; } .od-rail > * { flex:none; }
+  .od-touch { min-width:44px; min-height:44px; }
+}
+/* /OD-LAYOUT-PRIMITIVES v1 */
+
+:root {
+  --ink:#0b0a0e; --surface:#151217; --raised:#201b22; --quiet:#29232b;
+  --text:#f5f0ed; --muted:#b8aeb3; --silver:#d7cbd0; --line:#4b414b;
+  --accent:#a82d4a; --accent-hover:#c53b5c; --accent-soft:#3a1924; --success:#7dbb9b;
+
+  --serif:"Iowan Old Style",Baskerville,Georgia,"Songti SC","Noto Serif SC",serif;
+  --sans:ui-sans-serif,-apple-system,"Segoe UI","PingFang SC",sans-serif;
+  --mono:ui-monospace,"SF Mono",Menlo,monospace;
+
+  --hairline:1px solid var(--line);
+  --scrim:color-mix(in oklch, var(--ink) 84%, transparent);
+  --shade:color-mix(in oklch, black 62%, transparent);
+  --safe-t:env(safe-area-inset-top, 0px);
+  --safe-b:env(safe-area-inset-bottom, 0px);
+  color-scheme:dark;
+}
+
+* { box-sizing:border-box; }
+html, body { margin:0; min-height:100%; }
+body {
+  background:color-mix(in oklch, var(--ink) 82%, black);
+  color:var(--text); font-family:var(--sans);
+  -webkit-font-smoothing:antialiased; text-rendering:optimizeLegibility;
+}
+button { font:inherit; color:inherit; background:none; border:0; cursor:pointer; }
+a { color:inherit; text-decoration:none; }
+h1, h2, h3 { margin:0; font-family:var(--serif); font-weight:400; }
+p { margin:0; text-wrap:pretty; }
+img { display:block; max-width:100%; }
+:where(a, button, [tabindex]):focus-visible { outline:2px solid var(--silver); outline-offset:2px; border-radius:8px; }
+.num { font-family:var(--mono); font-variant-numeric:tabular-nums; }
+.meta { color:var(--muted); font-size:12px; }
+.divider { border:0; border-top:var(--hairline); margin:0; }
+
+/* ── 设备框 ─────────────────────────────────────────────────────── */
+.app { width:min(430px, 100%); margin:0 auto; background:var(--ink); }
+.screen {
+  position:relative; display:grid; grid-template-rows:auto minmax(0,1fr) auto;
+  height:100dvh; overflow:hidden; background:var(--ink);
+}
+.screen.is-plain { grid-template-rows:minmax(0,1fr); }
+@media (min-width:560px) {
+  body { display:grid; place-items:center; min-height:100dvh; padding:24px; }
+  .app { border:1px solid var(--line); border-radius:28px; overflow:hidden; box-shadow:0 30px 80px var(--shade); }
+  .screen { height:min(880px, calc(100dvh - 48px)); }
+}
+
+/* ── 顶栏 ───────────────────────────────────────────────────────── */
+.appbar {
+  display:grid; grid-template-columns:44px minmax(0,1fr) 44px; align-items:center; gap:4px;
+  padding:calc(10px + var(--safe-t)) 12px 4px;
+}
+.appbar h1 { font-size:20px; line-height:1.2; letter-spacing:.08em; text-align:center; }
+.appbar .appbar-slot { display:grid; place-items:center; width:44px; height:44px; }
+.icon-btn {
+  display:grid; place-items:center; width:44px; height:44px; border-radius:12px;
+  color:var(--silver); transition:background .18s ease, color .18s ease;
+}
+.icon-btn:hover { background:color-mix(in oklch, var(--raised) 86%, transparent); color:var(--text); }
+.icon-btn:active { background:var(--raised); }
+.icon-btn svg { width:22px; height:22px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+.icon-btn.is-sm svg { width:19px; height:19px; }
+
+/* ── 底部 4 Tab ────────────────────────────────────────────────── */
+.tabbar {
+  display:grid; grid-template-columns:repeat(4, minmax(0,1fr));
+  padding:8px 8px calc(8px + var(--safe-b));
+  border-top:var(--hairline); background:var(--surface);
+}
+.nav-item {
+  display:grid; justify-items:center; gap:3px; min-height:48px;
+  color:var(--muted); font-size:11px; letter-spacing:.06em; transition:color .18s ease;
+}
+.nav-item svg { width:22px; height:22px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
+.nav-item:hover { color:var(--silver); }
+.nav-item.is-active { color:var(--text); }
+.nav-item.is-active svg { stroke:var(--accent-hover); }
+
+/* ── 按钮 ──────────────────────────────────────────────────────── */
+.btn {
+  display:inline-flex; align-items:center; justify-content:center; gap:8px;
+  min-height:44px; padding:0 20px; border:1px solid var(--line); border-radius:12px;
+  color:var(--text); font-size:14px; transition:border-color .18s ease, background .18s ease, color .18s ease;
+}
+.btn:hover { border-color:var(--silver); background:color-mix(in oklch, var(--raised) 72%, transparent); }
+.btn:active { background:var(--raised); }
+.btn-primary { background:var(--accent); border-color:var(--accent); color:var(--text); font-weight:500; }
+.btn-primary:hover { background:var(--accent-hover); border-color:var(--accent-hover); color:var(--text); }
+.btn-ghost { border-color:transparent; color:var(--silver); padding-inline:10px; }
+.btn-ghost:hover { border-color:transparent; background:color-mix(in oklch, var(--raised) 80%, transparent); color:var(--text); }
+.btn-block { width:100%; }
+.btn[disabled], .btn[aria-disabled="true"] { color:var(--muted); border-color:var(--line); background:transparent; cursor:not-allowed; }
+.btn-primary[disabled] { background:color-mix(in oklch, var(--accent) 42%, var(--ink)); border-color:transparent; color:var(--muted); }
+
+/* ── Tab / 筛选条 / 标签 ───────────────────────────────────────── */
+.segmented { display:grid; grid-auto-flow:column; grid-auto-columns:1fr; padding:2px 8px 0; border-bottom:var(--hairline); }
+.segmented button {
+  position:relative; min-height:46px; padding:0 4px 12px; color:var(--muted);
+  font-family:var(--serif); font-size:16px; letter-spacing:.04em; transition:color .18s ease;
+}
+.segmented button::after {
+  content:""; position:absolute; left:50%; bottom:-1px; width:22px; height:2px; border-radius:2px;
+  background:var(--accent-hover); transform:translateX(-50%) scaleX(0); transition:transform .22s ease;
+}
+.segmented button:hover { color:var(--silver); }
+.segmented button[aria-selected="true"] { color:var(--text); }
+.segmented button[aria-selected="true"]::after { transform:translateX(-50%) scaleX(1); }
+.chips { --od-gap:8px; padding:12px 16px; }
+.chip {
+  display:inline-flex; align-items:center; min-height:38px; padding:0 14px;
+  border:1px solid var(--line); border-radius:999px; background:transparent;
+  color:var(--muted); font-size:13px; transition:color .18s ease, background .18s ease, border-color .18s ease;
+}
+.chip:hover { color:var(--text); border-color:var(--silver); }
+.chip[aria-selected="true"] { background:var(--accent-soft); border-color:var(--accent); color:var(--text); }
+.tag {
+  display:inline-flex; align-items:center; padding:3px 9px; border:1px solid var(--line);
+  border-radius:999px; color:var(--silver); font-size:11px;
+}
+.pill {
+  display:inline-flex; align-items:center; gap:5px; padding:2px 8px; border-radius:6px;
+  background:var(--quiet); color:var(--silver); font-size:11px; line-height:1.5;
+}
+.pill.is-done, .pill.is-muted { color:var(--muted); }
+.pill.is-vip { background:var(--accent-soft); color:var(--text); }
+.badge-dot { width:7px; height:7px; border-radius:50%; background:var(--accent-hover); }
+
+/* ── 列表行（Layout 7：上分隔线、无盒子） ──────────────────────── */
+.list { list-style:none; margin:0; padding:6px 16px 20px; }
+.list.is-flush { padding-inline:0; }
+.list-row + .list-row { border-top:var(--hairline); }
+.list-link {
+  display:grid; grid-template-columns:64px minmax(0,1fr) 16px; align-items:center; gap:12px;
+  padding:12px 8px; border-radius:14px; transition:background .18s ease;
+}
+.list-link.is-wide { grid-template-columns:78px minmax(0,1fr); }
+.list-link:hover { background:color-mix(in oklch, var(--raised) 74%, transparent); }
+.list-link:hover .row-chev { stroke:var(--text); }
+.thumb { position:relative; display:block; }
+.thumb img { width:100%; height:auto; border:1px solid var(--line); border-radius:10px; background:var(--raised); }
+.row-copy { display:grid; gap:6px; }
+.row-title { color:var(--text); font-size:15px; line-height:1.36; letter-spacing:.01em; text-wrap:balance; overflow-wrap:anywhere; }
+@supports not (text-wrap: balance) {
+  .row-title { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; }
+}
+.row-meta { display:flex; align-items:center; gap:8px; color:var(--muted); font-size:12px; line-height:1; }
+.row-tail { color:var(--muted); font-size:12px; line-height:1.4; text-align:right; }
+.row-chev { width:16px; height:16px; fill:none; stroke:var(--muted); stroke-width:2; stroke-linecap:round; stroke-linejoin:round; opacity:.75; transition:stroke .18s ease; }
+
+/* ── 卡片 / 面板 ───────────────────────────────────────────────── */
+.card { padding:16px; border:1px solid var(--line); border-radius:16px; background:var(--surface); }
+.card.is-raised { background:var(--raised); }
+.card.is-flat { border:0; background:transparent; padding:0; }
+.card-title { font-size:16px; letter-spacing:.03em; }
+.kv { display:flex; align-items:baseline; justify-content:space-between; gap:16px; padding:12px 0; }
+.kv + .kv { border-top:var(--hairline); }
+.kv dt { color:var(--muted); font-size:13px; }
+.kv dd { margin:0; color:var(--text); font-size:14px; }
+.money { font-family:var(--mono); font-variant-numeric:tabular-nums; color:var(--text); }
+.money.is-plus { color:var(--success); }
+
+/* ── 状态块（骨架 / 空 / 错误 / 加载） ─────────────────────────── */
+.state { display:grid; justify-items:center; gap:12px; padding:64px 32px; text-align:center; }
+.state svg { width:34px; height:34px; fill:none; stroke:var(--muted); stroke-width:1.5; stroke-linecap:round; stroke-linejoin:round; }
+.state h2 { font-size:17px; letter-spacing:.04em; color:var(--text); }
+.state p { max-width:26ch; color:var(--muted); font-size:13px; line-height:1.65; }
+.state .err-msg { color:var(--text); font-size:14px; }
+.state .btn { margin-top:6px; }
+.skeleton { padding:6px 16px 20px; }
+.sk-row { display:grid; grid-template-columns:64px minmax(0,1fr); gap:12px; align-items:center; padding:12px 8px; }
+.sk-row + .sk-row { border-top:var(--hairline); }
+.sk-thumb { width:64px; height:88px; border-radius:10px; }
+.sk-lines { display:grid; gap:8px; }
+.sk-line { height:12px; border-radius:6px; }
+.sk-line.w-82 { width:82%; } .sk-line.w-54 { width:54%; } .sk-line.w-38 { width:38%; }
+.sk-thumb, .sk-line {
+  background:linear-gradient(100deg, var(--quiet) 0%, var(--raised) 42%, var(--quiet) 84%);
+  background-size:220% 100%; animation:sk-sweep 1.5s ease-in-out infinite;
+}
+@keyframes sk-sweep { from { background-position:120% 0; } to { background-position:-40% 0; } }
+.spinner {
+  width:18px; height:18px; border:2px solid var(--quiet); border-top-color:var(--accent-hover);
+  border-radius:50%; animation:spin .8s linear infinite;
+}
+@keyframes spin { to { transform:rotate(360deg); } }
+
+/* ── 底部面板（付费墙 / 选集 / 评论） ──────────────────────────── */
+.sheet-backdrop {
+  position:absolute; inset:0; z-index:8; display:flex; align-items:flex-end; justify-content:center;
+  background:color-mix(in oklch, black 66%, transparent);
+  opacity:0; pointer-events:none; transition:opacity .22s ease;
+}
+.sheet-backdrop.is-open { opacity:1; pointer-events:auto; }
+.sheet {
+  width:100%; max-height:86%; overflow-y:auto;
+  padding:10px 20px calc(20px + var(--safe-b));
+  border-top:1px solid var(--line); border-radius:22px 22px 0 0; background:var(--raised);
+  transform:translateY(16px); transition:transform .24s ease;
+}
+.sheet-backdrop.is-open .sheet { transform:translateY(0); }
+.sheet-handle { width:36px; height:4px; margin:0 auto 16px; border-radius:9px; background:var(--line); }
+.sheet-head { display:grid; gap:6px; margin-bottom:16px; }
+.sheet-head h2 { font-size:19px; letter-spacing:.05em; }
+
+/* ── 对话框（举报 / 确认） ─────────────────────────────────────── */
+.dialog-backdrop {
+  position:absolute; inset:0; z-index:9; display:grid; place-items:center; padding:24px;
+  background:color-mix(in oklch, black 66%, transparent);
+  opacity:0; pointer-events:none; transition:opacity .2s ease;
+}
+.dialog-backdrop.is-open { opacity:1; pointer-events:auto; }
+.dialog {
+  width:100%; max-width:340px; padding:22px; border:1px solid var(--line); border-radius:18px;
+  background:var(--raised); transform:scale(.98); transition:transform .2s ease;
+}
+.dialog-backdrop.is-open .dialog { transform:scale(1); }
+.dialog h2 { font-size:18px; letter-spacing:.04em; margin-bottom:10px; }
+.dialog-actions { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:18px; }
+
+/* ── 表单 ──────────────────────────────────────────────────────── */
+.field { display:grid; gap:7px; }
+.field label { color:var(--muted); font-size:13px; }
+.field .hint { color:var(--muted); font-size:12px; line-height:1.5; }
+.field .error { color:var(--text); font-size:12px; }
+.input, .textarea {
+  width:100%; min-height:48px; padding:12px 14px;
+  border:1px solid var(--line); border-radius:12px; background:var(--surface);
+  color:var(--text); font:inherit; font-size:15px;
+}
+.input::placeholder, .textarea::placeholder { color:color-mix(in oklch, var(--muted) 78%, transparent); }
+.input:focus, .textarea:focus { outline:0; border-color:var(--silver); background:var(--raised); }
+.textarea { min-height:110px; resize:vertical; line-height:1.6; }
+.field.has-error .input, .field.has-error .textarea { border-color:var(--accent-hover); }
+.switch {
+  position:relative; width:46px; height:28px; border-radius:999px; background:var(--quiet);
+  border:1px solid var(--line); transition:background .18s ease, border-color .18s ease;
+}
+.switch::after {
+  content:""; position:absolute; top:3px; left:3px; width:20px; height:20px; border-radius:50%;
+  background:var(--silver); transition:transform .18s ease, background .18s ease;
+}
+.switch[aria-checked="true"] { background:var(--accent); border-color:var(--accent); }
+.switch[aria-checked="true"]::after { transform:translateX(18px); background:var(--text); }
+
+/* ── 进度 / 分钟数 ─────────────────────────────────────────────── */
+.progress { height:3px; border-radius:2px; background:var(--quiet); overflow:hidden; }
+.progress > i { display:block; height:100%; background:var(--accent-hover); }
+.progress.is-thin { height:2px; }
+
+/* ── 全屏画面（沉浸流 / 播放器，装饰性满铺） ───────────────────── */
+.media { position:absolute; inset:0; overflow:hidden; background:var(--ink); }
+.media img { width:100%; height:100%; object-fit:cover; }
+.media-scrim-top { position:absolute; left:0; right:0; top:0; height:32%;
+  background:linear-gradient(180deg, color-mix(in oklch, var(--ink) 78%, transparent), transparent); }
+.media-scrim-bottom { position:absolute; left:0; right:0; bottom:0; height:58%;
+  background:linear-gradient(0deg, var(--ink) 4%, color-mix(in oklch, var(--ink) 72%, transparent) 46%, transparent); }
+
+/* ── 轻提示 ────────────────────────────────────────────────────── */
+.toast {
+  position:absolute; left:50%; bottom:calc(86px + var(--safe-b)); z-index:20;
+  max-width:86%; padding:10px 14px; border:1px solid var(--line); border-radius:10px;
+  background:var(--raised); color:var(--text); font-size:13px; line-height:1.45; text-align:center;
+  opacity:0; pointer-events:none; transform:translate(-50%, 8px);
+  transition:opacity .2s ease, transform .2s ease;
+}
+.toast.is-visible { opacity:1; transform:translate(-50%, 0); }
+
+@media (prefers-reduced-motion:reduce) {
+  *, *::before, *::after { transition-duration:1ms !important; animation-duration:1ms !important; }
+}
+/* ══════════════════════════════════════════════════════════════════
+   trade_coin_wallet 页面样式（追加在 kit 之后，只用夜魅令牌）
+   契约：docs/specs/trade_coin_wallet.yaml + docs/07-yemei-od-briefs.md §15
+   本页金额一律是整数金币；「元 / 分」只出现在充值页与订单页。
+   ══════════════════════════════════════════════════════════════════ */
+[hidden] { display:none !important; }
+.sr-only { position:absolute; width:1px; height:1px; margin:-1px; padding:0; border:0; overflow:hidden; clip-path:inset(50%); white-space:nowrap;
+}
+/* ── 滚动区 + 下拉刷新指示 ─────────────────────────────────────── */
+.wallet-pane { position:relative; min-height:0; overflow-y:auto; overscroll-behavior-y:contain; display:grid; gap:16px; align-content:start; padding:6px 16px calc(24px + var(--safe-b)); scrollbar-width:none;
+}
+.wallet-pane::-webkit-scrollbar { display:none; }
+.pull-ind { position:sticky; top:0; z-index:4; display:grid; place-items:center; height:0; overflow:hidden; background:linear-gradient(180deg, var(--ink) 68%, transparent); transition:height .16s ease;
+}
+.pull-ind.is-pulling { height:34px; }
+.pull-ind p { color:var(--muted); font-size:12px; letter-spacing:.06em; }
+/* ── 余额卡 ───────────────────────────────────────────────────── */
+.balance-card { display:grid; gap:14px; }
+.balance-label { color:var(--muted); font-size:13px; letter-spacing:.06em; }
+.balance-value { display:flex; align-items:baseline; gap:8px; min-height:46px; }
+.balance-value .num { color:var(--text); font-size:40px; line-height:1.1; letter-spacing:.01em; }
+.balance-unit { color:var(--muted); font-size:13px; }
+.balance-stats { display:grid; grid-template-columns:1fr 1fr; margin:0; border-top:var(--hairline); }
+.balance-stat { display:grid; gap:6px; padding:12px 0 0; }
+.balance-stat + .balance-stat { border-left:var(--hairline); padding-left:16px; }
+.balance-stat dt { color:var(--muted); font-size:12px; }
+.balance-stat dd { margin:0; color:var(--text); font-size:16px; }
+.balance-hint { color:var(--muted); font-size:12px; line-height:1.6; max-width:32ch; }
+/* 首屏/刷新拉取中的余额骨架（spec states.initial_loading） */
+.balance-card.is-loading .balance-value .num,
+.balance-card.is-loading .balance-stat dd { color:transparent; border-radius:6px; background:linear-gradient(100deg, var(--quiet) 0%, var(--raised) 42%, var(--quiet) 84%); background-size:220% 100%; animation:sk-sweep 1.5s ease-in-out infinite;
+}
+/* ── 流水区 ───────────────────────────────────────────────────── */
+.ledger-card { padding:14px 10px 6px; }
+.ledger-head-row { padding:0 8px 10px; }
+.ledger-list { padding:0; }
+.ledger-item { position:relative; display:grid; grid-template-columns:34px minmax(0,1fr) auto; align-items:center; gap:12px; width:100%; min-height:44px; padding:12px 8px; border-radius:14px; text-align:left; transition:background .18s ease;
+}
+.ledger-item.is-link { grid-template-columns:34px minmax(0,1fr) auto 16px; }
+.ledger-item.is-link:hover { background:color-mix(in oklch, var(--raised) 74%, transparent); }
+.ledger-item.is-link:active { background:var(--raised); }
+.ledger-item.is-link:hover .row-chev { stroke:var(--text); }
+.ledger-ico { display:grid; place-items:center; width:34px; height:34px; border-radius:50%; background:var(--quiet); color:var(--silver);
+}
+.ledger-ico svg { width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
+.ledger-ico.is-in { color:var(--success); background:color-mix(in oklch, var(--success) 16%, var(--quiet)); }
+.ledger-ico.is-refund { color:var(--silver); background:color-mix(in oklch, var(--silver) 12%, var(--quiet)); }
+.ledger-ico.is-adjust, .ledger-ico.is-unknown { color:var(--muted); }
+.ledger-copy { display:grid; gap:5px; }
+.ledger-head { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.ledger-type { color:var(--text); font-size:14px; line-height:1.3; overflow-wrap:anywhere; }
+/* 方向标签：正负不仅有符号与颜色，还有「入账 / 支出」文字 */
+.ledger-dir { padding:1px 7px; border:1px solid var(--line); border-radius:999px; color:var(--muted); font-size:11px;
+}
+.ledger-dir.is-in { color:var(--success); border-color:color-mix(in oklch, var(--success) 46%, var(--line)); }
+.ledger-time { color:var(--muted); font-size:12px; letter-spacing:.02em; }
+.ledger-remark { color:var(--muted); font-size:12px; line-height:1.55; overflow-wrap:anywhere; }
+.ledger-tail { display:grid; gap:4px; justify-items:end; text-align:right; }
+.ledger-amount { color:var(--text); font-size:15px; white-space:nowrap; }
+.ledger-amount.is-plus { color:var(--success); }
+.ledger-after { color:var(--muted); font-size:11px; white-space:nowrap; }
+/* ── 流水骨架 / 底部状态 ─────────────────────────────────────── */
+.led-sk-wrap { padding:0; }
+.led-sk { display:grid; grid-template-columns:34px minmax(0,1fr) 64px; align-items:center; gap:12px; padding:12px 8px;
+}
+.led-sk + .led-sk { border-top:var(--hairline); }
+.led-sk-ico { width:34px; height:34px; border-radius:50%; background:linear-gradient(100deg, var(--quiet) 0%, var(--raised) 42%, var(--quiet) 84%); background-size:220% 100%; animation:sk-sweep 1.5s ease-in-out infinite;
+}
+.led-sk .sk-lines { gap:9px; }
+.ledger-foot { display:grid; justify-items:center; gap:10px; padding:14px 8px 8px; }
+.ledger-foot p { color:var(--muted); font-size:12px; letter-spacing:.05em; }
+.ledger-foot-load { display:flex; align-items:center; gap:8px; }
+.ledger-foot-err { display:grid; justify-items:center; gap:10px; }
+.ledger-foot-err .err-msg { color:var(--text); font-size:13px; line-height:1.6; text-align:center; max-width:26ch; }
+  </style>
+</head>
+<body>
+  <main class="app" data-od-id="trade_coin_wallet-page">
+    <section class="screen" aria-label="金币钱包">
+
+      <header class="appbar" data-od-id="trade_coin_wallet-app-bar">
+        <button class="icon-btn" type="button" id="backBtn" aria-label="返回上一页">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14.6 5-7 7 7 7"/></svg>
+        </button>
+        <h1>金币钱包</h1>
+        <span class="appbar-slot" aria-hidden="true"></span>
+      </header>
+
+      <!-- 滚动区：余额卡 + 流水列表 + 空/未登录/错误态。
+           契约硬线：金币永不过期、仅用于站内消费；本页不出现任何提现 / 转账 / 赠与入口。 -->
+      <div class="wallet-pane" id="pane" data-od-id="trade_coin_wallet-body">
+
+        <div class="pull-ind" id="pullInd" data-od-id="pull-indicator" aria-hidden="true">
+          <p id="pullText">下拉刷新</p>
+        </div>
+
+        <!-- 余额卡：余额（大字号）+ 累计充值/累计消耗 + 充值按钮（本屏唯一主按钮） -->
+        <section class="card balance-card" id="balanceCard" data-od-id="balance-card" aria-labelledby="balanceLabel">
+          <p class="balance-label" id="balanceLabel">当前金币余额</p>
+          <p class="balance-value"><span class="num" id="balanceValue">176</span><span class="balance-unit">金币</span></p>
+          <!-- 累计值：接口不返回时整组隐藏，不用 0 冒充（spec assumptions） -->
+          <dl class="balance-stats" id="balanceStats">
+            <div class="balance-stat"><dt>累计充值</dt><dd class="num" id="totalRecharged">166</dd></div>
+            <div class="balance-stat"><dt>累计消耗</dt><dd class="num" id="totalConsumed">50</dd></div>
+          </dl>
+          <p class="balance-hint">金币永久有效，用于解锁付费剧集；每一笔变动都能在下方逐笔核对。</p>
+          <button class="btn btn-primary btn-block" type="button" id="rechargeBtn" data-od-id="wallet-recharge-entry">充值金币</button>
+        </section>
+
+        <!-- 流水列表：类型文案 / 时间（本地时区）/ 正负金额 / 该笔后余额 / 备注 -->
+        <section class="card ledger-card" id="ledgerSection" data-od-id="ledger-section" aria-labelledby="ledgerTitle">
+          <div class="ledger-head-row"><h2 class="card-title" id="ledgerTitle">金币流水</h2></div>
+
+          <ol class="list ledger-list" id="ledgerList">
+            <li class="list-row ledger-row" data-od-id="ledger-row-1">
+              <button class="ledger-item is-link" type="button" data-ref-type="DRAMA" data-ref-id="drama-1002:ep-12">
+                <span class="ledger-ico is-out" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 19.4V9.8"/><path d="m8.2 13.6 3.8-3.8 3.8 3.8"/><path d="M5 4.6h14"/></svg></span>
+                <span class="ledger-copy">
+                  <span class="ledger-head"><span class="ledger-type">解锁剧集</span><span class="ledger-dir is-out">支出</span></span>
+                  <span class="ledger-time num">2026-10-05 21:14</span>
+                  <span class="ledger-remark">《你中状元上殿，但皇位上是你老婆·第二季》第 12 集</span>
+                </span>
+                <span class="ledger-tail">
+                  <span class="ledger-amount num is-minus">-12</span>
+                  <span class="ledger-after num">余额 176</span>
+                </span>
+                <svg class="row-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9.4 5 7 7-7 7"/></svg>
+                <span class="sr-only">查看关联剧集</span>
+              </button>
+            </li>
+            <li class="list-row ledger-row" data-od-id="ledger-row-2">
+              <button class="ledger-item is-link" type="button" data-ref-type="DRAMA" data-ref-id="drama-1005:ep-3">
+                <span class="ledger-ico is-out" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 19.4V9.8"/><path d="m8.2 13.6 3.8-3.8 3.8 3.8"/><path d="M5 4.6h14"/></svg></span>
+                <span class="ledger-copy">
+                  <span class="ledger-head"><span class="ledger-type">解锁剧集</span><span class="ledger-dir is-out">支出</span></span>
+                  <span class="ledger-time num">2026-10-05 17:02</span>
+                  <span class="ledger-remark">《谁让这个山大王修仙的》第 3 集</span>
+                </span>
+                <span class="ledger-tail">
+                  <span class="ledger-amount num is-minus">-6</span>
+                  <span class="ledger-after num">余额 182</span>
+                </span>
+                <svg class="row-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9.4 5 7 7-7 7"/></svg>
+                <span class="sr-only">查看关联剧集</span>
+              </button>
+            </li>
+            <li class="list-row ledger-row" data-od-id="ledger-row-3">
+              <div class="ledger-item">
+                <span class="ledger-ico is-in" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 4.6v9.6"/><path d="m8.2 10.4 3.8 3.8 3.8-3.8"/><path d="M5 19.4h14"/></svg></span>
+                <span class="ledger-copy">
+                  <span class="ledger-head"><span class="ledger-type">充值</span><span class="ledger-dir is-in">入账</span></span>
+                  <span class="ledger-time num">2026-10-04 23:47</span>
+                  <span class="ledger-remark">充值档位 100 金币</span>
+                </span>
+                <span class="ledger-tail">
+                  <span class="ledger-amount num is-plus">+100</span>
+                  <span class="ledger-after num">余额 194</span>
+                </span>
+              </div>
+            </li>
+            <li class="list-row ledger-row" data-od-id="ledger-row-4">
+              <div class="ledger-item">
+                <span class="ledger-ico is-refund" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8.4 5.2 4.4 9.2l4 4"/><path d="M4.4 9.2h9.4a5.4 5.4 0 0 1 0 10.8h-1.6"/></svg></span>
+                <span class="ledger-copy">
+                  <span class="ledger-head"><span class="ledger-type">退款</span><span class="ledger-dir is-in">入账</span></span>
+                  <span class="ledger-time num">2026-10-03 20:20</span>
+                  <span class="ledger-remark">《本王只想就藩，皇兄竟逼我造反》第 8 集解锁失败，金币已退回</span>
+                </span>
+                <span class="ledger-tail">
+                  <span class="ledger-amount num is-plus">+8</span>
+                  <span class="ledger-after num">余额 94</span>
+                </span>
+              </div>
+            </li>
+            <!-- 未知类型的流水：服务端 type 不在四种映射内时，直接展示原文（不写「未知」） -->
+            <li class="list-row ledger-row" data-od-id="ledger-row-5">
+              <div class="ledger-item">
+                <span class="ledger-ico is-unknown" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7.4"/><path d="M8.8 12h.01M12 12h.01M15.2 12h.01"/></svg></span>
+                <span class="ledger-copy">
+                  <span class="ledger-head"><span class="ledger-type">CAMPAIGN_BONUS</span><span class="ledger-dir is-in">入账</span></span>
+                  <span class="ledger-time num">2026-10-02 22:05</span>
+                  <span class="ledger-remark">国庆活动加赠（类型文案由服务端下发）</span>
+                </span>
+                <span class="ledger-tail">
+                  <span class="ledger-amount num is-plus">+20</span>
+                  <span class="ledger-after num">余额 86</span>
+                </span>
+              </div>
+            </li>
+          </ol>
+
+          <!-- 骨架（spec states.initial_loading）：仅在拉取/刷新时出现 -->
+          <div class="led-sk-wrap" id="ledgerSkeleton" data-od-id="ledger-skeleton" hidden>
+            <div class="led-sk"><span class="led-sk-ico"></span><span class="sk-lines"><span class="sk-line w-82"></span><span class="sk-line w-38"></span></span><span class="sk-line"></span></div>
+            <div class="led-sk"><span class="led-sk-ico"></span><span class="sk-lines"><span class="sk-line w-54"></span><span class="sk-line w-38"></span></span><span class="sk-line"></span></div>
+            <div class="led-sk"><span class="led-sk-ico"></span><span class="sk-lines"><span class="sk-line w-82"></span><span class="sk-line w-54"></span></span><span class="sk-line"></span></div>
+          </div>
+
+          <!-- 底部：没有更多了 / 翻页中 / 翻页失败（保留已加载内容 + 重试） -->
+          <div class="ledger-foot" id="ledgerFoot" data-od-id="ledger-footer">
+            <p id="footEnd" hidden>没有更多了</p>
+            <p class="ledger-foot-load" id="footLoading" hidden><span class="spinner" aria-hidden="true"></span>正在加载…</p>
+            <div class="ledger-foot-err" id="footError" hidden>
+              <p class="err-msg" id="footErrorMsg">网络异常，请稍后重试</p>
+              <button class="btn" type="button" id="footRetry" data-od-id="foot-retry">重试</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- 空态（?state=empty）：不造假流水，只给说明 + 去充值 -->
+        <section class="state" id="emptyState" data-od-id="empty-ledger" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.4"/><path d="M12 8.4v7.2M9.6 12h4.8"/></svg>
+          <h2>还没有金币变动记录</h2>
+          <p>充值或解锁剧集之后，每一笔金币变动都会出现在这里，并标出该笔之后的余额。</p>
+          <button class="btn" type="button" id="emptyRecharge" data-od-id="empty-recharge-entry">去充值</button>
+        </section>
+
+        <!-- 未登录（?state=guest / ?state=unauthorized）：先登录，不请求钱包接口 -->
+        <section class="state" id="guestState" data-od-id="guest-wallet" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.5" r="3.7"/><path d="M5.2 20c1.3-3.6 3.8-5.4 6.8-5.4s5.5 1.8 6.8 5.4"/></svg>
+          <h2>登录后查看金币钱包</h2>
+          <p>未登录时不请求金币接口；登录后即可查看余额、累计充值与逐笔流水。</p>
+          <!-- 服务端 message 的渲染位（如 code 20003 / 20004 的提示原文） -->
+          <p class="err-msg" id="guestNotice" hidden></p>
+          <button class="btn btn-primary" type="button" id="guestLogin" data-od-id="guest-login">登录 / 注册</button>
+        </section>
+
+        <!-- 错误态（?state=error）：首次拉取失败；服务端 message 渲染位 + 重试 -->
+        <section class="state" id="errorState" data-od-id="error-wallet" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4.6 20.4 19.4H3.6z"/><path d="M12 10v4.2M12 16.8h.01"/></svg>
+          <h2>金币记录没能加载出来</h2>
+          <p class="err-msg" id="errorMsg">网络异常，请稍后重试</p>
+          <button class="btn" type="button" id="errorRetry" data-od-id="error-retry">重试</button>
+        </section>
+
+        <div id="ledgerSentinel" data-od-id="ledger-sentinel" aria-hidden="true"></div>
+      </div>
+
+      <nav class="tabbar" aria-label="主导航" data-od-id="bottom-tabbar">
+        <button class="nav-item" type="button" data-nav="推荐" data-od-id="nav-recommend">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4.5" width="18" height="15" rx="3"/><path d="m10.4 9.2 4.6 2.8-4.6 2.8z"/></svg>推荐
+        </button>
+        <button class="nav-item" type="button" data-nav="剧场" data-od-id="nav-theater">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" rx="2"/><rect x="13.5" y="3.5" width="7" height="7" rx="2"/><rect x="3.5" y="13.5" width="7" height="7" rx="2"/><rect x="13.5" y="13.5" width="7" height="7" rx="2"/></svg>剧场
+        </button>
+        <button class="nav-item" type="button" data-nav="榜单" data-od-id="nav-ranking">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20v-6.5M12 20V5.5M19 20v-9.5"/></svg>榜单
+        </button>
+        <button class="nav-item is-active" type="button" data-nav="我的" data-od-id="nav-mine" aria-current="page">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.5" r="3.7"/><path d="M5.2 20c1.3-3.6 3.8-5.4 6.8-5.4s5.5 1.8 6.8 5.4"/></svg>我的
+        </button>
+      </nav>
+
+      <div class="toast" id="toast" role="status" aria-live="polite" data-od-id="toast"></div>
+    </section>
+  </main>
+
+  <script>
+  (function () {
+    "use strict";
+    /* ══ 服务端态约定（?state=…）═══════════════════════════════════
+       下面这些态只能由服务端 / 登录态决定，不是给设计者用的开关：
+       页面上没有任何切换控件，只在预览时用 URL 强制进入对应态。
+         （无参数）              → 主态 success（登录态取自 yemei.auth）
+         ?state=empty            → empty_ledger：流水为空，余额区正常展示
+         ?state=guest            → guest：未登录，不请求钱包接口
+         ?state=unauthorized     → error_unauthorized（code 20003/20004）：
+                                   统一登出后切 guest，并展示服务端 message
+         ?state=error            → error：首次拉取失败，提供重试
+         ?state=load_more_error  → error 的第二落点：翻页失败，
+                                   保留已加载内容 + 底部重试
+         ?state=no_totals        → 接口不返回累计充值/累计消耗：隐藏该组
+       ═══════════════════════════════════════════════════════════ */
+    var AUTH_KEY = "yemei.auth";
+    var DEMO_TOKEN = "yemei-demo-token";
+    var PAGE_SIZE = 5;          /* 契约默认 20、上限 100；演示取 5，便于走到「没有更多了」 */
+    var PULL_TRIGGER = 64;      /* 下拉刷新触发距离 */
+    var MSG_NETWORK = "网络异常，请稍后重试";            /* ← 渲染服务端 message 的位置 */
+    var MSG_UNAUTHORIZED = "登录状态已失效，请重新登录"; /* ← 渲染服务端 message 的位置 */
+    /* 类型文案映射：RECHARGE / UNLOCK / REFUND / ADMIN_ADJUST 四种；
+       不在此表内的 type 一律展示服务端原文，不写「未知」。 */
+    var TYPE_TEXT = { RECHARGE: "充值", UNLOCK: "解锁剧集", REFUND: "退款", ADMIN_ADJUST: "系统调整" };
+    /* 流水（coin_ledger）：只增不改；change 正数入账、负数出账；balanceAfter 为该笔后余额快照。
+       ⚠️ coin-ledger 响应字段与分页参数未定义（T0-3），字段名按 prisma schema 推断。
+       createdAt 为服务端 UTC 时间，界面按设备本地时区展示。 */
+    var LEDGER = [
+      { type: "UNLOCK", change: -12, balanceAfter: 176, createdAt: "2026-10-05T13:14:00Z",
+        remark: "《你中状元上殿，但皇位上是你老婆·第二季》第 12 集", refType: "DRAMA", refId: "drama-1002:ep-12" },
+      { type: "UNLOCK", change: -6, balanceAfter: 182, createdAt: "2026-10-05T09:02:00Z",
+        remark: "《谁让这个山大王修仙的》第 3 集", refType: "DRAMA", refId: "drama-1005:ep-3" },
+      { type: "RECHARGE", change: 100, balanceAfter: 194, createdAt: "2026-10-04T15:47:00Z",
+        remark: "充值档位 100 金币", refType: "ORDER", refId: "order-20261004-0007" },
+      { type: "REFUND", change: 8, balanceAfter: 94, createdAt: "2026-10-03T12:20:00Z",
+        remark: "《本王只想就藩，皇兄竟逼我造反》第 8 集解锁失败，金币已退回", refType: "ORDER", refId: "order-20261003-0002" },
+      { type: "CAMPAIGN_BONUS", change: 20, balanceAfter: 86, createdAt: "2026-10-02T14:05:00Z",
+        remark: "国庆活动加赠（类型文案由服务端下发）", refType: null, refId: null },
+      { type: "RECHARGE", change: 6, balanceAfter: 84, createdAt: "2026-10-02T06:05:00Z",
+        remark: "充值档位 6 金币", refType: "ORDER", refId: "order-20261002-0004" },
+      { type: "UNLOCK", change: -8, balanceAfter: 76, createdAt: "2026-10-02T02:31:00Z",
+        remark: "《本王只想就藩，皇兄竟逼我造反》第 8 集", refType: "DRAMA", refId: "drama-1001:ep-8" },
+      { type: "ADMIN_ADJUST", change: -10, balanceAfter: 66, createdAt: "2026-10-01T11:26:00Z",
+        remark: "系统调整：重复发放回收", refType: null, refId: null },
+      { type: "ADMIN_ADJUST", change: 30, balanceAfter: 78, createdAt: "2026-10-01T07:12:00Z",
+        remark: "系统调整：活动补发", refType: null, refId: null },
+      { type: "REFUND", change: 12, balanceAfter: 48, createdAt: "2026-09-30T12:44:00Z",
+        remark: "《千万别惹他，他老婆比禁忌还凶亿倍》第 5 集解锁失败，金币已退回", refType: "ORDER", refId: "order-20260930-0011" },
+      { type: "UNLOCK", change: -12, balanceAfter: 36, createdAt: "2026-09-30T12:41:00Z",
+        remark: "《千万别惹他，他老婆比禁忌还凶亿倍》第 5 集", refType: "DRAMA", refId: "drama-1006:ep-5" },
+      { type: "UNLOCK", change: -12, balanceAfter: 48, createdAt: "2026-09-29T03:08:00Z",
+        remark: "《本王只想就藩，皇兄竟让我造反》第 6 集", refType: "DRAMA", refId: "drama-1001:ep-6" },
+      { type: "RECHARGE", change: 60, balanceAfter: 60, createdAt: "2026-09-28T01:15:00Z",
+        remark: "充值档位 60 金币", refType: "ORDER", refId: "order-20260928-0001" }
+    ];
+    /* coin-account：余额与累计值（演示值，接口回来即替换） */
+    var ACCOUNT = { balance: 176, totalRecharged: 166, totalConsumed: 50 };
+    var ICONS = {
+      in: '<path d="M12 4.6v9.6"/><path d="m8.2 10.4 3.8 3.8 3.8-3.8"/><path d="M5 19.4h14"/>',
+      out: '<path d="M12 19.4V9.8"/><path d="m8.2 13.6 3.8-3.8 3.8 3.8"/><path d="M5 4.6h14"/>',
+      refund: '<path d="M8.4 5.2 4.4 9.2l4 4"/><path d="M4.4 9.2h9.4a5.4 5.4 0 0 1 0 10.8h-1.6"/>',
+      adjust: '<path d="M4.6 8.6h14.8M4.6 15.4h14.8"/><circle cx="9.4" cy="8.6" r="2.2"/><circle cx="14.6" cy="15.4" r="2.2"/>',
+      unknown: '<circle cx="12" cy="12" r="7.4"/><path d="M8.8 12h.01M12 12h.01M15.2 12h.01"/>'
+    };
+    var $ = function (id) { return document.getElementById(id); };
+    var toastEl = $("toast"), toastTimer;
+    var pane = $("pane");
+    var balanceCard = $("balanceCard"), balanceValue = $("balanceValue");
+    var balanceStats = $("balanceStats"), totalRecharged = $("totalRecharged"), totalConsumed = $("totalConsumed");
+    var ledgerSection = $("ledgerSection"), ledgerList = $("ledgerList"), ledgerSkeleton = $("ledgerSkeleton");
+    var emptyState = $("emptyState"), guestState = $("guestState"), errorState = $("errorState");
+    var guestNotice = $("guestNotice"), errorMsg = $("errorMsg");
+    var footEnd = $("footEnd"), footLoading = $("footLoading"), footError = $("footError"), footErrorMsg = $("footErrorMsg");
+    var pullInd = $("pullInd"), pullText = $("pullText");
+    var sentinel = $("ledgerSentinel");
+    var state = {
+      forced: "",
+      page: 0, seq: 0, loaded: 0, hasMore: false, busy: false,
+      loadMoreFails: false, firstLoadFails: false, totalsAvailable: true
+    };
+    /* ── 工具 ─────────────────────────────────────────────────── */
+    function toast(msg) {
+      if (!toastEl) return;
+      toastEl.textContent = msg;
+      toastEl.classList.add("is-visible");
+      window.clearTimeout(toastTimer);
+      toastTimer = window.setTimeout(function () { toastEl.classList.remove("is-visible"); }, 2200);
+    }
+    function esc(v) {
+      return String(v === null || v === undefined ? "" : v).replace(/[&<>"']/g, function (c) {
+        return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+      });
+    }
+    function pad2(n) { return (n < 10 ? "0" : "") + n; }
+    /* 时间：服务端 UTC → 设备本地时区；解析失败给「—」，不臆造时间 */
+    function formatLocal(iso) {
+      var d = new Date(iso);
+      if (isNaN(d.getTime())) return "—";
+      return d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate()) +
+        " " + pad2(d.getHours()) + ":" + pad2(d.getMinutes());
+    }
+    /* 类型文案：四种固定文案；其余原样展示服务端 type 原文 */
+    function typeTextOf(type) {
+      if (type === null || type === undefined || type === "") return "—";
+      return TYPE_TEXT[type] || String(type);
+    }
+    function iconKeyOf(type) {
+      if (type === "RECHARGE") return "in";
+      if (type === "UNLOCK") return "out";
+      if (type === "REFUND") return "refund";
+      if (type === "ADMIN_ADJUST") return "adjust";
+      return "unknown";
+    }
+    function show(el, visible) {
+      if (visible) { el.removeAttribute("hidden"); } else { el.setAttribute("hidden", ""); }
+    }
+    /* ── 登录态：读 localStorage，没有值时按首访种一份演示凭证 ───── */
+    function readToken() {
+      try { return window.localStorage.getItem(AUTH_KEY); } catch (e) { return null; }
+    }
+    function writeToken(value) {
+      try {
+        if (value === null) { window.localStorage.removeItem(AUTH_KEY); }
+        else { window.localStorage.setItem(AUTH_KEY, value); }
+      } catch (e) { /* 隐私模式静默降级 */ }
+    }
+    function isLoggedIn() {
+      if (state.forced === "guest" || state.forced === "unauthorized") return false;
+      var token = readToken();
+      if (token === null) { writeToken(DEMO_TOKEN); return true; } /* 首访：真实实现由登录流程写入 */
+      return token !== "" && token !== "guest" && token !== "0";
+    }
+    /* ── 渲染：余额 ───────────────────────────────────────────── */
+    function setBalanceSkeleton(on) {
+      balanceCard.classList.toggle("is-loading", !!on);
+      pane.setAttribute("aria-busy", on ? "true" : "false");
+    }
+    function renderBalance(account) {
+      balanceValue.textContent = account && account.balance !== null && account.balance !== undefined
+        ? String(account.balance) : "—";
+      /* 累计值接口不返回（null）时隐藏整组，不显示 0 冒充 */
+      var totals = !!(account && account.totalRecharged !== null && account.totalRecharged !== undefined &&
+        account.totalConsumed !== null && account.totalConsumed !== undefined);
+      show(balanceStats, totals);
+      if (totals) {
+        totalRecharged.textContent = String(account.totalRecharged);
+        totalConsumed.textContent = String(account.totalConsumed);
+      }
+    }
+    /* ── 渲染：流水行（类型文案 / 时间 / 正负金额 / 该笔后余额 / 备注）
+       正负不只靠颜色：符号（+ / -）、方向标签（入账 / 支出）、图标形状三者同时区分。 */
+    function rowHtml(item, n) {
+      var plus = Number(item.change) >= 0;
+      var sign = plus ? "+" : "";
+      var amount = sign + String(item.change);
+      var k = iconKeyOf(item.type);
+      var typeText = typeTextOf(item.type);
+      var after = (item.balanceAfter === null || item.balanceAfter === undefined) ? "" : "余额 " + item.balanceAfter;
+      /* refType/refId 语义未定义（spec open question）：只在有剧集关联时给可点行的入口 */
+      var link = item.refType === "DRAMA" && item.refId;
+      var tag = link ? "button" : "span";
+      var attrs = link
+        ? ' type="button" data-ref-type="' + esc(item.refType) + '" data-ref-id="' + esc(item.refId) + '"'
+        : "";
+      return '<li class="list-row ledger-row" data-od-id="ledger-row-' + n + '">' +
+        "<" + tag + ' class="ledger-item' + (link ? " is-link" : "") + '"' + attrs + ">" +
+          '<span class="ledger-ico is-' + k + '" aria-hidden="true"><svg viewBox="0 0 24 24">' + ICONS[k] + "</svg></span>" +
+          '<span class="ledger-copy">' +
+            '<span class="ledger-head"><span class="ledger-type">' + esc(typeText) + "</span>" +
+              '<span class="ledger-dir is-' + (plus ? "in" : "out") + '">' + (plus ? "入账" : "支出") + "</span></span>" +
+            '<span class="ledger-time num">' + esc(formatLocal(item.createdAt)) + "</span>" +
+            (item.remark ? '<span class="ledger-remark">' + esc(item.remark) + "</span>" : "") +
+          "</span>" +
+          '<span class="ledger-tail">' +
+            '<span class="ledger-amount num ' + (plus ? "is-plus" : "is-minus") + '">' + esc(amount) + "</span>" +
+            (after ? '<span class="ledger-after num">' + esc(after) + "</span>" : "") +
+          "</span>" +
+          (link
+            ? '<svg class="row-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9.4 5 7 7-7 7"/></svg>' +
+              '<span class="sr-only">查看关联剧集</span>'
+            : "") +
+        "</" + tag + ">" +
+      "</li>";
+    }
+    function appendItems(items) {
+      var html = "";
+      for (var i = 0; i < items.length; i++) {
+        state.seq += 1;
+        html += rowHtml(items[i], state.seq);
+      }
+      if (html) ledgerList.insertAdjacentHTML("beforeend", html);
+    }
+    function clearRows() { ledgerList.innerHTML = ""; state.seq = 0; }
+    function setFoot(mode) {
+      show(footEnd, mode === "end");
+      show(footLoading, mode === "loading");
+      show(footError, mode === "error");
+      if (mode === "error") {
+        /* 渲染服务端返回的 message 原文（这里用占位） */
+        footErrorMsg.textContent = MSG_NETWORK;
+      }
+    }
+
+    /* ── 视图切换 ─────────────────────────────────────────────── */
+    function showMain() {
+      show(guestState, false);
+      show(errorState, false);
+      show(emptyState, false);
+      show(balanceCard, true);
+      show(ledgerSection, true);
+      show(sentinel, true);
+      var account = {
+        balance: ACCOUNT.balance,
+        totalRecharged: state.totalsAvailable ? ACCOUNT.totalRecharged : null,
+        totalConsumed: state.totalsAvailable ? ACCOUNT.totalConsumed : null
+      };
+      renderBalance(account);
+      /* 第一页：与源码里的静态首屏一致；刷新时从 LEDGER 重建，保持单一数据源 */
+      clearRows();
+      appendItems(LEDGER.slice(0, PAGE_SIZE));
+      state.page = 1;
+      state.loaded = Math.min(PAGE_SIZE, LEDGER.length);
+      state.hasMore = LEDGER.length > state.loaded;
+      setFoot(state.hasMore ? "idle" : "end");
+      fillViewport();
+    }
+    function showEmpty() {
+      show(guestState, false);
+      show(errorState, false);
+      show(ledgerSection, false);
+      show(sentinel, false);
+      show(balanceCard, true);
+      show(emptyState, true);
+      /* 余额区仍正常展示：空流水对应 0 余额与 0 累计（服务端返回值，不是占位） */
+      renderBalance({ balance: 0, totalRecharged: 0, totalConsumed: 0 });
+    }
+    function showGuest(notice) {
+      show(emptyState, false);
+      show(errorState, false);
+      show(balanceCard, false);
+      show(ledgerSection, false);
+      show(sentinel, false);
+      show(guestState, true);
+      guestNotice.textContent = notice || "";
+      show(guestNotice, !!notice);
+      /* 未登录：不请求 /api/user/trade/coin-account 与 /api/user/trade/coin-ledger */
+    }
+    function showError() {
+      show(guestState, false);
+      show(emptyState, false);
+      show(ledgerSection, false);
+      show(sentinel, false);
+      show(balanceCard, true);
+      show(errorState, true);
+      renderBalance(null); /* 余额未取到 → 显示「—」，不用旧值冒充 */
+      /* 渲染服务端返回的 message 原文（这里用占位） */
+      errorMsg.textContent = MSG_NETWORK;
+    }
+
+    /* ── 翻页：同一时刻只允许一个请求 ─────────────────────────── */
+    function loadMore() {
+      if (state.busy || !state.hasMore) return;
+      if (!errorState.hidden || !guestState.hidden || !emptyState.hidden) return;
+      state.busy = true;
+      setFoot("loading");
+      /* 单文件视觉稿不发网络请求，用定时器表达请求耗时 */
+      window.setTimeout(function () {
+        state.busy = false;
+        if (state.loadMoreFails) {
+          state.loadMoreFails = false;
+          setFoot("error"); /* 保留已加载内容，只在底部给重试 */
+          return;
+        }
+        var next = state.page + 1;
+        var slice = LEDGER.slice((next - 1) * PAGE_SIZE, next * PAGE_SIZE);
+        appendItems(slice);
+        state.page = next;
+        state.loaded += slice.length;
+        state.hasMore = state.loaded < LEDGER.length;
+        setFoot(state.hasMore ? "idle" : "end");
+        fillViewport();
+      }, 560);
+    }
+    /* 内容不足一屏时补足下一页，保证「加载更多 → 没有更多了」都能走到 */
+    function fillViewport() {
+      window.setTimeout(function () {
+        if (state.busy || !state.hasMore) return;
+        if (pane.scrollHeight <= pane.clientHeight + 8) loadMore();
+      }, 60);
+    }
+    if ("IntersectionObserver" in window) {
+      new IntersectionObserver(function (entries) {
+        for (var i = 0; i < entries.length; i++) {
+          if (entries[i].isIntersecting) { loadMore(); break; }
+        }
+      }, { root: pane, rootMargin: "140px 0px" }).observe(sentinel);
+    } else {
+      pane.addEventListener("scroll", function () {
+        if (pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 160) loadMore();
+      });
+    }
+
+    /* ── 刷新：重新拉余额与第一页流水（下拉刷新 / 重试） ───────── */
+    function refresh(viaPull) {
+      if (state.busy) return;
+      if (!guestState.hidden) return; /* 未登录不请求接口 */
+      state.busy = true;
+      if (viaPull) { pullText.textContent = "刷新中…"; pullInd.classList.add("is-pulling"); }
+      setBalanceSkeleton(true);
+      show(ledgerList, false);
+      show(ledgerSkeleton, true);
+      window.setTimeout(function () {
+        state.busy = false;
+        setBalanceSkeleton(false);
+        show(ledgerSkeleton, false);
+        show(ledgerList, true);
+        if (viaPull) pullInd.classList.remove("is-pulling");
+        if (state.firstLoadFails) {
+          /* 首次拉取失败：重试一次后成功，用于演示 error 态与重试闭环 */
+          state.firstLoadFails = false;
+          showError();
+          return;
+        }
+        if (state.forced === "unauthorized") {
+          writeToken(null); /* code 20003/20004：统一登出处理 */
+          showGuest(MSG_UNAUTHORIZED);
+          return;
+        }
+        showMain();
+        toast("余额与流水已刷新");
+      }, 640);
+    }
+
+    /* ── 下拉刷新（触摸 + 桌面鼠标拖动，同一套逻辑） ───────────── */
+    var pullStart = null, pullDist = 0;
+    function pullSet(dy) {
+      pullDist = dy;
+      if (dy <= 0) { pullInd.classList.remove("is-pulling"); pullText.textContent = "下拉刷新"; return; }
+      pullInd.classList.add("is-pulling");
+      pullText.textContent = dy >= PULL_TRIGGER ? "松开刷新" : "下拉刷新";
+    }
+    function pullReset() {
+      pullStart = null; pullDist = 0;
+      pullInd.classList.remove("is-pulling");
+      pullText.textContent = "下拉刷新";
+    }
+    function pullCommit() {
+      var far = pullDist >= PULL_TRIGGER;
+      pullReset();
+      if (far) refresh(true);
+    }
+    pane.addEventListener("touchstart", function (ev) {
+      if (state.busy || pane.scrollTop > 0 || ev.touches.length !== 1) { pullStart = null; return; }
+      pullStart = ev.touches[0].clientY;
+    }, { passive: true });
+    pane.addEventListener("touchmove", function (ev) {
+      if (pullStart === null || ev.touches.length !== 1) return;
+      var dy = ev.touches[0].clientY - pullStart;
+      if (dy <= 0) { pullSet(0); return; }
+      if (ev.cancelable) ev.preventDefault();
+      pullSet(Math.min(dy, 96));
+    }, { passive: false });
+    pane.addEventListener("touchend", function () { if (pullStart !== null) pullCommit(); });
+    pane.addEventListener("touchcancel", pullReset);
+    pane.addEventListener("pointerdown", function (ev) {
+      if (ev.pointerType !== "mouse" || state.busy || pane.scrollTop > 0) return;
+      pullStart = ev.clientY;
+    });
+    pane.addEventListener("pointermove", function (ev) {
+      if (ev.pointerType !== "mouse" || pullStart === null) return;
+      var dy = ev.clientY - pullStart;
+      if (dy <= 0) { pullSet(0); return; }
+      ev.preventDefault();
+      pullSet(Math.min(dy, 96));
+    });
+    pane.addEventListener("pointerup", function (ev) {
+      if (ev.pointerType === "mouse" && pullStart !== null) pullCommit();
+    });
+
+    /* ── 进入金币充值页：from = wallet；返回后刷新余额与流水 ───── */
+    function goRecharge() {
+      /* 真实实现：跳转金币充值页（from=wallet），返回时重新拉取 coin-account 与第一页流水，
+         保证充值后的余额是新值而不是充值前的旧值。 */
+      toast("将打开金币充值页，回来后刷新余额");
+    }
+    $("rechargeBtn").addEventListener("click", goRecharge);
+    $("emptyRecharge").addEventListener("click", goRecharge);
+
+    /* ── 关联剧集：refType = DRAMA 的流水可跳到该剧详情 ────────── */
+    ledgerList.addEventListener("click", function (ev) {
+      var row = ev.target.closest ? ev.target.closest(".ledger-item.is-link") : null;
+      if (!row) return;
+      /* 真实实现：按 refType/refId 打开剧详情（语义待接口锁定） */
+      toast("将打开关联剧集" + (row.dataset.refId ? "（" + row.dataset.refId + "）" : ""));
+    });
+
+    /* ── 重试入口 ─────────────────────────────────────────────── */
+    $("errorRetry").addEventListener("click", function () { refresh(false); });
+    $("footRetry").addEventListener("click", function () { loadMore(); });
+
+    /* ── 未登录引导：写一份本地演示凭证，便于核对主态 ─────────── */
+    $("guestLogin").addEventListener("click", function () {
+      writeToken(DEMO_TOKEN);
+      state.forced = "";
+      showMain();
+      toast("已登录（演示：写入本地凭证）");
+    });
+
+    /* ── 顶栏与底栏 ───────────────────────────────────────────── */
+    $("backBtn").addEventListener("click", function () { toast("返回上一页"); });
+    Array.prototype.forEach.call(document.querySelectorAll(".nav-item"), function (item) {
+      item.addEventListener("click", function () {
+        if (item.classList.contains("is-active")) { toast("已在「" + item.dataset.nav + "」页"); return; }
+        toast("切换到「" + item.dataset.nav + "」");
+      });
+    });
+
+    /* ── 启动 ─────────────────────────────────────────────────── */
+    function boot() {
+      var forced = "";
+      try {
+        var raw = new URLSearchParams(window.location.search).get("state");
+        if (raw) forced = String(raw);
+      } catch (e) { /* 无 URLSearchParams 时按主态 */ }
+      state.forced = forced;
+      state.totalsAvailable = forced !== "no_totals";
+
+      if (forced === "unauthorized") { writeToken(null); showGuest(MSG_UNAUTHORIZED); return; }
+      if (!isLoggedIn()) { showGuest(""); return; }          /* guest：不请求钱包接口 */
+      if (forced === "error") { state.firstLoadFails = true; showError(); return; }
+      if (forced === "load_more_error") { state.loadMoreFails = true; }
+      if (forced === "empty") { showEmpty(); return; }
+      showMain();
+    }
+    boot();
+  })();
+  </script>
+</body>
+</html>

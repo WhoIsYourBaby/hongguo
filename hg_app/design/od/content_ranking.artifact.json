@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "kind": "html",
+  "title": "content_ranking.html",
+  "entry": "content_ranking.html",
+  "renderer": "html",
+  "status": "complete",
+  "exports": [
+    "html",
+    "pdf",
+    "zip"
+  ],
+  "metadata": {
+    "pageId": "content_ranking",
+    "brief": "docs/07-yemei-od-briefs.md#6",
+    "spec": "docs/specs/content_ranking.yaml",
+    "designSystem": "夜魅（docs/07-yemei-od-briefs.md 1.1）",
+    "artifacts": {
+      "brandSpec": "brand-spec.md",
+      "covers": "assets/rank-covers/"
+    }
+  }
+}

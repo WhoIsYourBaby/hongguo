@@ -1,0 +1,830 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>付费墙 · 夜魅</title>
+  <style>
+/* 夜魅 UI Kit v1 —— 共享组件样式
+   令牌来源：docs/07-yemei-od-briefs.md 1.1「视觉体系：夜魅（沿用现有令牌，不要改）」
+   用法：整段保持在每页 <style> 的最前面，之后追加该页自己的样式。
+   硬约束：:root 之外不出现任何裸 hex；派生色一律用 color-mix()。 */
+
+/* OD-LAYOUT-PRIMITIVES v1 — structure only */
+@layer od-layout {
+  :where(.od-stack,.od-row,.od-cluster,.od-grid,.od-field,.od-stat,.od-tile) > :where(*) { min-width:0; }
+  .od-stack { display:flex; flex-direction:column; gap:var(--od-gap,8px); }
+  .od-row { display:flex; align-items:center; gap:var(--od-gap,8px); }
+  .od-cluster { display:flex; flex-wrap:wrap; align-items:center; gap:var(--od-gap,8px); }
+  .od-fill { flex:1 1 0; min-width:0; } .od-fixed { flex:none; }
+  .od-grid { display:grid; gap:var(--od-gap,12px); grid-template-columns:repeat(var(--od-cols,3),minmax(0,1fr)); }
+  .od-truncate { display:block; max-width:100%; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+  .od-nowrap { white-space:nowrap; }
+  .od-rail { display:flex; gap:var(--od-gap,8px); overflow-x:auto; scrollbar-width:none; }
+  .od-rail::-webkit-scrollbar { display:none; } .od-rail > * { flex:none; }
+  .od-touch { min-width:44px; min-height:44px; }
+}
+/* /OD-LAYOUT-PRIMITIVES v1 */
+
+:root {
+  --ink:#0b0a0e; --surface:#151217; --raised:#201b22; --quiet:#29232b;
+  --text:#f5f0ed; --muted:#b8aeb3; --silver:#d7cbd0; --line:#4b414b;
+  --accent:#a82d4a; --accent-hover:#c53b5c; --accent-soft:#3a1924; --success:#7dbb9b;
+
+  --serif:"Iowan Old Style",Baskerville,Georgia,"Songti SC","Noto Serif SC",serif;
+  --sans:ui-sans-serif,-apple-system,"Segoe UI","PingFang SC",sans-serif;
+  --mono:ui-monospace,"SF Mono",Menlo,monospace;
+
+  --hairline:1px solid var(--line);
+  --scrim:color-mix(in oklch, var(--ink) 84%, transparent);
+  --shade:color-mix(in oklch, black 62%, transparent);
+  --safe-t:env(safe-area-inset-top, 0px);
+  --safe-b:env(safe-area-inset-bottom, 0px);
+  color-scheme:dark;
+}
+
+* { box-sizing:border-box; }
+html, body { margin:0; min-height:100%; }
+body {
+  background:color-mix(in oklch, var(--ink) 82%, black);
+  color:var(--text); font-family:var(--sans);
+  -webkit-font-smoothing:antialiased; text-rendering:optimizeLegibility;
+}
+button { font:inherit; color:inherit; background:none; border:0; cursor:pointer; }
+a { color:inherit; text-decoration:none; }
+h1, h2, h3 { margin:0; font-family:var(--serif); font-weight:400; }
+p { margin:0; text-wrap:pretty; }
+img { display:block; max-width:100%; }
+:where(a, button, [tabindex]):focus-visible { outline:2px solid var(--silver); outline-offset:2px; border-radius:8px; }
+.num { font-family:var(--mono); font-variant-numeric:tabular-nums; }
+.meta { color:var(--muted); font-size:12px; }
+.divider { border:0; border-top:var(--hairline); margin:0; }
+
+/* ── 设备框 ─────────────────────────────────────────────────────── */
+.app { width:min(430px, 100%); margin:0 auto; background:var(--ink); }
+.screen {
+  position:relative; display:grid; grid-template-rows:auto minmax(0,1fr) auto;
+  height:100dvh; overflow:hidden; background:var(--ink);
+}
+.screen.is-plain { grid-template-rows:minmax(0,1fr); }
+@media (min-width:560px) {
+  body { display:grid; place-items:center; min-height:100dvh; padding:24px; }
+  .app { border:1px solid var(--line); border-radius:28px; overflow:hidden; box-shadow:0 30px 80px var(--shade); }
+  .screen { height:min(880px, calc(100dvh - 48px)); }
+}
+
+/* ── 顶栏 ───────────────────────────────────────────────────────── */
+.appbar {
+  display:grid; grid-template-columns:44px minmax(0,1fr) 44px; align-items:center; gap:4px;
+  padding:calc(10px + var(--safe-t)) 12px 4px;
+}
+.appbar h1 { font-size:20px; line-height:1.2; letter-spacing:.08em; text-align:center; }
+.appbar .appbar-slot { display:grid; place-items:center; width:44px; height:44px; }
+.icon-btn {
+  display:grid; place-items:center; width:44px; height:44px; border-radius:12px;
+  color:var(--silver); transition:background .18s ease, color .18s ease;
+}
+.icon-btn:hover { background:color-mix(in oklch, var(--raised) 86%, transparent); color:var(--text); }
+.icon-btn:active { background:var(--raised); }
+.icon-btn svg { width:22px; height:22px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+.icon-btn.is-sm svg { width:19px; height:19px; }
+
+/* ── 底部 4 Tab ────────────────────────────────────────────────── */
+.tabbar {
+  display:grid; grid-template-columns:repeat(4, minmax(0,1fr));
+  padding:8px 8px calc(8px + var(--safe-b));
+  border-top:var(--hairline); background:var(--surface);
+}
+.nav-item {
+  display:grid; justify-items:center; gap:3px; min-height:48px;
+  color:var(--muted); font-size:11px; letter-spacing:.06em; transition:color .18s ease;
+}
+.nav-item svg { width:22px; height:22px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
+.nav-item:hover { color:var(--silver); }
+.nav-item.is-active { color:var(--text); }
+.nav-item.is-active svg { stroke:var(--accent-hover); }
+
+/* ── 按钮 ──────────────────────────────────────────────────────── */
+.btn {
+  display:inline-flex; align-items:center; justify-content:center; gap:8px;
+  min-height:44px; padding:0 20px; border:1px solid var(--line); border-radius:12px;
+  color:var(--text); font-size:14px; transition:border-color .18s ease, background .18s ease, color .18s ease;
+}
+.btn:hover { border-color:var(--silver); background:color-mix(in oklch, var(--raised) 72%, transparent); }
+.btn:active { background:var(--raised); }
+.btn-primary { background:var(--accent); border-color:var(--accent); color:var(--text); font-weight:500; }
+.btn-primary:hover { background:var(--accent-hover); border-color:var(--accent-hover); color:var(--text); }
+.btn-ghost { border-color:transparent; color:var(--silver); padding-inline:10px; }
+.btn-ghost:hover { border-color:transparent; background:color-mix(in oklch, var(--raised) 80%, transparent); color:var(--text); }
+.btn-block { width:100%; }
+.btn[disabled], .btn[aria-disabled="true"] { color:var(--muted); border-color:var(--line); background:transparent; cursor:not-allowed; }
+.btn-primary[disabled] { background:color-mix(in oklch, var(--accent) 42%, var(--ink)); border-color:transparent; color:var(--muted); }
+
+/* ── Tab / 筛选条 / 标签 ───────────────────────────────────────── */
+.segmented { display:grid; grid-auto-flow:column; grid-auto-columns:1fr; padding:2px 8px 0; border-bottom:var(--hairline); }
+.segmented button {
+  position:relative; min-height:46px; padding:0 4px 12px; color:var(--muted);
+  font-family:var(--serif); font-size:16px; letter-spacing:.04em; transition:color .18s ease;
+}
+.segmented button::after {
+  content:""; position:absolute; left:50%; bottom:-1px; width:22px; height:2px; border-radius:2px;
+  background:var(--accent-hover); transform:translateX(-50%) scaleX(0); transition:transform .22s ease;
+}
+.segmented button:hover { color:var(--silver); }
+.segmented button[aria-selected="true"] { color:var(--text); }
+.segmented button[aria-selected="true"]::after { transform:translateX(-50%) scaleX(1); }
+.chips { --od-gap:8px; padding:12px 16px; }
+.chip {
+  display:inline-flex; align-items:center; min-height:38px; padding:0 14px;
+  border:1px solid var(--line); border-radius:999px; background:transparent;
+  color:var(--muted); font-size:13px; transition:color .18s ease, background .18s ease, border-color .18s ease;
+}
+.chip:hover { color:var(--text); border-color:var(--silver); }
+.chip[aria-selected="true"] { background:var(--accent-soft); border-color:var(--accent); color:var(--text); }
+.tag {
+  display:inline-flex; align-items:center; padding:3px 9px; border:1px solid var(--line);
+  border-radius:999px; color:var(--silver); font-size:11px;
+}
+.pill {
+  display:inline-flex; align-items:center; gap:5px; padding:2px 8px; border-radius:6px;
+  background:var(--quiet); color:var(--silver); font-size:11px; line-height:1.5;
+}
+.pill.is-done, .pill.is-muted { color:var(--muted); }
+.pill.is-vip { background:var(--accent-soft); color:var(--text); }
+.badge-dot { width:7px; height:7px; border-radius:50%; background:var(--accent-hover); }
+
+/* ── 列表行（Layout 7：上分隔线、无盒子） ──────────────────────── */
+.list { list-style:none; margin:0; padding:6px 16px 20px; }
+.list.is-flush { padding-inline:0; }
+.list-row + .list-row { border-top:var(--hairline); }
+.list-link {
+  display:grid; grid-template-columns:64px minmax(0,1fr) 16px; align-items:center; gap:12px;
+  padding:12px 8px; border-radius:14px; transition:background .18s ease;
+}
+.list-link.is-wide { grid-template-columns:78px minmax(0,1fr); }
+.list-link:hover { background:color-mix(in oklch, var(--raised) 74%, transparent); }
+.list-link:hover .row-chev { stroke:var(--text); }
+.thumb { position:relative; display:block; }
+.thumb img { width:100%; height:auto; border:1px solid var(--line); border-radius:10px; background:var(--raised); }
+.row-copy { display:grid; gap:6px; }
+.row-title { color:var(--text); font-size:15px; line-height:1.36; letter-spacing:.01em; text-wrap:balance; overflow-wrap:anywhere; }
+@supports not (text-wrap: balance) {
+  .row-title { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; }
+}
+.row-meta { display:flex; align-items:center; gap:8px; color:var(--muted); font-size:12px; line-height:1; }
+.row-tail { color:var(--muted); font-size:12px; line-height:1.4; text-align:right; }
+.row-chev { width:16px; height:16px; fill:none; stroke:var(--muted); stroke-width:2; stroke-linecap:round; stroke-linejoin:round; opacity:.75; transition:stroke .18s ease; }
+
+/* ── 卡片 / 面板 ───────────────────────────────────────────────── */
+.card { padding:16px; border:1px solid var(--line); border-radius:16px; background:var(--surface); }
+.card.is-raised { background:var(--raised); }
+.card.is-flat { border:0; background:transparent; padding:0; }
+.card-title { font-size:16px; letter-spacing:.03em; }
+.kv { display:flex; align-items:baseline; justify-content:space-between; gap:16px; padding:12px 0; }
+.kv + .kv { border-top:var(--hairline); }
+.kv dt { color:var(--muted); font-size:13px; }
+.kv dd { margin:0; color:var(--text); font-size:14px; }
+.money { font-family:var(--mono); font-variant-numeric:tabular-nums; color:var(--text); }
+.money.is-plus { color:var(--success); }
+
+/* ── 状态块（骨架 / 空 / 错误 / 加载） ─────────────────────────── */
+.state { display:grid; justify-items:center; gap:12px; padding:64px 32px; text-align:center; }
+.state svg { width:34px; height:34px; fill:none; stroke:var(--muted); stroke-width:1.5; stroke-linecap:round; stroke-linejoin:round; }
+.state h2 { font-size:17px; letter-spacing:.04em; color:var(--text); }
+.state p { max-width:26ch; color:var(--muted); font-size:13px; line-height:1.65; }
+.state .err-msg { color:var(--text); font-size:14px; }
+.state .btn { margin-top:6px; }
+.skeleton { padding:6px 16px 20px; }
+.sk-row { display:grid; grid-template-columns:64px minmax(0,1fr); gap:12px; align-items:center; padding:12px 8px; }
+.sk-row + .sk-row { border-top:var(--hairline); }
+.sk-thumb { width:64px; height:88px; border-radius:10px; }
+.sk-lines { display:grid; gap:8px; }
+.sk-line { height:12px; border-radius:6px; }
+.sk-line.w-82 { width:82%; } .sk-line.w-54 { width:54%; } .sk-line.w-38 { width:38%; }
+.sk-thumb, .sk-line {
+  background:linear-gradient(100deg, var(--quiet) 0%, var(--raised) 42%, var(--quiet) 84%);
+  background-size:220% 100%; animation:sk-sweep 1.5s ease-in-out infinite;
+}
+@keyframes sk-sweep { from { background-position:120% 0; } to { background-position:-40% 0; } }
+.spinner {
+  width:18px; height:18px; border:2px solid var(--quiet); border-top-color:var(--accent-hover);
+  border-radius:50%; animation:spin .8s linear infinite;
+}
+@keyframes spin { to { transform:rotate(360deg); } }
+
+/* ── 底部面板（付费墙 / 选集 / 评论） ──────────────────────────── */
+.sheet-backdrop {
+  position:absolute; inset:0; z-index:8; display:flex; align-items:flex-end; justify-content:center;
+  background:color-mix(in oklch, black 66%, transparent);
+  opacity:0; pointer-events:none; transition:opacity .22s ease;
+}
+.sheet-backdrop.is-open { opacity:1; pointer-events:auto; }
+.sheet {
+  width:100%; max-height:86%; overflow-y:auto;
+  padding:10px 20px calc(20px + var(--safe-b));
+  border-top:1px solid var(--line); border-radius:22px 22px 0 0; background:var(--raised);
+  transform:translateY(16px); transition:transform .24s ease;
+}
+.sheet-backdrop.is-open .sheet { transform:translateY(0); }
+.sheet-handle { width:36px; height:4px; margin:0 auto 16px; border-radius:9px; background:var(--line); }
+.sheet-head { display:grid; gap:6px; margin-bottom:16px; }
+.sheet-head h2 { font-size:19px; letter-spacing:.05em; }
+
+/* ── 对话框（举报 / 确认） ─────────────────────────────────────── */
+.dialog-backdrop {
+  position:absolute; inset:0; z-index:9; display:grid; place-items:center; padding:24px;
+  background:color-mix(in oklch, black 66%, transparent);
+  opacity:0; pointer-events:none; transition:opacity .2s ease;
+}
+.dialog-backdrop.is-open { opacity:1; pointer-events:auto; }
+.dialog {
+  width:100%; max-width:340px; padding:22px; border:1px solid var(--line); border-radius:18px;
+  background:var(--raised); transform:scale(.98); transition:transform .2s ease;
+}
+.dialog-backdrop.is-open .dialog { transform:scale(1); }
+.dialog h2 { font-size:18px; letter-spacing:.04em; margin-bottom:10px; }
+.dialog-actions { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:18px; }
+
+/* ── 表单 ──────────────────────────────────────────────────────── */
+.field { display:grid; gap:7px; }
+.field label { color:var(--muted); font-size:13px; }
+.field .hint { color:var(--muted); font-size:12px; line-height:1.5; }
+.field .error { color:var(--text); font-size:12px; }
+.input, .textarea {
+  width:100%; min-height:48px; padding:12px 14px;
+  border:1px solid var(--line); border-radius:12px; background:var(--surface);
+  color:var(--text); font:inherit; font-size:15px;
+}
+.input::placeholder, .textarea::placeholder { color:color-mix(in oklch, var(--muted) 78%, transparent); }
+.input:focus, .textarea:focus { outline:0; border-color:var(--silver); background:var(--raised); }
+.textarea { min-height:110px; resize:vertical; line-height:1.6; }
+.field.has-error .input, .field.has-error .textarea { border-color:var(--accent-hover); }
+.switch {
+  position:relative; width:46px; height:28px; border-radius:999px; background:var(--quiet);
+  border:1px solid var(--line); transition:background .18s ease, border-color .18s ease;
+}
+.switch::after {
+  content:""; position:absolute; top:3px; left:3px; width:20px; height:20px; border-radius:50%;
+  background:var(--silver); transition:transform .18s ease, background .18s ease;
+}
+.switch[aria-checked="true"] { background:var(--accent); border-color:var(--accent); }
+.switch[aria-checked="true"]::after { transform:translateX(18px); background:var(--text); }
+
+/* ── 进度 / 分钟数 ─────────────────────────────────────────────── */
+.progress { height:3px; border-radius:2px; background:var(--quiet); overflow:hidden; }
+.progress > i { display:block; height:100%; background:var(--accent-hover); }
+.progress.is-thin { height:2px; }
+
+/* ── 全屏画面（沉浸流 / 播放器，装饰性满铺） ───────────────────── */
+.media { position:absolute; inset:0; overflow:hidden; background:var(--ink); }
+.media img { width:100%; height:100%; object-fit:cover; }
+.media-scrim-top { position:absolute; left:0; right:0; top:0; height:32%;
+  background:linear-gradient(180deg, color-mix(in oklch, var(--ink) 78%, transparent), transparent); }
+.media-scrim-bottom { position:absolute; left:0; right:0; bottom:0; height:58%;
+  background:linear-gradient(0deg, var(--ink) 4%, color-mix(in oklch, var(--ink) 72%, transparent) 46%, transparent); }
+
+/* ── 轻提示 ────────────────────────────────────────────────────── */
+.toast {
+  position:absolute; left:50%; bottom:calc(86px + var(--safe-b)); z-index:20;
+  max-width:86%; padding:10px 14px; border:1px solid var(--line); border-radius:10px;
+  background:var(--raised); color:var(--text); font-size:13px; line-height:1.45; text-align:center;
+  opacity:0; pointer-events:none; transform:translate(-50%, 8px);
+  transition:opacity .2s ease, transform .2s ease;
+}
+.toast.is-visible { opacity:1; transform:translate(-50%, 0); }
+
+@media (prefers-reduced-motion:reduce) {
+  *, *::before, *::after { transition-duration:1ms !important; animation-duration:1ms !important; }
+}
+/* ══ 页面样式：play_paywall_sheet（付费墙 + 解锁确认） ═══════════════
+   覆盖在播放器之上的底部面板：无顶栏、无底栏（.screen.is-plain）。 */
+
+[hidden] { display:none !important; }
+
+/* 播放器只留一条状态行；文字压在画面上 → 高度落在 .media-scrim-top 内保证对比度 */
+.player-hud {
+  position:absolute; left:0; right:0; top:0; z-index:3;
+  display:grid; justify-items:center; gap:10px; text-align:center;
+  padding:calc(18px + var(--safe-t)) 22px 0;
+}
+.player-hud .hud-title { font-family:var(--serif); font-size:16px; line-height:1.35; letter-spacing:.05em; max-width:24ch; text-wrap:balance; }
+.player-hud .hud-line { display:flex; flex-wrap:wrap; align-items:center; justify-content:center; gap:8px; color:var(--muted); font-size:12px; line-height:1.5; }
+.player-hud .btn { background:color-mix(in oklch, var(--ink) 74%, transparent); }
+
+/* 面板：面板头 */
+.paywall-sheet { display:grid; gap:14px; }
+.paywall-sheet:focus, .dialog:focus { outline:0; }
+.paywall-head { display:grid; grid-template-columns:48px minmax(0,1fr) 44px; gap:12px; align-items:start; }
+.paywall-head > div { min-width:0; }
+.paywall-cover { display:block; }
+.paywall-cover img { border-radius:8px; }
+.paywall-head h2 { font-size:17px; line-height:1.34; letter-spacing:.03em; text-wrap:balance; overflow-wrap:anywhere; }
+.paywall-ep { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-top:8px; }
+.paywall-why { margin-top:8px; color:var(--muted); font-size:12.5px; line-height:1.6; }
+.paywall-close { margin:-6px -8px 0 0; }
+.paywall-close[disabled] { color:var(--muted); opacity:.5; cursor:not-allowed; }
+
+/* 会员卡（本页主推；一屏唯一的 .btn-primary 在这里） */
+.vip-card {
+  display:grid; gap:14px; padding:18px 16px;
+  border:1px solid var(--accent-hover); border-radius:16px; background:var(--surface);
+  background-image:linear-gradient(160deg, var(--accent-soft), color-mix(in oklch, var(--surface) 92%, transparent) 64%);
+}
+.vip-card.is-loading { gap:12px; }
+.vip-flag {
+  justify-self:start; display:inline-flex; align-items:center; gap:6px; padding:3px 10px;
+  border-radius:999px; background:var(--accent); color:var(--text); font-size:11px; letter-spacing:.08em;
+}
+.vip-card h3 { font-size:19px; letter-spacing:.04em; }
+.vip-pitch { color:var(--silver); font-size:13.5px; line-height:1.6; }
+.vip-perks { list-style:none; margin:0; padding:0; display:grid; gap:9px; }
+.vip-perks li { display:grid; grid-template-columns:14px minmax(0,1fr); gap:9px; align-items:start; color:var(--muted); font-size:13px; line-height:1.5; }
+.vip-perks svg { width:14px; height:14px; margin-top:3px; fill:none; stroke:var(--success); stroke-width:2.2; stroke-linecap:round; stroke-linejoin:round; }
+.vip-price { display:flex; align-items:baseline; justify-content:space-between; gap:12px; padding-top:14px; border-top:var(--hairline); }
+.vip-price dt { color:var(--muted); font-size:13px; }
+.vip-price dd { margin:0; }
+.vip-price .money { font-size:26px; line-height:1; }
+.vip-price .unit { margin-left:4px; color:var(--muted); font-size:12px; }
+.sk-block {
+  height:44px; border-radius:12px;
+  background:linear-gradient(100deg, var(--quiet) 0%, var(--raised) 42%, var(--quiet) 84%);
+  background-size:220% 100%; animation:sk-sweep 1.5s ease-in-out infinite;
+}
+
+/* 金币解锁卡（次要路径，视觉权重低于会员卡） */
+.coin-card { display:grid; gap:0; }
+.coin-head { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+.coin-card .kv { padding:11px 0; }
+.coin-card .kv + .kv { border-top:var(--hairline); }
+.coin-note {
+  display:grid; gap:4px; margin-top:10px; padding:10px 12px; border-radius:10px;
+  background:var(--quiet); color:var(--silver); font-size:12.5px; line-height:1.55;
+}
+.coin-status { display:grid; gap:10px; margin-top:12px; padding:12px; border:1px solid var(--line); border-radius:12px; }
+.coin-status p { color:var(--muted); font-size:12.5px; line-height:1.55; }
+.coin-card .btn-block { margin-top:14px; }
+.coin-card .btn-ghost { margin-top:6px; }
+
+/* 充值引导 */
+.recharge-row {
+  display:grid; grid-template-columns:minmax(0,1fr) auto; gap:12px; align-items:center;
+  padding:14px 16px; border:1px solid var(--line); border-radius:14px; background:var(--surface);
+}
+.recharge-row p { color:var(--silver); font-size:13px; line-height:1.5; }
+.recharge-row .meta { margin-top:3px; }
+
+/* 面板脚注 */
+.sheet-foot { display:grid; gap:12px; justify-items:center; }
+.sheet-foot .fine { max-width:30ch; color:var(--muted); font-size:11.5px; line-height:1.65; text-align:center; }
+
+/* 解锁二次确认弹层 */
+.confirm-copy { margin:-4px 0 12px; color:var(--muted); font-size:12.5px; line-height:1.6; }
+.dialog .kv { padding:11px 0; }
+.btn-assert { background:var(--accent-soft); border-color:var(--accent-hover); color:var(--text); }
+.btn-assert:hover { background:color-mix(in oklch, var(--accent-soft) 74%, var(--accent)); border-color:var(--accent-hover); color:var(--text); }
+.btn-assert:active { background:var(--accent-soft); }
+
+/* 请求进行中：按钮 spinner + 面板不可误关 */
+.btn .spinner { border-color:color-mix(in oklch, var(--text) 26%, transparent); border-top-color:var(--text); }
+.dialog .spinner { border-color:var(--line); border-top-color:var(--accent-hover); }
+.paywall-sheet.is-busy { cursor:progress; }
+.screen .toast { bottom:calc(28px + var(--safe-b)); }
+  </style>
+</head>
+<body>
+  <!-- 付费墙 = code:0 的正常业务状态（canPlay:false + paywall 对象），不是错误态、不做报错样式。
+       本页是覆盖在播放器之上的底部面板：无顶栏、无底栏。
+       ?state= 是服务端态约定（服务端决定下发哪种付费墙），不是设计者的状态开关，界面上不提供切换控件。 -->
+  <main class="app" data-od-id="play-paywall-sheet-page">
+    <section class="screen is-plain" aria-label="付费墙面板">
+
+      <!-- 播放器画面（装饰性满铺） -->
+      <div class="media" data-od-id="paywall-player-backdrop" aria-hidden="true">
+        <img src="assets/player-frames/zhuangyuan-frame-1.jpg" width="540" height="960" alt="">
+        <div class="media-scrim-top"></div>
+        <div class="media-scrim-bottom"></div>
+      </div>
+
+      <!-- 播放器被拦下的状态；文字压在画面上，落在 .media-scrim-top 范围内 -->
+      <div class="player-hud" data-od-id="paywall-player-hud">
+        <p class="hud-title" id="hudTitle">你中状元上殿，但皇位上是你老婆·第二季</p>
+        <p class="hud-line">
+          <span class="pill">第 <span class="num" id="hudEpNo">12</span> 集</span>
+          <span id="hudState">已暂停 · 本集需要付费</span>
+        </p>
+        <button class="btn" type="button" id="reopenBtn" hidden>查看解锁方式</button>
+      </div>
+
+      <!-- ── 付费墙面板 ───────────────────────────────────────────── -->
+      <div class="sheet-backdrop is-open" id="sheetBackdrop" data-od-id="paywall-sheet-backdrop">
+        <section class="sheet paywall-sheet" id="sheet" role="dialog" aria-modal="true"
+                 aria-labelledby="sheetTitle" aria-describedby="sheetWhy" aria-hidden="false"
+                 tabindex="-1" data-od-id="paywall-sheet">
+          <div class="sheet-handle" aria-hidden="true"></div>
+
+          <!-- 面板头：剧名 + 第 N 集 + 一句说明 -->
+          <header class="paywall-head" data-od-id="sheet-header">
+            <span class="thumb paywall-cover">
+              <img src="assets/rank-covers/zhuangyuan-s2.jpg" width="300" height="412"
+                   alt="《你中状元上殿，但皇位上是你老婆·第二季》封面">
+            </span>
+            <div>
+              <h2 id="sheetTitle">你中状元上殿，但皇位上是你老婆·第二季</h2>
+              <div class="paywall-ep">
+                <span class="pill">第 <span class="num" id="headEpNo">12</span> 集</span>
+                <span class="meta">更新至 62 集 · 连载中</span>
+              </div>
+              <p class="paywall-why" id="sheetWhy">本集需要付费观看；解锁后从本条继续播放，不用退出重进。</p>
+            </div>
+            <button class="icon-btn paywall-close" type="button" id="closeBtn" aria-label="关闭面板，不解锁本集">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+            </button>
+          </header>
+
+          <!-- 会员套餐占位（vip_plan_loading：套餐没回来时先占位，金币路径同时可用） -->
+          <section class="vip-card is-loading" id="vipSkeleton" aria-hidden="true" data-od-id="vip-option-skeleton">
+            <div class="sk-line w-38"></div>
+            <div class="sk-line w-82"></div>
+            <div class="sk-block"></div>
+          </section>
+
+          <!-- 会员卡（主推路径：批量语义由会员承担，D7 已关闭批量解锁） -->
+          <section class="vip-card" id="vipCard" hidden aria-labelledby="vipTitle" data-od-id="vip-option">
+            <span class="vip-flag">推荐 · 会员通看</span>
+            <h3 id="vipTitle">开通会员，期内通看</h3>
+            <p class="vip-pitch">期内通看、不用一集集解锁。</p>
+            <ul class="vip-perks">
+              <li>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.6 4.5L19 6.5"/></svg>
+                <span>会员期内通看全站付费剧集，观看不消耗金币</span>
+              </li>
+              <li>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.6 4.5L19 6.5"/></svg>
+                <span>付费集直接播放，不用一集集解锁</span>
+              </li>
+              <li>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.6 4.5L19 6.5"/></svg>
+                <span>开通后本集立刻解锁，正在看的这条不会中断</span>
+              </li>
+            </ul>
+            <dl class="vip-price">
+              <dt id="vipPlanName">月卡 · 30 天</dt>
+              <dd><span class="money" id="vipPrice">100.00</span><span class="unit">元</span></dd>
+            </dl>
+            <button class="btn btn-primary btn-block" type="button" id="vipBtn">立即开通会员</button>
+          </section>
+
+          <!-- 金币解锁卡（次要路径） -->
+          <section class="card coin-card" data-od-id="coin-unlock-option">
+            <div class="coin-head">
+              <h3 class="card-title">金币解锁本集</h3>
+              <span class="pill is-muted">仅本集</span>
+            </div>
+            <dl class="kv">
+              <dt>本集价格</dt>
+              <dd><span class="num" id="priceCoin">80</span> 金币</dd>
+            </dl>
+            <dl class="kv">
+              <dt>当前余额</dt>
+              <dd><span class="num" id="balanceCoin">1,240</span> 金币</dd>
+            </dl>
+            <p class="coin-note" id="coinNote" hidden>
+              <span>余额不足，还差 <span class="num" id="shortCoin">0</span> 金币，先去充值再解锁，本集不会产生扣费。</span>
+            </p>
+            <div class="coin-status" id="coinStatus" hidden>
+              <p id="coinStatusText">网络异常，请稍后重试</p>
+              <button class="btn btn-block" type="button" id="retryBtn">重试解锁</button>
+            </div>
+            <button class="btn btn-block" type="button" id="unlockBtn" data-action="unlock">用 80 金币解锁本集</button>
+          </section>
+
+          <!-- 充值引导（余额不足时，充值入口由上面的金币按钮承担，这里不重复出现） -->
+          <section class="recharge-row" id="rechargeRow" data-od-id="recharge-entry">
+            <div>
+              <p>金币不够？</p>
+              <p class="meta">1 元 = 10 金币，充值后回到本面板继续解锁本集</p>
+            </div>
+            <button class="btn" type="button" id="rechargeBtn">去充值</button>
+          </section>
+
+          <!-- 面板脚注 -->
+          <footer class="sheet-foot" data-od-id="paywall-footnote">
+            <p class="fine">单集价格与余额以服务端下发为准，客户端不改价；解锁结果以服务端返回的余额为准。</p>
+            <button class="btn btn-ghost" type="button" id="notNowBtn">暂不解锁，返回播放</button>
+          </footer>
+        </section>
+      </div>
+
+      <!-- ── 解锁二次确认弹层 ─────────────────────────────────────── -->
+      <div class="dialog-backdrop" id="confirmBackdrop" role="dialog" aria-modal="true"
+           aria-labelledby="confirmTitle" aria-hidden="true" data-od-id="unlock-confirm-dialog">
+        <div class="dialog" id="confirmDialog" tabindex="-1">
+          <h2 id="confirmTitle">确认解锁本集</h2>
+          <p class="confirm-copy" id="confirmSummary">你中状元上殿，但皇位上是你老婆·第二季 · 第 12 集</p>
+          <dl class="kv">
+            <dt>消耗金币</dt>
+            <dd><span class="num" id="confirmCost">80</span> 金币</dd>
+          </dl>
+          <dl class="kv">
+            <dt>解锁后余额</dt>
+            <dd><span class="num" id="confirmBalance">1,160</span> 金币</dd>
+          </dl>
+          <div class="dialog-actions">
+            <button class="btn" type="button" id="confirmCancel">取消</button>
+            <button class="btn btn-assert" type="button" id="confirmOk">确认解锁</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="toast" id="toast" role="status" aria-live="polite" data-od-id="toast"></div>
+    </section>
+  </main>
+
+  <script>
+  (function () {
+    "use strict";
+
+    /* ?state= 是服务端态约定（服务端已决定下发哪种付费墙），不是设计者开关，界面上不加切换控件。
+       low_balance  余额不足（余额 < 单集价，解锁按钮改为充值引导）
+       no_plans     vipPlan 为 null（隐藏会员区块，只留金币路径）
+       unlock_failed 网络异常 / 5xx（保留面板，允许重试）
+       guest        未登录（code 20003：先登录，登录后回到本面板重试原动作） */
+    var SERVER_STATE = "";
+    try { SERVER_STATE = new URLSearchParams(window.location.search).get("state") || ""; }
+    catch (err) { SERVER_STATE = ""; }
+
+    var toastEl = document.getElementById("toast"), toastTimer = 0;
+    function toast(msg) {
+      toastEl.textContent = msg;
+      toastEl.classList.add("is-visible");
+      window.clearTimeout(toastTimer);
+      toastTimer = window.setTimeout(function () { toastEl.classList.remove("is-visible"); }, 2600);
+    }
+
+    /* 服务端 paywall 对象（真实实现由播放凭证响应 code 0 + canPlay false 给出；
+       价格只以服务端 priceCoin 为准，客户端不得传价或改价） */
+    var paywall = {
+      episodeId: 12012,
+      dramaTitle: "你中状元上殿，但皇位上是你老婆·第二季",
+      epNo: 12,
+      priceCoin: 80,
+      coinBalance: 1240,
+      vipPlan: { id: 3, name: "月卡", days: 30, priceCents: 10000 },
+      signedIn: true
+    };
+    if (SERVER_STATE === "low_balance") { paywall.coinBalance = 20; }
+    if (SERVER_STATE === "no_plans") { paywall.vipPlan = null; }
+    if (SERVER_STATE === "guest") { paywall.signedIn = false; }
+
+    /* 支付成功后由服务端返回的会员到期时间 */
+    var VIP_EXPIRE_AT = "2026-11-04 23:59";
+    /* 服务端 message 的占位：错误文案不自造，实际渲染服务端返回的 message */
+    var SERVER_MESSAGE = "网络异常，请稍后重试";
+
+    function $(id) { return document.getElementById(id); }
+    var el = {
+      sheet: $("sheet"), backdrop: $("sheetBackdrop"), close: $("closeBtn"),
+      hudState: $("hudState"), reopen: $("reopenBtn"),
+      vipCard: $("vipCard"), vipSkeleton: $("vipSkeleton"), vipPlanName: $("vipPlanName"),
+      vipPrice: $("vipPrice"), vipBtn: $("vipBtn"),
+      priceCoin: $("priceCoin"), balance: $("balanceCoin"), short: $("shortCoin"),
+      note: $("coinNote"), unlock: $("unlockBtn"),
+      rechargeRow: $("rechargeRow"), recharge: $("rechargeBtn"),
+      status: $("coinStatus"), statusText: $("coinStatusText"), retry: $("retryBtn"),
+      confirm: $("confirmBackdrop"), confirmDialog: $("confirmDialog"), confirmOk: $("confirmOk"),
+      confirmCancel: $("confirmCancel"), confirmCost: $("confirmCost"), confirmBalance: $("confirmBalance"),
+      confirmSummary: $("confirmSummary"), notNow: $("notNowBtn")
+    };
+
+    var busy = false, retriedOnce = false;
+
+    /* 服务端「分」→ 界面元（除以 100）；金币是整数 */
+    function yuan(cents) { return (cents / 100).toFixed(2); }
+    function coins(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ","); }
+    function busySheet() { return busy; }
+
+    /* ── 会员卡 ────────────────────────────────────────────────── */
+    function renderVip() {
+      var plan = paywall.vipPlan;
+      if (!plan) {                       /* vip_plan_empty：不留空会员区块 */
+        el.vipSkeleton.hidden = true;
+        el.vipCard.hidden = true;
+        return;
+      }
+      el.vipPlanName.textContent = plan.name + " · " + plan.days + " 天";
+      el.vipPrice.textContent = yuan(plan.priceCents);
+      el.vipBtn.textContent = paywall.signedIn ? "立即开通会员" : "登录后开通会员";
+      /* vip_plan_loading：套餐未返回时先给占位，金币解锁路径同时可用 */
+      el.vipSkeleton.hidden = false;
+      el.vipCard.hidden = true;
+      window.setTimeout(function () {
+        el.vipSkeleton.hidden = true;
+        el.vipCard.hidden = false;
+      }, 520);
+    }
+
+    /* ── 金币解锁卡 ────────────────────────────────────────────── */
+    function renderCoin() {
+      var short = paywall.priceCoin - paywall.coinBalance;
+      var low = short > 0;
+      el.priceCoin.textContent = coins(paywall.priceCoin);
+      el.balance.textContent = coins(paywall.coinBalance);
+      el.short.textContent = coins(low ? short : 0);
+      el.note.hidden = !low;                                  /* 余额不足才出现充值引导文案 */
+      el.rechargeRow.hidden = low || !paywall.signedIn;       /* 余额不足时 CTA 已在卡内，不重复 */
+      el.confirmCost.textContent = coins(paywall.priceCoin);
+      if (!paywall.signedIn) {
+        el.unlock.textContent = "登录后解锁本集";
+        el.unlock.dataset.action = "login";
+      } else if (low) {
+        el.unlock.textContent = "去充值，解锁本集";            /* 余额不足：按钮改为去充值，不扣费 */
+        el.unlock.dataset.action = "recharge";
+      } else {
+        el.unlock.textContent = "用 " + coins(paywall.priceCoin) + " 金币解锁本集";
+        el.unlock.dataset.action = "unlock";
+      }
+    }
+
+    /* ── 面板开关 ──────────────────────────────────────────────── */
+    function closeSheet() {
+      el.backdrop.classList.remove("is-open");
+      el.sheet.setAttribute("aria-hidden", "true");
+      el.reopen.hidden = false;
+      el.reopen.focus();
+    }
+    function openSheet() {
+      el.backdrop.classList.add("is-open");
+      el.sheet.setAttribute("aria-hidden", "false");
+      el.reopen.hidden = true;
+      el.sheet.focus();
+    }
+    function confirmOpen() { return el.confirm.classList.contains("is-open"); }
+    function openConfirm() {
+      el.confirmBalance.textContent = coins(paywall.coinBalance - paywall.priceCoin);
+      el.confirmSummary.textContent = paywall.dramaTitle + " · 第 " + paywall.epNo + " 集";
+      el.confirm.classList.add("is-open");
+      el.confirm.setAttribute("aria-hidden", "false");
+      el.confirmDialog.focus();
+    }
+    function closeConfirm() {
+      el.confirm.classList.remove("is-open");
+      el.confirm.setAttribute("aria-hidden", "true");
+      el.unlock.focus();
+    }
+
+    /* ── processing：按钮 spinner + 禁用，防止连点重复扣费 ────── */
+    function setBusy(btn, label) {
+      btn.dataset.idleLabel = btn.textContent.trim();
+      btn.disabled = true;
+      btn.setAttribute("aria-busy", "true");
+      btn.textContent = "";
+      var sp = document.createElement("span");
+      sp.className = "spinner";
+      sp.setAttribute("aria-hidden", "true");
+      btn.appendChild(sp);
+      btn.appendChild(document.createTextNode(label));
+    }
+    function clearBusy(btn) {
+      if (btn.dataset.idleLabel) { btn.textContent = btn.dataset.idleLabel; delete btn.dataset.idleLabel; }
+      btn.disabled = false;
+      btn.removeAttribute("aria-busy");
+    }
+    function startProcessing(btn, label) {
+      busy = true;
+      setBusy(btn, label);
+      el.close.disabled = true;
+      el.vipBtn.disabled = true;
+      el.unlock.disabled = true;
+      el.sheet.classList.add("is-busy");
+      el.sheet.setAttribute("aria-busy", "true");
+    }
+    function endProcessing() {
+      busy = false;
+      el.close.disabled = false;
+      el.sheet.classList.remove("is-busy");
+      el.sheet.removeAttribute("aria-busy");
+      clearBusy(el.vipBtn);
+      clearBusy(el.unlock);
+    }
+    function resumePlayback(text) {
+      el.hudState.textContent = "正在重新获取播放凭证…";
+      window.setTimeout(function () { el.hudState.textContent = text; }, 1000);
+    }
+
+    /* ── 解锁流程 ──────────────────────────────────────────────── */
+    function doUnlock() {
+      startProcessing(el.unlock, "解锁中…");
+      el.status.hidden = true;
+      window.setTimeout(function () {
+        if (SERVER_STATE === "unlock_failed" && !retriedOnce) {
+          /* error_network：不扣费，保留面板与已选状态，允许重试 */
+          retriedOnce = true;
+          endProcessing();
+          renderCoin();
+          el.statusText.textContent = SERVER_MESSAGE;   /* 这里渲染服务端 message */
+          el.status.hidden = false;
+          el.retry.focus();
+          toast("解锁失败，未扣费，可重试");
+          return;
+        }
+        paywall.coinBalance = paywall.coinBalance - paywall.priceCoin;  /* 以响应 balance 为准 */
+        endProcessing();
+        renderCoin();
+        closeSheet();
+        toast("已解锁 第 " + paywall.epNo + " 集，已在本条继续播放");
+        resumePlayback("第 " + paywall.epNo + " 集 · 播放中");
+      }, 950);
+    }
+    function doVipOrder() {
+      startProcessing(el.vipBtn, "下单中…");
+      window.setTimeout(function () {
+        endProcessing();
+        closeSheet();
+        toast("会员已开通，有效期至 " + VIP_EXPIRE_AT + "；正在重新获取播放凭证");
+        /* 支付成功后展示服务端返回的 vipExpireAt */
+        resumePlayback("会员期内 · 有效期至 " + VIP_EXPIRE_AT);
+      }, 1100);
+    }
+    function goRecharge() {
+      /* 跳转金币充值页；返回后刷新余额并自动重试原解锁动作 */
+      toast("前往金币充值页，返回后自动继续解锁本集");
+    }
+    function goLogin(intent) {
+      /* 未登录（20003）：先登录，登录成功后回到本面板并重试原动作 */
+      toast(intent === "vip" ? "前往登录页，登录后回到本面板开通" : "前往登录页，登录后回到本面板解锁");
+    }
+
+    /* ── 事件绑定 ──────────────────────────────────────────────── */
+    el.vipBtn.addEventListener("click", function () {
+      if (busySheet()) { return; }
+      if (!paywall.signedIn) { goLogin("vip"); return; }
+      if (!paywall.vipPlan) { return; }
+      doVipOrder();
+    });
+
+    el.unlock.addEventListener("click", function () {
+      if (busySheet()) { return; }
+      var action = el.unlock.dataset.action;
+      if (action === "login") { goLogin("unlock"); return; }
+      if (action === "recharge") { goRecharge(); return; }
+      openConfirm();
+    });
+
+    el.recharge.addEventListener("click", function () {
+      if (busySheet()) { return; }
+      if (!paywall.signedIn) { goLogin("unlock"); return; }
+      goRecharge();
+    });
+
+    el.confirmOk.addEventListener("click", function () {
+      if (busySheet()) { return; }
+      closeConfirm();
+      doUnlock();
+    });
+    el.confirmCancel.addEventListener("click", function () {
+      if (busySheet()) { return; }
+      closeConfirm();
+    });
+    el.retry.addEventListener("click", function () {
+      if (busySheet()) { return; }
+      el.status.hidden = true;
+      openConfirm();
+    });
+    el.close.addEventListener("click", function () {
+      if (busySheet()) { return; }             /* processing 中不可误关 */
+      closeSheet();
+    });
+    el.notNow.addEventListener("click", function () {
+      if (busySheet()) { return; }
+      closeSheet();
+      toast("本集仍未解锁，播放停留在第 11 集");
+    });
+    el.reopen.addEventListener("click", function () { openSheet(); });
+    el.backdrop.addEventListener("click", function (ev) {
+      if (busySheet()) { return; }
+      if (ev.target === el.backdrop) { closeSheet(); }
+    });
+    el.confirm.addEventListener("click", function (ev) {
+      if (busySheet()) { return; }
+      if (ev.target === el.confirm) { closeConfirm(); }
+    });
+    document.addEventListener("keydown", function (ev) {
+      if (ev.key !== "Escape" && ev.key !== "Esc") { return; }
+      if (busySheet()) { return; }
+      if (confirmOpen()) { closeConfirm(); return; }
+      if (el.backdrop.classList.contains("is-open")) { closeSheet(); }
+    });
+
+    /* ── 初次渲染 ──────────────────────────────────────────────── */
+    document.getElementById("sheetTitle").textContent = paywall.dramaTitle;
+    document.getElementById("hudTitle").textContent = paywall.dramaTitle;
+    document.getElementById("hudEpNo").textContent = paywall.epNo;
+    document.getElementById("headEpNo").textContent = paywall.epNo;
+    el.confirmSummary.textContent = paywall.dramaTitle + " · 第 " + paywall.epNo + " 集";
+    renderVip();
+    renderCoin();
+    if (el.backdrop.classList.contains("is-open")) { el.sheet.focus(); }
+  })();
+  </script>
+</body>
+</html>

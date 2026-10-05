@@ -1,0 +1,556 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>启动页 · 夜魅短剧</title>
+  <style>
+/* 夜魅 UI Kit v1 —— 共享组件样式
+   令牌来源：docs/07-yemei-od-briefs.md 1.1「视觉体系：夜魅（沿用现有令牌，不要改）」
+   用法：整段保持在每页 <style> 的最前面，之后追加该页自己的样式。
+   硬约束：:root 之外不出现任何裸 hex；派生色一律用 color-mix()。 */
+
+/* OD-LAYOUT-PRIMITIVES v1 — structure only */
+@layer od-layout {
+  :where(.od-stack,.od-row,.od-cluster,.od-grid,.od-field,.od-stat,.od-tile) > :where(*) { min-width:0; }
+  .od-stack { display:flex; flex-direction:column; gap:var(--od-gap,8px); }
+  .od-row { display:flex; align-items:center; gap:var(--od-gap,8px); }
+  .od-cluster { display:flex; flex-wrap:wrap; align-items:center; gap:var(--od-gap,8px); }
+  .od-fill { flex:1 1 0; min-width:0; } .od-fixed { flex:none; }
+  .od-grid { display:grid; gap:var(--od-gap,12px); grid-template-columns:repeat(var(--od-cols,3),minmax(0,1fr)); }
+  .od-truncate { display:block; max-width:100%; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+  .od-nowrap { white-space:nowrap; }
+  .od-rail { display:flex; gap:var(--od-gap,8px); overflow-x:auto; scrollbar-width:none; }
+  .od-rail::-webkit-scrollbar { display:none; } .od-rail > * { flex:none; }
+  .od-touch { min-width:44px; min-height:44px; }
+}
+/* /OD-LAYOUT-PRIMITIVES v1 */
+
+:root {
+  --ink:#0b0a0e; --surface:#151217; --raised:#201b22; --quiet:#29232b;
+  --text:#f5f0ed; --muted:#b8aeb3; --silver:#d7cbd0; --line:#4b414b;
+  --accent:#a82d4a; --accent-hover:#c53b5c; --accent-soft:#3a1924; --success:#7dbb9b;
+
+  --serif:"Iowan Old Style",Baskerville,Georgia,"Songti SC","Noto Serif SC",serif;
+  --sans:ui-sans-serif,-apple-system,"Segoe UI","PingFang SC",sans-serif;
+  --mono:ui-monospace,"SF Mono",Menlo,monospace;
+
+  --hairline:1px solid var(--line);
+  --scrim:color-mix(in oklch, var(--ink) 84%, transparent);
+  --shade:color-mix(in oklch, black 62%, transparent);
+  --safe-t:env(safe-area-inset-top, 0px);
+  --safe-b:env(safe-area-inset-bottom, 0px);
+  color-scheme:dark;
+}
+
+* { box-sizing:border-box; }
+html, body { margin:0; min-height:100%; }
+body {
+  background:color-mix(in oklch, var(--ink) 82%, black);
+  color:var(--text); font-family:var(--sans);
+  -webkit-font-smoothing:antialiased; text-rendering:optimizeLegibility;
+}
+button { font:inherit; color:inherit; background:none; border:0; cursor:pointer; }
+a { color:inherit; text-decoration:none; }
+h1, h2, h3 { margin:0; font-family:var(--serif); font-weight:400; }
+p { margin:0; text-wrap:pretty; }
+img { display:block; max-width:100%; }
+:where(a, button, [tabindex]):focus-visible { outline:2px solid var(--silver); outline-offset:2px; border-radius:8px; }
+.num { font-family:var(--mono); font-variant-numeric:tabular-nums; }
+.meta { color:var(--muted); font-size:12px; }
+.divider { border:0; border-top:var(--hairline); margin:0; }
+
+/* ── 设备框 ─────────────────────────────────────────────────────── */
+.app { width:min(430px, 100%); margin:0 auto; background:var(--ink); }
+.screen {
+  position:relative; display:grid; grid-template-rows:auto minmax(0,1fr) auto;
+  height:100dvh; overflow:hidden; background:var(--ink);
+}
+.screen.is-plain { grid-template-rows:minmax(0,1fr); }
+@media (min-width:560px) {
+  body { display:grid; place-items:center; min-height:100dvh; padding:24px; }
+  .app { border:1px solid var(--line); border-radius:28px; overflow:hidden; box-shadow:0 30px 80px var(--shade); }
+  .screen { height:min(880px, calc(100dvh - 48px)); }
+}
+
+/* ── 顶栏 ───────────────────────────────────────────────────────── */
+.appbar {
+  display:grid; grid-template-columns:44px minmax(0,1fr) 44px; align-items:center; gap:4px;
+  padding:calc(10px + var(--safe-t)) 12px 4px;
+}
+.appbar h1 { font-size:20px; line-height:1.2; letter-spacing:.08em; text-align:center; }
+.appbar .appbar-slot { display:grid; place-items:center; width:44px; height:44px; }
+.icon-btn {
+  display:grid; place-items:center; width:44px; height:44px; border-radius:12px;
+  color:var(--silver); transition:background .18s ease, color .18s ease;
+}
+.icon-btn:hover { background:color-mix(in oklch, var(--raised) 86%, transparent); color:var(--text); }
+.icon-btn:active { background:var(--raised); }
+.icon-btn svg { width:22px; height:22px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+.icon-btn.is-sm svg { width:19px; height:19px; }
+
+/* ── 底部 4 Tab ────────────────────────────────────────────────── */
+.tabbar {
+  display:grid; grid-template-columns:repeat(4, minmax(0,1fr));
+  padding:8px 8px calc(8px + var(--safe-b));
+  border-top:var(--hairline); background:var(--surface);
+}
+.nav-item {
+  display:grid; justify-items:center; gap:3px; min-height:48px;
+  color:var(--muted); font-size:11px; letter-spacing:.06em; transition:color .18s ease;
+}
+.nav-item svg { width:22px; height:22px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
+.nav-item:hover { color:var(--silver); }
+.nav-item.is-active { color:var(--text); }
+.nav-item.is-active svg { stroke:var(--accent-hover); }
+
+/* ── 按钮 ──────────────────────────────────────────────────────── */
+.btn {
+  display:inline-flex; align-items:center; justify-content:center; gap:8px;
+  min-height:44px; padding:0 20px; border:1px solid var(--line); border-radius:12px;
+  color:var(--text); font-size:14px; transition:border-color .18s ease, background .18s ease, color .18s ease;
+}
+.btn:hover { border-color:var(--silver); background:color-mix(in oklch, var(--raised) 72%, transparent); }
+.btn:active { background:var(--raised); }
+.btn-primary { background:var(--accent); border-color:var(--accent); color:var(--text); font-weight:500; }
+.btn-primary:hover { background:var(--accent-hover); border-color:var(--accent-hover); color:var(--text); }
+.btn-ghost { border-color:transparent; color:var(--silver); padding-inline:10px; }
+.btn-ghost:hover { border-color:transparent; background:color-mix(in oklch, var(--raised) 80%, transparent); color:var(--text); }
+.btn-block { width:100%; }
+.btn[disabled], .btn[aria-disabled="true"] { color:var(--muted); border-color:var(--line); background:transparent; cursor:not-allowed; }
+.btn-primary[disabled] { background:color-mix(in oklch, var(--accent) 42%, var(--ink)); border-color:transparent; color:var(--muted); }
+
+/* ── Tab / 筛选条 / 标签 ───────────────────────────────────────── */
+.segmented { display:grid; grid-auto-flow:column; grid-auto-columns:1fr; padding:2px 8px 0; border-bottom:var(--hairline); }
+.segmented button {
+  position:relative; min-height:46px; padding:0 4px 12px; color:var(--muted);
+  font-family:var(--serif); font-size:16px; letter-spacing:.04em; transition:color .18s ease;
+}
+.segmented button::after {
+  content:""; position:absolute; left:50%; bottom:-1px; width:22px; height:2px; border-radius:2px;
+  background:var(--accent-hover); transform:translateX(-50%) scaleX(0); transition:transform .22s ease;
+}
+.segmented button:hover { color:var(--silver); }
+.segmented button[aria-selected="true"] { color:var(--text); }
+.segmented button[aria-selected="true"]::after { transform:translateX(-50%) scaleX(1); }
+.chips { --od-gap:8px; padding:12px 16px; }
+.chip {
+  display:inline-flex; align-items:center; min-height:38px; padding:0 14px;
+  border:1px solid var(--line); border-radius:999px; background:transparent;
+  color:var(--muted); font-size:13px; transition:color .18s ease, background .18s ease, border-color .18s ease;
+}
+.chip:hover { color:var(--text); border-color:var(--silver); }
+.chip[aria-selected="true"] { background:var(--accent-soft); border-color:var(--accent); color:var(--text); }
+.tag {
+  display:inline-flex; align-items:center; padding:3px 9px; border:1px solid var(--line);
+  border-radius:999px; color:var(--silver); font-size:11px;
+}
+.pill {
+  display:inline-flex; align-items:center; gap:5px; padding:2px 8px; border-radius:6px;
+  background:var(--quiet); color:var(--silver); font-size:11px; line-height:1.5;
+}
+.pill.is-done, .pill.is-muted { color:var(--muted); }
+.pill.is-vip { background:var(--accent-soft); color:var(--text); }
+.badge-dot { width:7px; height:7px; border-radius:50%; background:var(--accent-hover); }
+
+/* ── 列表行（Layout 7：上分隔线、无盒子） ──────────────────────── */
+.list { list-style:none; margin:0; padding:6px 16px 20px; }
+.list.is-flush { padding-inline:0; }
+.list-row + .list-row { border-top:var(--hairline); }
+.list-link {
+  display:grid; grid-template-columns:64px minmax(0,1fr) 16px; align-items:center; gap:12px;
+  padding:12px 8px; border-radius:14px; transition:background .18s ease;
+}
+.list-link.is-wide { grid-template-columns:78px minmax(0,1fr); }
+.list-link:hover { background:color-mix(in oklch, var(--raised) 74%, transparent); }
+.list-link:hover .row-chev { stroke:var(--text); }
+.thumb { position:relative; display:block; }
+.thumb img { width:100%; height:auto; border:1px solid var(--line); border-radius:10px; background:var(--raised); }
+.row-copy { display:grid; gap:6px; }
+.row-title { color:var(--text); font-size:15px; line-height:1.36; letter-spacing:.01em; text-wrap:balance; overflow-wrap:anywhere; }
+@supports not (text-wrap: balance) {
+  .row-title { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; }
+}
+.row-meta { display:flex; align-items:center; gap:8px; color:var(--muted); font-size:12px; line-height:1; }
+.row-tail { color:var(--muted); font-size:12px; line-height:1.4; text-align:right; }
+.row-chev { width:16px; height:16px; fill:none; stroke:var(--muted); stroke-width:2; stroke-linecap:round; stroke-linejoin:round; opacity:.75; transition:stroke .18s ease; }
+
+/* ── 卡片 / 面板 ───────────────────────────────────────────────── */
+.card { padding:16px; border:1px solid var(--line); border-radius:16px; background:var(--surface); }
+.card.is-raised { background:var(--raised); }
+.card.is-flat { border:0; background:transparent; padding:0; }
+.card-title { font-size:16px; letter-spacing:.03em; }
+.kv { display:flex; align-items:baseline; justify-content:space-between; gap:16px; padding:12px 0; }
+.kv + .kv { border-top:var(--hairline); }
+.kv dt { color:var(--muted); font-size:13px; }
+.kv dd { margin:0; color:var(--text); font-size:14px; }
+.money { font-family:var(--mono); font-variant-numeric:tabular-nums; color:var(--text); }
+.money.is-plus { color:var(--success); }
+
+/* ── 状态块（骨架 / 空 / 错误 / 加载） ─────────────────────────── */
+.state { display:grid; justify-items:center; gap:12px; padding:64px 32px; text-align:center; }
+.state svg { width:34px; height:34px; fill:none; stroke:var(--muted); stroke-width:1.5; stroke-linecap:round; stroke-linejoin:round; }
+.state h2 { font-size:17px; letter-spacing:.04em; color:var(--text); }
+.state p { max-width:26ch; color:var(--muted); font-size:13px; line-height:1.65; }
+.state .err-msg { color:var(--text); font-size:14px; }
+.state .btn { margin-top:6px; }
+.skeleton { padding:6px 16px 20px; }
+.sk-row { display:grid; grid-template-columns:64px minmax(0,1fr); gap:12px; align-items:center; padding:12px 8px; }
+.sk-row + .sk-row { border-top:var(--hairline); }
+.sk-thumb { width:64px; height:88px; border-radius:10px; }
+.sk-lines { display:grid; gap:8px; }
+.sk-line { height:12px; border-radius:6px; }
+.sk-line.w-82 { width:82%; } .sk-line.w-54 { width:54%; } .sk-line.w-38 { width:38%; }
+.sk-thumb, .sk-line {
+  background:linear-gradient(100deg, var(--quiet) 0%, var(--raised) 42%, var(--quiet) 84%);
+  background-size:220% 100%; animation:sk-sweep 1.5s ease-in-out infinite;
+}
+@keyframes sk-sweep { from { background-position:120% 0; } to { background-position:-40% 0; } }
+.spinner {
+  width:18px; height:18px; border:2px solid var(--quiet); border-top-color:var(--accent-hover);
+  border-radius:50%; animation:spin .8s linear infinite;
+}
+@keyframes spin { to { transform:rotate(360deg); } }
+
+/* ── 底部面板（付费墙 / 选集 / 评论） ──────────────────────────── */
+.sheet-backdrop {
+  position:absolute; inset:0; z-index:8; display:flex; align-items:flex-end; justify-content:center;
+  background:color-mix(in oklch, black 66%, transparent);
+  opacity:0; pointer-events:none; transition:opacity .22s ease;
+}
+.sheet-backdrop.is-open { opacity:1; pointer-events:auto; }
+.sheet {
+  width:100%; max-height:86%; overflow-y:auto;
+  padding:10px 20px calc(20px + var(--safe-b));
+  border-top:1px solid var(--line); border-radius:22px 22px 0 0; background:var(--raised);
+  transform:translateY(16px); transition:transform .24s ease;
+}
+.sheet-backdrop.is-open .sheet { transform:translateY(0); }
+.sheet-handle { width:36px; height:4px; margin:0 auto 16px; border-radius:9px; background:var(--line); }
+.sheet-head { display:grid; gap:6px; margin-bottom:16px; }
+.sheet-head h2 { font-size:19px; letter-spacing:.05em; }
+
+/* ── 对话框（举报 / 确认） ─────────────────────────────────────── */
+.dialog-backdrop {
+  position:absolute; inset:0; z-index:9; display:grid; place-items:center; padding:24px;
+  background:color-mix(in oklch, black 66%, transparent);
+  opacity:0; pointer-events:none; transition:opacity .2s ease;
+}
+.dialog-backdrop.is-open { opacity:1; pointer-events:auto; }
+.dialog {
+  width:100%; max-width:340px; padding:22px; border:1px solid var(--line); border-radius:18px;
+  background:var(--raised); transform:scale(.98); transition:transform .2s ease;
+}
+.dialog-backdrop.is-open .dialog { transform:scale(1); }
+.dialog h2 { font-size:18px; letter-spacing:.04em; margin-bottom:10px; }
+.dialog-actions { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:18px; }
+
+/* ── 表单 ──────────────────────────────────────────────────────── */
+.field { display:grid; gap:7px; }
+.field label { color:var(--muted); font-size:13px; }
+.field .hint { color:var(--muted); font-size:12px; line-height:1.5; }
+.field .error { color:var(--text); font-size:12px; }
+.input, .textarea {
+  width:100%; min-height:48px; padding:12px 14px;
+  border:1px solid var(--line); border-radius:12px; background:var(--surface);
+  color:var(--text); font:inherit; font-size:15px;
+}
+.input::placeholder, .textarea::placeholder { color:color-mix(in oklch, var(--muted) 78%, transparent); }
+.input:focus, .textarea:focus { outline:0; border-color:var(--silver); background:var(--raised); }
+.textarea { min-height:110px; resize:vertical; line-height:1.6; }
+.field.has-error .input, .field.has-error .textarea { border-color:var(--accent-hover); }
+.switch {
+  position:relative; width:46px; height:28px; border-radius:999px; background:var(--quiet);
+  border:1px solid var(--line); transition:background .18s ease, border-color .18s ease;
+}
+.switch::after {
+  content:""; position:absolute; top:3px; left:3px; width:20px; height:20px; border-radius:50%;
+  background:var(--silver); transition:transform .18s ease, background .18s ease;
+}
+.switch[aria-checked="true"] { background:var(--accent); border-color:var(--accent); }
+.switch[aria-checked="true"]::after { transform:translateX(18px); background:var(--text); }
+
+/* ── 进度 / 分钟数 ─────────────────────────────────────────────── */
+.progress { height:3px; border-radius:2px; background:var(--quiet); overflow:hidden; }
+.progress > i { display:block; height:100%; background:var(--accent-hover); }
+.progress.is-thin { height:2px; }
+
+/* ── 全屏画面（沉浸流 / 播放器，装饰性满铺） ───────────────────── */
+.media { position:absolute; inset:0; overflow:hidden; background:var(--ink); }
+.media img { width:100%; height:100%; object-fit:cover; }
+.media-scrim-top { position:absolute; left:0; right:0; top:0; height:32%;
+  background:linear-gradient(180deg, color-mix(in oklch, var(--ink) 78%, transparent), transparent); }
+.media-scrim-bottom { position:absolute; left:0; right:0; bottom:0; height:58%;
+  background:linear-gradient(0deg, var(--ink) 4%, color-mix(in oklch, var(--ink) 72%, transparent) 46%, transparent); }
+
+/* ── 轻提示 ────────────────────────────────────────────────────── */
+.toast {
+  position:absolute; left:50%; bottom:calc(86px + var(--safe-b)); z-index:20;
+  max-width:86%; padding:10px 14px; border:1px solid var(--line); border-radius:10px;
+  background:var(--raised); color:var(--text); font-size:13px; line-height:1.45; text-align:center;
+  opacity:0; pointer-events:none; transform:translate(-50%, 8px);
+  transition:opacity .2s ease, transform .2s ease;
+}
+.toast.is-visible { opacity:1; transform:translate(-50%, 0); }
+
+@media (prefers-reduced-motion:reduce) {
+  *, *::before, *::after { transition-duration:1ms !important; animation-duration:1ms !important; }
+}
+
+/* ═══ app_splash 启动页（追加样式；本页无顶栏、无底栏 → .screen.is-plain） ═══ */
+/* 只放品牌元素：本地品牌图满屏铺 + 轻量加载指示 + 一行去向 toast。
+   禁止项（开屏广告 / 运营位轮播 / 倒计时跳过 / 配置类文案）一个都不出现。 */
+.splash { background:var(--ink); }
+
+/* brand_area：整屏品牌亮相 */
+.splash-brand { position:absolute; inset:0; }
+
+/* 主态：本地品牌图 1080×1920 满屏铺（装饰性满铺 → object-fit:cover 合法） */
+.splash-media { position:absolute; inset:0; overflow:hidden; background:var(--ink); }
+.splash-media img { width:100%; height:100%; object-fit:cover; }
+.splash-veil {
+  position:absolute; left:0; right:0; bottom:0; height:40%;
+  background:linear-gradient(0deg, var(--ink) 8%, color-mix(in oklch, var(--ink) 62%, transparent) 50%, transparent);
+}
+
+/* no_assets_fallback：本地图缺失 → 纯色 --ink 底 + 应用名（衬线），不留破图 / 白屏 */
+.splash-fallback {
+  position:absolute; inset:0; display:none; place-content:center; justify-items:center;
+  gap:20px; padding:0 32px; background:var(--ink); text-align:center;
+}
+.splash.is-fallback .splash-media { display:none; }
+.splash.is-fallback .splash-fallback { display:grid; }
+.splash-mark {
+  font-family:var(--serif); font-size:42px; line-height:1.15;
+  letter-spacing:.16em; text-indent:.16em; color:var(--text);
+}
+.splash-rule { width:76px; height:2px; border-radius:2px; background:var(--accent-hover); }
+
+/* status_indicator：仅在静默校验耗时超过阈值时出现的轻量加载指示
+   透明度不做过渡：动效被冻结 / 走虚拟时钟的环境下也必须一眼可见 */
+.splash-foot {
+  position:absolute; left:0; right:0; bottom:calc(48px + var(--safe-b));
+  display:grid; justify-items:center; gap:12px; padding:0 24px;
+  opacity:0;
+}
+.splash-foot.is-visible { opacity:1; }
+.splash-loading { color:var(--muted); font-size:13px; line-height:1.5; letter-spacing:.12em; text-align:center; }
+
+/* 去向轻提示落在加载指示之上（本页没有底栏，故覆盖 kit 的 86px 基线）；
+   同样只保留位移过渡，文字出现即达到最终不透明度 */
+.splash .toast { bottom:calc(124px + var(--safe-b)); transition:transform .2s ease; }
+
+/* 本页按契约不含任何需要用户操作的元素（无跳过 / 无切换 / 无广告）；
+   三态规则保留给任何未来控件，避免漏状态 */
+.splash :where(button, a, [tabindex]):hover { color:var(--text); }
+.splash :where(button, a, [tabindex]):active { background:var(--raised); }
+.splash :where(button, a, [tabindex]):focus-visible { outline:2px solid var(--silver); outline-offset:2px; border-radius:8px; }
+  </style>
+</head>
+<body>
+  <main class="app" data-od-id="app_splash-page">
+    <section class="screen is-plain splash" id="splashScreen" data-od-id="app_splash-screen"
+             data-state="initial" data-art="local" aria-busy="true" aria-label="夜魅短剧 启动页">
+
+      <!-- brand_area（page_structure：始终展示；本地静态品牌图，缺图时降级为纯色底 + 应用名） -->
+      <div class="splash-brand" data-od-id="brand-area">
+        <div class="splash-media" id="brandMedia">
+          <img id="brandArt" src="assets/splash-art.jpg" width="1080" height="1920"
+               alt="夜魅短剧" decoding="async" onerror="window.__odSplashArtFailed=true;">
+          <div class="splash-veil" aria-hidden="true"></div>
+        </div>
+        <div class="splash-fallback" id="brandFallback" data-od-id="brand-fallback">
+          <span class="splash-mark">夜魅短剧</span>
+          <span class="splash-rule" aria-hidden="true"></span>
+        </div>
+      </div>
+
+      <!-- status_indicator（page_structure：仅在静默校验耗时超过阈值时出现） -->
+      <div class="splash-foot" id="statusIndicator" data-od-id="status-indicator" role="status" aria-live="polite">
+        <span class="spinner" aria-hidden="true"></span>
+        <p class="splash-loading" id="loadingCopy">正在恢复登录态…</p>
+      </div>
+
+      <!-- 去向播报：不真正跳转，只用一行 toast 表达「恢复登录态后不停留」 -->
+      <div class="toast" id="toast" role="status" aria-live="polite" data-od-id="toast"></div>
+    </section>
+  </main>
+
+  <script>
+  (function () {
+    "use strict";
+
+    /* app_splash —— 冷启动首屏：本地品牌亮相 + 恢复登录态，不停留。
+       本页不发任何网络请求（无 fetch / XHR / 远程图）：静默校验用本地时序模拟，
+       与 spec 的 acceptance_criteria「启动页不发任何 banner/配置类请求」一致。 */
+
+    /* ── 时间常量（对应 spec：等待上限 / 加载指示阈值；1.2s 为品牌亮相时长） ── */
+    var VERIFY_LATENCY_MS = 1200;   // 模拟 GET /api/user/account/profile 的静默校验耗时
+    var WAIT_BUDGET_MS = 1500;      // 等待上限：超过即按 network_timeout 处理，不把用户卡在启动页
+    var STATUS_THRESHOLD_MS = 400;  // 静默校验耗时超过该阈值才显示 status_indicator
+    var LOADER_HOLD_MS = 4000;      // 加载指示收起时刻（自首帧计）
+    var TOAST_HOLD_MS = 5000;       // 轻提示停留时长
+
+    /* ── 本地键（本地态：token / 上次所在 Tab / 用户态缓存） ── */
+    var KEY_TOKEN = "yemei.token";
+    var KEY_TAB = "yemei.lastTab";
+    var KEY_USER = "yemei.user";
+    var KEY_SESSION_FLAG = "yemei.demoSessionSeeded";
+    var TOKEN_PREFIX = "demo-session-";
+    var DEFAULT_TAB = "推荐";
+
+    var doc = document;
+    var screenEl = doc.getElementById("splashScreen");
+    var brandArt = doc.getElementById("brandArt");
+    var statusEl = doc.getElementById("statusIndicator");
+    var loadingCopy = doc.getElementById("loadingCopy");
+    var toastEl = doc.getElementById("toast");
+
+    /* 存储读写一律包 try/catch：预览环境可能禁用 storage，禁用时静默降级为「无本地态」 */
+    function read(storeName, key) {
+      try {
+        var store = window[storeName];
+        return store ? store.getItem(key) : null;
+      } catch (err) { return null; }
+    }
+    function write(storeName, key, value) {
+      try {
+        var store = window[storeName];
+        if (store) { store.setItem(key, value); }
+      } catch (err) { /* 忽略：存储不可用时只影响演示本地态 */ }
+    }
+    function drop(storeName, key) {
+      try {
+        var store = window[storeName];
+        if (store) { store.removeItem(key); }
+      } catch (err) { /* 同上 */ }
+    }
+
+    /* 读本地 token（initial：读本地 token 与上次所在 Tab，不请求接口）。
+       演示本地态：首次渲染若无 token，写入一个演示 token（等价于「上次登录留下的登录态」）；
+       在同一预览会话里清掉 yemei.token 再刷新 → 不写回，走 anonymous（真正无 token 分支）。 */
+    function readLocalToken() {
+      var token = read("localStorage", KEY_TOKEN);
+      if (token) { return token; }
+      if (read("sessionStorage", KEY_SESSION_FLAG) === "1") { return null; }
+      var seeded = TOKEN_PREFIX + Date.now();
+      write("localStorage", KEY_TOKEN, seeded);
+      write("sessionStorage", KEY_SESSION_FLAG, "1");
+      return seeded;
+    }
+
+    /* 模拟静默校验（本页不发真实请求）：
+       token 非本机下发 → 服务端判定 20003（token 失效）；离线 → network_timeout。 */
+    function verifySession(token) {
+      return new Promise(function (resolve) {
+        window.setTimeout(function () {
+          if (navigator.onLine === false) { resolve({ code: 0, networkError: true }); return; }
+          if (token.indexOf(TOKEN_PREFIX) !== 0) { resolve({ code: 20003 }); return; }
+          resolve({ code: 0, profile: { nickname: "夜魅用户", isVip: false, coins: 320 } });
+        }, VERIFY_LATENCY_MS);
+      });
+    }
+
+    var decided = false;
+    var statusTimer = 0;
+    var budgetTimer = 0;
+
+    function revealStatus() {
+      if (decided) { return; }
+      statusEl.classList.add("is-visible");
+    }
+
+    function showToast(message) {
+      toastEl.textContent = message;
+      toastEl.classList.add("is-visible");
+      window.setTimeout(function () { toastEl.classList.remove("is-visible"); }, TOAST_HOLD_MS);
+    }
+
+    /* 结论落定：本页不真正跳转，只用一行 toast 表达去向（去路由由宿主 App 接管） */
+    function settle(state, message, loaderCopyText) {
+      decided = true;
+      screenEl.setAttribute("data-state", state);
+      screenEl.setAttribute("aria-busy", "false");
+      if (statusEl.classList.contains("is-visible")) {
+        if (loaderCopyText) { loadingCopy.textContent = loaderCopyText; }
+        window.setTimeout(function () {
+          statusEl.classList.remove("is-visible");
+        }, Math.max(0, LOADER_HOLD_MS - VERIFY_LATENCY_MS));
+      }
+      showToast(message);
+    }
+
+    /* no_assets_fallback：本地图缺失 → 纯色 --ink 底 + 应用名（衬线），不留破图 / 白屏 */
+    function useFallback() {
+      if (screenEl.classList.contains("is-fallback")) { return; }
+      screenEl.classList.add("is-fallback");
+      screenEl.setAttribute("data-art", "fallback");
+      brandArt.setAttribute("aria-hidden", "true");
+    }
+
+    function boot() {
+      /* initial */
+      screenEl.setAttribute("data-state", "initial");
+      screenEl.setAttribute("aria-busy", "true");
+      screenEl.setAttribute("data-art", "local");
+
+      /* 降级链路一：<img onerror> 已在标签上置位；这里再挂一次监听兜住后到的错误 */
+      brandArt.addEventListener("error", useFallback);
+      if (window.__odSplashArtFailed === true) { useFallback(); }
+      /* 降级链路二：浏览器已判定加载失败（complete 且自然宽为 0，例如图片损坏）也走降级；
+         仅用「确定失败」判定，避免图还没解码完就被误判成缺失 */
+      window.setTimeout(function () {
+        if (brandArt.complete && brandArt.naturalWidth === 0) { useFallback(); }
+      }, WAIT_BUDGET_MS);
+
+      var token = readLocalToken();
+      var lastTab = read("localStorage", KEY_TAB) || DEFAULT_TAB;
+
+      if (!token) {
+        /* anonymous：本地无 token → 不发起任何网络请求，直接进入首页推荐流（匿名态） */
+        screenEl.setAttribute("data-state", "anonymous");
+        window.setTimeout(function () {
+          settle("anonymous", "未登录，进入推荐流");
+        }, VERIFY_LATENCY_MS);
+        return;
+      }
+
+      /* restoring：保持品牌图展示；耗时超过阈值才出现轻量加载指示 */
+      screenEl.setAttribute("data-state", "restoring");
+      statusTimer = window.setTimeout(revealStatus, STATUS_THRESHOLD_MS);
+
+      var budget = new Promise(function (resolve) {
+        budgetTimer = window.setTimeout(function () { resolve({ code: 0, timeout: true }); }, WAIT_BUDGET_MS);
+      });
+
+      Promise.race([verifySession(token), budget]).then(function (result) {
+        window.clearTimeout(statusTimer);
+        window.clearTimeout(budgetTimer);
+
+        if (result.timeout || result.networkError) {
+          /* network_timeout：不阻塞、不弹错误，且保留 token（避免误判登出） */
+          settle("network_timeout", "网络异常，已进入推荐流", "正在进入推荐流…");
+          return;
+        }
+
+        if (result.code === 20003 || result.code === 20004) {
+          /* token_invalid：静默清 token 与用户态，转匿名态；页面不出现任何错误提示 */
+          drop("localStorage", KEY_TOKEN);
+          drop("localStorage", KEY_USER);
+          write("sessionStorage", KEY_SESSION_FLAG, "1");
+          settle("token_invalid", "未登录，进入推荐流", "正在进入推荐流…");
+          return;
+        }
+
+        /* restored：写入用户态（昵称 / isVip / 金币），进入上次所在 Tab（本页不跳转，只播报去向） */
+        write("localStorage", KEY_USER, JSON.stringify(result.profile));
+        write("localStorage", KEY_TAB, lastTab);
+        settle("restored", "已恢复登录态，进入推荐流", "正在进入推荐流…");
+      });
+    }
+
+    boot();
+  })();
+  </script>
+</body>
+</html>

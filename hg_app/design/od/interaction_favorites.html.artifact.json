@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "kind": "html",
+  "title": "interaction_favorites.html",
+  "entry": "interaction_favorites.html",
+  "renderer": "html",
+  "status": "complete",
+  "exports": [
+    "html",
+    "pdf",
+    "zip"
+  ],
+  "createdAt": "2026-10-05T09:12:34.206Z",
+  "updatedAt": "2026-10-05T09:12:34.206Z",
+  "metadata": {
+    "inferred": true,
+    "reconciled": true
+  }
+}

@@ -1,0 +1,920 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>开通会员 · 夜魅</title>
+<style>
+/* 夜魅 UI Kit v1 —— 共享组件样式
+   令牌来源：docs/07-yemei-od-briefs.md 1.1「视觉体系：夜魅（沿用现有令牌，不要改）」
+   用法：整段保持在每页 <style> 的最前面，之后追加该页自己的样式。
+   硬约束：:root 之外不出现任何裸 hex；派生色一律用 color-mix()。 */
+
+/* OD-LAYOUT-PRIMITIVES v1 — structure only */
+@layer od-layout {
+  :where(.od-stack,.od-row,.od-cluster,.od-grid,.od-field,.od-stat,.od-tile) > :where(*) { min-width:0; }
+  .od-stack { display:flex; flex-direction:column; gap:var(--od-gap,8px); }
+  .od-row { display:flex; align-items:center; gap:var(--od-gap,8px); }
+  .od-cluster { display:flex; flex-wrap:wrap; align-items:center; gap:var(--od-gap,8px); }
+  .od-fill { flex:1 1 0; min-width:0; } .od-fixed { flex:none; }
+  .od-grid { display:grid; gap:var(--od-gap,12px); grid-template-columns:repeat(var(--od-cols,3),minmax(0,1fr)); }
+  .od-truncate { display:block; max-width:100%; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+  .od-nowrap { white-space:nowrap; }
+  .od-rail { display:flex; gap:var(--od-gap,8px); overflow-x:auto; scrollbar-width:none; }
+  .od-rail::-webkit-scrollbar { display:none; } .od-rail > * { flex:none; }
+  .od-touch { min-width:44px; min-height:44px; }
+}
+/* /OD-LAYOUT-PRIMITIVES v1 */
+
+:root {
+  --ink:#0b0a0e; --surface:#151217; --raised:#201b22; --quiet:#29232b;
+  --text:#f5f0ed; --muted:#b8aeb3; --silver:#d7cbd0; --line:#4b414b;
+  --accent:#a82d4a; --accent-hover:#c53b5c; --accent-soft:#3a1924; --success:#7dbb9b;
+
+  --serif:"Iowan Old Style",Baskerville,Georgia,"Songti SC","Noto Serif SC",serif;
+  --sans:ui-sans-serif,-apple-system,"Segoe UI","PingFang SC",sans-serif;
+  --mono:ui-monospace,"SF Mono",Menlo,monospace;
+
+  --hairline:1px solid var(--line);
+  --scrim:color-mix(in oklch, var(--ink) 84%, transparent);
+  --shade:color-mix(in oklch, black 62%, transparent);
+  --safe-t:env(safe-area-inset-top, 0px);
+  --safe-b:env(safe-area-inset-bottom, 0px);
+  color-scheme:dark;
+}
+
+* { box-sizing:border-box; }
+html, body { margin:0; min-height:100%; }
+body {
+  background:color-mix(in oklch, var(--ink) 82%, black);
+  color:var(--text); font-family:var(--sans);
+  -webkit-font-smoothing:antialiased; text-rendering:optimizeLegibility;
+}
+button { font:inherit; color:inherit; background:none; border:0; cursor:pointer; }
+a { color:inherit; text-decoration:none; }
+h1, h2, h3 { margin:0; font-family:var(--serif); font-weight:400; }
+p { margin:0; text-wrap:pretty; }
+img { display:block; max-width:100%; }
+:where(a, button, [tabindex]):focus-visible { outline:2px solid var(--silver); outline-offset:2px; border-radius:8px; }
+.num { font-family:var(--mono); font-variant-numeric:tabular-nums; }
+.meta { color:var(--muted); font-size:12px; }
+.divider { border:0; border-top:var(--hairline); margin:0; }
+
+/* ── 设备框 ─────────────────────────────────────────────────────── */
+.app { width:min(430px, 100%); margin:0 auto; background:var(--ink); }
+.screen {
+  position:relative; display:grid; grid-template-rows:auto minmax(0,1fr) auto;
+  height:100dvh; overflow:hidden; background:var(--ink);
+}
+.screen.is-plain { grid-template-rows:minmax(0,1fr); }
+@media (min-width:560px) {
+  body { display:grid; place-items:center; min-height:100dvh; padding:24px; }
+  .app { border:1px solid var(--line); border-radius:28px; overflow:hidden; box-shadow:0 30px 80px var(--shade); }
+  .screen { height:min(880px, calc(100dvh - 48px)); }
+}
+
+/* ── 顶栏 ───────────────────────────────────────────────────────── */
+.appbar {
+  display:grid; grid-template-columns:44px minmax(0,1fr) 44px; align-items:center; gap:4px;
+  padding:calc(10px + var(--safe-t)) 12px 4px;
+}
+.appbar h1 { font-size:20px; line-height:1.2; letter-spacing:.08em; text-align:center; }
+.appbar .appbar-slot { display:grid; place-items:center; width:44px; height:44px; }
+.icon-btn {
+  display:grid; place-items:center; width:44px; height:44px; border-radius:12px;
+  color:var(--silver); transition:background .18s ease, color .18s ease;
+}
+.icon-btn:hover { background:color-mix(in oklch, var(--raised) 86%, transparent); color:var(--text); }
+.icon-btn:active { background:var(--raised); }
+.icon-btn svg { width:22px; height:22px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+.icon-btn.is-sm svg { width:19px; height:19px; }
+
+/* ── 底部 4 Tab ────────────────────────────────────────────────── */
+.tabbar {
+  display:grid; grid-template-columns:repeat(4, minmax(0,1fr));
+  padding:8px 8px calc(8px + var(--safe-b));
+  border-top:var(--hairline); background:var(--surface);
+}
+.nav-item {
+  display:grid; justify-items:center; gap:3px; min-height:48px;
+  color:var(--muted); font-size:11px; letter-spacing:.06em; transition:color .18s ease;
+}
+.nav-item svg { width:22px; height:22px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
+.nav-item:hover { color:var(--silver); }
+.nav-item.is-active { color:var(--text); }
+.nav-item.is-active svg { stroke:var(--accent-hover); }
+
+/* ── 按钮 ──────────────────────────────────────────────────────── */
+.btn {
+  display:inline-flex; align-items:center; justify-content:center; gap:8px;
+  min-height:44px; padding:0 20px; border:1px solid var(--line); border-radius:12px;
+  color:var(--text); font-size:14px; transition:border-color .18s ease, background .18s ease, color .18s ease;
+}
+.btn:hover { border-color:var(--silver); background:color-mix(in oklch, var(--raised) 72%, transparent); }
+.btn:active { background:var(--raised); }
+.btn-primary { background:var(--accent); border-color:var(--accent); color:var(--text); font-weight:500; }
+.btn-primary:hover { background:var(--accent-hover); border-color:var(--accent-hover); color:var(--text); }
+.btn-ghost { border-color:transparent; color:var(--silver); padding-inline:10px; }
+.btn-ghost:hover { border-color:transparent; background:color-mix(in oklch, var(--raised) 80%, transparent); color:var(--text); }
+.btn-block { width:100%; }
+.btn[disabled], .btn[aria-disabled="true"] { color:var(--muted); border-color:var(--line); background:transparent; cursor:not-allowed; }
+.btn-primary[disabled] { background:color-mix(in oklch, var(--accent) 42%, var(--ink)); border-color:transparent; color:var(--muted); }
+
+/* ── Tab / 筛选条 / 标签 ───────────────────────────────────────── */
+.segmented { display:grid; grid-auto-flow:column; grid-auto-columns:1fr; padding:2px 8px 0; border-bottom:var(--hairline); }
+.segmented button {
+  position:relative; min-height:46px; padding:0 4px 12px; color:var(--muted);
+  font-family:var(--serif); font-size:16px; letter-spacing:.04em; transition:color .18s ease;
+}
+.segmented button::after {
+  content:""; position:absolute; left:50%; bottom:-1px; width:22px; height:2px; border-radius:2px;
+  background:var(--accent-hover); transform:translateX(-50%) scaleX(0); transition:transform .22s ease;
+}
+.segmented button:hover { color:var(--silver); }
+.segmented button[aria-selected="true"] { color:var(--text); }
+.segmented button[aria-selected="true"]::after { transform:translateX(-50%) scaleX(1); }
+.chips { --od-gap:8px; padding:12px 16px; }
+.chip {
+  display:inline-flex; align-items:center; min-height:38px; padding:0 14px;
+  border:1px solid var(--line); border-radius:999px; background:transparent;
+  color:var(--muted); font-size:13px; transition:color .18s ease, background .18s ease, border-color .18s ease;
+}
+.chip:hover { color:var(--text); border-color:var(--silver); }
+.chip[aria-selected="true"] { background:var(--accent-soft); border-color:var(--accent); color:var(--text); }
+.tag {
+  display:inline-flex; align-items:center; padding:3px 9px; border:1px solid var(--line);
+  border-radius:999px; color:var(--silver); font-size:11px;
+}
+.pill {
+  display:inline-flex; align-items:center; gap:5px; padding:2px 8px; border-radius:6px;
+  background:var(--quiet); color:var(--silver); font-size:11px; line-height:1.5;
+}
+.pill.is-done, .pill.is-muted { color:var(--muted); }
+.pill.is-vip { background:var(--accent-soft); color:var(--text); }
+.badge-dot { width:7px; height:7px; border-radius:50%; background:var(--accent-hover); }
+
+/* ── 列表行（Layout 7：上分隔线、无盒子） ──────────────────────── */
+.list { list-style:none; margin:0; padding:6px 16px 20px; }
+.list.is-flush { padding-inline:0; }
+.list-row + .list-row { border-top:var(--hairline); }
+.list-link {
+  display:grid; grid-template-columns:64px minmax(0,1fr) 16px; align-items:center; gap:12px;
+  padding:12px 8px; border-radius:14px; transition:background .18s ease;
+}
+.list-link.is-wide { grid-template-columns:78px minmax(0,1fr); }
+.list-link:hover { background:color-mix(in oklch, var(--raised) 74%, transparent); }
+.list-link:hover .row-chev { stroke:var(--text); }
+.thumb { position:relative; display:block; }
+.thumb img { width:100%; height:auto; border:1px solid var(--line); border-radius:10px; background:var(--raised); }
+.row-copy { display:grid; gap:6px; }
+.row-title { color:var(--text); font-size:15px; line-height:1.36; letter-spacing:.01em; text-wrap:balance; overflow-wrap:anywhere; }
+@supports not (text-wrap: balance) {
+  .row-title { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; }
+}
+.row-meta { display:flex; align-items:center; gap:8px; color:var(--muted); font-size:12px; line-height:1; }
+.row-tail { color:var(--muted); font-size:12px; line-height:1.4; text-align:right; }
+.row-chev { width:16px; height:16px; fill:none; stroke:var(--muted); stroke-width:2; stroke-linecap:round; stroke-linejoin:round; opacity:.75; transition:stroke .18s ease; }
+
+/* ── 卡片 / 面板 ───────────────────────────────────────────────── */
+.card { padding:16px; border:1px solid var(--line); border-radius:16px; background:var(--surface); }
+.card.is-raised { background:var(--raised); }
+.card.is-flat { border:0; background:transparent; padding:0; }
+.card-title { font-size:16px; letter-spacing:.03em; }
+.kv { display:flex; align-items:baseline; justify-content:space-between; gap:16px; padding:12px 0; }
+.kv + .kv { border-top:var(--hairline); }
+.kv dt { color:var(--muted); font-size:13px; }
+.kv dd { margin:0; color:var(--text); font-size:14px; }
+.money { font-family:var(--mono); font-variant-numeric:tabular-nums; color:var(--text); }
+.money.is-plus { color:var(--success); }
+
+/* ── 状态块（骨架 / 空 / 错误 / 加载） ─────────────────────────── */
+.state { display:grid; justify-items:center; gap:12px; padding:64px 32px; text-align:center; }
+.state svg { width:34px; height:34px; fill:none; stroke:var(--muted); stroke-width:1.5; stroke-linecap:round; stroke-linejoin:round; }
+.state h2 { font-size:17px; letter-spacing:.04em; color:var(--text); }
+.state p { max-width:26ch; color:var(--muted); font-size:13px; line-height:1.65; }
+.state .err-msg { color:var(--text); font-size:14px; }
+.state .btn { margin-top:6px; }
+.skeleton { padding:6px 16px 20px; }
+.sk-row { display:grid; grid-template-columns:64px minmax(0,1fr); gap:12px; align-items:center; padding:12px 8px; }
+.sk-row + .sk-row { border-top:var(--hairline); }
+.sk-thumb { width:64px; height:88px; border-radius:10px; }
+.sk-lines { display:grid; gap:8px; }
+.sk-line { height:12px; border-radius:6px; }
+.sk-line.w-82 { width:82%; } .sk-line.w-54 { width:54%; } .sk-line.w-38 { width:38%; }
+.sk-thumb, .sk-line {
+  background:linear-gradient(100deg, var(--quiet) 0%, var(--raised) 42%, var(--quiet) 84%);
+  background-size:220% 100%; animation:sk-sweep 1.5s ease-in-out infinite;
+}
+@keyframes sk-sweep { from { background-position:120% 0; } to { background-position:-40% 0; } }
+.spinner {
+  width:18px; height:18px; border:2px solid var(--quiet); border-top-color:var(--accent-hover);
+  border-radius:50%; animation:spin .8s linear infinite;
+}
+@keyframes spin { to { transform:rotate(360deg); } }
+
+/* ── 底部面板（付费墙 / 选集 / 评论） ──────────────────────────── */
+.sheet-backdrop {
+  position:absolute; inset:0; z-index:8; display:flex; align-items:flex-end; justify-content:center;
+  background:color-mix(in oklch, black 66%, transparent);
+  opacity:0; pointer-events:none; transition:opacity .22s ease;
+}
+.sheet-backdrop.is-open { opacity:1; pointer-events:auto; }
+.sheet {
+  width:100%; max-height:86%; overflow-y:auto;
+  padding:10px 20px calc(20px + var(--safe-b));
+  border-top:1px solid var(--line); border-radius:22px 22px 0 0; background:var(--raised);
+  transform:translateY(16px); transition:transform .24s ease;
+}
+.sheet-backdrop.is-open .sheet { transform:translateY(0); }
+.sheet-handle { width:36px; height:4px; margin:0 auto 16px; border-radius:9px; background:var(--line); }
+.sheet-head { display:grid; gap:6px; margin-bottom:16px; }
+.sheet-head h2 { font-size:19px; letter-spacing:.05em; }
+
+/* ── 对话框（举报 / 确认） ─────────────────────────────────────── */
+.dialog-backdrop {
+  position:absolute; inset:0; z-index:9; display:grid; place-items:center; padding:24px;
+  background:color-mix(in oklch, black 66%, transparent);
+  opacity:0; pointer-events:none; transition:opacity .2s ease;
+}
+.dialog-backdrop.is-open { opacity:1; pointer-events:auto; }
+.dialog {
+  width:100%; max-width:340px; padding:22px; border:1px solid var(--line); border-radius:18px;
+  background:var(--raised); transform:scale(.98); transition:transform .2s ease;
+}
+.dialog-backdrop.is-open .dialog { transform:scale(1); }
+.dialog h2 { font-size:18px; letter-spacing:.04em; margin-bottom:10px; }
+.dialog-actions { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:18px; }
+
+/* ── 表单 ──────────────────────────────────────────────────────── */
+.field { display:grid; gap:7px; }
+.field label { color:var(--muted); font-size:13px; }
+.field .hint { color:var(--muted); font-size:12px; line-height:1.5; }
+.field .error { color:var(--text); font-size:12px; }
+.input, .textarea {
+  width:100%; min-height:48px; padding:12px 14px;
+  border:1px solid var(--line); border-radius:12px; background:var(--surface);
+  color:var(--text); font:inherit; font-size:15px;
+}
+.input::placeholder, .textarea::placeholder { color:color-mix(in oklch, var(--muted) 78%, transparent); }
+.input:focus, .textarea:focus { outline:0; border-color:var(--silver); background:var(--raised); }
+.textarea { min-height:110px; resize:vertical; line-height:1.6; }
+.field.has-error .input, .field.has-error .textarea { border-color:var(--accent-hover); }
+.switch {
+  position:relative; width:46px; height:28px; border-radius:999px; background:var(--quiet);
+  border:1px solid var(--line); transition:background .18s ease, border-color .18s ease;
+}
+.switch::after {
+  content:""; position:absolute; top:3px; left:3px; width:20px; height:20px; border-radius:50%;
+  background:var(--silver); transition:transform .18s ease, background .18s ease;
+}
+.switch[aria-checked="true"] { background:var(--accent); border-color:var(--accent); }
+.switch[aria-checked="true"]::after { transform:translateX(18px); background:var(--text); }
+
+/* ── 进度 / 分钟数 ─────────────────────────────────────────────── */
+.progress { height:3px; border-radius:2px; background:var(--quiet); overflow:hidden; }
+.progress > i { display:block; height:100%; background:var(--accent-hover); }
+.progress.is-thin { height:2px; }
+
+/* ── 全屏画面（沉浸流 / 播放器，装饰性满铺） ───────────────────── */
+.media { position:absolute; inset:0; overflow:hidden; background:var(--ink); }
+.media img { width:100%; height:100%; object-fit:cover; }
+.media-scrim-top { position:absolute; left:0; right:0; top:0; height:32%;
+  background:linear-gradient(180deg, color-mix(in oklch, var(--ink) 78%, transparent), transparent); }
+.media-scrim-bottom { position:absolute; left:0; right:0; bottom:0; height:58%;
+  background:linear-gradient(0deg, var(--ink) 4%, color-mix(in oklch, var(--ink) 72%, transparent) 46%, transparent); }
+
+/* ── 轻提示 ────────────────────────────────────────────────────── */
+.toast {
+  position:absolute; left:50%; bottom:calc(86px + var(--safe-b)); z-index:20;
+  max-width:86%; padding:10px 14px; border:1px solid var(--line); border-radius:10px;
+  background:var(--raised); color:var(--text); font-size:13px; line-height:1.45; text-align:center;
+  opacity:0; pointer-events:none; transform:translate(-50%, 8px);
+  transition:opacity .2s ease, transform .2s ease;
+}
+.toast.is-visible { opacity:1; transform:translate(-50%, 0); }
+
+@media (prefers-reduced-motion:reduce) {
+  *, *::before, *::after { transition-duration:1ms !important; animation-duration:1ms !important; }
+}
+
+/* ══ trade_vip_plans 本页样式（追加在 kit 之后） ═════════════════ */
+[hidden] { display:none !important; }
+/* 外层 .pane 不滚动：内容区滚动，支付条固定在其上方（一屏只有一个主按钮） */
+.pane { display:flex; flex-direction:column; overflow:hidden; }
+.stack {
+  flex:1 1 auto; min-height:0; overflow-y:auto;
+  display:grid; gap:14px; align-content:start; padding:6px 16px 18px;
+}
+.block { display:grid; gap:10px; }
+.block-title { color:var(--silver); font-size:15px; letter-spacing:.08em; }
+
+/* 当前会员状态 */
+.vip-status { display:grid; gap:9px; }
+.vip-status-head { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+.vip-status-title { font-size:17px; line-height:1.35; letter-spacing:.04em; text-wrap:balance; }
+.vip-status-line { color:var(--muted); font-size:13px; line-height:1.65; max-width:30ch; }
+.vip-status-sub { color:var(--silver); font-size:13px; line-height:1.75; max-width:34ch; }
+.vip-status-sub .num { color:var(--text); }
+
+/* 套餐卡片（三档并排，选中态 = 酒红描边 + 浅酒底 + 勾） */
+.plan-grid { display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:10px; }
+.plan-card {
+  position:relative; display:grid; justify-items:center; align-content:start; gap:5px;
+  min-height:122px; padding:14px 5px 12px; text-align:center;
+  border:1px solid var(--line); border-radius:14px; background:var(--surface);
+  transition:border-color .18s ease, background .18s ease;
+}
+.plan-card:hover { border-color:var(--silver); background:color-mix(in oklch, var(--raised) 70%, transparent); }
+.plan-card:active { background:var(--raised); }
+.plan-card[aria-pressed="true"] { border-color:var(--accent-hover); background:var(--accent-soft); }
+.plan-flag { min-height:15px; font-size:10px; line-height:15px; letter-spacing:.1em; color:var(--text); }
+.plan-flag.is-on { padding:0 8px; border-radius:999px; background:var(--accent); }
+.plan-name { color:var(--silver); font-size:15px; letter-spacing:.06em; }
+.plan-card[aria-pressed="true"] .plan-name { color:var(--text); }
+.plan-days { color:var(--muted); font-size:12px; }
+.plan-price { display:flex; align-items:baseline; gap:1px; color:var(--text); font-size:16px; white-space:nowrap; }
+.plan-price .yuan { color:var(--silver); font-size:11px; }
+.plan-unit { color:var(--muted); font-size:10.5px; white-space:nowrap; }
+.plan-check {
+  position:absolute; top:6px; right:6px; width:14px; height:14px;
+  fill:none; stroke:var(--accent-hover); stroke-width:2.6; stroke-linecap:round; stroke-linejoin:round;
+  opacity:0; transition:opacity .18s ease;
+}
+.plan-card[aria-pressed="true"] .plan-check { opacity:1; }
+/* 下单/支付进行中：不可切换套餐 */
+.plan-grid.is-locked { opacity:.66; }
+.plan-grid.is-locked .plan-card { pointer-events:none; }
+
+/* 权益说明 */
+.benefits { display:grid; gap:4px; }
+.benefit-list { list-style:none; margin:0; padding:0; }
+.benefit-row { display:grid; grid-template-columns:22px minmax(0,1fr); gap:10px; align-items:start; padding:11px 0; }
+.benefit-row + .benefit-row { border-top:var(--hairline); }
+.benefit-icon {
+  width:18px; height:18px; margin-top:2px; fill:none; stroke:var(--silver); stroke-width:1.7;
+  stroke-linecap:round; stroke-linejoin:round;
+}
+.benefit-copy { color:var(--text); font-size:13.5px; line-height:1.62; }
+
+/* 失败提示（保留订单号供重试；文案位置留给服务端 message） */
+.notice { display:grid; gap:7px; background:color-mix(in oklch, var(--raised) 84%, transparent); }
+.notice-head { display:flex; align-items:center; gap:9px; }
+.notice-msg { color:var(--text); font-size:13.5px; line-height:1.6; }
+.notice-order { color:var(--muted); font-size:11.5px; line-height:1.6; }
+
+/* 支付成功（展示服务端返回的新到期时间） */
+.result { display:grid; justify-items:center; gap:11px; padding:44px 20px 30px; text-align:center; }
+.result-mark {
+  display:grid; place-items:center; width:58px; height:58px;
+  border:1px solid var(--accent-hover); border-radius:50%; background:var(--accent-soft);
+}
+.result-mark svg { width:26px; height:26px; fill:none; stroke:var(--text); stroke-width:2.2; stroke-linecap:round; stroke-linejoin:round; }
+.result-title { font-size:21px; letter-spacing:.08em; }
+.result-expire { color:var(--silver); font-size:14px; line-height:1.6; }
+.result-expire .num { color:var(--text); font-size:15px; }
+.result-stack { color:var(--muted); font-size:12.5px; line-height:1.75; max-width:32ch; }
+.result-kv { width:100%; margin:6px 0 0; }
+.result-cta { margin-top:12px; min-width:210px; }
+
+/* 骨架 */
+.sk-wrap { display:grid; gap:14px; }
+.sk-card { display:grid; gap:11px; }
+.sk-plans { display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:10px; }
+.sk-plan {
+  display:grid; justify-items:center; align-content:start; gap:12px; min-height:122px; padding:18px 12px;
+  border:1px solid var(--line); border-radius:14px; background:var(--surface);
+}
+
+/* 支付条 */
+.pay-bar {
+  flex:none; display:grid; gap:6px; padding:12px 16px;
+  border-top:var(--hairline); background:var(--surface);
+}
+.pay-head { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+.pay-figure { flex:1 1 auto; min-width:0; display:grid; gap:2px; }
+.pay-label { color:var(--muted); font-size:11px; letter-spacing:.1em; }
+.pay-amount { display:flex; align-items:baseline; gap:2px; font-size:23px; line-height:1.1; }
+.pay-amount .yuan { color:var(--silver); font-size:13px; }
+.pay-btn { flex:none; min-width:136px; padding-inline:16px; }
+.pay-btn .spinner {
+  width:15px; height:15px;
+  border-color:color-mix(in oklch, var(--text) 32%, transparent); border-top-color:var(--text);
+}
+.pay-meta { color:var(--muted); font-size:11.5px; line-height:1.5; }
+</style>
+</head>
+<body>
+  <main class="app" data-od-id="trade-vip-plans-page">
+    <section class="screen" aria-label="开通会员">
+
+      <header class="appbar" data-od-id="vip-plans-app-bar">
+        <button class="icon-btn" type="button" id="backBtn" aria-label="返回上一页">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14.6 5-7 7 7 7"/></svg>
+        </button>
+        <h1>开通会员</h1>
+        <span class="appbar-slot" aria-hidden="true"></span>
+      </header>
+
+      <div class="pane" id="pane" data-od-id="vip-plans-body">
+        <div class="stack" id="stack">
+
+          <!-- 当前会员状态（visibility：已登录） -->
+          <section class="card vip-status" id="statusSection" data-od-id="vip-status-header" aria-labelledby="vipStatusTitle">
+            <div class="vip-status-head">
+              <h2 class="vip-status-title" id="vipStatusTitle">尚未开通会员</h2>
+              <span class="tag" id="vipStatusTag">非会员</span>
+            </div>
+            <p class="vip-status-line" id="vipStatusLine">开通后期内全站剧集通看，解锁剧集不再消耗金币。</p>
+            <p class="vip-status-sub" id="vipStatusSub" hidden>
+              续费将在到期时间上叠加：当前到期 <span class="num" id="vipCurExpire">—</span>，本次续费后到期
+              <span class="num" id="vipNextExpire">—</span>，不是从今天重新计算。
+            </p>
+          </section>
+
+          <!-- 套餐列表（visibility：套餐非空） -->
+          <section class="block" id="plansSection" data-od-id="plan-list" aria-labelledby="plansTitle">
+            <h2 class="block-title" id="plansTitle">选择套餐</h2>
+            <div class="plan-grid" id="planGrid" role="group" aria-label="会员套餐">
+              <button class="plan-card" type="button" id="planCard1" data-od-id="plan-card-1"
+                      data-plan-id="1" data-sort="1" data-days="30" data-price-cents="10000" aria-pressed="false">
+                <span class="plan-flag"></span>
+                <span class="plan-name">月卡</span>
+                <span class="plan-days"><span class="num">30</span> 天</span>
+                <span class="plan-price"><span class="yuan" aria-hidden="true">¥</span><span class="money" data-price-out>—</span></span>
+                <span class="plan-unit" data-unit-out>折合 ¥—/天</span>
+                <svg class="plan-check" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.6 4.4 4.4L19 6.4"/></svg>
+              </button>
+              <button class="plan-card" type="button" id="planCard2" data-od-id="plan-card-2"
+                      data-plan-id="2" data-sort="2" data-days="90" data-price-cents="28800" aria-pressed="false">
+                <span class="plan-flag"></span>
+                <span class="plan-name">季卡</span>
+                <span class="plan-days"><span class="num">90</span> 天</span>
+                <span class="plan-price"><span class="yuan" aria-hidden="true">¥</span><span class="money" data-price-out>—</span></span>
+                <span class="plan-unit" data-unit-out>折合 ¥—/天</span>
+                <svg class="plan-check" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.6 4.4 4.4L19 6.4"/></svg>
+              </button>
+              <button class="plan-card" type="button" id="planCard3" data-od-id="plan-card-3"
+                      data-plan-id="3" data-sort="3" data-days="365" data-price-cents="100000" aria-pressed="false">
+                <span class="plan-flag"></span>
+                <span class="plan-name">年卡</span>
+                <span class="plan-days"><span class="num">365</span> 天</span>
+                <span class="plan-price"><span class="yuan" aria-hidden="true">¥</span><span class="money" data-price-out>—</span></span>
+                <span class="plan-unit" data-unit-out>折合 ¥—/天</span>
+                <svg class="plan-check" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.6 4.4 4.4L19 6.4"/></svg>
+              </button>
+            </div>
+          </section>
+
+          <!-- 无可用套餐（visibility：套餐为空） -->
+          <section class="state" id="emptyState" data-od-id="empty-plans" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 8.5h15v10a1.5 1.5 0 0 1-1.5 1.5H6a1.5 1.5 0 0 1-1.5-1.5z"/><path d="M4.5 8.5 6.8 4h10.4l2.3 4.5M9.5 12.5h5"/></svg>
+            <h2>暂无可用套餐</h2>
+            <p>服务端当前未下发可开通的套餐，请稍后重试。</p>
+            <button class="btn" type="button" id="emptyRetry" data-od-id="empty-retry">重试</button>
+            <button class="btn btn-ghost" type="button" id="emptyBack" data-od-id="empty-back">返回</button>
+          </section>
+
+          <!-- 未登录（先登录再展示套餐与支付，未登录不创建订单） -->
+          <section class="state" id="guestState" data-od-id="guest-gate" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4.8" y="10.4" width="14.4" height="9.2" rx="2.4"/><path d="M8.6 10.4V8.2a3.4 3.4 0 0 1 6.8 0v2.2"/><path d="M12 14v2.2"/></svg>
+            <h2>登录后开通会员</h2>
+            <p>未登录不会创建订单。登录完成后回到本页继续开通。</p>
+            <button class="btn btn-primary" type="button" id="guestLogin" data-od-id="guest-login">去登录</button>
+            <button class="btn btn-ghost" type="button" id="guestBack" data-od-id="guest-back">返回</button>
+          </section>
+
+          <!-- 加载态：套餐骨架 + 支付按钮禁用 -->
+          <section class="sk-wrap" id="loadingState" data-od-id="plans-loading" aria-hidden="true" hidden>
+            <div class="card sk-card">
+              <span class="sk-line w-54"></span>
+              <span class="sk-line w-82"></span>
+            </div>
+            <div class="sk-plans">
+              <div class="sk-plan"><span class="sk-line w-38"></span><span class="sk-line w-82"></span><span class="sk-line w-54"></span></div>
+              <div class="sk-plan"><span class="sk-line w-38"></span><span class="sk-line w-82"></span><span class="sk-line w-54"></span></div>
+              <div class="sk-plan"><span class="sk-line w-38"></span><span class="sk-line w-82"></span><span class="sk-line w-54"></span></div>
+            </div>
+          </section>
+
+          <!-- 权益说明（visibility：始终） -->
+          <section class="card benefits" id="benefitsSection" data-od-id="benefits-block" aria-labelledby="benefitsTitle">
+            <h2 class="card-title" id="benefitsTitle">会员权益</h2>
+            <ul class="benefit-list">
+              <li class="benefit-row">
+                <svg class="benefit-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.6" y="5.4" width="16.8" height="13.2" rx="3"/><path d="m10.4 9.4 4.4 2.6-4.4 2.6z"/></svg>
+                <span class="benefit-copy">期内全站剧集通看，不消耗金币。</span>
+              </li>
+              <li class="benefit-row">
+                <svg class="benefit-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7.6"/><path d="M12 8.2v7.6M14.6 9.9c-.7-.6-1.6-.9-2.6-.9-1.4 0-2.5.7-2.5 1.7 0 2.3 5.2 1.2 5.2 3.5 0 1-1.1 1.7-2.7 1.7-1 0-2-.3-2.7-.9"/></svg>
+                <span class="benefit-copy">金币解锁仍是永久有效的另一种方式。</span>
+              </li>
+            </ul>
+          </section>
+
+          <!-- 支付失败 / 限流 / 订单无效（订单号保留在同一订单上重试） -->
+          <section class="card notice" id="noticeBlock" data-od-id="pay-notice" role="status" aria-live="polite" hidden>
+            <p class="notice-head">
+              <span class="badge-dot" aria-hidden="true"></span>
+              <span class="notice-msg" id="noticeMsg">—</span>
+            </p>
+            <p class="notice-order" id="noticeOrder" hidden>已保留订单号 <span class="num" id="noticeOrderNo">—</span>，重试支付复用该订单，不会新建订单。</p>
+            <p class="notice-order" id="noticeHint" hidden>订单已失效，请重新选择套餐后再下单。</p>
+          </section>
+
+          <!-- 支付成功（展示服务端返回的新到期时间） -->
+          <section class="result" id="resultState" data-od-id="pay-success" hidden>
+            <span class="result-mark" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="m5 12.6 4.4 4.4L19 6.4"/></svg>
+            </span>
+            <h2 class="result-title">支付成功</h2>
+            <p class="result-expire">会员有效期至 <span class="num" id="resultExpire">—</span></p>
+            <p class="result-stack" id="resultStack">—</p>
+            <dl class="result-kv">
+              <div class="kv"><dt>套餐</dt><dd id="resultPlan">—</dd></div>
+              <div class="kv"><dt>订单号</dt><dd class="num" id="resultOrderNo">—</dd></div>
+              <div class="kv"><dt>实付金额</dt><dd><span class="yuan" aria-hidden="true">¥</span><span class="money" id="resultAmount">—</span></dd></div>
+            </dl>
+            <button class="btn btn-primary result-cta" type="button" id="resultCta" data-od-id="result-cta">返回个人中心</button>
+          </section>
+        </div>
+
+        <!-- 支付条（visibility：套餐非空；加载中禁用） -->
+        <section class="pay-bar" id="payBar" data-od-id="pay-action" aria-label="下单支付" hidden>
+          <div class="pay-head">
+            <div class="pay-figure">
+              <span class="pay-label">应付金额</span>
+              <span class="pay-amount"><span class="yuan" aria-hidden="true">¥</span><span class="money" id="payAmount">—</span></span>
+            </div>
+            <button class="btn btn-primary pay-btn" type="button" id="payBtn" aria-busy="false">
+              <span class="spinner" id="paySpinner" aria-hidden="true" hidden></span>
+              <span id="payBtnText">模拟支付</span>
+            </button>
+          </div>
+          <p class="pay-meta" id="payPlanNote">—</p>
+          <p class="pay-meta" id="payNote" aria-live="polite">模拟支付，不产生真实扣款</p>
+        </section>
+      </div>
+
+      <nav class="tabbar" aria-label="主导航" data-od-id="bottom-tabbar">
+        <button class="nav-item" type="button" data-nav="推荐" data-od-id="nav-recommend">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4.5" width="18" height="15" rx="3"/><path d="m10.4 9.2 4.6 2.8-4.6 2.8z"/></svg>推荐
+        </button>
+        <button class="nav-item" type="button" data-nav="剧场" data-od-id="nav-theater">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" rx="2"/><rect x="13.5" y="3.5" width="7" height="7" rx="2"/><rect x="3.5" y="13.5" width="7" height="7" rx="2"/><rect x="13.5" y="13.5" width="7" height="7" rx="2"/></svg>剧场
+        </button>
+        <button class="nav-item" type="button" data-nav="榜单" data-od-id="nav-ranking">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20v-6.5M12 20V5.5M19 20v-9.5"/></svg>榜单
+        </button>
+        <button class="nav-item is-active" type="button" data-nav="我的" aria-current="page" data-od-id="nav-mine">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.5" r="3.7"/><path d="M5.2 20c1.3-3.6 3.8-5.4 6.8-5.4s5.5 1.8 6.8 5.4"/></svg>我的
+        </button>
+      </nav>
+
+      <div class="toast" id="toast" role="status" aria-live="polite" data-od-id="toast"></div>
+    </section>
+  </main>
+
+  <script>
+  (function () {
+    "use strict";
+
+    /* ?state= 是服务端态约定（服务端决定下发哪种数据形态），不是设计者开关，界面上不加任何切换控件。
+       guest          未登录（先登录再展示套餐与支付；未登录一律不创建订单）
+       loading        套餐接口仍在返回中（保持骨架 + 支付按钮禁用）
+       success        套餐接口 code==0（默认主态：按 sort 渲染、分转元、默认选中一档）
+       no_plans       套餐接口返回空数组（只展示说明与重试，不造假套餐）
+       vip            会员态（isVip=true，用于表达「续费在到期时间上叠加」）
+       pay_failed     支付失败（网络 / 5xx / 业务码：保留订单号，重试走同一订单）
+       rate_limited   HTTP 429 或网络异常（提示可重试、保留选择、不丢订单号）
+       order_not_mine code 21006（订单无效：回套餐选择态，允许重新下单） */
+    var SERVER_STATE = "";
+    try { SERVER_STATE = new URLSearchParams(window.location.search).get("state") || ""; }
+    catch (e) { SERVER_STATE = ""; }
+    if (SERVER_STATE === "empty_plans") { SERVER_STATE = "no_plans"; }  /* spec 状态 id 别名 */
+
+    /* ?from= / ?episodeId=：支付成功后的回跳目标（来自播放页时要重新获取凭证续播） */
+    var FROM = "", EPISODE_ID = "";
+    try {
+      var params = new URLSearchParams(window.location.search);
+      FROM = params.get("from") || "";
+      EPISODE_ID = params.get("episodeId") || "";
+    } catch (e) { /* 忽略 */ }
+
+    var AUTH_KEY = "yemei.auth";
+    var DEMO_TOKEN = "yemei-demo-token";
+    var MOCK_PAY_NOTE = "模拟支付，不产生真实扣款";
+    /* 错误文案不自造：以下是服务端 message 的占位位置 */
+    var FALLBACK_MESSAGE = "网络异常，请稍后重试";
+    var SERVER_MESSAGE = {
+      pay_failed: "支付未完成，请重试",
+      rate_limited: "请求过于频繁，请稍后再试",
+      order_not_mine: "订单无效，请重新下单"
+    };
+
+    var $ = function (id) { return document.getElementById(id); };
+    var el = {
+      pane: $("pane"), back: $("backBtn"), toast: $("toast"),
+      statusSection: $("statusSection"), vipStatusTag: $("vipStatusTag"),
+      vipStatusTitle: $("vipStatusTitle"), vipStatusLine: $("vipStatusLine"),
+      vipStatusSub: $("vipStatusSub"), vipCurExpire: $("vipCurExpire"), vipNextExpire: $("vipNextExpire"),
+      plansSection: $("plansSection"), planGrid: $("planGrid"),
+      benefitsSection: $("benefitsSection"),
+      emptyState: $("emptyState"), emptyRetry: $("emptyRetry"), emptyBack: $("emptyBack"),
+      guestState: $("guestState"), guestLogin: $("guestLogin"), guestBack: $("guestBack"),
+      loadingState: $("loadingState"),
+      noticeBlock: $("noticeBlock"), noticeMsg: $("noticeMsg"), noticeOrder: $("noticeOrder"),
+      noticeOrderNo: $("noticeOrderNo"), noticeHint: $("noticeHint"),
+      resultState: $("resultState"), resultExpire: $("resultExpire"), resultStack: $("resultStack"),
+      resultPlan: $("resultPlan"), resultOrderNo: $("resultOrderNo"), resultAmount: $("resultAmount"),
+      resultCta: $("resultCta"),
+      payBar: $("payBar"), payAmount: $("payAmount"), payPlanNote: $("payPlanNote"),
+      payBtn: $("payBtn"), payBtnText: $("payBtnText"), paySpinner: $("paySpinner"), payNote: $("payNote")
+    };
+
+    var toastTimer;
+    function toast(msg) {
+      el.toast.textContent = msg;
+      el.toast.classList.add("is-visible");
+      window.clearTimeout(toastTimer);
+      toastTimer = window.setTimeout(function () { el.toast.classList.remove("is-visible"); }, 2200);
+    }
+    function show(node, visible) {
+      if (visible) { node.removeAttribute("hidden"); } else { node.setAttribute("hidden", ""); }
+    }
+    function pad2(n) { return (n < 10 ? "0" : "") + n; }
+    /* 金额：服务端单位是「分」，界面一律除以 100 */
+    function fenToYuan(fen) { var n = Number(fen); if (!isFinite(n)) { n = 0; } return (Math.round(n) / 100).toFixed(2); }
+    function formatDate(d) { return d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate()); }
+    function formatIso(iso) { var d = new Date(iso); return isNaN(d.getTime()) ? "—" : formatDate(d); }
+    /* 续费 = 在现有到期时间上叠加天数（不是从今天重新计算）；已过期则从今天起算 */
+    function addDays(baseIso, days) {
+      var now = new Date(), base = baseIso ? new Date(baseIso) : null;
+      if (!base || isNaN(base.getTime()) || base.getTime() < now.getTime()) { base = now; }
+      var d = new Date(base.getTime());
+      d.setDate(d.getDate() + days);
+      return d;
+    }
+
+    /* ── 登录态：统一读 localStorage 的 yemei.auth；没有值按未登录处理 ── */
+    function readToken() { try { return window.localStorage.getItem(AUTH_KEY); } catch (e) { return null; } }
+    function seedToken() { try { window.localStorage.setItem(AUTH_KEY, DEMO_TOKEN); } catch (e) { /* 隐私模式静默降级 */ } }
+    function isSignedIn() {
+      if (SERVER_STATE === "guest") { return false; }
+      var token = readToken();
+      if (token === null) { seedToken(); return true; }  /* 首访演示：真实实现由登录流程写入 token */
+      return token !== "" && token !== "guest" && token !== "0" && token !== "null";
+    }
+    var signedIn = isSignedIn();
+
+    /* 当前会员状态：isVip / vipExpireAt 只信服务端个人资料，客户端不得由到期时间反推 isVip */
+    var profile = { isVip: false, vipExpireAt: null };
+    if (SERVER_STATE === "vip") { profile.isVip = true; profile.vipExpireAt = "2027-03-18T12:00:00+08:00"; }
+
+    /* 套餐列表：来自 GET /api/user/trade/vip-plans（只返回 status=ENABLED，服务端按 sort 升序下发）。
+       priceCents 单位是分（界面除以 100），days 是下单时的快照。 */
+    var planList = Array.prototype.slice.call(document.querySelectorAll("#planGrid .plan-card")).map(function (card) {
+      var nameNode = card.querySelector(".plan-name");
+      return {
+        id: Number(card.getAttribute("data-plan-id")),
+        sort: Number(card.getAttribute("data-sort")),
+        days: Number(card.getAttribute("data-days")),
+        priceCents: Number(card.getAttribute("data-price-cents")),
+        name: nameNode ? nameNode.textContent : "",
+        card: card
+      };
+    }).sort(function (a, b) { return a.sort - b.sort; });
+
+    var stage = "";           /* loading | plans | empty | guest | success */
+    var selected = null;      /* 当前选中套餐 */
+    var busy = false;         /* 下单/支付进行中：不可重复下单，也不可切换套餐 */
+    var orderNo = null;       /* 服务端下单响应给出的订单号，重试支付复用它 */
+    var attempts = 0;         /* 演示用：服务端态只在第一次尝试时命中 */
+    var paid = null;          /* 支付成功信息 */
+    var bootTimer = 0;
+
+    function pickDefault() {
+      /* 默认选中性价比最高的一档（分/天最低，同价取 sort 靠前） */
+      var best = planList[0];
+      planList.forEach(function (p) {
+        if (p.priceCents / p.days < best.priceCents / best.days) { best = p; }
+      });
+      return best;
+    }
+    function markBest() {
+      var best = pickDefault();
+      planList.forEach(function (p) {
+        var flag = p.card.querySelector(".plan-flag");
+        if (!flag) { return; }
+        var on = p === best;
+        flag.textContent = on ? "最划算" : "";
+        flag.classList.toggle("is-on", on);
+      });
+    }
+
+    /* ── 三态互斥的区块显隐（区块 visibility 按 spec 的 page_structure） ── */
+    function renderStage(next) {
+      stage = next;
+      show(el.statusSection, next === "plans" || next === "empty");   /* visibility：已登录 */
+      show(el.plansSection, next === "plans");                        /* visibility：套餐非空 */
+      show(el.emptyState, next === "empty");                          /* visibility：套餐为空 */
+      show(el.guestState, next === "guest");
+      show(el.loadingState, next === "loading");
+      show(el.resultState, next === "success");
+      /* visibility：始终（仅骨架态与结果态用整块内容替换它） */
+      show(el.benefitsSection, next === "plans" || next === "empty" || next === "guest");
+      show(el.payBar, next === "plans" || next === "loading");        /* 套餐为空 → 不展示支付按钮 */
+      if (next !== "plans") { show(el.noticeBlock, false); }
+    }
+
+    function renderStatus() {
+      var isVip = profile.isVip === true;
+      el.statusSection.classList.toggle("is-raised", isVip);
+      el.vipStatusTag.textContent = isVip ? "会员" : "非会员";
+      if (isVip) {
+        el.vipStatusTitle.textContent = "会员有效期至 " + formatIso(profile.vipExpireAt);
+        el.vipStatusLine.textContent = "续费将在到期时间上叠加，不会从今天重新计算。";
+        if (selected) {
+          el.vipCurExpire.textContent = formatIso(profile.vipExpireAt);
+          el.vipNextExpire.textContent = formatDate(addDays(profile.vipExpireAt, selected.days));
+          show(el.vipStatusSub, true);
+        }
+      } else {
+        el.vipStatusTitle.textContent = "尚未开通会员";
+        el.vipStatusLine.textContent = "开通后期内全站剧集通看，解锁剧集不再消耗金币。";
+        show(el.vipStatusSub, false);
+      }
+    }
+
+    function setPayState(mode) {
+      /* mode：locked 加载中（仅禁用）｜submitting 下单中｜paying 支付中｜idle 空闲 */
+      var paying = (mode === "submitting" || mode === "paying");
+      var locked = paying || mode === "locked";
+      busy = paying;
+      el.payBtn.disabled = locked;
+      el.payBtn.setAttribute("aria-busy", paying ? "true" : "false");
+      el.payBar.setAttribute("aria-busy", locked ? "true" : "false");
+      show(el.paySpinner, paying);
+      el.payBtnText.textContent = mode === "submitting" ? "正在创建订单…"
+        : mode === "paying" ? "支付中…"
+        : (orderNo ? "重试支付" : "模拟支付");
+      el.planGrid.classList.toggle("is-locked", locked);
+      planList.forEach(function (p) {
+        p.card.setAttribute("aria-disabled", locked ? "true" : "false");
+      });
+    }
+
+    function selectPlan(plan) {
+      if (!plan || busy) { return; }   /* 下单/支付进行中不可切换套餐 */
+      selected = plan;
+      planList.forEach(function (p) {
+        p.card.setAttribute("aria-pressed", p === plan ? "true" : "false");
+      });
+      el.payAmount.textContent = fenToYuan(plan.priceCents);
+      el.payPlanNote.textContent = plan.name + " · " + plan.days + " 天";
+      renderStatus();
+    }
+
+    function startPlans() {
+      planList.forEach(function (p) {
+        var priceOut = p.card.querySelector("[data-price-out]");
+        var unitOut = p.card.querySelector("[data-unit-out]");
+        if (priceOut) { priceOut.textContent = fenToYuan(p.priceCents); }
+        if (unitOut) { unitOut.textContent = "折合 ¥" + (p.priceCents / p.days / 100).toFixed(2) + "/天"; }
+      });
+      markBest();
+      renderStage("plans");
+      setPayState("idle");
+      selectPlan(pickDefault());
+    }
+
+    /* ── 下单 → 支付：mock 支付同样走完整状态机（CREATED → PAID → 发货） ── */
+    function newOrderNo() {
+      /* 订单号取自下单响应；这里用时间戳造一个等长演示值 */
+      var d = new Date();
+      return "VIP" + d.getFullYear() + pad2(d.getMonth() + 1) + pad2(d.getDate())
+        + pad2(d.getHours()) + pad2(d.getMinutes()) + pad2(d.getSeconds());
+    }
+    function pay() {
+      if (!signedIn || busy || !selected) { return; }   /* 支付进行中不得再次下单（避免多笔脏单） */
+      var creating = !orderNo;
+      setPayState("submitting");
+      el.payNote.textContent = creating ? "正在创建订单，请勿重复提交…" : "正在对同一订单重试支付…";
+      window.setTimeout(function () {
+        if (creating) { orderNo = newOrderNo(); }       /* 下单只发生一次；重试复用同一 orderNo */
+        setPayState("paying");
+        el.payNote.textContent = "订单 " + orderNo + " 已创建，正在支付…";
+        window.setTimeout(settle, creating ? 980 : 820);
+      }, creating ? 680 : 420);
+    }
+
+    function settle() {
+      attempts += 1;
+      /* 服务端态只在第一次尝试时命中；重试走同一订单并成功（服务端按订单幂等发货） */
+      if (attempts === 1 && SERVER_STATE === "order_not_mine") { failPayment("order_not_mine"); return; }
+      if (attempts === 1 && (SERVER_STATE === "pay_failed" || SERVER_STATE === "rate_limited")) {
+        failPayment(SERVER_STATE); return;
+      }
+      succeed();
+    }
+
+    function failPayment(kind) {
+      setPayState("idle");
+      var lost = (kind === "order_not_mine");   /* 21006：订单不属于本人，丢弃订单回到套餐选择态 */
+      if (lost) { orderNo = null; }
+      el.noticeMsg.textContent = SERVER_MESSAGE[kind] || FALLBACK_MESSAGE;   /* 渲染服务端 message */
+      show(el.noticeOrder, !lost);
+      show(el.noticeHint, lost);
+      if (!lost) { el.noticeOrderNo.textContent = orderNo; }
+      show(el.noticeBlock, true);
+      el.payNote.textContent = MOCK_PAY_NOTE;
+      setPayState("idle");
+      toast(el.noticeMsg.textContent);
+    }
+
+    function succeed() {
+      var plan = selected;
+      var renewing = profile.isVip === true;   /* isVip 只信服务端 */
+      /* 支付响应 {status:"PAID", vipExpireAt}：真实实现只渲染服务端返回的 vipExpireAt，不在客户端算叠加 */
+      var expire = addDays(renewing ? profile.vipExpireAt : null, plan.days);
+      paid = {
+        orderNo: orderNo, planName: plan.name, days: plan.days,
+        amountCents: plan.priceCents, vipExpireAt: expire, renewed: renewing
+      };
+      orderNo = null;
+      /* 会员态镜像以服务端返回为准（isVip 不在这里自行推断），并需要刷新个人资料缓存 */
+      profile.isVip = true;
+      profile.vipExpireAt = expire;
+      setPayState("idle");
+      show(el.noticeBlock, false);
+      el.resultExpire.textContent = formatDate(paid.vipExpireAt);
+      el.resultStack.textContent = paid.renewed
+        ? "本次 " + paid.days + " 天已叠加在原到期时间上，不是从今天重新计算。"
+        : "本次 " + paid.days + " 天，自支付成功起算。";
+      el.resultPlan.textContent = paid.planName + " · " + paid.days + " 天";
+      el.resultOrderNo.textContent = paid.orderNo;
+      el.resultAmount.textContent = fenToYuan(paid.amountCents);
+      el.resultCta.textContent = ctaLabel();
+      renderStage("success");
+      /* 按 from 回跳：from=play（带 episodeId）回播放页并重新获取凭证续播，否则回个人中心 */
+      toast("支付成功，会员有效期至 " + formatDate(paid.vipExpireAt));
+    }
+
+    function ctaLabel() {
+      return (FROM === "play" && EPISODE_ID) ? ("继续观看第 " + EPISODE_ID + " 集") : "返回个人中心";
+    }
+
+    /* ── 启动 ─────────────────────────────────────────────────── */
+    function boot() {
+      if (!signedIn) { renderStage("guest"); return; }
+      renderStage("loading");
+      el.pane.setAttribute("aria-busy", "true");
+      setPayState("locked");                              /* 加载中：支付按钮禁用 */
+      el.payNote.textContent = MOCK_PAY_NOTE;
+      if (SERVER_STATE === "loading") { return; }          /* 服务端仍在返回：保持骨架与禁用按钮 */
+      bootTimer = window.setTimeout(function () {
+        el.pane.setAttribute("aria-busy", "false");
+        if (SERVER_STATE === "no_plans") { renderStatus(); renderStage("empty"); return; }
+        startPlans();
+      }, 760);
+    }
+
+    /* ── 事件 ─────────────────────────────────────────────────── */
+    el.back.addEventListener("click", function () { toast("返回上一页"); });
+    planList.forEach(function (p) {
+      p.card.addEventListener("click", function () { selectPlan(p); });
+    });
+    el.payBtn.addEventListener("click", pay);
+
+    el.emptyRetry.addEventListener("click", function () {
+      window.clearTimeout(bootTimer);
+      renderStage("loading");
+      setPayState("locked");
+      bootTimer = window.setTimeout(function () {
+        /* 服务端仍返回空数组：不造假套餐 */
+        renderStage("empty");
+        toast("服务端仍无可用套餐");
+      }, 700);
+    });
+    el.emptyBack.addEventListener("click", function () { toast("返回上一页"); });
+    el.guestLogin.addEventListener("click", function () {
+      /* 未登录不创建订单：先走登录流程，登录成功后回到本页（redirect = 本页） */
+      toast("跳转登录页 · redirect=本页");
+    });
+    el.guestBack.addEventListener("click", function () { toast("返回上一页"); });
+    el.resultCta.addEventListener("click", function () {
+      toast((FROM === "play" && EPISODE_ID)
+        ? "回跳播放页 · 重新获取凭证后续播第 " + EPISODE_ID + " 集"
+        : "回跳个人中心 · 刷新会员状态");
+    });
+    Array.prototype.forEach.call(document.querySelectorAll(".nav-item"), function (item) {
+      item.addEventListener("click", function () {
+        if (item.classList.contains("is-active")) { toast("已在" + item.dataset.nav + "页"); return; }
+        toast("切换到「" + item.dataset.nav + "」");
+      });
+    });
+
+    boot();
+  })();
+  </script>
+</body>
+</html>

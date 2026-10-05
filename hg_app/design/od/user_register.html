@@ -1,0 +1,815 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>注册 · 夜魅</title>
+  <style>
+/* 夜魅 UI Kit v1 —— 共享组件样式
+   令牌来源：docs/07-yemei-od-briefs.md 1.1「视觉体系：夜魅（沿用现有令牌，不要改）」
+   用法：整段保持在每页 <style> 的最前面，之后追加该页自己的样式。
+   硬约束：:root 之外不出现任何裸 hex；派生色一律用 color-mix()。 */
+
+/* OD-LAYOUT-PRIMITIVES v1 — structure only */
+@layer od-layout {
+  :where(.od-stack,.od-row,.od-cluster,.od-grid,.od-field,.od-stat,.od-tile) > :where(*) { min-width:0; }
+  .od-stack { display:flex; flex-direction:column; gap:var(--od-gap,8px); }
+  .od-row { display:flex; align-items:center; gap:var(--od-gap,8px); }
+  .od-cluster { display:flex; flex-wrap:wrap; align-items:center; gap:var(--od-gap,8px); }
+  .od-fill { flex:1 1 0; min-width:0; } .od-fixed { flex:none; }
+  .od-grid { display:grid; gap:var(--od-gap,12px); grid-template-columns:repeat(var(--od-cols,3),minmax(0,1fr)); }
+  .od-truncate { display:block; max-width:100%; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+  .od-nowrap { white-space:nowrap; }
+  .od-rail { display:flex; gap:var(--od-gap,8px); overflow-x:auto; scrollbar-width:none; }
+  .od-rail::-webkit-scrollbar { display:none; } .od-rail > * { flex:none; }
+  .od-touch { min-width:44px; min-height:44px; }
+}
+/* /OD-LAYOUT-PRIMITIVES v1 */
+
+:root {
+  --ink:#0b0a0e; --surface:#151217; --raised:#201b22; --quiet:#29232b;
+  --text:#f5f0ed; --muted:#b8aeb3; --silver:#d7cbd0; --line:#4b414b;
+  --accent:#a82d4a; --accent-hover:#c53b5c; --accent-soft:#3a1924; --success:#7dbb9b;
+
+  --serif:"Iowan Old Style",Baskerville,Georgia,"Songti SC","Noto Serif SC",serif;
+  --sans:ui-sans-serif,-apple-system,"Segoe UI","PingFang SC",sans-serif;
+  --mono:ui-monospace,"SF Mono",Menlo,monospace;
+
+  --hairline:1px solid var(--line);
+  --scrim:color-mix(in oklch, var(--ink) 84%, transparent);
+  --shade:color-mix(in oklch, black 62%, transparent);
+  --safe-t:env(safe-area-inset-top, 0px);
+  --safe-b:env(safe-area-inset-bottom, 0px);
+  color-scheme:dark;
+}
+
+* { box-sizing:border-box; }
+html, body { margin:0; min-height:100%; }
+body {
+  background:color-mix(in oklch, var(--ink) 82%, black);
+  color:var(--text); font-family:var(--sans);
+  -webkit-font-smoothing:antialiased; text-rendering:optimizeLegibility;
+}
+button { font:inherit; color:inherit; background:none; border:0; cursor:pointer; }
+a { color:inherit; text-decoration:none; }
+h1, h2, h3 { margin:0; font-family:var(--serif); font-weight:400; }
+p { margin:0; text-wrap:pretty; }
+img { display:block; max-width:100%; }
+:where(a, button, [tabindex]):focus-visible { outline:2px solid var(--silver); outline-offset:2px; border-radius:8px; }
+.num { font-family:var(--mono); font-variant-numeric:tabular-nums; }
+.meta { color:var(--muted); font-size:12px; }
+.divider { border:0; border-top:var(--hairline); margin:0; }
+
+/* ── 设备框 ─────────────────────────────────────────────────────── */
+.app { width:min(430px, 100%); margin:0 auto; background:var(--ink); }
+.screen {
+  position:relative; display:grid; grid-template-rows:auto minmax(0,1fr) auto;
+  height:100dvh; overflow:hidden; background:var(--ink);
+}
+.screen.is-plain { grid-template-rows:minmax(0,1fr); }
+@media (min-width:560px) {
+  body { display:grid; place-items:center; min-height:100dvh; padding:24px; }
+  .app { border:1px solid var(--line); border-radius:28px; overflow:hidden; box-shadow:0 30px 80px var(--shade); }
+  .screen { height:min(880px, calc(100dvh - 48px)); }
+}
+
+/* ── 顶栏 ───────────────────────────────────────────────────────── */
+.appbar {
+  display:grid; grid-template-columns:44px minmax(0,1fr) 44px; align-items:center; gap:4px;
+  padding:calc(10px + var(--safe-t)) 12px 4px;
+}
+.appbar h1 { font-size:20px; line-height:1.2; letter-spacing:.08em; text-align:center; }
+.appbar .appbar-slot { display:grid; place-items:center; width:44px; height:44px; }
+.icon-btn {
+  display:grid; place-items:center; width:44px; height:44px; border-radius:12px;
+  color:var(--silver); transition:background .18s ease, color .18s ease;
+}
+.icon-btn:hover { background:color-mix(in oklch, var(--raised) 86%, transparent); color:var(--text); }
+.icon-btn:active { background:var(--raised); }
+.icon-btn svg { width:22px; height:22px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+.icon-btn.is-sm svg { width:19px; height:19px; }
+
+/* ── 底部 4 Tab ────────────────────────────────────────────────── */
+.tabbar {
+  display:grid; grid-template-columns:repeat(4, minmax(0,1fr));
+  padding:8px 8px calc(8px + var(--safe-b));
+  border-top:var(--hairline); background:var(--surface);
+}
+.nav-item {
+  display:grid; justify-items:center; gap:3px; min-height:48px;
+  color:var(--muted); font-size:11px; letter-spacing:.06em; transition:color .18s ease;
+}
+.nav-item svg { width:22px; height:22px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
+.nav-item:hover { color:var(--silver); }
+.nav-item.is-active { color:var(--text); }
+.nav-item.is-active svg { stroke:var(--accent-hover); }
+
+/* ── 按钮 ──────────────────────────────────────────────────────── */
+.btn {
+  display:inline-flex; align-items:center; justify-content:center; gap:8px;
+  min-height:44px; padding:0 20px; border:1px solid var(--line); border-radius:12px;
+  color:var(--text); font-size:14px; transition:border-color .18s ease, background .18s ease, color .18s ease;
+}
+.btn:hover { border-color:var(--silver); background:color-mix(in oklch, var(--raised) 72%, transparent); }
+.btn:active { background:var(--raised); }
+.btn-primary { background:var(--accent); border-color:var(--accent); color:var(--text); font-weight:500; }
+.btn-primary:hover { background:var(--accent-hover); border-color:var(--accent-hover); color:var(--text); }
+.btn-ghost { border-color:transparent; color:var(--silver); padding-inline:10px; }
+.btn-ghost:hover { border-color:transparent; background:color-mix(in oklch, var(--raised) 80%, transparent); color:var(--text); }
+.btn-block { width:100%; }
+.btn[disabled], .btn[aria-disabled="true"] { color:var(--muted); border-color:var(--line); background:transparent; cursor:not-allowed; }
+.btn-primary[disabled] { background:color-mix(in oklch, var(--accent) 42%, var(--ink)); border-color:transparent; color:var(--muted); }
+
+/* ── Tab / 筛选条 / 标签 ───────────────────────────────────────── */
+.segmented { display:grid; grid-auto-flow:column; grid-auto-columns:1fr; padding:2px 8px 0; border-bottom:var(--hairline); }
+.segmented button {
+  position:relative; min-height:46px; padding:0 4px 12px; color:var(--muted);
+  font-family:var(--serif); font-size:16px; letter-spacing:.04em; transition:color .18s ease;
+}
+.segmented button::after {
+  content:""; position:absolute; left:50%; bottom:-1px; width:22px; height:2px; border-radius:2px;
+  background:var(--accent-hover); transform:translateX(-50%) scaleX(0); transition:transform .22s ease;
+}
+.segmented button:hover { color:var(--silver); }
+.segmented button[aria-selected="true"] { color:var(--text); }
+.segmented button[aria-selected="true"]::after { transform:translateX(-50%) scaleX(1); }
+.chips { --od-gap:8px; padding:12px 16px; }
+.chip {
+  display:inline-flex; align-items:center; min-height:38px; padding:0 14px;
+  border:1px solid var(--line); border-radius:999px; background:transparent;
+  color:var(--muted); font-size:13px; transition:color .18s ease, background .18s ease, border-color .18s ease;
+}
+.chip:hover { color:var(--text); border-color:var(--silver); }
+.chip[aria-selected="true"] { background:var(--accent-soft); border-color:var(--accent); color:var(--text); }
+.tag {
+  display:inline-flex; align-items:center; padding:3px 9px; border:1px solid var(--line);
+  border-radius:999px; color:var(--silver); font-size:11px;
+}
+.pill {
+  display:inline-flex; align-items:center; gap:5px; padding:2px 8px; border-radius:6px;
+  background:var(--quiet); color:var(--silver); font-size:11px; line-height:1.5;
+}
+.pill.is-done, .pill.is-muted { color:var(--muted); }
+.pill.is-vip { background:var(--accent-soft); color:var(--text); }
+.badge-dot { width:7px; height:7px; border-radius:50%; background:var(--accent-hover); }
+
+/* ── 列表行（Layout 7：上分隔线、无盒子） ──────────────────────── */
+.list { list-style:none; margin:0; padding:6px 16px 20px; }
+.list.is-flush { padding-inline:0; }
+.list-row + .list-row { border-top:var(--hairline); }
+.list-link {
+  display:grid; grid-template-columns:64px minmax(0,1fr) 16px; align-items:center; gap:12px;
+  padding:12px 8px; border-radius:14px; transition:background .18s ease;
+}
+.list-link.is-wide { grid-template-columns:78px minmax(0,1fr); }
+.list-link:hover { background:color-mix(in oklch, var(--raised) 74%, transparent); }
+.list-link:hover .row-chev { stroke:var(--text); }
+.thumb { position:relative; display:block; }
+.thumb img { width:100%; height:auto; border:1px solid var(--line); border-radius:10px; background:var(--raised); }
+.row-copy { display:grid; gap:6px; }
+.row-title { color:var(--text); font-size:15px; line-height:1.36; letter-spacing:.01em; text-wrap:balance; overflow-wrap:anywhere; }
+@supports not (text-wrap: balance) {
+  .row-title { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; }
+}
+.row-meta { display:flex; align-items:center; gap:8px; color:var(--muted); font-size:12px; line-height:1; }
+.row-tail { color:var(--muted); font-size:12px; line-height:1.4; text-align:right; }
+.row-chev { width:16px; height:16px; fill:none; stroke:var(--muted); stroke-width:2; stroke-linecap:round; stroke-linejoin:round; opacity:.75; transition:stroke .18s ease; }
+
+/* ── 卡片 / 面板 ───────────────────────────────────────────────── */
+.card { padding:16px; border:1px solid var(--line); border-radius:16px; background:var(--surface); }
+.card.is-raised { background:var(--raised); }
+.card.is-flat { border:0; background:transparent; padding:0; }
+.card-title { font-size:16px; letter-spacing:.03em; }
+.kv { display:flex; align-items:baseline; justify-content:space-between; gap:16px; padding:12px 0; }
+.kv + .kv { border-top:var(--hairline); }
+.kv dt { color:var(--muted); font-size:13px; }
+.kv dd { margin:0; color:var(--text); font-size:14px; }
+.money { font-family:var(--mono); font-variant-numeric:tabular-nums; color:var(--text); }
+.money.is-plus { color:var(--success); }
+
+/* ── 状态块（骨架 / 空 / 错误 / 加载） ─────────────────────────── */
+.state { display:grid; justify-items:center; gap:12px; padding:64px 32px; text-align:center; }
+.state svg { width:34px; height:34px; fill:none; stroke:var(--muted); stroke-width:1.5; stroke-linecap:round; stroke-linejoin:round; }
+.state h2 { font-size:17px; letter-spacing:.04em; color:var(--text); }
+.state p { max-width:26ch; color:var(--muted); font-size:13px; line-height:1.65; }
+.state .err-msg { color:var(--text); font-size:14px; }
+.state .btn { margin-top:6px; }
+.skeleton { padding:6px 16px 20px; }
+.sk-row { display:grid; grid-template-columns:64px minmax(0,1fr); gap:12px; align-items:center; padding:12px 8px; }
+.sk-row + .sk-row { border-top:var(--hairline); }
+.sk-thumb { width:64px; height:88px; border-radius:10px; }
+.sk-lines { display:grid; gap:8px; }
+.sk-line { height:12px; border-radius:6px; }
+.sk-line.w-82 { width:82%; } .sk-line.w-54 { width:54%; } .sk-line.w-38 { width:38%; }
+.sk-thumb, .sk-line {
+  background:linear-gradient(100deg, var(--quiet) 0%, var(--raised) 42%, var(--quiet) 84%);
+  background-size:220% 100%; animation:sk-sweep 1.5s ease-in-out infinite;
+}
+@keyframes sk-sweep { from { background-position:120% 0; } to { background-position:-40% 0; } }
+.spinner {
+  width:18px; height:18px; border:2px solid var(--quiet); border-top-color:var(--accent-hover);
+  border-radius:50%; animation:spin .8s linear infinite;
+}
+@keyframes spin { to { transform:rotate(360deg); } }
+
+/* ── 底部面板（付费墙 / 选集 / 评论） ──────────────────────────── */
+.sheet-backdrop {
+  position:absolute; inset:0; z-index:8; display:flex; align-items:flex-end; justify-content:center;
+  background:color-mix(in oklch, black 66%, transparent);
+  opacity:0; pointer-events:none; transition:opacity .22s ease;
+}
+.sheet-backdrop.is-open { opacity:1; pointer-events:auto; }
+.sheet {
+  width:100%; max-height:86%; overflow-y:auto;
+  padding:10px 20px calc(20px + var(--safe-b));
+  border-top:1px solid var(--line); border-radius:22px 22px 0 0; background:var(--raised);
+  transform:translateY(16px); transition:transform .24s ease;
+}
+.sheet-backdrop.is-open .sheet { transform:translateY(0); }
+.sheet-handle { width:36px; height:4px; margin:0 auto 16px; border-radius:9px; background:var(--line); }
+.sheet-head { display:grid; gap:6px; margin-bottom:16px; }
+.sheet-head h2 { font-size:19px; letter-spacing:.05em; }
+
+/* ── 对话框（举报 / 确认） ─────────────────────────────────────── */
+.dialog-backdrop {
+  position:absolute; inset:0; z-index:9; display:grid; place-items:center; padding:24px;
+  background:color-mix(in oklch, black 66%, transparent);
+  opacity:0; pointer-events:none; transition:opacity .2s ease;
+}
+.dialog-backdrop.is-open { opacity:1; pointer-events:auto; }
+.dialog {
+  width:100%; max-width:340px; padding:22px; border:1px solid var(--line); border-radius:18px;
+  background:var(--raised); transform:scale(.98); transition:transform .2s ease;
+}
+.dialog-backdrop.is-open .dialog { transform:scale(1); }
+.dialog h2 { font-size:18px; letter-spacing:.04em; margin-bottom:10px; }
+.dialog-actions { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:18px; }
+
+/* ── 表单 ──────────────────────────────────────────────────────── */
+.field { display:grid; gap:7px; }
+.field label { color:var(--muted); font-size:13px; }
+.field .hint { color:var(--muted); font-size:12px; line-height:1.5; }
+.field .error { color:var(--text); font-size:12px; }
+.input, .textarea {
+  width:100%; min-height:48px; padding:12px 14px;
+  border:1px solid var(--line); border-radius:12px; background:var(--surface);
+  color:var(--text); font:inherit; font-size:15px;
+}
+.input::placeholder, .textarea::placeholder { color:color-mix(in oklch, var(--muted) 78%, transparent); }
+.input:focus, .textarea:focus { outline:0; border-color:var(--silver); background:var(--raised); }
+.textarea { min-height:110px; resize:vertical; line-height:1.6; }
+.field.has-error .input, .field.has-error .textarea { border-color:var(--accent-hover); }
+.switch {
+  position:relative; width:46px; height:28px; border-radius:999px; background:var(--quiet);
+  border:1px solid var(--line); transition:background .18s ease, border-color .18s ease;
+}
+.switch::after {
+  content:""; position:absolute; top:3px; left:3px; width:20px; height:20px; border-radius:50%;
+  background:var(--silver); transition:transform .18s ease, background .18s ease;
+}
+.switch[aria-checked="true"] { background:var(--accent); border-color:var(--accent); }
+.switch[aria-checked="true"]::after { transform:translateX(18px); background:var(--text); }
+
+/* ── 进度 / 分钟数 ─────────────────────────────────────────────── */
+.progress { height:3px; border-radius:2px; background:var(--quiet); overflow:hidden; }
+.progress > i { display:block; height:100%; background:var(--accent-hover); }
+.progress.is-thin { height:2px; }
+
+/* ── 全屏画面（沉浸流 / 播放器，装饰性满铺） ───────────────────── */
+.media { position:absolute; inset:0; overflow:hidden; background:var(--ink); }
+.media img { width:100%; height:100%; object-fit:cover; }
+.media-scrim-top { position:absolute; left:0; right:0; top:0; height:32%;
+  background:linear-gradient(180deg, color-mix(in oklch, var(--ink) 78%, transparent), transparent); }
+.media-scrim-bottom { position:absolute; left:0; right:0; bottom:0; height:58%;
+  background:linear-gradient(0deg, var(--ink) 4%, color-mix(in oklch, var(--ink) 72%, transparent) 46%, transparent); }
+
+/* ── 轻提示 ────────────────────────────────────────────────────── */
+.toast {
+  position:absolute; left:50%; bottom:calc(86px + var(--safe-b)); z-index:20;
+  max-width:86%; padding:10px 14px; border:1px solid var(--line); border-radius:10px;
+  background:var(--raised); color:var(--text); font-size:13px; line-height:1.45; text-align:center;
+  opacity:0; pointer-events:none; transform:translate(-50%, 8px);
+  transition:opacity .2s ease, transform .2s ease;
+}
+.toast.is-visible { opacity:1; transform:translate(-50%, 0); }
+
+@media (prefers-reduced-motion:reduce) {
+  *, *::before, *::after { transition-duration:1ms !important; animation-duration:1ms !important; }
+}
+
+/* ══════════════════════════════════════════════════════════════════
+   user_register 页面样式（追加在 kit 之后；沿用令牌，不新增色阶）
+   ══════════════════════════════════════════════════════════════════ */
+.pane { overflow-y:auto; overscroll-behavior:contain; min-height:0; }
+
+/* 页头：衬线标题 + 一句品牌引导（一屏只留一个 .btn-primary） */
+.intro {
+  padding:18px 24px 22px;
+  background:linear-gradient(180deg, color-mix(in oklch, var(--accent-soft) 40%, transparent), transparent);
+}
+.intro h2 { font-size:29px; line-height:1.22; letter-spacing:.02em; text-wrap:balance; }
+.intro p { max-width:24ch; margin-top:10px; color:var(--muted); font-size:13px; line-height:1.65; }
+
+/* 表单区 */
+.form-wrap { padding:2px 24px calc(28px + var(--safe-b)); }
+.form { display:grid; gap:20px; }
+.input:-webkit-autofill { -webkit-text-fill-color:var(--text); transition:background-color 9999s ease-out; }
+
+/* 密码：输入框 + 44×44 显隐按钮同排 */
+.field-row { display:flex; align-items:center; gap:8px; }
+.field-row .input { flex:1 1 0; min-width:0; }
+.reveal { flex:none; }
+.reveal[aria-pressed="false"] .eye-off { display:none; }
+.reveal[aria-pressed="true"] .eye-on { display:none; }
+
+/* 标签尾注（可选 / 来自链接） */
+.optional { margin-left:6px; color:var(--silver); font-size:11px; }
+
+/* 邀请码：来自分享链接时高亮（spec: initial 状态「邀请码有参数则预填并高亮」） */
+#inviteCode { font-family:var(--mono); letter-spacing:.14em; text-transform:uppercase; }
+.is-prefilled .input {
+  border-color:var(--accent);
+  background:color-mix(in oklch, var(--accent-soft) 58%, var(--surface));
+}
+.is-prefilled .input:focus { border-color:var(--accent-hover); }
+.is-prefilled .hint { color:var(--silver); }
+
+/* 字段级错误：说明文案 + 服务端 message 位（文案由接口返回，见 JS 注释） */
+.field .error[hidden] { display:none; }
+.field .error::before { content:"·"; margin-right:6px; color:var(--accent-hover); }
+
+/* 用户协议声明位（静态声明 + 勾选） */
+.agree { display:flex; align-items:flex-start; gap:10px; min-height:44px; padding:4px 0; cursor:pointer; }
+.agree input {
+  flex:none; width:22px; height:22px; margin:11px 0 0;
+  accent-color:var(--accent); cursor:pointer;
+}
+.agree:has(input:focus-visible) { outline:2px solid var(--silver); outline-offset:2px; border-radius:10px; }
+.agree-copy { color:var(--muted); font-size:12px; line-height:1.7; }
+.agree-copy b { color:var(--silver); font-weight:500; }
+.agree-link {
+  display:inline; padding:0; border:0; background:none;
+  color:var(--silver); font:inherit; font-size:12px; text-decoration:underline;
+  text-decoration-color:var(--accent-hover); text-underline-offset:3px;
+}
+.agree-link:hover { color:var(--text); }
+.agree-link:active { color:var(--accent-hover); }
+
+/* 提交 */
+.actions { display:grid; gap:10px; margin-top:4px; }
+.actions .btn { min-height:50px; }
+#submitBtn .spinner { display:none; }
+#submitBtn.is-loading .spinner { display:block; }
+
+/* 提交失败 / 成功 / 关闭：提示条（不做成报错弹窗） */
+.notice {
+  display:flex; gap:8px; padding:12px 14px; border:1px solid var(--line); border-left:2px solid var(--accent-hover);
+  border-radius:12px; background:var(--surface); color:var(--text); font-size:13px; line-height:1.55;
+}
+.notice .badge-dot { flex:none; margin-top:7px; }
+.notice[hidden], .agree-field[hidden] { display:none; }
+
+/* 注册关闭（服务端配置态，无表单可提交） */
+.closed-wrap { padding:10px 24px calc(28px + var(--safe-b)); }
+.closed-wrap .state { padding:26px 8px 10px; justify-items:start; text-align:left; }
+.closed-wrap .state p { max-width:30ch; }
+.closed-actions { display:grid; gap:10px; margin-top:20px; }
+
+/* 注册成功：展示自己的邀请码，供后续分享 */
+.success-wrap { padding:10px 24px calc(28px + var(--safe-b)); }
+.invite-card { display:grid; gap:6px; padding:18px; border:1px solid var(--line); border-left:2px solid var(--accent-hover);
+  border-radius:16px; background:var(--surface); }
+.invite-card dt { color:var(--muted); font-size:12px; letter-spacing:.04em; }
+.invite-code {
+  margin:0; color:var(--text); font-family:var(--mono); font-size:26px; letter-spacing:.22em;
+  font-variant-numeric:tabular-nums; overflow-wrap:anywhere;
+}
+.invite-row { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-top:6px; }
+.invite-nick { color:var(--silver); font-size:13px; overflow-wrap:anywhere; }
+</style>
+</head>
+<body>
+  <main class="app" data-od-id="user-register-page">
+    <section class="screen" aria-label="注册">
+
+      <header class="appbar" data-od-id="app-bar">
+        <button class="icon-btn" type="button" id="backBtn" aria-label="返回登录页">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14.6 5-7 7 7 7"/></svg>
+        </button>
+        <h1>注册</h1>
+        <span class="appbar-slot" aria-hidden="true"></span>
+      </header>
+
+      <!-- 无底栏：user_register 属于「无 Tab」页面 -->
+      <div class="pane" id="pane" data-od-id="register-pane">
+
+        <section class="register-form" id="formSection" aria-labelledby="register-heading" data-od-id="register-form">
+          <div class="intro" data-od-id="register-intro">
+            <h2 id="register-heading">先留下一个名字，<br>好戏才开始</h2>
+            <p>注册后观看记录与收藏会一直留着，换设备也找得回来。</p>
+          </div>
+
+          <div class="form-wrap">
+            <!-- 契约：POST /api/user/auth/register {username, password, nickname?, inviteCode?} -->
+            <form class="form" id="registerForm" novalidate>
+
+              <div class="field" id="field-username" data-od-id="field-username">
+                <label for="username">用户名</label>
+                <input class="input" id="username" name="username" type="text" autocomplete="username"
+                       maxlength="24" required aria-describedby="username-error"
+                       aria-invalid="false" placeholder="用于登录，注册后不可修改">
+                <p class="error" id="username-error" role="alert" hidden></p>
+              </div>
+
+              <div class="field" id="field-password" data-od-id="field-password">
+                <label for="password">密码</label>
+                <div class="field-row">
+                  <input class="input" id="password" name="password" type="password" autocomplete="new-password"
+                         required aria-describedby="password-rule password-error" aria-invalid="false"
+                         placeholder="设置登录密码">
+                  <button class="icon-btn reveal" id="revealBtn" type="button"
+                          aria-controls="password" aria-pressed="false" aria-label="显示密码">
+                    <svg class="eye-on" viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M2.5 12S6 5.8 12 5.8 21.5 12 21.5 12 18 18.2 12 18.2 2.5 12 2.5 12Z"/>
+                      <circle cx="12" cy="12" r="3.1"/>
+                    </svg>
+                    <svg class="eye-off" viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M2.5 12S6 5.8 12 5.8c1.7 0 3.2.5 4.4 1.2"/>
+                      <path d="M19.4 9.1c1.3 1.6 2.1 2.9 2.1 2.9S18 18.2 12 18.2c-1 0-1.9-.1-2.7-.4"/>
+                      <path d="M9.9 9.9a3.1 3.1 0 0 0 4.3 4.4"/>
+                      <path d="m4 4 16 16"/>
+                    </svg>
+                  </button>
+                </div>
+                <!-- 一行密码规则说明（后端规则：长度 ≥8 且不能全是数字，失败 20005） -->
+                <p class="hint" id="password-rule">至少 8 位，不能全是数字</p>
+                <p class="error" id="password-error" role="alert" hidden></p>
+              </div>
+
+              <div class="field" id="field-nickname" data-od-id="field-nickname">
+                <label for="nickname">昵称<span class="optional">可选</span></label>
+                <input class="input" id="nickname" name="nickname" type="text" autocomplete="nickname"
+                       maxlength="20" aria-describedby="nickname-hint nickname-error"
+                       aria-invalid="false" placeholder="不填也可以">
+                <p class="hint" id="nickname-hint">留空时由服务端生成，如「用户1234」</p>
+                <p class="error" id="nickname-error" role="alert" hidden></p>
+              </div>
+
+              <div class="field" id="field-invite" data-od-id="field-invite">
+                <label for="inviteCode">邀请码<span class="optional">可选</span></label>
+                <input class="input" id="inviteCode" name="inviteCode" type="text"
+                       autocomplete="off" autocapitalize="characters" spellcheck="false"
+                       maxlength="6" inputmode="text" aria-describedby="invite-hint invite-error"
+                       aria-invalid="false" placeholder="6 位邀请码">
+                <p class="hint" id="invite-hint">朋友分享的 6 位邀请码，字符里没有 0/O/1/I/L</p>
+                <p class="error" id="invite-error" role="alert" hidden></p>
+              </div>
+
+              <div class="field agree-field" data-od-id="agreement">
+                <!-- assumptions：「用户协议为静态声明，无独立页面时用弹层承载」→ 这里用声明 + 弹层 -->
+                <label class="agree" for="agree">
+                  <input id="agree" name="agree" type="checkbox" aria-describedby="agree-copy">
+                  <span class="agree-copy" id="agree-copy">
+                    我已阅读并同意
+                    <b class="agree-link" role="button" tabindex="0" id="openTerms">《用户协议》</b>
+                    与
+                    <b class="agree-link" role="button" tabindex="0" id="openPrivacy">《隐私政策》</b>
+                  </span>
+                </label>
+              </div>
+
+              <!-- 提交失败 / 限流 / 网络异常 / 成功提示位（服务端 message 渲染于此，见 JS 注释） -->
+              <p class="notice" id="formNotice" role="status" aria-live="polite" hidden>
+                <span class="badge-dot" aria-hidden="true"></span><span id="formNoticeText"></span>
+              </p>
+
+              <div class="actions" data-od-id="register-submit">
+                <button class="btn btn-primary btn-block" id="submitBtn" type="button" disabled aria-busy="false">
+                  <span class="spinner" aria-hidden="true"></span>
+                  <span id="submitLabel">注册</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </section>
+
+        <!-- states.success：code == 0 → 展示自己的邀请码（来源：响应 user.inviteCode） -->
+        <section class="success-wrap" id="successSection" aria-labelledby="success-heading" data-od-id="register-success" hidden>
+          <div class="state">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.6"/><path d="m8.2 12.4 2.6 2.6 5-5.4"/></svg>
+            <h2 id="success-heading">账号已创建</h2>
+            <p>已进入登录态，可以直接开始看剧。</p>
+          </div>
+          <dl class="invite-card" data-od-id="register-success-invite">
+            <dt>我的邀请码</dt>
+            <dd class="invite-code" id="myInviteCode">——</dd>
+            <div class="invite-row">
+              <span class="invite-nick" id="myNickname"></span>
+              <button class="btn btn-ghost" id="copyInviteBtn" type="button">复制</button>
+            </div>
+          </dl>
+          <div class="closed-actions">
+            <button class="btn btn-primary btn-block" id="toHomeBtn" type="button">开始看剧</button>
+          </div>
+        </section>
+
+        <!-- register_closed_notice：服务端 sys_config.register_enabled=false → 20008
+             触发方式：location.search 的 ?closed=1（服务端配置态，不是设计者开关，页面不提供控件） -->
+        <section class="closed-wrap" id="closedSection" aria-labelledby="closed-heading" data-od-id="register-closed-notice" hidden>
+          <div class="state">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.6"/><path d="M12 8.2v5.4"/><path d="M12 16.4h.01"/></svg>
+            <h2 id="closed-heading">注册通道暂时关闭</h2>
+            <p id="closedMessage">当前暂未开放新账号注册，请稍后再来。</p>
+          </div>
+          <div class="closed-actions">
+            <button class="btn btn-primary btn-block" id="closedBackBtn" type="button">返回登录</button>
+          </div>
+        </section>
+      </div>
+
+      <div class="toast" id="toast" role="status" aria-live="polite" data-od-id="toast"></div>
+
+      <!-- 协议弹层（静态声明，无独立页面） -->
+      <div class="dialog-backdrop" id="termsBackdrop" aria-hidden="true" data-od-id="agreement-dialog">
+        <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="termsHeading">
+          <h2 id="termsHeading">用户协议与隐私政策</h2>
+          <p class="meta" id="termsBody">
+            这是静态声明位：服务端未提供协议与隐私政策的独立页面，正式版本在此渲染协议正文。
+            注册只采集用户名、密码、昵称与邀请码，用于登录、保存观看记录与收藏。
+          </p>
+          <div class="dialog-actions">
+            <button class="btn" id="termsClose" type="button">关闭</button>
+            <button class="btn btn-primary" id="termsAgree" type="button">我已阅读</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+  (function () {
+    "use strict";
+
+    var $ = function (id) { return document.getElementById(id); };
+
+    /* ── 元素 ───────────────────────────────────────────────────── */
+    var backBtn = $("backBtn"), toastEl = $("toast"), toastTimer;
+    var pane = $("pane");
+    var formSection = $("formSection"), successSection = $("successSection"), closedSection = $("closedSection");
+    var form = $("registerForm"), submitBtn = $("submitBtn"), submitLabel = $("submitLabel");
+    var notice = $("formNotice"), noticeText = $("formNoticeText");
+    var inputUsername = $("username"), inputPassword = $("password");
+    var inputNickname = $("nickname"), inputInvite = $("inviteCode");
+    var revealBtn = $("revealBtn");
+    var agree = $("agree");
+    var termsBackdrop = $("termsBackdrop"), termsClose = $("termsClose"), termsAgree = $("termsAgree");
+    var copyInviteBtn = $("copyInviteBtn"), myInviteCode = $("myInviteCode"), myNickname = $("myNickname");
+    var toHomeBtn = $("toHomeBtn"), closedBackBtn = $("closedBackBtn");
+
+    function toast(msg) {
+      toastEl.textContent = msg;
+      toastEl.classList.add("is-visible");
+      window.clearTimeout(toastTimer);
+      toastTimer = window.setTimeout(function () { toastEl.classList.remove("is-visible"); }, 2200);
+    }
+
+    /* ── 字段级错误：文案位＝服务端 message；正式版本渲染 res.message ── */
+    var fields = {
+      username: { box: $("field-username"), input: inputUsername, err: $("username-error") },
+      password: { box: $("field-password"), input: inputPassword, err: $("password-error") },
+      nickname: { box: $("field-nickname"), input: inputNickname, err: $("nickname-error") },
+      invite:   { box: $("field-invite"),   input: inputInvite,   err: $("invite-error") }
+    };
+    var errorOrder = ["username", "password", "invite", "nickname"];
+
+    function clearError(key) {
+      var f = fields[key];
+      if (!f) { return; }
+      f.box.classList.remove("has-error");
+      f.input.setAttribute("aria-invalid", "false");
+      f.err.hidden = true;
+      f.err.textContent = "";
+    }
+    function clearErrors() {
+      errorOrder.forEach(clearError);
+    }
+    /* 契约 code → 字段：20001 用户名已存在 / 20005 密码强度不足 /
+       20007 邀请码无效（填写了无效邀请码会拒绝注册，账号不会创建）/ 20201 昵称不合规 */
+    function showFieldError(key, message) {
+      var f = fields[key];
+      if (!f) { return; }
+      f.box.classList.add("has-error");
+      f.input.setAttribute("aria-invalid", "true");
+      f.err.hidden = false;
+      f.err.textContent = message;   /* ← 渲染服务端返回的 message */
+    }
+    function showNotice(message) {
+      noticeText.textContent = message;
+      notice.hidden = false;
+    }
+    function clearNotice() {
+      notice.hidden = true;
+      noticeText.textContent = "";
+    }
+
+    /* ── 默认态：两个必填字段非空 + 已同意协议 才可提交 ───────────── */
+    function refreshSubmit() {
+      var ready = inputUsername.value.trim() !== "" && inputPassword.value !== "" && agree.checked;
+      if (!submitBtn.classList.contains("is-loading")) { submitBtn.disabled = !ready; }
+      return ready;
+    }
+    [inputUsername, inputPassword, inputNickname, inputInvite].forEach(function (el) {
+      el.addEventListener("input", function () {
+        if (el === inputUsername) { clearError("username"); }
+        if (el === inputPassword) { clearError("password"); }
+        if (el === inputNickname) { clearError("nickname"); }
+        if (el === inputInvite) { clearError("invite"); }
+        clearNotice();
+        refreshSubmit();
+      });
+    });
+    agree.addEventListener("change", function () { clearNotice(); refreshSubmit(); });
+    refreshSubmit();
+
+    /* ── 密码显隐切换 ────────────────────────────────────────────── */
+    revealBtn.addEventListener("click", function () {
+      var show = inputPassword.type === "password";
+      inputPassword.type = show ? "text" : "password";
+      revealBtn.setAttribute("aria-pressed", show ? "true" : "false");
+      revealBtn.setAttribute("aria-label", show ? "隐藏密码" : "显示密码");
+    });
+
+    /* ── 提交中：按钮 .spinner + aria-busy，字段临时禁用 ──────────── */
+    function setSubmitting(on) {
+      if (!on && formSection.hidden) { return; }   /* 已切到成功态 / 关闭态，不必回写表单 */
+      submitBtn.classList.toggle("is-loading", on);
+      submitBtn.setAttribute("aria-busy", on ? "true" : "false");
+      submitBtn.disabled = on ? true : !refreshSubmit();
+      submitLabel.textContent = on ? "注册中…" : "注册";
+      [inputUsername, inputPassword, inputNickname, inputInvite, revealBtn, agree].forEach(function (el) {
+        el.disabled = on;
+      });
+    }
+
+    /* ── 入口上下文：分享链接带来的 inviteCode 预填并高亮 ─────────── */
+    var inviteFromLink = false;
+    var query;
+    try { query = new URLSearchParams(window.location.search); } catch (e) { query = new URLSearchParams(""); }
+
+    function initInviteFromLink() {
+      var raw = query.get("inviteCode") || "";
+      if (!raw) { return; }
+      inputInvite.value = raw.toUpperCase().slice(0, 6);
+      inviteFromLink = true;
+      fields.invite.box.classList.add("is-prefilled");
+      $("invite-hint").textContent = "已从分享链接带入，提交时会校验";
+      toast("已带入邀请码 " + inputInvite.value);
+    }
+
+    /* ── 注册关闭：服务端配置态（sys_config.register_enabled == false → 20008）
+         触发参数 ?closed=1，仅用于演示配置态；页面不提供任何开关控件。 ── */
+    function showClosed(message) {
+      formSection.hidden = true;
+      successSection.hidden = true;
+      closedSection.hidden = false;
+      if (message) { $("closedMessage").textContent = message; }
+    }
+    function showSuccess(user) {
+      var code = (user && user.inviteCode) ? String(user.inviteCode).toUpperCase() : "";
+      var nick = (user && user.nickname) ? String(user.nickname) : "";
+      myInviteCode.textContent = code || "——";
+      myNickname.textContent = nick || "昵称由服务端生成";
+      copyInviteBtn.disabled = !code;
+      formSection.hidden = true;
+      closedSection.hidden = true;
+      successSection.hidden = false;
+      pane.scrollTop = 0;
+      toast("注册成功，已登录");
+    }
+    /* 服务端配置态：?state=register_closed（契约约定）或 ?closed=1 均可触发 */
+    if (query.get("state") === "register_closed" || query.get("closed") === "1") { showClosed(""); }
+
+    /* ── 提交 ────────────────────────────────────────────────────── */
+    function currentUser() {
+      return {
+        nickname: inputNickname.value.trim() || "用户" + (1000 + Math.floor(Math.random() * 9000)),
+        inviteCode: (myInviteCode.textContent !== "——" ? myInviteCode.textContent
+          : "Y" + String(Math.floor(10000 + Math.random() * 89999)))
+      };
+    }
+
+    function onSubmit() {
+      if (!refreshSubmit()) {
+        if (!agree.checked) { toast("请先同意用户协议与隐私政策"); }
+        return;
+      }
+      clearErrors();
+      clearNotice();
+      setSubmitting(true);
+
+      var username = inputUsername.value.trim();
+      var password = inputPassword.value;
+      var nickname = inputNickname.value.trim();
+      var invite = inputInvite.value.trim().toUpperCase();
+
+      window.setTimeout(function () {
+        setSubmitting(false);
+        if (!navigator.onLine) {
+          /* error_network：提示可重试，保留已填内容 */
+          showNotice("网络异常，请检查网络后重试（已填内容已保留）");
+          return;
+        }
+        /* ↓ 本地校验只模拟服务端契约；正式版本改由接口 code 分支驱动 */
+        if (username === "liuyao") {
+          showFieldError("username", "该用户名已被使用，换一个试试");  /* 服务端 message（20001） */
+          return;
+        }
+        if (password.length < 8 || /^\d+$/.test(password)) {
+          showFieldError("password", "密码至少 8 位，且不能全是数字");  /* 服务端 message（20005） */
+          return;
+        }
+        if (invite && !/^[A-HJ-KM-NP-Z2-9]{6}$/.test(invite)) {
+          /* 服务端 message（20007）：填了无效邀请码即拒绝注册，账号不会被创建 */
+          showFieldError("invite", "邀请码无效或已过期，填写了无效邀请码会拒绝注册");
+          return;
+        }
+        if (nickname && nickname.indexOf("广告") >= 0) {
+          showFieldError("nickname", "昵称包含不适宜的内容，请修改");  /* 服务端 message（20201） */
+          return;
+        }
+        if (username === "busy") {
+          showNotice("注册过于频繁，请稍后再试（已填内容已保留）");  /* 服务端 message（HTTP 429） */
+          return;
+        }
+        /* code == 0：POST /api/user/auth/register → {token, user{id, nickname, isVip, inviteCode}}
+           正式版本在此保存 token（注册即登录态），本稿不做真实请求。 */
+        try { window.localStorage.setItem("yemei:token", "mock-token"); } catch (e) { /* 忽略隐私模式写入失败 */ }
+        showSuccess(currentUser());
+      }, 900);
+    }
+    submitBtn.addEventListener("click", onSubmit);
+    form.addEventListener("submit", function (event) { event.preventDefault(); onSubmit(); });
+
+    /* ── 协议弹层：打开时焦点进入，Esc / 点遮罩关闭 ───────────────── */
+    var lastFocus = null;
+    function openTerms() {
+      lastFocus = document.activeElement;
+      termsBackdrop.classList.add("is-open");
+      termsBackdrop.setAttribute("aria-hidden", "false");
+      termsClose.focus();
+    }
+    function closeTerms() {
+      termsBackdrop.classList.remove("is-open");
+      termsBackdrop.setAttribute("aria-hidden", "true");
+      if (lastFocus && lastFocus.focus) { lastFocus.focus(); }
+    }
+    $("openTerms").addEventListener("click", openTerms);
+    $("openPrivacy").addEventListener("click", openTerms);
+    ["openTerms", "openPrivacy"].forEach(function (id) {
+      $(id).addEventListener("keydown", function (event) {
+        if (event.key === "Enter" || event.key === " ") { event.preventDefault(); openTerms(); }
+      });
+    });
+    termsClose.addEventListener("click", closeTerms);
+    termsAgree.addEventListener("click", function () {
+      agree.checked = true;
+      refreshSubmit();
+      closeTerms();
+      toast("已同意用户协议与隐私政策");
+    });
+    termsBackdrop.addEventListener("click", function (event) {
+      if (event.target === termsBackdrop) { closeTerms(); }
+    });
+    document.addEventListener("keydown", function (event) {
+      if (event.key === "Escape" && termsBackdrop.classList.contains("is-open")) { closeTerms(); }
+    });
+
+    /* ── 复制自己的邀请码 / 落地页跳转 ───────────────────────────── */
+    function copyText(text) {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(function () { toast("邀请码已复制"); }, function () { toast("复制失败，请长按选择"); });
+        return;
+      }
+      toast("复制失败，请长按选择");
+    }
+    copyInviteBtn.addEventListener("click", function () {
+      var code = myInviteCode.textContent;
+      if (code && code !== "——") { copyText(code); }
+    });
+    toHomeBtn.addEventListener("click", function () {
+      /* navigation：注册成功 → redirect 指向的页面，缺省为首页推荐流 */
+      var redirect = query.get("redirect");
+      toast(redirect ? "进入「" + redirect + "」" : "进入首页推荐流");
+    });
+
+    /* ── 返回 / 关闭态返回 ───────────────────────────────────────── */
+    function backToLogin() { toast("返回登录页"); }
+    backBtn.addEventListener("click", backToLogin);
+    closedBackBtn.addEventListener("click", backToLogin);
+
+    initInviteFromLink();
+    refreshSubmit();
+  })();
+  </script>
+</body>
+</html>
