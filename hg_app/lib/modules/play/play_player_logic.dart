@@ -1,0 +1,781 @@
+import 'dart:async';
+
+import 'package:get/get.dart';
+
+import '../../core/constants/error_code.dart';
+import '../../core/network/api_exception.dart';
+import '../../core/network/content_api.dart';
+import '../../core/network/dio_client.dart';
+import '../../core/network/models/content_models.dart';
+import '../../core/network/models/play_models.dart';
+import '../../core/network/play_api.dart';
+import '../../core/session/session_controller.dart';
+import 'play_player_state.dart';
+import 'play_route.dart';
+import 'playback_engine.dart';
+import 'video_playback_engine.dart';
+
+/// 播放页逻辑 —— 对应 `specs/play_player.yaml`，接真实 c05（凭证 + 进度上报）。
+///
+/// ## 规格硬线（逐条落地，别"顺手简化"）
+/// 1. **地址只能来自凭证接口**（`episodeCredential`）；播放列表与密钥由播放器自己
+///    带 `playUrl` 里的 query token 去取，**客户端不注入任何 header**、不代取密钥。
+/// 2. **凭证有 2 小时有效期** —— 过期或失败时**销毁重建 controller 并 seek 回原进度**
+///    （`VideoPlayerController` 不能换 URL，见 `docs/05` §4.2）。
+/// 3. **每次拉播放列表都会重跑服务端闸门** —— seek 可能被拦：这时要以
+///    **重新取凭证**的结果判定「是不是付费墙」，而不是把播放器错误当成崩溃。
+/// 4. **进度每 5 秒上报一次**，用**独立定时器**（不依赖播放器回调）；
+///    暂停 / 退出 / 切后台各补报一次。上报失败**不得打断播放**。
+///    ⚠️ 服务端对同一 `(userId, dramaId)` 有 3 秒节流：窗口内**静默丢弃但仍返回 `code:0`**
+///    —— 所以"没落库"不是失败，客户端不据此做任何 UI 反应。
+/// 5. **「已看完」由客户端判定**：`position / duration > 0.9`，与上报共用同一份数据。
+/// 6. `nextEpisodeId == null` = 已看完 → **不得再请求下一集**。
+/// 7. **D7 配套**：连播撞到付费集**之前**给一次轻提示（不打断播放、不自动扣费、同一集只提示一次）。
+/// 8. **付费墙是 `code:0` 的业务状态** → 渲染面板，**绝不弹错误 toast**。
+///
+/// ## 未接入的部分（如实标注，不假装实现）
+/// 点赞 / 收藏 / 评论 / 举报属 c06，`lib/core/network/` 里**没有对应 API**
+/// （core 是 Lead 独占写域）→ 未登录走登录拦截，已登录如实提示「接口未接入」。
+/// 解锁 / 开通会员 / 充值属 c07（且付费墙面板本体是 B3 批次）→ 同样不假装成功。
+class PlayPlayerLogic extends GetxController {
+  PlayPlayerLogic({
+    PlayApi? api,
+    ContentApi? contentApi,
+    PlaybackEngine? engine,
+    bool Function()? isLoggedIn,
+  }) : _api = api,
+       _contentApi = contentApi,
+       _engine = engine ?? VideoPlaybackEngine(),
+       _isLoggedIn = isLoggedIn ?? _defaultIsLoggedIn {
+    _engine.addListener(_onEngineChanged);
+  }
+
+  final PlayApi? _api;
+  final ContentApi? _contentApi;
+  final PlaybackEngine _engine;
+  final bool Function() _isLoggedIn;
+
+  final state = PlayPlayerState();
+
+  // ── 常量（照规格）────────────────────────────────────────────────────
+
+  /// 进度上报间隔（`play_player`：每 5 秒一次）。
+  static const int progressIntervalSeconds = 5;
+
+  /// 自动连播倒计时（设计稿 `play_player.html`：6 秒后自动播放下一集）。
+  static const int endCountdownSeconds = 6;
+
+  /// D7 轻提示的提前量：距结尾还差 15 秒时给一次。
+  static const int hintLeadMs = 15000;
+
+  /// 「已看完」阈值（与服务端同口径：> 0.9）。
+  static const double finishedRatio = 0.9;
+
+  /// 凭证剩余不足 60 秒就主动重签（避免播放中途被 20804/20805 打断）。
+  static const int ticketRefreshMarginSeconds = 60;
+
+  // ── 页内变量 ─────────────────────────────────────────────────────────
+
+  int dramaId = 0;
+  int episodeId = 0;
+
+  /// 起播位置（来自路由参数 / 观看历史条目）。
+  int startPositionMs = 0;
+
+  /// 请求序号：只允许最新一次请求写回（防迟到响应）。
+  int _seq = 0;
+
+  Timer? _ticker;
+  int _ticks = 0;
+  bool _refreshing = false;
+  bool _recovering = false;
+  String? _lastHandledError;
+
+  /// D7 轻提示：同一集只提示一次。
+  bool _hintShown = false;
+
+  /// 用户已「取消自动播放」——**本集不再自动弹回结束浮层**。
+  ///
+  /// 否则播放器停在结尾（`completed == true`）时每一秒都会把浮层弹回来，
+  /// 用户点掉一次又被弹一次。拖回进度后（不再 finished）自动复位。
+  bool _endDismissed = false;
+
+  /// 预取到的下一集是否可播（null = 未知 → **不提示**，宁可不提示也不误报）。
+  bool? _nextCanPlay;
+  Paywall? _nextPaywall;
+  int? _nextEpNo;
+
+  @override
+  void onInit() {
+    super.onInit();
+    _readRouteArguments();
+    unawaited(boot());
+  }
+
+  @override
+  void onClose() {
+    // 退出页面：停止播放 + 补报一次最终进度。
+    unawaited(_reportProgress(force: true));
+    _stopTicker();
+    _engine.removeListener(_onEngineChanged);
+    unawaited(_engine.dispose());
+    super.onClose();
+  }
+
+  /// 引擎实例（视图渲染画面用；测试注入假实现）。
+  PlaybackEngine get engine => _engine;
+
+  /// 预取到的下一集集号（结束浮层展示「即将播放 第 N 集」；未知则 null）。
+  int? get nextEpNo => _nextEpNo;
+
+
+  // ══════════════════════════ 启动 / 切集 ══════════════════════════
+
+  /// 拉凭证并起播（页面进入与切集都走它）。
+  Future<void> boot() async {
+    final api = _api;
+    final seq = ++_seq;
+    if (api == null) {
+      state.loading.value = false;
+      state.networkError.value = '播放服务未就绪';
+      return;
+    }
+
+    state.loading.value = true;
+    state.networkError.value = null;
+
+    try {
+      final credential = (await api.episodeCredential(episodeId)).unwrap();
+      if (seq != _seq) return; // 迟到响应：丢弃
+      state.credential.value = credential;
+
+      if (credential.canPlay && (credential.playUrl?.isNotEmpty ?? false)) {
+        await _startPlayback(credential, from: _initialPosition());
+      } else {
+        // ⚠️ 付费墙：`code:0` 的正常业务状态 —— 渲染面板，绝不 toast。
+        _showPaywall(
+          credential.paywall,
+          episodeId: credential.episodeId,
+          epNo: credential.epNo,
+          blocking: true,
+        );
+        await _engine.unload();
+      }
+    } on BizException catch (e) {
+      if (seq != _seq) return;
+      _applyBizError(e);
+    } catch (e) {
+      if (seq != _seq) return;
+      state.networkError.value = describeError(e);
+    } finally {
+      if (seq == _seq) state.loading.value = false;
+    }
+
+    // 剧集列表（选集面板用）与播放解耦：失败只影响面板，不阻断播放。
+    unawaited(_loadEpisodes());
+  }
+
+  /// 切换集：**重新取凭证**，不是本地放行（`play_episode_picker` 硬线）。
+  Future<void> switchToEpisode(int nextEpisodeId) async {
+    if (nextEpisodeId <= 0 || nextEpisodeId == episodeId) {
+      // 点击当前集：视为重新开始播放（规格 `interactions` 允许两种实现，取"重播"）
+      await _restartCurrent();
+      return;
+    }
+    await _reportProgress(force: true);
+    _stopTicker();
+    _resetPerEpisode();
+    episodeId = nextEpisodeId;
+    startPositionMs = 0;
+    await boot();
+  }
+
+  /// 重试（网络异常 / 处理中 / 凭证过期三个态共用）。
+  Future<void> retry() async {
+    state.networkError.value = null;
+    state.notReady.value = false;
+    state.ticketExpired.value = false;
+    final credential = state.credential.value;
+    if (credential == null || !credential.canPlay) {
+      await boot();
+      return;
+    }
+    await _startPlayback(credential, from: _engine.snapshot.position);
+  }
+
+  Future<void> _restartCurrent() async {
+    _endDismissed = false;
+    state.endOverlayVisible.value = false;
+    state.endCountdown.value = 0;
+    state.finished.value = false;
+    final credential = state.credential.value;
+    if (credential == null) {
+      await boot();
+      return;
+    }
+    await _startPlayback(credential, from: Duration.zero);
+  }
+
+  // ══════════════════════════ 播放控制 ══════════════════════════
+
+  /// 播放 / 暂停。**暂停时立即补报一次进度**（规格 `interactions`）。
+  Future<void> togglePlay() async {
+    if (state.playback.value.playing) {
+      await _engine.pause();
+      await _reportProgress(force: true);
+    } else {
+      // 在结尾浮层上按播放 → 从当前位置继续
+      state.endOverlayVisible.value = false;
+      state.endCountdown.value = 0;
+      await _engine.play();
+    }
+    state.playback.value = _engine.snapshot;
+  }
+
+  /// 拖动进度。
+  ///
+  /// ⚠️ seek 会触发播放器**重新拉取播放列表**，从而再次过服务端闸门：
+  /// 会员到期后此刻被拦是**正确行为** —— 引擎会报错，
+  /// [_recoverFromEngine] 以「重新取凭证」的结果判定是不是付费墙。
+  Future<void> seekTo(Duration position) async {
+    if (!state.canPlayNow) return;
+    await _engine.seekTo(position);
+    state.playback.value = _engine.snapshot;
+  }
+
+  /// 点击画面：显隐控制层，**不切换播放状态**。
+  void toggleControls() {
+    state.controlsVisible.value = !state.controlsVisible.value;
+  }
+
+  /// 切后台：暂停播放并停止上报（`play_player` 的 `app_backgrounded`）。
+  void onAppPaused() {
+    if (state.playback.value.playing) {
+      unawaited(_engine.pause());
+      unawaited(_reportProgress(force: true));
+    }
+  }
+
+  // ══════════════════════════ 选集面板 ══════════════════════════
+
+  void openPicker() {
+    // 打开面板时确保剧集列表已拉过（进入页面时已 best-effort 拉了一次）
+    if (state.episodes.isEmpty && !state.episodesLoading.value) {
+      unawaited(_loadEpisodes());
+    }
+    state.pickerOpen.value = true;
+  }
+
+  void closePicker() => state.pickerOpen.value = false;
+
+  /// 面板里点某一集：**加锁集也先切过去**，由付费墙承接（规格 `interactions`）。
+  void selectEpisode(EpisodeItem episode) {
+    state.pickerOpen.value = false;
+    unawaited(switchToEpisode(episode.id));
+  }
+
+  // ══════════════════════════ D7 轻提示 / 连播 ══════════════════════════
+
+  /// 「查看解锁方式」：展示**下一集**的付费墙数据（不自动扣费、不打断本集）。
+  void openHintUnlock() {
+    state.hintVisible.value = false;
+    _showPaywall(_nextPaywall, episodeId: null, epNo: _nextEpNo, blocking: false);
+  }
+
+  /// 「稍后再说」：本集继续播，播完仍会正常进入付费墙态。
+  void dismissHint() => state.hintVisible.value = false;
+
+  /// 取消自动连播（本集不再自动弹回浮层）。
+  void cancelAutoPlay() {
+    _endDismissed = true;
+    state.endOverlayVisible.value = false;
+    state.endCountdown.value = 0;
+  }
+
+  /// 「立即播放下一集」。
+  Future<void> playNextNow() => _playNext();
+
+  /// 「重看本集」。
+  Future<void> replayCurrent() => _restartCurrent();
+
+  /// 「返回剧详情」。
+  void backToDrama() {
+    // 规格 `error_not_playable`：提供「返回剧详情」的出路
+    if (dramaId > 0 && playRouteRegistered('/drama')) {
+      Get.offNamed('/drama/$dramaId');
+      return;
+    }
+    Get.back();
+  }
+
+  // ══════════════════════════ 付费墙面板 ══════════════════════════
+
+  /// 关闭付费墙面板。
+  ///
+  /// - 卡住当前集（`blocking`）→ 等同「暂不观看」，离开播放页；
+  /// - 只是 D7 提示里查看解锁方式 → 关掉面板，本集继续播。
+  void closePaywall() {
+    final blocking = state.paywallBlocking.value;
+    state.paywall.value = null;
+    state.paywallBlocking.value = false;
+    if (blocking) {
+      Get.back();
+    }
+  }
+
+  /// 金币解锁本集（c07 / B3 尚未接入 —— **不假装成功**）。
+  void requestCoinUnlock() {
+    if (!_isLoggedIn()) {
+      _askLogin('unlock:${state.paywallEpisodeId.value ?? episodeId}');
+      return;
+    }
+    Get.snackbar('提示', '金币解锁（c07-trade）尚未接入，暂不能解锁');
+  }
+
+  /// 开通 / 续费会员（c07 / B3 尚未接入）。
+  void requestVip() {
+    if (!_isLoggedIn()) {
+      _askLogin('vip');
+      return;
+    }
+    Get.snackbar('提示', '会员开通（c07-trade）尚未接入，暂不能下单');
+  }
+
+  /// 去充值（c07 钱包页尚未接入）。
+  void requestRecharge() {
+    if (!_isLoggedIn()) {
+      _askLogin('recharge');
+      return;
+    }
+    Get.snackbar('提示', '金币充值（c07-trade）尚未接入');
+  }
+
+  // ══════════════════════════ 轻互动（c06 缺失，如实处理）══════════════════════════
+
+  /// 点赞（集维度）。
+  void tapLike() => _interaction('点赞');
+
+  /// 收藏（剧维度 —— 在播放器里收藏的也是整部剧）。
+  void tapFavorite() => _interaction('收藏');
+
+  /// 评论入口。
+  void tapComment() => _interaction('评论');
+
+  /// 更多（含举报）。
+  void tapMore() => _interaction('举报');
+
+  /// 未登录 → 登录拦截；已登录 → 如实说明接口未接入（不假装成功）。
+  void _interaction(String what) {
+    if (!_isLoggedIn()) {
+      _askLogin(what);
+      return;
+    }
+    Get.snackbar('提示', '$what接口（c06-interaction）尚未接入');
+  }
+
+  void closeLoginDialog() => state.loginDialogVisible.value = false;
+
+  /// 「去登录」：带 redirect 回本页与 intent（规格 `guest` 态）。
+  void goLogin() {
+    state.loginDialogVisible.value = false;
+    Get.toNamed(
+      '/login',
+      arguments: {
+        'redirect': playPath(dramaId, episodeId),
+        'intent': _pendingIntent ?? 'play',
+      },
+    );
+  }
+
+  String? _pendingIntent;
+
+  void _askLogin(String intent) {
+    _pendingIntent = intent;
+    state.loginDialogVisible.value = true;
+  }
+
+  // ══════════════════════════ 内部：播放生命周期 ══════════════════════════
+
+  Future<void> _startPlayback(
+    EpisodeCredential credential, {
+    Duration? from,
+  }) async {
+    final url = credential.playUrl;
+    if (url == null || url.isEmpty) return;
+
+    state.paywall.value = null;
+    state.paywallBlocking.value = false;
+    state.notPlayable.value = false;
+    state.notReady.value = false;
+    state.ticketExpired.value = false;
+    state.networkError.value = null;
+
+    // ⚠️ `VideoPlayerController` 不能换 URL → 引擎内部销毁重建；
+    //    这里负责把进度 seek 回去。
+    await _engine.load(url);
+    var snapshot = _engine.snapshot;
+    if (snapshot.hasError) {
+      await _recoverFromEngine(snapshot);
+      return;
+    }
+
+    if (from != null && from > Duration.zero) {
+      final total = snapshot.duration > Duration.zero
+          ? snapshot.duration
+          : Duration(milliseconds: credential.durationMs);
+      final target = (total > Duration.zero && from >= total)
+          ? Duration.zero
+          : from;
+      if (target > Duration.zero) {
+        await _engine.seekTo(target);
+        snapshot = _engine.snapshot;
+      }
+    }
+
+    await _engine.play();
+    state.playback.value = _engine.snapshot;
+    _lastHandledError = null;
+    _startTicker();
+    unawaited(_prefetchNext());
+  }
+
+  void _onEngineChanged() {
+    final snapshot = _engine.snapshot;
+    state.playback.value = snapshot;
+    if (snapshot.initialized) {
+      state.networkError.value = null;
+      state.ticketExpired.value = false;
+    }
+    if (snapshot.hasError && snapshot.errorDescription != _lastHandledError) {
+      _lastHandledError = snapshot.errorDescription;
+      unawaited(_recoverFromEngine(snapshot));
+    }
+  }
+
+  /// 引擎报错后的恢复：**判据永远是"重新取凭证后的 `canPlay`"**。
+  Future<void> _recoverFromEngine(PlaybackSnapshot snapshot) async {
+    if (_recovering) return;
+    _recovering = true;
+    try {
+      if (snapshot.permissionDenied) {
+        // 权限类线索 → 重签 / 闸门判定（seek 被拦、token 过期都走这里）
+        await _refreshCredential(resumeFrom: snapshot.position);
+        return;
+      }
+      // 非权限类：网络异常 → 保留进度 + 提供重试
+      state.networkError.value =
+          snapshot.errorDescription ?? '播放失败，请重试';
+      _stopTicker();
+    } finally {
+      _recovering = false;
+    }
+  }
+
+  /// 重新取凭证并**从当前进度续播**（凭证过期 / seek 被拦 / 重试）。
+  Future<void> _refreshCredential({Duration? resumeFrom}) async {
+    final api = _api;
+    if (api == null) return;
+    if (_refreshing) return;
+    _refreshing = true;
+    final position = resumeFrom ?? _engine.snapshot.position;
+    try {
+      final fresh = (await api.episodeCredential(episodeId)).unwrap();
+      state.credential.value = fresh;
+      if (fresh.canPlay && (fresh.playUrl?.isNotEmpty ?? false)) {
+        await _startPlayback(fresh, from: position);
+        return;
+      }
+      // 闸门拒绝（VIP 到期 / 已下架由 20801 分支处理；这里是未解锁等）
+      _showPaywall(
+        fresh.paywall,
+        episodeId: fresh.episodeId,
+        epNo: fresh.epNo,
+        blocking: true,
+      );
+      await _engine.pause();
+      _stopTicker();
+    } on BizException catch (e) {
+      _applyBizError(e);
+      _stopTicker();
+    } catch (_) {
+      // 规格 error_token_expired：重签仍失败 → 提示「播放凭证已过期，请重试」并保留进度
+      state.ticketExpired.value = true;
+      _stopTicker();
+    } finally {
+      _refreshing = false;
+    }
+  }
+
+  void _applyBizError(BizException e) {
+    if (e.code == ErrorCode.episodeUnavailable) {
+      // 20801：本集已下架 / 不存在 —— **不重复重试同一集**
+      state.notPlayable.value = true;
+      state.notPlayableMessage.value = e.message;
+      state.credential.value = null;
+      return;
+    }
+    if (e.code == ErrorCode.videoNotReady) {
+      // 20802：视频处理中（正常状态而非故障）
+      state.notReady.value = true;
+      return;
+    }
+    state.networkError.value = e.message;
+  }
+
+  void _showPaywall(
+    Paywall? paywall, {
+    required int? episodeId,
+    required int? epNo,
+    required bool blocking,
+  }) {
+    if (paywall == null) {
+      // 没有付费数据却又不能播：只能按"内容不可用"处理，绝不弹付费面板骗用户
+      state.notPlayable.value = true;
+      state.notPlayableMessage.value = '本集暂不可播放';
+      return;
+    }
+    state.paywall.value = paywall;
+    state.paywallEpisodeId.value = episodeId;
+    state.paywallEpNo.value = epNo;
+    state.paywallBlocking.value = blocking;
+  }
+
+  // ══════════════════════════ 内部：定时器（上报 / 重签 / 提示 / 连播）══
+
+  void _startTicker() {
+    _ticker ??= Timer.periodic(const Duration(seconds: 1), (_) => _onTick());
+  }
+
+  void _stopTicker() {
+    _ticker?.cancel();
+    _ticker = null;
+    _ticks = 0;
+  }
+
+  void _onTick() {
+    final snapshot = _engine.snapshot;
+    state.playback.value = snapshot;
+    _ticks += 1;
+
+    // ① 每 5 秒上报一次（独立定时器，不依赖播放器回调）
+    if (_ticks % progressIntervalSeconds == 0) {
+      unawaited(_reportProgress());
+    }
+
+    // ② 凭证快到期 → 主动重签并续播
+    final expiresAt = state.credential.value?.expiresAt;
+    if (expiresAt != null &&
+        DateTime.now()
+            .add(const Duration(seconds: ticketRefreshMarginSeconds))
+            .isAfter(expiresAt.toLocal())) {
+      unawaited(_refreshCredential());
+    }
+
+    // ③ D7 轻提示（一次）
+    _checkPrePaywallHint(snapshot);
+
+    // ④ 已看完 / 自动连播
+    _checkEnd(snapshot);
+
+    // ⑤ 结束浮层的自动连播倒计时：走到 0 就自动请求下一集
+    if (state.endOverlayVisible.value && state.endCountdown.value > 0) {
+      state.endCountdown.value -= 1;
+      if (state.endCountdown.value == 0) unawaited(_playNext());
+    }
+  }
+
+  void _checkPrePaywallHint(PlaybackSnapshot snapshot) {
+    if (_hintShown || state.hintVisible.value) return;
+    if (_nextCanPlay != false) return; // 未知或可播 → 不提示
+    if (!snapshot.initialized || state.paywall.value != null) return;
+    final totalMs = state.effectiveDurationMs;
+    if (totalMs <= 0) return;
+    final remainMs = totalMs - snapshot.position.inMilliseconds;
+    if (remainMs <= hintLeadMs && remainMs > 0) {
+      // 在撞墙**之前**给一次轻提示：不遮挡主体、不打断播放、不自动扣费
+      _hintShown = true;
+      state.hintVisible.value = true;
+    }
+  }
+
+  void _checkEnd(PlaybackSnapshot snapshot) {
+    if (!snapshot.initialized) return;
+    final finished = snapshot.completed || snapshot.ratio > finishedRatio;
+    if (!finished) {
+      // 拖回未看完区间 → 允许下次再看完时重新提示
+      _endDismissed = false;
+      return;
+    }
+    state.finished.value = true;
+    if (_endDismissed || state.endOverlayVisible.value) {
+      return;
+    }
+    state.endOverlayVisible.value = true;
+    if (state.hasNextEpisode) {
+      state.endCountdown.value = endCountdownSeconds;
+    } else {
+      // nextEpisodeId 为 null = 已看完：**不请求下一集**
+      state.endCountdown.value = 0;
+    }
+  }
+
+  Future<void> _playNext() async {
+    final nextId = state.credential.value?.nextEpisodeId;
+    if (nextId == null) return; // 已看完：不得再请求下一集
+    state.endOverlayVisible.value = false;
+    state.endCountdown.value = 0;
+    await switchToEpisode(nextId);
+  }
+
+  // ══════════════════════════ 内部：进度上报 ══════════════════════════
+
+  Future<void> _reportProgress({bool force = false}) async {
+    final api = _api;
+    final credential = state.credential.value;
+    if (api == null || credential == null) return;
+    // 需登录；未登录没有历史可存（登录后回到本页会补报一次）
+    if (!_isLoggedIn()) return;
+    final durationMs = state.effectiveDurationMs;
+    if (durationMs <= 0) return;
+    final progressMs = _engine.snapshot.position.inMilliseconds
+        .clamp(0, durationMs)
+        .toInt();
+    if (!force && progressMs <= 0) return;
+    try {
+      await api.reportProgress(
+        ReportProgressRequest(
+          dramaId: dramaId,
+          episodeId: episodeId,
+          progressMs: progressMs,
+          durationMs: durationMs,
+        ),
+      );
+    } catch (_) {
+      // ⚠️ 静默：规格 error_network「上报失败不得打断播放」。
+      //    服务端 3 秒窗口内的静默丢弃同样返回 code:0 ——「没落库」不是失败。
+      //    ⚠️ 这里**绝不打日志**（playUrl/凭证不进任何日志与埋点）。
+    }
+  }
+
+  // ══════════════════════════ 内部：剧集列表 / 下一集预取 ══════════════════════════
+
+  Future<void> _loadEpisodes() async {
+    final api = _contentApi;
+    if (api == null || dramaId <= 0) return;
+    state.episodesLoading.value = true;
+    state.episodesError.value = null;
+    try {
+      final detail = (await api.dramaDetail(dramaId)).unwrap();
+      state.dramaTitle.value = detail.title;
+      state.freeEpisodeCount.value = detail.freeEpisodeCount;
+      state.episodePriceCoin.value = detail.episodePriceCoin;
+      // ⚠️ 集数一律以数组长度为准（`totalEpisodes` 可能更大，绝不补空位）
+      state.episodes.assignAll(detail.episodes);
+    } catch (e) {
+      state.episodesError.value = describeError(e);
+    } finally {
+      state.episodesLoading.value = false;
+    }
+  }
+
+  /// 预取下一集凭证 —— **只为 D7 轻提示**判断"下一集是否需要付费"。
+  ///
+  /// 自动连播会**重新取一次凭证**（闸门要重跑），不复用这里的预取结果。
+  Future<void> _prefetchNext() async {
+    final api = _api;
+    final nextId = state.credential.value?.nextEpisodeId;
+    _nextCanPlay = null;
+    _nextPaywall = null;
+    _nextEpNo = null;
+    if (api == null || nextId == null) return; // null = 已看完，不请求下一集
+    try {
+      final next = (await api.episodeCredential(nextId)).unwrap();
+      _nextCanPlay = next.canPlay;
+      _nextPaywall = next.paywall;
+      _nextEpNo = next.epNo;
+    } catch (_) {
+      // 预取失败 → 保持"未知"：不提示（宁可不提示，也不误报下一集要付费）
+    }
+  }
+
+  // ══════════════════════════ 内部：路由参数 / 重置 ══════════════════════════
+
+  Duration? _initialPosition() {
+    if (startPositionMs <= 0) return null;
+    return Duration(milliseconds: startPositionMs);
+  }
+
+  void _resetPerEpisode() {
+    state.credential.value = null;
+    state.playback.value = PlaybackSnapshot.idle;
+    state.paywall.value = null;
+    state.paywallBlocking.value = false;
+    state.paywallEpisodeId.value = null;
+    state.paywallEpNo.value = null;
+    state.hintVisible.value = false;
+    state.endOverlayVisible.value = false;
+    state.endCountdown.value = 0;
+    state.finished.value = false;
+    state.notPlayable.value = false;
+    state.notPlayableMessage.value = null;
+    state.notReady.value = false;
+    state.ticketExpired.value = false;
+    state.networkError.value = null;
+    _hintShown = false;
+    _endDismissed = false;
+    _nextCanPlay = null;
+    _nextPaywall = null;
+    _nextEpNo = null;
+    _lastHandledError = null;
+  }
+
+  void _readRouteArguments() {
+    dramaId = _readPositiveInt(const ['dramaId', 'id']);
+    episodeId = _readPositiveInt(const ['episodeId', 'id']);
+    startPositionMs = _readNonNegativeInt(const [
+      'startPositionMs',
+      'resumeProgressMs',
+    ]);
+  }
+
+  int _readPositiveInt(List<String> keys) {
+    for (final key in keys) {
+      final parsed = int.tryParse(Get.parameters[key] ?? '');
+      if (parsed != null && parsed > 0) return parsed;
+    }
+    final args = Get.arguments;
+    if (args is Map) {
+      for (final key in keys) {
+        final raw = args[key];
+        if (raw is int && raw > 0) return raw;
+        if (raw is String) {
+          final parsed = int.tryParse(raw);
+          if (parsed != null && parsed > 0) return parsed;
+        }
+      }
+    }
+    return 0;
+  }
+
+  int _readNonNegativeInt(List<String> keys) {
+    final args = Get.arguments;
+    if (args is Map) {
+      for (final key in keys) {
+        final raw = args[key];
+        if (raw is int && raw >= 0) return raw;
+        if (raw is String) {
+          final parsed = int.tryParse(raw);
+          if (parsed != null && parsed >= 0) return parsed;
+        }
+      }
+    }
+    return 0;
+  }
+
+  static bool _defaultIsLoggedIn() {
+    if (Get.isRegistered<SessionController>()) {
+      return Get.find<SessionController>().isLoggedIn;
+    }
+    return false;
+  }
+}

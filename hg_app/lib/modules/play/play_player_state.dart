@@ -1,0 +1,131 @@
+import 'package:get/get.dart';
+
+import '../../core/network/models/content_models.dart';
+import '../../core/network/models/play_models.dart';
+import 'playback_engine.dart';
+
+/// 播放页状态 —— 对应 `specs/play_player.yaml` 的 `states`。
+///
+/// 页面级错误态**互斥**：`notPlayable`（20801）/ `notReady`（20802）/
+/// `ticketExpired`（重签仍失败）/ `networkError`（网络或 5xx）。
+/// 付费墙**不是错误态** —— 它是 `code:0` 的业务状态（`paywall`）。
+class PlayPlayerState {
+  /// 正在请求播放凭证（`initial_loading`）。
+  final loading = true.obs;
+
+  /// 当前集的凭证（付费闸门的唯一入口）。
+  final credential = Rxn<EpisodeCredential>();
+
+  /// 剧名（来自 c03 详情，用于控制层与选集面板标题）。
+  final dramaTitle = ''.obs;
+
+  /// 剧集数组 —— ⚠️ **只用于选集面板**，集数一律以数组长度为准，
+  /// 绝不用 `totalEpisodes` 补空位（`play_episode_picker` 硬线）。
+  final episodes = <EpisodeItem>[].obs;
+
+  /// 剧集列表是否在加载（选集面板的骨架）。
+  final episodesLoading = false.obs;
+
+  /// 剧集列表加载失败（仅影响选集面板，不阻断播放）。
+  final episodesError = RxnString();
+
+  /// 免费试看集数 / 单集金币价（来自 c03 详情，**只用于说明性文案**）。
+  ///
+  /// ⚠️ 加成锁标记的判据永远只是 `EpisodeItem.canPlay`，不是 `isFree`
+  /// （`play_episode_picker` 硬线）。
+  final freeEpisodeCount = 0.obs;
+  final episodePriceCoin = 0.obs;
+
+  /// 播放事实（引擎快照）。
+  final playback = PlaybackSnapshot.idle.obs;
+
+  // ── 页面级错误态（互斥）──
+
+  /// `code == 20801`：本集已下架/不存在。**不重复重试同一集**。
+  final notPlayable = false.obs;
+  final notPlayableMessage = RxnString();
+
+  /// `code == 20802`：视频处理中（**正常状态而非故障**）。
+  final notReady = false.obs;
+
+  /// 凭证过期且自动重签失败（保留进度，可重试）。
+  final ticketExpired = false.obs;
+
+  /// 网络异常 / 5xx 的文案（保留进度，可重试）。
+  final networkError = RxnString();
+
+  // ── 付费墙（业务状态，不弹 toast）──
+
+  /// 待展示的付费墙数据；null 表示不展示。
+  final paywall = Rxn<Paywall>();
+
+  /// 付费墙针对的集（可能是**下一集** —— D7 轻提示里的「查看解锁方式」）。
+  final paywallEpisodeId = RxnInt();
+  final paywallEpNo = RxnInt();
+
+  /// 该付费墙是否**卡住了当前集**（true：面板关闭意味着离开页面）。
+  final paywallBlocking = false.obs;
+
+  // ── 交互层 ──
+
+  /// 控制层是否可见（点击画面切换，数秒无操作由视图自动隐藏）。
+  final controlsVisible = true.obs;
+
+  /// D7 轻提示：连播撞到付费集**之前**给一次。
+  final hintVisible = false.obs;
+
+  /// 已看完浮层 / 自动连播倒计时。
+  final endOverlayVisible = false.obs;
+  final endCountdown = 0.obs;
+
+  /// 本集是否已判定看完（进度比 > 0.9，客户端判定）。
+  final finished = false.obs;
+
+  /// 选集面板是否打开。
+  final pickerOpen = false.obs;
+
+  /// 未登录互动拦截弹窗（设计稿 `loginBackdrop`）。
+  final loginDialogVisible = false.obs;
+
+  // ── 派生 ──
+
+  /// 当前凭证是否真的可播（可播 + 有地址）。付费墙时恒为 false。
+  bool get canPlayNow {
+    final cred = credential.value;
+    return cred != null && cred.canPlay && (cred.playUrl?.isNotEmpty ?? false);
+  }
+
+  /// 当前集号（凭证为准；拿不到时回退到剧集数组）。
+  int get currentEpNo =>
+      credential.value?.epNo ?? currentEpisode?.epNo ?? 0;
+
+  /// 当前集在剧集数组里的元素（点赞数/评论数/标题都从这里取）。
+  EpisodeItem? get currentEpisode {
+    final id = credential.value?.episodeId;
+    if (id == null) return null;
+    for (final episode in episodes) {
+      if (episode.id == id) return episode;
+    }
+    return null;
+  }
+
+  /// 有效时长：**播放器时长优先，服务端 `durationMs` 兜底**
+  /// （`docs/05` §4.3：时长不一致时以服务端为准做兜底）。
+  int get effectiveDurationMs {
+    final engineMs = playback.value.duration.inMilliseconds;
+    if (engineMs > 0) return engineMs;
+    return credential.value?.durationMs ?? 0;
+  }
+
+  /// 播放进度比（客户端判定，与服务端「已看完」口径一致：> 0.9）。
+  double get progressRatio {
+    final total = effectiveDurationMs;
+    if (total <= 0) return 0;
+    final position = playback.value.position.inMilliseconds;
+    return (position / total).clamp(0.0, 1.0);
+  }
+
+  /// 是否还有下一集（`nextEpisodeId` 为 null = 已看完，**不得再请求下一集**）。
+  bool get hasNextEpisode => credential.value?.nextEpisodeId != null;
+
+}
