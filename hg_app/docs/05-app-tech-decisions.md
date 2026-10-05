@@ -185,5 +185,18 @@ mock 层建议按「可切换的数据源」实现（一个接口两个实现）
 
 - ~~**D10 目标平台**~~ → ✅ **已定（2026-10-05）：只做 iOS / Android**，不做 web；
   `video_player` 的 web 分支预案作废。
-- **D11 后端排期**：c03 → c04 → c05 → c07 → c02 → c06 → c08 的顺序是否确认（见 [04](04-backend-gap-tickets.md)）。
-- **D12 设计输入**：视觉规范/设计稿；`logic/view/state` 已定，视觉层仍待设计系统。
+- **D11 后端排期** → ✅ **已定（2026-10-05）**：`c03 → c04 → c05 → c07 → c02 → c06 → c08`
+  （见 [04](04-backend-gap-tickets.md)）。该顺序由 **[D20](01-app-product-and-pages.md) 间接锁死**：
+  UI 严格按 B1→B2→B3→B4，而 UI 批次与后端模块一一对应（B1↔c03、B2↔c04/c05、B3↔c07、B4↔c02/c06/c08）。
+- **D12 设计输入** → ✅ **已定（2026-10-05）**：夜魅 22/22 页视觉稿已固化在
+  [`design/od/`](../design/od/README.md)。**使用规则**由四条决策定死：
+  [D17](01-app-product-and-pages.md) 实测稿子优先于 `brand-spec.md` ·
+  [D18](01-app-product-and-pages.md) 设备框预览投影不进主题 ·
+  [D19](01-app-product-and-pages.md) 旧 5 页作废 ·
+  [D20](01-app-product-and-pages.md) 严格按 B1→B2→B3→B4 施工。审计见 [08](08-design-audit.md)。
+
+### 下一步（视觉落地的前置）
+
+先完成 [08](08-design-audit.md) **第四节的 `core/theme` 对齐（7 项）** —— 一次改动、全站受益，
+且必须**单写者独占**（`lib/core/theme/**` 是所有页面的公共依赖）；
+再按 **D20** 的顺序逐页施工（6 步流程见 [08](08-design-audit.md) 第六节）。

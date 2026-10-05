@@ -14,7 +14,15 @@
 ### T0-1 重置超管密码 ✅ 最高优先
 - **问题**：`ligun123` 的 seed 密码已失效（`passwordChangedAt=2026-10-02`），
   **上下架、账号管理、recompute、改免费集数目前无可用凭据**（实测 bcrypt 比对失败）。
-- **做法**：走 `PUT /api/admin/auth/password`（需已登录）或直接改库重置 `password_changed_at=NULL` 后重新 seed。
+- **做法**：⚠️ **原文给的两种方法实测都不可行，已更正** ——
+  ① `PUT /api/admin/auth/password` **要求 `oldPassword`**（`admin-auth.dto.ts` 必填），只能改
+  **当前登录者自己**的密码，而 `ligun123` 恰恰登不进去 → 死循环；
+  ② 「直接改库重置 `password_changed_at=NULL` 后重新 seed」**无效** —— seed 对已存在的超管
+  「刻意不更新任何字段：保护用户已改过的密码」（`prisma/seed.ts:77-80`）。
+  → **唯一可行**：写一次性脚本直接更新 `admin_user` 的 `password_hash`（bcrypt）并置
+  `password_changed_at=NULL`（保持「首登强制改密」语义）。完整分析见 [09 §5.4](09-agent-team-plan.md)。
+  > 另有 `PUT /api/admin/account/admins/:id/password`（`ResetPasswordDto` 只要 `password`、无 `oldPassword`），
+  > 但它受**类级 `@RequireRole(SUPER_ADMIN)`** 约束 —— **仍需要超管会话**，所以不构成可行路径。
 - **验收**：用新密码能登录并调用 `PUT /api/admin/content/dramas/:id/shelf`。
 
 ### T0-2 补 c05 的 4 个错误码

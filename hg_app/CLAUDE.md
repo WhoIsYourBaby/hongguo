@@ -37,6 +37,9 @@ flutter build ios --release            # iOS（需 Xcode；真机安装还要签
 
 - 选型（D9）：**GetX**（路由 + 状态，页面按 `logic / view / state` 组合）+ **Dio + Retrofit** + **`video_player`**；
   目标平台 **只做 iOS / Android**（D10）。落地约定见 `docs/05-app-tech-decisions.md`。
+  ⚠️ **落地状态要分清**：GetX / Dio / Retrofit / json_annotation / shared_preferences **已在 `pubspec.yaml`**；
+  **`video_player` 尚未加依赖** —— 它目前只在文档里「选定」。**B2 播放页开工前必须先加依赖**，
+  否则 `import 'package:video_player/video_player.dart'` 直接编译失败。
 - `lib/core/`：`theme`（夜魅令牌 → `ThemeData`）、`network`（信封拆解 / 拦截器 / Retrofit 接口）、
   `router`、`storage`、`session`（全局登录态与 20003 统一登出）、`di`（依赖装配）、`widgets`。
 - `lib/modules/`：主壳 4 Tab（**推荐 / 剧场 / 榜单 / 我的**，D2 已定）+ **启动页 / 登录 / 注册 / 设置**

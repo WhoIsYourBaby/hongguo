@@ -15,7 +15,7 @@
 | `hg_server` | NestJS 12 + Prisma 7 + MySQL(远程) | **已实现 61 个接口**（B 端 56 + C 端 5）；**11 个模块零代码** | 设计 10523 行，实现落后于设计 |
 | `hg_admin` | Vue3 + Vite 7 + Element Plus | **4 个业务模块 12 个页面**全部接真实后端 | 模板 demo 已归档不注册 |
 | `hls_tool` | Flutter 桌面（macOS/Win） | **已完成** | 只产切片+清单，不上传 |
-| `hg_app` | Flutter 3.38 / Dart 3.10 | **`flutter create` 裸模板** | 无业务代码、无选型、无网络层 |
+| `hg_app` | Flutter 3.38 / Dart 3.10 | **B0 骨架已落地（`f888266`，2026-10-05）** | core 分层 + 4 Tab 主壳 + 启动/登录/注册/设置；其余页面仍占位 |
 
 ### 远程环境实测（只读查询）
 
@@ -182,13 +182,22 @@ VIP 套餐 1（月卡 10000 分/30 天） · 金币档位 1（600 金币 = 6000 
 
 ---
 
-## 五、hg_app 现状（从零开始）
+## 五、hg_app 现状（⚠️ 本节已被 B0 落地取代）
 
-- `lib/main.dart` 是计数器 demo；一个 `init` commit、无 remote。
-- **没有**状态管理 / 路由 / 网络层 / 本地化 / assets 声明 / `INTERNET` 权限 / baseUrl 常量 —— **全部未选型**。
-- 包名与显示名是占位值（`com.example.hg_app` / `hg_app`）；Android release **用 debug 签名**。
-- 目标平台：android / ios / **web**（web 有加密 HLS 与 COS 直传的 CORS 风险）。
-- 语言下限 `Dart ^3.10.9` 是真实约束。
+> ⚠️ **本节写于 `f888266`（B0 骨架落地）之前约 11 秒，已过期。**
+> 现状请以 [`hg_app/CLAUDE.md`](../CLAUDE.md) §架构 为准。以下保留原文仅作历史对照：
+>
+> - ~~`lib/main.dart` 是计数器 demo~~ → 现为 GetX + Dio/Retrofit 装配入口；
+>   ~~一个 `init` commit~~ → 现有 6 个 commit（`d681aaf`→`f888266`）；无 remote 仍属实。
+> - ~~**没有**状态管理 / 路由 / 网络层 / 本地化 / baseUrl 常量 —— **全部未选型**~~
+>   → **已选型并落地（D9）**：`get` / `dio` / `retrofit` / `json_annotation` / `shared_preferences` 均已在
+>   `pubspec.yaml`；`lib/core/{network,router,session,di,theme,storage,constants,widgets}` 齐备。
+>   ⚠️ 仅「**assets 未声明**」与「**主 manifest 无 `INTERNET` 权限**」仍属实（`INTERNET` 只在 debug/profile manifest）。
+> - ~~目标平台：android / ios / **web**~~ → **D10 已定：只做 iOS / Android，不做 web**
+>   （`lib/core/constants/app_config.dart` 直接用 `dart:io` 的 `Platform`，web 编译不过；`.metadata` 的 web 条目是残留）。
+> - 包名仍是占位值（Android `com.example.hg_app`、iOS `com.example.hgApp`）；**显示名**同样是占位
+>   （`android:label="hg_app"`、`CFBundleDisplayName="Hg App"`）；Android release **仍用 debug 签名**。
+> - 语言下限 `Dart ^3.10.9` 是真实约束。
 
 ---
 
@@ -228,7 +237,7 @@ VIP 套餐 1（月卡 10000 分/30 天） · 金币档位 1（600 金币 = 6000 
 | 6 | **无批量解锁接口** | 追剧式批量解锁 | **已决策（D7）：不做批量接口**，把批量语义交给 VIP（付费墙主推会员 + 连播前轻提示） |
 | 7 | **内容样本仅 1 剧 1 集；C 端用户 0** | 列表/榜单/搜索/付费体验验证 | 造测试数据（admin + hls_tool，或脚本灌库） |
 | 8 | **b05–b08 后台零页面** | App 数据无法运营 | 至少补订单与评论举报页面 |
-| 9 | `hg_app` 技术栈未选型 | 一切编码 | 先定状态管理/路由/网络/播放器（见 01 的 D9） |
+| 9 | ~~`hg_app` 技术栈未选型~~ | —— | ✅ **已完成**：D9 选型 + B0 落地（见 [05](05-app-tech-decisions.md)）；剩余工作见 [09](09-agent-team-plan.md) 的 B1–B4 |
 | 10 | 注册限流 5/小时/IP | 联调时反复注册 | 本地设 `THROTTLE_REGISTER_LIMIT=10000` |
 
 ---

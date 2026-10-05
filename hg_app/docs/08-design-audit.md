@@ -5,7 +5,9 @@
 > 本文是**开工前的审计报告**：稿子覆盖度、与后端契约的一致性、令牌与数值实测，
 > 以及"逐页开发 UI"要做的准备。
 >
-> **状态：未开始实际开发** —— 本轮只做固化与审计，未改任何 `lib/modules` 下的 UI 代码。
+> **状态（写于 2026-10-05 的审计轮）：当时逐页 UI 开发尚未开始** —— 本轮只做固化与审计。
+> 注：同日的 `f888266` 已落地 **B0 骨架**（`lib/core` + 4 Tab 主壳 + 启动/登录/注册/设置），
+> 那是审计之外的骨架批次；与本文「**逐页视觉落稿**尚未开始」并不矛盾。
 
 ---
 
@@ -92,8 +94,8 @@
 |---|---|---|
 | 1 | 新增 `mono` 数字样式（等宽族 + `FontFeature.tabularFigures()`），用于榜单名次、集数、播放量、金额 | `--mono` 54 次 |
 | 2 | `YemeiTypography` 的 fallback 补中文名：`"Songti SC"`、`"Noto Serif SC"`、`"PingFang SC"` | `--serif` / `--sans` |
-| 3 | 新增 `shade` 与 `scrim`（按 `color-mix(in oklch, …)` **折算 sRGB**） | `--shade` 26 次、`--scrim` 3 次 |
-| 4 | 底栏高度 56 → **64** | `--tabbar-h: 64px` |
+| 3 | 新增 `shade` 与 `scrim`（按 `color-mix(in oklch, …)` **折算 sRGB**）⚠️ 用于真实浮层/遮罩，**不含那 23 处设备框预览投影**（[D18](01-app-product-and-pages.md)） | `--shade` 26 次、`--scrim` 3 次 |
+| 4 | 底栏高度 56 → **64**（⚠️ **落点在 `lib/modules/shell/shell_view.dart:118`，不在 `theme`**；`app_theme.dart` 里没有高度字段。另注：`--tabbar-h` 仅见于 `feed_home.html`，是**单页抽样**，落地时以整体观感复核） | `--tabbar-h: 64px` |
 | 5 | 建立**间距刻度**（基准 8），把现在散落的 20/24/28 收敛到刻度上 | `--od-gap: 8px` |
 | 6 | 建立**圆角阶梯**（按第五节实测分布） | 实测 |
 | 7 | 正文颜色层级复核：brand-spec 说"正文一律 `--muted` 起步"，B0 的 `bodyMedium` 用的是 `text` | brand-spec 第四节第 5 条 |
@@ -120,17 +122,28 @@
 | 28px | 22 | 设备框 |
 | `22px 22px 0 0` | 21 | **底部弹层**（B0 用的是 24） |
 
-另：**渐变 79 处**、**阴影 22 次 `0 30px 80px var(--shade)`**（每页一次，疑为设备框投影）
+另：**渐变 79 处**、**阴影 23 次 `0 30px 80px var(--shade)`**（22 页各一次 + 总览页 1 次，疑为设备框投影）
 + 2 处 inset 描边阴影。而 `brand-spec.md` 说"只用 1px 分隔，不用重阴影"。
 
 > `--shade` 与那 22 次大阴影需要确认用途：若它们是**桌面预览时给手机框的投影**，
 > Flutter 里不该照搬；若是**弹层投影**，则应进主题。
 
-**待你确认的 3 件事**（我不擅自取舍）：
+**待确认的 3 件事 —— ✅ 已全部拍板（2026-10-05）**：
 
-1. `brand-spec.md` 与实测冲突时以谁为准？—— **我建议以实测稿子为准**，`brand-spec.md` 作为描述性参考；
-2. `--shade` / 22 次 `0 30px 80px` 阴影的用途（设备框投影 or 弹层投影）？
-3. 旧 6 页（`index/play/play-list/play-sheet/user`）确认作废？（我已按决策**不复制**进仓库）
+1. ✅ **以实测稿子为准**（[D17](01-app-product-and-pages.md)）：`brand-spec.md` 降为描述性参考；
+   冲突时一律以本文第四/五节的实测值为准。
+2. ✅ **那 22 次 `0 30px 80px` 是设备框预览投影，Flutter 不照搬**（[D18](01-app-product-and-pages.md)）。
+   复核确认：23 处（22 页 + 总览页）**全部**落在 `@media (min-width:560px)` 的 `.app` 手机外框上，
+   是桌面预览装饰 → **不进主题**。
+   ⚠️ 但 `--shade` **令牌本身要保留** —— 另有 4 处真实 UI 用法：`content_drama_detail` 的
+   `0 18px 34px`（浮层）、`content_ranking` 的 `0 1px 6px`、`play_player` 的 `0 14px 34px`
+   （控件）与 `text-shadow:0 1px 4px`（压视频文字）。`--scrim`（3 处弹层遮罩）同样保留。
+   → 即：**第四节的第 3 项照做**（折算 sRGB），只是那 23 处设备框投影不进主题。
+3. ✅ **早期视觉探索稿确认作废**（[D19](01-app-product-and-pages.md)）：
+   **5 个**旧页 —— `index` / `play` / `play-list` / `play-sheet` / `user` —— 已按决策不复制进仓库，
+   并明确**不得作为参照**。
+   > ✅ **「6 个」已更正为 5（2026-10-05 复核）**：回源项目实测
+   > `28 个 html = 22 页 + yemei-pages.html + 5 个旧页`，源目录中不存在第 6 个旧 html。
 
 ---
 
@@ -142,13 +155,20 @@
 2. 读 `design/od/<page_id>.html` + `brand-spec.md` + 该页 `artifact.json`：抽区块结构、间距刻度、
    圆角档位、组件形态、文案；
 3. **与规格冲突就停下来上报**，不自行取舍；
-4. 改 `lib/modules/<module>/<page>/{state,logic,view}.dart` —— **logic/state 尽量不动**（B0 已按契约写好），
-   重写 `view`；
+4. 落地 `state / logic / view` —— ⚠️ **分两种情况，不要一律套用**：
+   - **B0 已落地的 4 页**（启动 / 登录 / 注册 / 设置）：`logic` 已按契约写好 → **只改 `view`**，不要重写 logic。
+     ⚠️ 精确说：只有 `auth/login`、`auth/register` 是 **logic + state 三件套齐全**；
+     `splash/`、`settings/` **没有 state 层**（只有 `SplashLogic` / `SettingsLogic`），照旧即可，不必补 state。
+   - **B1–B4 的页面**（剧场/榜单/剧详情/推荐流/播放/付费/…）：`logic`/`state` **尚不存在，必须新建**；
+     且按 [`05`](05-app-tech-decisions.md) 的硬约束，**网络调用只能出现在 `*_logic.dart`，view 不发请求**。
 5. 验证：`flutter analyze`（0 issue）+ `flutter test` + **为该页新增 widget 测试**（覆盖加载 / 空 / 错误 / 未登录等关键态）；
 6. 交付：该页 diff + **规格 `acceptance_criteria` 逐条对照表** + 可选截图，你确认后进下一页。
 
-**顺序建议**（待你定）：观感优先（`feed_home` → `play_player` → `play_paywall_sheet`）
-或严格按批次（B1 → B2 → B3 → B4）。
+**顺序：✅ 已定（2026-10-05，[D20](01-app-product-and-pages.md)）——严格按批次 B1 → B2 → B3 → B4**，
+不做「观感优先」。批次清单见 [`../design/od/README.md`](../design/od/README.md)。
+
+> ⚠️ 这个顺序与后端强耦合：B1↔`c03`、B2↔`c04`/`c05`、B3↔`c07`、B4↔`c02`/`c06`/`c08`。
+> 前端不能抢跑——到了某一批而后端模块没就绪，就只能停在 mock 上。
 
 ### 我做不到的部分（提前说明）
 
