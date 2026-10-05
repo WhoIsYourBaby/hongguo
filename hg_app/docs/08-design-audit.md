@@ -98,7 +98,7 @@
 | 4 | 底栏高度 56 → **64**（⚠️ **落点在 `lib/modules/shell/shell_view.dart:118`，不在 `theme`**；`app_theme.dart` 里没有高度字段。另注：`--tabbar-h` 仅见于 `feed_home.html`，是**单页抽样**，落地时以整体观感复核） | `--tabbar-h: 64px` |
 | 5 | 建立**间距刻度**（基准 8），把现在散落的 20/24/28 收敛到刻度上 | `--od-gap: 8px` |
 | 6 | 建立**圆角阶梯**（按第五节实测分布） | 实测 |
-| 7 | 正文颜色层级复核：brand-spec 说"正文一律 `--muted` 起步"，B0 的 `bodyMedium` 用的是 `text` | brand-spec 第四节第 5 条 |
+| 7 | 正文颜色层级复核：brand-spec 说"正文一律 `--muted` 起步"，B0 的 `bodyMedium` 用的是 `text`<br>→ ✅ **已复核：维持 B0 的 `text`，不改**。实测 22 页的 `color:` 声明显示设计是**三层**：`--text` **517** 次（标题/强调/数字）· `--silver` **274** 次（**正文段落**，如 `content_drama_detail.html:380` 的 `.synopsis`）· `--muted` **425** 次（元信息/提示/字段标签/禁用）。若把 `bodyMedium` 改成 `muted`，正文层级将**没有任何 `--text` 入口**，塌掉三层结构。brand-spec 该句是归纳描述，按 **D17** 以实测为准 | 实测（本表来源已由 brand-spec 改为实测） |
 
 ---
 
