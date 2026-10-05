@@ -70,6 +70,13 @@
 //     { "id": 1, "name": "逆袭", "icon": "https://...", "sort": 0 },
 //     { "id": 2, "name": "都市", "icon": null,          "sort": 1 } ] }
 // 字段 ← category.id / name / icon / sort
+//   ⚠️ **`icon` 是「运营手填的完整 URL」，服务端原样返回、不做签名** ——
+//      它与 `cover` 本质不同，不要照搬 cover 的签名逻辑：
+//      · `cover` = 剧封面上传到 COS 的**桶内 key**（如 `cover/162/xxx.jpg`）→ 必须签名成绝对 URL
+//      · `icon`  = 后台分类页那个**纯文本输入框**填的完整 URL（`hg_admin/src/views/content/categories/index.vue:277`）
+//                  —— `UPLOAD_SCENES` 里**没有** category_icon 场景（只有 `drama_cover`/`feedback_image`/`actor`），
+//                  所以它从来不经过 STS 直传，库里存的就该是 URL
+//      · 当前 10 个分类的 `icon` **全为 `null`**，所以现状两种解释都不裂图；本条是**把语义定死在 URL** 上
 //   ⚠️ 不返回 `status`：本接口**只查 `status = 'ENABLED'`**，返回它没有信息量
 // 排序：`sort ASC, id ASC`（与后台 `GET /api/admin/content/categories` 同口径）
 // 分类为空时返回 `[]`
