@@ -17,7 +17,7 @@
 |---|---|---|---|
 | GET | `/api/user/search` | 可选登录 | 搜索 `?q=关键词&page=1&pageSize=20` |
 | GET | `/api/user/search/hot` | 公开 | 热搜词 |
-| GET | `/api/user/search/history` | 需登录 | 我的搜索历史 |
+| GET | `/api/user/search/history` | 需登录 | 我的搜索历史（**无请求参数**，直接返回数组，最多 20 条） |
 | DELETE | `/api/user/search/history` | 需登录 | 清空历史 |
 
 ```jsonc
@@ -26,6 +26,16 @@
 //     "total": 12, "page": 1, "pageSize": 20 } }
 
 // GET /search/hot → { "code": 0, "data": [ { "word": "都市逆袭", "sort": 0 } ] }
+
+// GET /search/history        ← 需登录；无请求参数；**不分页**，直接返回数组
+// → { "code": 0, "data": [
+//     { "id": 12, "keyword": "逆袭",   "createdAt": "2026-10-05T08:30:00.000Z" },
+//     { "id": 9,  "keyword": "都市",   "createdAt": "2026-10-04T21:12:33.000Z" } ] }
+// 字段 ← search_history.id / keyword / createdAt
+//   ⚠️ 不返回 `userId`（永远是本人）
+// 排序：`createdAt DESC`（最近搜的在前）；服务端每用户最多保留 20 条（见 5.4）
+// 没有历史 / 已清空 → `data: []`（**空数组，不是 null**）
+// 未登录 → `20003`（不带「可选登录」降级，见接口清单的鉴权列）
 ```
 
 ## 三、涉及数据表

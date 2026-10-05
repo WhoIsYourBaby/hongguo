@@ -16,11 +16,11 @@
 
 | 方法 | 路径 | 鉴权 | 说明 |
 |---|---|---|---|
-| GET | `/api/user/content/categories` | 公开 | 分类列表 |
-| GET | `/api/user/content/tags` | 公开 | 标签列表 |
-| GET | `/api/user/content/dramas` | 可选登录 | 剧列表（分类/标签筛选） |
+| GET | `/api/user/content/categories` | 公开 | 分类列表（**无请求参数**，直接返回数组） |
+| GET | `/api/user/content/tags` | 公开 | 标签列表（**无请求参数**，直接返回数组） |
+| GET | `/api/user/content/dramas` | 可选登录 | 剧列表（分类/标签筛选 + `?sort=default\|hot\|newest`，页码分页） |
 | GET | `/api/user/content/dramas/:id` | 可选登录 | 剧详情（含剧集列表 + 解锁状态） |
-| GET | `/api/user/content/rankings` | 公开 | 榜单 |
+| GET | `/api/user/content/rankings` | 公开 | 榜单 `?type=hot\|rising\|newest\|finished&limit=20` |
 
 > 大部分接口用 **`@OptionalAuth()`（可选登录）**：未登录也能浏览，
 > 用于提高转化——先让用户看到内容，撞到付费墙再引导登录。
@@ -58,6 +58,94 @@
 //       "canPlay": false                        // ← 前端据此显示锁图标
 //     }] } }
 ```
+
+### 2.1 分类 / 标签 / 榜单的请求与响应（S0-3 字段级契约）
+
+> 字段的唯一事实来源是 `prisma/schema.prisma`；下列每个字段都能追到具体 model/field，
+> **没有依据的字段一个都不要加**（尤其：`tag` 表**没有 `icon` 列**）。
+
+```jsonc
+// GET /categories          ← 无请求参数；不分页，直接返回数组
+// → { "code": 0, "data": [
+//     { "id": 1, "name": "逆袭", "icon": "https://...", "sort": 0 },
+//     { "id": 2, "name": "都市", "icon": null,          "sort": 1 } ] }
+// 字段 ← category.id / name / icon / sort
+//   ⚠️ 不返回 `status`：本接口**只查 `status = 'ENABLED'`**，返回它没有信息量
+// 排序：`sort ASC, id ASC`（与后台 `GET /api/admin/content/categories` 同口径）
+// 分类为空时返回 `[]`
+
+// GET /tags                ← 无请求参数；不分页，直接返回数组
+// → { "code": 0, "data": [
+//     { "id": 3, "name": "爽剧", "sort": 0 } ] }
+// 字段 ← tag.id / name / sort
+//   ⚠️ **`tag` 表没有 `icon` 列**（只有 `category` 有），不要返回 `icon`，也不要返回 `null` 占位
+// 同样只返回 `status = 'ENABLED'`，排序 `sort ASC, id ASC`；为空时返回 `[]`
+
+// GET /rankings?type=hot&limit=20
+// type  必填，取值见下表；缺失或非法 → 参数校验失败 `10001`（HTTP 400）
+// limit 可选，默认 20、上限 100，超出夹取（同全局分页上限，见 00-OVERVIEW 五）
+// → { "code": 0, "data": [
+//     { "id": 1, "title": "逆袭人生", "cover": "https://...",
+//       "description": "……", "categoryName": "逆袭",
+//       "totalEpisodes": 100, "freeEpisodeCount": 2,
+//       "playCount": 15230, "favoriteCount": 320, "likeCount": 8900,
+//       "finishStatus": "FINISHED" },
+//     { "id": 7, "title": "……", "cover": "https://...", /* 同上字段，逐个相同 */ } ] }
+// 数组元素 = **与 `/dramas` 的 `list[]` 逐个字段相同**的剧卡片（App 复用同一个模型）
+// 字段 ← drama.id / title / cover / description / totalEpisodes / freeEpisodeCount /
+//        playCount / favoriteCount / likeCount / finishStatus + category.name → categoryName
+//   ⚠️ 不返回 `rank`：名次由客户端按数组下标派生（服务端不承诺该字段）
+//   ⚠️ 仍然**绝不返回 `videoUrl` / 剧集数据**（见 5.1）
+// 该接口**不分页**：响应体是裸数组，没有 `total`/`page`/`pageSize`，也没有 `nextCursor`/`hasMore`
+// 该接口**没有分类维度参数**（MVP 只做全站榜，见 §八 待确认 1）
+// 榜单为空时返回 `[]`；有 5 分钟缓存，短时间内重复请求结果可以不变（不是 bug）
+```
+
+| `type` | 榜单 | 排序（口径见 5.5） |
+|---|---|---|
+| `hot` | 热播榜 | `playCount` DESC |
+| `rising` | 飙升榜 | `velocity = playCount / max(1, daysSince(publishedAt))` DESC（**历史日均近似**） |
+| `newest` | 新剧榜 | `publishedAt` DESC |
+| `finished` | 完结榜 | `finishStatus = 'FINISHED'` + `playCount` DESC |
+
+> 4 个 `type` 取值（`hot` / `rising` / `newest` / `finished`）**不是 schema 里的枚举**——
+> schema 没有「榜单类型」表/枚举，这里按 `c03` 自身的既有惯例（`/dramas` 示例里的 `sort=hot`）
+> 用小写 ASCII 定稿。`newest` 不用 `new`，避免 `new` 在 TS/Dart 里是关键字。
+
+### 2.2 `/dramas` 的筛选与 `sort` 取值（S0-3b）
+
+```jsonc
+// GET /dramas?categoryId=1&tagId=3&sort=hot&page=1&pageSize=20
+//   categoryId 可选，`category.id`；**不传 = 「全部」**（取消筛选就是不带这个参数，不要传空串）
+//   tagId      可选，`tag.id`；同上
+//   sort       可选，取值见下表；**不传 = `default`**；非法取值 → `10001`（HTTP 400）
+//   page / pageSize 页码型分页（见 §2 顶部示例），`page` 默认 1、`pageSize` 默认 20 上限 100，越界夹取
+// 四个参数**全部可自由组合**（正交）：筛选条件（categoryId/tagId）先过滤，再按 sort 排序，最后分页
+// 响应 = 既有示例：{ "list": [剧卡片], "total", "page", "pageSize" }（**无 totalPages**）
+```
+
+| `sort` | 语义 | 排序口径（**复用 §5.5 的榜单口径，不另立一套**） | schema 依据 |
+|---|---|---|---|
+| `default` | 综合（**默认值**，不传即此值） | `drama.sort` DESC → `drama.publishedAt` DESC → `drama.id` DESC | `drama.sort` / `drama.publishedAt` / `drama.id` |
+| `hot` | 最热 | `playCount` DESC → `id` DESC（= §5.5 热播榜） | `drama.playCount` / `drama.id` |
+| `newest` | 最新 | `publishedAt` DESC → `id` DESC（= §5.5 新剧榜） | `drama.publishedAt` / `drama.id` |
+
+**口径说明（定稿理由，逐条可追溯）**：
+
+- **只定 3 个取值 —— 规格没规定的就不加**。`content_drama_list.yaml` 的 `filter_bar` 只要求
+  「排序切换 + 当前生效条件回显」（`:83-87`，取值枚举本身是它的 `open_questions` `:185`），
+  没有规定具体维度。`rising`（飙升）与 `finished`（完结）是**榜单专有维度**，已有独立入口
+  `GET /rankings`，不在剧场列表里重复；若产品后续要加，直接复用 §5.5 口径的 `rising` / `finished`
+  两个取值即可，**向后兼容、不动现有形态**。
+- **`sort` 参数名与 `drama.sort` 列同名但语义不同**：查询参数 `sort` 是「排序方式」（枚举字符串），
+  `drama.sort` 是运营权重（Int，越大越靠前）。`default` 口径里第一个排序键就是 `drama.sort DESC`。
+- **与后台默认排序故意不同**：后台 `GET /api/admin/content/dramas` 用 `sort DESC, createdAt DESC`
+  （后台关心「最近建的行」）；用户端用 `publishedAt DESC` 做次级键 ——
+  `createdAt` 是建草稿的时间，一部 3 个月前建、今天才上线的剧用 `createdAt` 会被埋掉。
+  两边受众不同，**不视为冲突**；S1-1 实现时不要直接照抄后台的 `orderBy`。
+- **每个取值都追加 `id DESC` 兜底**：前几个排序键会大量相等（`playCount` 相同的剧很多），
+  没有确定性兜底键时 MySQL 的行序不稳定，**翻页会重复/漏项**。`id` 唯一且单调，是 schema 里现成的。
+- 全部排序键都在 `drama` 表内，**不依赖 join**（`categoryName` 只用于返回，不参与排序）。
 
 ## 三、涉及数据表
 
@@ -152,6 +240,9 @@ where: { dramaId, shelfStatus: 'ONLINE' }   // 未过审的新集不展示
 
 MVP 阶段**直接查库排序即可**。榜单数据变化慢，加一层 5 分钟的内存或 Redis 缓存。
 
+> 本表的排序口径**同时是 `/dramas?sort=` 的口径来源**（`hot` / `newest` 直接复用，见 §2.2）。
+> 改这里必须同步改 §2.2，反之亦然 —— 两套口径漂移会出现「榜单第 1 名与最热列表第 1 名不是同一部剧」。
+
 > **飙升榜的确切算法（MVP 用近似，只此一处定义）：**
 >
 > 真正的飙升榜需要「近 7 天播放增量」，而当前 schema 没有播放明细表。
@@ -213,9 +304,20 @@ const dramas = await prisma.drama.findMany({
 - [ ] VIP 到期后（改库模拟）再调，非免费集 `canPlay = false`（验证判定是实时的，不是缓存的）
 - [ ] 用金币解锁某集后，详情接口该集 `canPlay` 立即变 `true`
 - [ ] 剧列表接口在 20 条数据下，SQL 查询次数是常数（不是 1+20）
+- [ ] `?sort=default|hot|newest` 三档都生效；带 `categoryId` / `tagId` 时排序仍正确（筛选与排序正交）
+- [ ] `/dramas?sort=hot` 的第 1 条与 `/rankings?type=hot` 的第 1 条是同一部剧；`sort=newest` 与 `type=newest` 同理
+  （验证 §5.5 与 §2.2 没有口径漂移）
+- [ ] 传非法 `sort=xxx` 返回 `10001` + HTTP 400；不传 `sort` 时按 `default` 排序
 - [ ] `resumeEpisodeId` 与 `play_history` 中的记录一致
 
 ## 八、待确认
 
-1. **榜单是否需要「分类维度」的榜？**（如「都市类热播榜」）MVP 建议只做全站榜
-2. **剧列表默认排序用什么？** 建议 `sort DESC, publishedAt DESC`
+1. **榜单是否需要「分类维度」的榜？**（如「都市类热播榜」）
+   → **S0-3 已按「MVP 只做全站榜」定稿**：`GET /rankings` 不提供 `categoryId` 参数。
+   若 M2 要做，加一个**可选** `categoryId` 即可向后兼容，本接口现有形态不变。
+2. **剧列表默认排序用什么？** → **S0-3b 已定稿**（见 §2.2）：
+   `sort` 可选，缺失即 `default` = `drama.sort DESC, drama.publishedAt DESC, drama.id DESC`；
+   取值枚举 `default` / `hot` / `newest`，非法值 → `10001`（HTTP 400）；
+   `categoryId` / `tagId` / `sort` / 分页四个参数正交可组合。
+   后台 `listDramas` 的 `sort DESC, createdAt DESC` 是后台口径，**两者故意不同**（理由见 §2.2）。
+   若产品后续要在剧场加入 `rising` / `finished`，按 §5.5 口径追加即可，向后兼容。

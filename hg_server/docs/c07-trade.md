@@ -29,14 +29,14 @@
 | POST | `/api/user/trade/vip-orders` | 创建 VIP 订单 `{ planId }` |
 | POST | `/api/user/trade/coin-orders` | 创建金币订单 `{ planId }` |
 | POST | `/api/user/trade/orders/:orderNo/mock-pay` | **【mock】支付成功** |
-| GET | `/api/user/trade/orders` | 我的订单列表 |
+| GET | `/api/user/trade/orders` | 我的订单列表 `?type=VIP\|COIN&page=1&pageSize=20` |
 
 ### 钱包
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/user/trade/coin-account` | 金币余额 |
-| GET | `/api/user/trade/coin-ledger` | 金币流水（分页） |
+| GET | `/api/user/trade/coin-account` | 金币余额（返回单个对象，无参数） |
+| GET | `/api/user/trade/coin-ledger` | 金币流水 `?type=&page=1&pageSize=20` |
 | POST | `/api/user/trade/unlock` | **用金币解锁单集** `{ episodeId }` |
 
 ```jsonc
@@ -44,6 +44,88 @@
 // POST /orders/:no/mock-pay → { "code": 0, "data": { "status": "PAID", "vipExpireAt": "2026-10-28T..." } }
 // POST /unlock          → { "code": 0, "data": { "unlocked": true, "coinCost": 8, "balance": 592 } }
 ```
+
+### 2.1 订单列表 / 金币流水（S0-3 字段级契约）
+
+> 字段的唯一事实来源是 `prisma/schema.prisma`。订单是**一张逻辑列表里混两类表**
+> （`vip_order` / `coin_order`），所以每条带一个派生的 `orderType` 判别字段；
+> 该类型不适用的字段**显式给 `null`，不省略**（s00-common 8.1）。
+
+```jsonc
+// GET /orders?type=VIP&page=1&pageSize=20
+//   type     可选，`VIP` | `COIN`；缺省 = 两类都返回（混排，统一按 `createdAt` DESC）
+//   page     可选，默认 1，越界**夹取**（不是报错）
+//   pageSize 可选，默认 20、上限 100，超出夹取
+// → { "code": 0, "data": { "list": [
+//     { "orderNo": "V20260928153012A1B2", "orderType": "VIP",
+//       "planId": 1, "planName": "会员月卡",
+//       "amountCents": 10000, "status": "PAID", "payChannel": "MOCK",
+//       "paidAt": "2026-09-28T07:31:02.000Z", "createdAt": "2026-09-28T07:30:12.000Z",
+//       "days": 30,
+//       "startAt": "2026-09-28T07:31:02.000Z", "endAt": "2026-10-28T07:31:02.000Z",
+//       "coinAmount": null },
+//     { "orderNo": "C20260928160001C3D4", "orderType": "COIN",
+//       "planId": 2, "planName": "600 金币",
+//       "amountCents": 6000, "status": "CREATED", "payChannel": "MOCK",
+//       "paidAt": null, "createdAt": "2026-09-28T08:00:01.000Z",
+//       "days": null, "startAt": null, "endAt": null,
+//       "coinAmount": 600 } ],
+//   "total": 42, "page": 1, "pageSize": 20 } }
+// 排序：`createdAt DESC`（服务端保证，客户端不重排）
+// 金额 `amountCents` 单位是**分**，App 展示需 /100
+
+// GET /coin-ledger?type=UNLOCK&page=1&pageSize=20
+//   type     可选，取值**逐字来自 `CoinLedgerType`**：
+//            RECHARGE | UNLOCK | REFUND | ADMIN_ADJUST（REFUND 枚举保留、MVP 不产生）
+//   page / pageSize 同 `GET /orders`（默认 1 / 20，夹取，上限 100）
+// → { "code": 0, "data": { "list": [
+//     { "id": 88, "change": -8, "balanceAfter": 592, "type": "UNLOCK",
+//       "refType": "episode", "refId": 12, "remark": null,
+//       "createdAt": "2026-10-05T08:30:00.000Z" } ],
+//   "total": 30, "page": 1, "pageSize": 20 } }
+// 排序：`createdAt DESC`；`change` 正数入账、负数出账；`balanceAfter` 是该笔之后的余额快照
+// 不返回 `userId`（永远是本人；`userId` 不进响应，避免客户端误用）
+```
+
+字段 ↔ `schema.prisma` 对照（订单，`vip_order` / `coin_order` 同名同义列）：
+
+| 响应字段 | schema 出处 |
+|---|---|
+| `orderNo` | `vip_order.order_no` / `coin_order.order_no` |
+| `orderType` | **派生字段**（无对应列）：行来自 `vip_order` → `"VIP"`，来自 `coin_order` → `"COIN"`（拼写与 `UnlockType` 的 `VIP`/`COIN` 一致） |
+| `planId` | `vip_order.plan_id` / `coin_order.plan_id` |
+| `planName` | `vip_plan.name` / `coin_plan.name`（join；同后台 `b06-trade` 的 `planName`） |
+| `amountCents` | `vip_order.amount_cents` / `coin_order.amount_cents`（单位：分） |
+| `status` | `vip_order.status` / `coin_order.status`（`OrderStatus`：`CREATED`/`PAID`/`CANCELLED`） |
+| `payChannel` | `vip_order.pay_channel` / `coin_order.pay_channel`（`PayChannel`：MVP 只有 `MOCK`） |
+| `paidAt` | `vip_order.paid_at` / `coin_order.paid_at`（未支付为 `null`） |
+| `createdAt` | `vip_order.created_at` / `coin_order.created_at` |
+| `days` | `vip_order.days`（下单时快照）；**金币订单恒为 `null`** |
+| `startAt` / `endAt` | `vip_order.start_at` / `vip_order.end_at`（发货后回写）；**金币订单恒为 `null`** |
+| `coinAmount` | `coin_order.coin_amount`（含赠送的到账金币）；**VIP 订单恒为 `null`** |
+
+字段 ↔ `schema.prisma` 对照（流水，`coin_ledger`）：
+
+| 响应字段 | schema 出处 |
+|---|---|
+| `id` | `coin_ledger.id` |
+| `change` | `coin_ledger.change`（正数入账 / 负数出账） |
+| `balanceAfter` | `coin_ledger.balance_after` |
+| `type` | `coin_ledger.type`（`CoinLedgerType` 四个值逐字） |
+| `refType` | `coin_ledger.ref_type`（`VarChar(32)`，**schema 无枚举约束**；文档中确证的取值只有 `UNLOCK` → `"episode"`，见 5.4） |
+| `refId` | `coin_ledger.ref_id`（配合 `refType` 定位业务对象；`UNLOCK` 时是 `episodeId`） |
+| `remark` | `coin_ledger.remark` |
+| `createdAt` | `coin_ledger.created_at` |
+
+```jsonc
+// GET /coin-account        ← 需登录，无请求参数（返回单个对象，不是数组）
+// → { "code": 0, "data": { "balance": 592, "totalRecharged": 600, "totalConsumed": 8 } }
+// 字段 ← coin_account.balance / total_recharged / total_consumed
+// 账户行在 c01-auth 注册时创建，本接口只读；`userId` / `updatedAt` 不进响应
+```
+
+> 范围说明：`04-backend-gap-tickets.md` 的 T0-3 只列了 `coin-ledger`，
+> 但钱包页同时需要 `coin-account` —— 这里一并补齐，字段全部来自 `coin_account`，无凭空字段。
 
 ## 三、涉及数据表
 
@@ -377,3 +459,8 @@ MVP 明确不做这三件事。这避免了资金合规问题。
 
 1. **是否需要「金币充值优惠档」？** `coin_plan.bonusCoin` 字段已预留，MVP 只有一档且 `bonusCoin=0`
 2. **订单是否需要超时关闭？** mock 支付即时成功，暂无必要；接真支付后需加（如 30 分钟未支付自动关闭）
+3. **`RECHARGE` / `ADMIN_ADJUST` 流水的 `refType`/`refId` 该写什么？**
+   schema 里 `ref_type` 是 `VarChar(32)`、无枚举约束，文档目前只确证了 `UNLOCK` → `"episode"`（5.4）。
+   需要拍板一个取值约定（如 `RECHARGE` → `"coin_order"`、`ADMIN_ADJUST` → `"admin_operation_log"`），
+   否则 App 无法做「点流水跳到关联剧集」的解析。**S0-3 未编造**，示例里只给了 `UNLOCK` 一条。
+4. **是否需要按 `status` 筛选订单？** S0-3 只定义了 `type`（`VIP`/`COIN`）+ 分页；App 订单页不需要状态筛选。
