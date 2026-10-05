@@ -33,17 +33,19 @@ flutter build ios --release            # iOS（需 Xcode；真机安装还要签
 
 ## 架构
 
-**现状（2026-10-05）**：**B0 批次已落地** —— 技术选型与分层已定，代码骨架与可联调链路已就位：
+**现状（2026-10-05）**：**B0 / B1 / B2 三批已落地** —— 技术选型与分层已定，可联调链路已就位：
 
 - 选型（D9）：**GetX**（路由 + 状态，页面按 `logic / view / state` 组合）+ **Dio + Retrofit** + **`video_player`**；
   目标平台 **只做 iOS / Android**（D10）。落地约定见 `docs/05-app-tech-decisions.md`。
-  ⚠️ **落地状态要分清**：GetX / Dio / Retrofit / json_annotation / shared_preferences **已在 `pubspec.yaml`**；
-  **`video_player` 尚未加依赖** —— 它目前只在文档里「选定」。**B2 播放页开工前必须先加依赖**，
-  否则 `import 'package:video_player/video_player.dart'` 直接编译失败。
+  ⚠️ **落地状态要分清**：GetX / Dio / Retrofit / json_annotation / shared_preferences /
+  **`video_player`（2.11.1，B2 前置时加入）** 均**已在 `pubspec.yaml`**。
+  加 `video_player` 已实测**不会**扰动上面那对锁定（它只依赖
+  `video_player_platform_interface` / `flutter`，不涉及 analyzer / source_gen）。
 - `lib/core/`：`theme`（夜魅令牌 → `ThemeData`）、`network`（信封拆解 / 拦截器 / Retrofit 接口）、
   `router`、`storage`、`session`（全局登录态与 20003 统一登出）、`di`（依赖装配）、`widgets`。
 - `lib/modules/`：主壳 4 Tab（**推荐 / 剧场 / 榜单 / 我的**，D2 已定）+ **启动页 / 登录 / 注册 / 设置**
-  （这四页对应后端 c01-auth，**是当前唯一能真联调的链路**）；剧场/榜单/推荐为占位（等 c03/c04/c05）。
+  —— 这四页已接真实 c01-auth；**剧场 / 榜单 / 剧详情（B1）、推荐流 / 播放 / 选集 / 观看历史（B2）
+  也已接真实 c03/c04/c05**，不再是占位。
 - **业务规则的事实来源是 `docs/specs/`**：23 份页面设计规格（含状态与验收标准），
   改页面前先读对应规格；开工会话的记录在 `docs/01`–`docs/07`。
 - ⚠️ 本机 `flutter`/`dart` 需要写 `~/flutter/bin/cache`（工作区外），在受限沙箱下需授权才能运行。
@@ -55,8 +57,10 @@ flutter build ios --release            # iOS（需 Xcode；真机安装还要签
 
 **后端地址走编译期注入**：`--dart-define=API_BASE_URL=...`；未注入时按平台回退
 （Android 模拟器 `10.0.2.2:3200`、iOS 模拟器 `localhost:3200`，见 `lib/core/constants/app_config.dart`）。
-前缀 `/api` 原样保留（**没有 rewrite**）。当前只有 c01-auth（注册/登录/续签/登出）与
-`POST /api/user/upload/sts` 可用，其余 C 端接口会 404 —— 这不是 App 的 bug，见 `docs/03`、`docs/04`。
+前缀 `/api` 原样保留（**没有 rewrite**）。C 端已可用：c01-auth（注册/登录/续签/登出）、
+`POST /api/user/upload/sts`、**c03-content（分类/标签/剧列表/详情/榜单）**、
+**c04-feed（推荐流）**、**c05-play（凭证/播放列表/密钥/观看历史）** —— 均已在服务端注册。
+其余（c02-account / c06-interaction / c07-trade / c08-search）尚未实现，调用会 404 —— 那不是 App 的 bug，见 `docs/03`、`docs/04`。
 
 **目标平台：只做 android / ios（D10，2026-10-05 定）**。`.metadata` 里虽然有 web 平台目录，
 但**web 已排除**：Chrome 不原生支持 HLS，加密播放需要另一套实现。因此

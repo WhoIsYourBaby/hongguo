@@ -166,10 +166,15 @@ interactions:
     preconditions: ["存在下一条"]
     behavior: "切到下一条剧；若该条已有凭证直接用，否则先 loading"
     feedback: "切换动效 + 立即起播"
+  # ⚠️ 勘误（2026-10-05，B2 实施时发现）：本条原写「显示/隐藏控制层，**不改变播放状态**」，
+  #    与本文件 `page_structure.video_stage.required_actions` 的「**点击暂停/播放**」，
+  #    以及视觉稿 `design/od/feed_home.html` 的 `act="toggle"` **三者互相矛盾**。
+  #    三者中两条支持「点击 = 暂停/播放」，且 D1（全屏沉浸式一屏一剧）的交互惯例
+  #    也是「点一下暂停」，故按「暂停/播放」定案；信息区/互动栏按稿子**常驻**。
   - trigger: "点击画面"
     preconditions: []
-    behavior: "显示/隐藏控制层，不改变播放状态"
-    feedback: "控制层显隐"
+    behavior: "暂停 / 播放当前剧集（不切剧、不改进度）"
+    feedback: "播放状态切换 + 播放/暂停图标"
   - trigger: "点赞 / 收藏"
     preconditions: ["已登录"]
     behavior: "集维度点赞、剧维度收藏；用响应计数更新 UI"

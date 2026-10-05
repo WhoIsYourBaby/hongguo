@@ -6,6 +6,10 @@ import '../../modules/auth/register/register_logic.dart';
 import '../../modules/auth/register/register_view.dart';
 import '../../modules/drama_detail/drama_detail_logic.dart';
 import '../../modules/drama_detail/drama_detail_view.dart';
+import '../../modules/play/play_history_logic.dart';
+import '../../modules/play/play_history_view.dart';
+import '../../modules/play/play_player_logic.dart';
+import '../../modules/play/play_player_view.dart';
 import '../../modules/settings/settings_logic.dart';
 import '../../modules/settings/settings_view.dart';
 import '../../modules/shell/shell_view.dart';
@@ -14,6 +18,7 @@ import '../../modules/splash/splash_view.dart';
 import '../network/account_api.dart';
 import '../network/auth_api.dart';
 import '../network/content_api.dart';
+import '../network/play_api.dart';
 import '../session/session_controller.dart';
 import 'app_routes.dart';
 
@@ -82,6 +87,29 @@ class AppPages {
         );
       }),
     ),
-    // ── 后续批次：B1 起把剧场/榜单/详情/播放/付费等页登记在这里 ──
+    // ── B2（S2）──
+    // 播放页：`dramaId` / `episodeId` 由 logic 自己读 `Get.parameters`，binding 不传参。
+    // `engine` / `isLoggedIn` 走生产默认值（`VideoPlaybackEngine` + `SessionController`）。
+    GetPage(
+      name: AppRoutes.play,
+      page: () => const PlayPlayerView(),
+      binding: BindingsBuilder(() {
+        Get.lazyPut<PlayPlayerLogic>(
+          () => PlayPlayerLogic(
+            api: Get.find<PlayApi>(),
+            contentApi: Get.find<ContentApi>(),
+          ),
+        );
+      }),
+    ),
+    GetPage(
+      name: AppRoutes.history,
+      page: () => const PlayHistoryView(),
+      binding: BindingsBuilder(() {
+        Get.lazyPut<PlayHistoryLogic>(
+          () => PlayHistoryLogic(api: Get.find<PlayApi>()),
+        );
+      }),
+    ),
   ];
 }
