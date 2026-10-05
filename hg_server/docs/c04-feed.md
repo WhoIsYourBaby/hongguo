@@ -203,7 +203,8 @@ const watched = await prisma.playHistory.findMany({
 
 ```ts
 private padFirstPage(fromPool: ScoredDrama[], limit: number): ScoredDrama[] {
-  if (fromPool.length >= limit || fromPool.length === 0) return fromPool;
+  // ⚠️ 池里只有 **1 部剧**时不填充 —— 见下方「为什么 1 部剧不填充」
+  if (fromPool.length >= limit || fromPool.length <= 1) return fromPool;
 
   // 从池内循环补足。会重复，但池子本身就小，且只发生在首屏
   const padded = [...fromPool];
@@ -214,9 +215,20 @@ private padFirstPage(fromPool: ScoredDrama[], limit: number): ScoredDrama[] {
 }
 ```
 
+**为什么 1 部剧不填充**（2026-10-05 定稿）：填充的目的是「几部剧混排时首屏不至于稀疏」——
+它的前提是**池里至少有 2 部不同的剧**可轮换。只有 1 部剧时循环填充会把同一部剧重复 `limit` 次，
+正是本节下面明确批评的「反复推同样的内容，比直接说『没有更多』更伤体验」。
+所以 1 部剧时**如实返回 1 条** + `nextCursor: null` + `hasMore: false`。
+
+> 该口径同时与 [`hg_app/docs/04-backend-gap-tickets.md`](../../hg_app/docs/04-backend-gap-tickets.md)
+> 的 S1 c04 验收一致（「内容只有 1 部剧时第一页返回 1 条、`nextCursor` 为 null」）——
+> 两处原先冲突（本节代码块原为 `=== 0`），已在本版统一。
+
 **边界**：
 
 - `fromPool` 为空（内容库一部剧都没有）→ **返回空列表，不要造数据**
+- `fromPool` 只有 1 部剧 → **不填充**，如实返回 1 条（理由见上）
+- `fromPool` ≥ 2 部剧且少于 `limit` → 循环填充到 `limit`（验收用例：3 部剧 + `limit=10` 首屏有填充）
 - 填充项**绝不写进游标** —— 用户滑到第二页就结束（`nextCursor: null`）
 
 #### 明确不做：内容看完后「循环推荐」
