@@ -1,0 +1,267 @@
+document:
+  type: ui_page_spec
+  version: "1.0"
+  language: zh-CN
+  page_id: "play_player"
+  source_file: null
+  spec_source: "hg_server/docs/c05-play.md（播放与付费闸门）+ c06-interaction.md（点赞/收藏/评论/举报）"
+
+scope:
+  product: "红果短剧"
+  flavor: "C 端 App"
+  platform: "mobile"
+  route: "/play?episodeId=:id（可携带 dramaId 与起始进度）"
+  page_name: "播放页"
+  design_system: "视觉表现由外部新设计系统决定；本规格只约束功能、信息、状态、交互与导航。"
+
+redesign_principle:
+  goal: "全屏竖屏沉浸播放，把手势与轻互动留在屏幕上，把付费与选集留在一次点击之内。"
+  immutable:
+    - "播放地址必须来自播放凭证接口，**客户端不得缓存播放列表**（响应带 no-store，且每次请求都会重跑付费闸门，c05-play.md:1034）"
+    - "播放列表与密钥请求**不带 Authorization**，凭证只在 query token（c05-play.md:88-98）"
+    - "密钥是 16 字节裸二进制，由播放器按 m3u8 里的 URI 自动请求，**客户端不得预取或转存**（c05-play.md:378-391,441-449)"
+    - "「是否看完」由客户端判定：progressMs / durationMs > 0.9（c05-play.md:1039-1042）"
+    - "进度上报节流 5 秒一次；服务端对同一 (userId, dramaId) 3 秒内静默丢弃，**上报失败不得打断播放**（c05-play.md:856-869）"
+    - "会员到期或内容下架时：**当前集允许播完**，下一集重新过闸门（c05-play.md:1008-1037）"
+    - "nextEpisodeId 为 null 表示已看完，**不得再请求下一集**（c05-play.md:145-168）"
+    - "点赞是集维度、收藏是剧维度；写接口返回的计数直接用于更新 UI"
+    - "**连播到付费集之前给一次轻提示**（D7 已定：不做批量解锁、批量语义交给 VIP；此提示用于缓解「逐集解锁」的突然打断）"
+    - "文档未定义的播放能力一律不做：清晰度/多码率、下载离线缓存、倍速、投屏、弹幕（02-接口契约要点第四节）"
+  allowed:
+    - "控件布局与手势集合、选集与互动面板的形态、上下滑换剧（D1 已定：沉浸式）"
+    - "轻提示的形态与出现时机（提前量、是否可关闭）"
+
+user_goal:
+  primary: "流畅看完当前这一集，并自动接着看下一集"
+  secondary:
+    - "点赞 / 收藏 / 发评论 / 举报"
+    - "切换到任意一集"
+    - "撞到付费集时完成解锁或开通会员"
+
+entry_and_context:
+  entry_points:
+    - "剧详情页点击某集（携带 dramaId、episodeId）"
+    - "推荐流直接起播（若 D1 采用沉浸式）"
+    - "观看历史条目（携带 resumeProgressMs）"
+    - "收藏列表 / 搜索结果的剧卡片"
+  route_arguments:
+    - name: "episodeId"
+      meaning: "要播放的集 ID；必填"
+    - name: "dramaId"
+      meaning: "所属剧 ID；用于收藏（剧维度）与进度上报"
+    - name: "startPositionMs"
+      meaning: "起始播放位置，来自续播记录；缺省从 0 开始"
+  prerequisites:
+    - "无（匿名可播免费集）；登录后才可上报进度、点赞、收藏、评论"
+    - "集必须已上线且已过审，否则 20801；切片必须 READY，否则 20802"
+
+data_model:
+  inputs:
+    - name: "episodeId"
+      type: "number"
+      required: true
+    - name: "progressMs / durationMs"
+      type: "number"
+      required: true
+      validation: "progressMs ≥ 0、durationMs > 0、progressMs ≤ durationMs，否则 10001"
+  displayed_data:
+    - name: "epNo"
+    - name: "durationMs"
+      note: "服务端解析 m3u8 的 EXTINF 累加得出；客户端以播放器实际时长为准做兜底"
+    - name: "playUrl"
+      note: "指向**本服务**的播放列表代理地址（带 query token），有效期 2 小时；为 null 时表示付费墙"
+    - name: "expiresAt"
+      note: "凭证过期时间，用于提示与重签"
+    - name: "canPlay"
+    - name: "nextEpisodeId"
+      note: "下一集（已上线已过审的最近一集），null 表示已看完；**它不代表可播**"
+    - name: "paywall"
+      note: "canPlay 为 false 时的付费墙数据，由 play_paywall_sheet 承接"
+    - name: "点赞态 likeCount、收藏态 favoriteCount、评论数 commentCount"
+  mutations:
+    - "GET /api/user/play/episodes/:id（获取凭证，可选登录）"
+    - "POST /api/user/play/history（进度上报，需登录，5 秒节流）"
+    - "POST /api/user/interaction/likes / DELETE /likes/:episodeId（点赞集）"
+    - "POST /api/user/interaction/favorites / DELETE /favorites/:dramaId（收藏剧）"
+    - "GET /api/user/interaction/comments?episodeId=&cursor=（评论列表）"
+    - "POST /api/user/interaction/reports（举报）"
+
+page_structure:
+  - id: "video_surface"
+    purpose: "全屏竖屏播放区域"
+    visibility: "始终"
+    required_content: ["视频画面", "加载/缓冲指示", "点击唤起的控制层"]
+    required_actions: ["播放/暂停", "拖动进度", "唤出或隐藏控制层"]
+  - id: "control_layer"
+    purpose: "播放控制与时间信息"
+    visibility: "点击画面后显示，数秒无操作后自动隐藏"
+    required_content: ["返回", "剧名与当前集号", "进度条与当前/总时长", "播放暂停"]
+    required_actions: ["返回上一页", "拖动进度", "播放暂停"]
+  - id: "side_actions"
+    purpose: "轻互动入口"
+    visibility: "控制层显示时，或常驻（依设计系统）"
+    required_content: ["点赞（集）与计数", "收藏（剧）", "评论入口与计数", "选集", "更多（含举报）"]
+    required_actions: ["点赞/取消点赞", "收藏/取消收藏", "打开评论面板", "打开选集面板", "打开举报弹窗"]
+  - id: "paywall_overlay"
+    purpose: "付费闸门承接"
+    visibility: "canPlay == false"
+    required_content: ["由 play_paywall_sheet 规格定义"]
+    required_actions: ["金币解锁", "开通会员", "去充值"]
+  - id: "episode_end_overlay"
+    purpose: "一集结束时的去向"
+    visibility: "播放到结尾或 progressMs/durationMs > 0.9"
+    required_content:
+      - "nextEpisodeId 非 null：倒计时自动播放下一集 + 取消/立即播放"
+      - "nextEpisodeId 为 null：已看完提示 + 返回剧详情或重看"
+    required_actions: ["立即播放下一集", "取消自动播放", "返回"]
+  - id: "comment_sheet"
+    purpose: "集维度评论"
+    visibility: "由评论入口打开"
+    required_content: ["由 interaction_comment_sheet 规格定义"]
+    required_actions: []
+  - id: "episode_picker_sheet"
+    purpose: "切集"
+    visibility: "由选集入口打开"
+    required_content: ["由 play_episode_picker 规格定义"]
+    required_actions: []
+
+states:
+  - id: "initial_loading"
+    trigger: "进入页面并请求播放凭证"
+    required_behavior: ["展示封面或黑底 + loading", "此时不展示控制层之外的互动数据（计数可能尚未返回）"]
+  - id: "ready"
+    trigger: "凭证返回 canPlay == true 且 playUrl 非 null"
+    required_behavior: ["用 playUrl 初始化播放器", "若带 startPositionMs 则从该位置起播", "播放器自动请求 m3u8 与密钥，客户端不干预"]
+  - id: "playing"
+    trigger: "开始播放"
+    required_behavior: ["每 5 秒上报一次进度（需登录）", "上报失败静默重试，不弹错、不暂停"]
+  - id: "buffering"
+    trigger: "播放器缓冲"
+    required_behavior: ["展示缓冲指示", "互动按钮仍可用"]
+  - id: "paused"
+    trigger: "用户暂停或切后台"
+    required_behavior: ["暂停播放", "切后台时停止上报（避免无效请求）"]
+  - id: "paywall"
+    trigger: "凭证返回 canPlay == false"
+    required_behavior: ["播放器不初始化或不继续，直接展示付费墙面板", "**不得把付费墙当错误弹 toast**"]
+  - id: "pre_paywall_hint"
+    trigger: "当前集接近播完，且下一集需要付费（nextEpisodeId 对应的集 canPlay 为 false）"
+    required_behavior:
+      - "在撞墙**之前**给一次轻提示（不遮挡画面主体、不打断播放）"
+      - "提示说明「下一集需要付费」，并给出会员与金币解锁两个去向"
+      - "**不得**在提示里直接扣费或自动解锁（避免静默付费）"
+      - "用户忽略提示时，本集播完仍正常进入付费墙态"
+      - "同一集只提示一次，不重复打扰"
+  - id: "guest"
+    trigger: "未登录"
+    required_behavior: ["免费集正常播放", "点赞/收藏/评论/进度上报触发登录流程", "登录后回到本页并续做原动作、补一次进度上报"]
+  - id: "error_not_playable"
+    trigger: "code == 20801"
+    required_behavior: ["提示本集已下架或不存在", "提供返回剧详情或上一页", "不重复重试同一集"]
+  - id: "error_not_ready"
+    trigger: "code == 20802"
+    required_behavior: ["提示「视频处理中，请稍后再试」——这是正常状态而非故障（c05-play.md:834-836）"]
+  - id: "error_token_expired"
+    trigger: "播放器请求播放列表被拒（20804/20805）或播放列表请求 401/403"
+    required_behavior: ["自动重新获取播放凭证并续播", "重签仍失败时提示「播放凭证已过期，请重试」并保留进度", "不得写入日志或上报的 URL 中含 token"]
+  - id: "error_network"
+    trigger: "网络异常或 5xx"
+    required_behavior: ["保留当前进度", "提供重试", "重试成功后从上次进度继续"]
+  - id: "ended"
+    trigger: "进度比 > 0.9 或播放器到达结尾"
+    required_behavior: ["标记本集已看完", "nextEpisodeId 非 null 时进入 episode_end_overlay 的自动连播", "nextEpisodeId 为 null 时展示已看完并停止请求"]
+  - id: "app_backgrounded"
+    trigger: "应用切后台"
+    required_behavior: ["按平台策略暂停或继续音频", "暂停进度上报"]
+
+interactions:
+  - trigger: "点击画面"
+    preconditions: []
+    behavior: "显示或隐藏控制层；不做播放状态切换"
+    feedback: "控制层显隐"
+  - trigger: "播放/暂停"
+    preconditions: []
+    behavior: "控制播放器；暂停时立即上报一次进度"
+    feedback: "图标与画面状态变化"
+  - trigger: "拖动进度"
+    preconditions: ["canPlay == true"]
+    behavior: "seek 到目标位置；**可能触发重新拉取播放列表，从而再次过闸门**（会员到期后此刻被拦是正确行为）"
+    feedback: "被拦时展示付费墙而非报错"
+  - trigger: "点赞/取消点赞"
+    preconditions: ["已登录"]
+    behavior: "调用集维度点赞接口，响应里的 likeCount 直接更新 UI"
+    feedback: "图标变化 + 计数据服务端返回更新；失败回滚"
+  - trigger: "收藏/取消收藏"
+    preconditions: ["已登录"]
+    behavior: "调用剧维度收藏接口；在播放器里收藏的也是整部剧"
+    feedback: "同上"
+  - trigger: "打开选集中点选某集"
+    preconditions: ["目标集在已加载的剧集列表内"]
+    behavior: "切换 episodeId 并重新获取凭证；加锁集在切换后由付费墙承接"
+    feedback: "播放器切换；必要时展示付费墙"
+  - trigger: "播放到结尾"
+    preconditions: ["nextEpisodeId 非 null"]
+    behavior: "倒计时后自动请求下一集凭证并播放；下一集需要付费时展示付费墙"
+    feedback: "倒计时与自动切换；付费墙面板"
+  - trigger: "接近本集结尾且下一集需要付费"
+    preconditions: ["已预取到下一集凭证且其 canPlay 为 false"]
+    behavior: "展示一次轻提示（D7 配套）说明下一集需要付费，并给会员/金币解锁两个去向"
+    feedback: "轻提示出现；不自动扣费、不自动解锁；忽略后仍正常进入付费墙"
+  - trigger: "未登录点击点赞/收藏/评论"
+    preconditions: ["未登录"]
+    behavior: "跳转登录，携带 redirect 回本页与 intent；登录成功后自动续做"
+    feedback: "登录流程；成功后回到本页且状态同步"
+  - trigger: "退出页面"
+    preconditions: ["播放中"]
+    behavior: "停止播放、立即上报一次最终进度（需登录）"
+    feedback: "无"
+
+navigation:
+  - action: "返回"
+    destination: "上一页（剧详情 / 信息流 / 历史）"
+    arguments: []
+    return_value: "返回后上一页应刷新续播位置与收藏态"
+  - action: "打开评论"
+    destination: "评论面板（本页内的浮层）"
+    arguments: ["episodeId"]
+    return_value: "关闭后刷新评论数与点赞态"
+  - action: "打开选集"
+    destination: "选集面板（本页内的浮层）"
+    arguments: ["dramaId", "currentEpisodeId"]
+    return_value: "选择后切换播放"
+  - action: "举报"
+    destination: "举报弹窗"
+    arguments: ["targetType 为 EPISODE 或 DRAMA"]
+    return_value: "无"
+  - action: "付费墙内的充值/登录"
+    destination: "金币充值页 / 登录页"
+    arguments: []
+    return_value: "返回后重新获取凭证并续播"
+
+acceptance_criteria:
+  - "免费集匿名可播放；付费集不初始化播放器而是直接展示付费墙"
+  - "客户端不向播放列表或密钥接口添加 Authorization 头，且密钥不被落盘或转存"
+  - "播放列表不被客户端缓存（每次播放都重新请求）"
+  - "播放中每 5 秒上报一次进度；连续上报被服务端静默丢弃时播放不受影响"
+  - "拖动进度导致播放列表重新请求时，若此时已不再有权观看，则出现付费墙而不是黑屏或错误弹窗"
+  - "会员在播放中途到期，当前集能播完；切到下一集时被拦"
+  - "nextEpisodeId 为 null 时不发起下一次凭证请求，展示已看完"
+  - "进度比 > 0.9 时被判定为看完"
+  - "凭证过期后能自动重签并续播，且 playUrl 不出现在任何日志、埋点或可复制文本中"
+  - "未登录时点赞/收藏先走登录，登录成功后回到本页并完成原动作"
+  - "服务端返回 20802 时展示「视频处理中」而非错误提示"
+  - "下一集需要付费时，在撞墙之前出现过一次轻提示，且该提示不产生任何扣费"
+  - "同一集只出现一次付费轻提示"
+  - "页面不出现清晰度、倍速、下载、弹幕、投屏入口"
+
+assumptions:
+  - "进程内保留最近一次凭证，用于同一次的续播与重签，但不写磁盘"
+  - "进度上报以播放器 tick 计时 5 秒触发，且暂停/退出时补报一次"
+  - "自动连播默认开启，倒计时时长由设计系统决定"
+
+open_questions:
+  - "D1 未定：是否支持上下滑切换「下一部剧」（沉浸式信息流的核心手势）"
+  - "D5 未定：从推荐流进入时是否直接起播（决定本页是否需要剧详情作为中转）"
+  - "D13 未定：手势集合是否包含双击点赞、长按倍速；**倍速后端无任何支持，纯客户端能力**"
+  - "是否展示播放量/点赞数等计数（接口有 likeCount，drama 侧有 playCount，但播放页取哪个字段未定）"
+  - "影片结尾自动播放下一集的倒计时秒数与是否可关闭为默认行为，需产品确认"

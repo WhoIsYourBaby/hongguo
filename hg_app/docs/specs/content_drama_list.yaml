@@ -1,0 +1,188 @@
+document:
+  type: ui_page_spec
+  version: "1.0"
+  language: zh-CN
+  page_id: "content_drama_list"
+  source_file: null
+  spec_source: "hg_server/docs/c03-content.md（分类/标签/剧列表）"
+
+scope:
+  product: "红果短剧"
+  flavor: "C 端 App"
+  platform: "mobile"
+  route: "底部 Tab「剧场」"
+  page_name: "剧场（剧库）"
+  design_system: "视觉表现由外部新设计系统决定；本规格只约束功能、信息、状态、交互与导航。"
+
+redesign_principle:
+  goal: "用分类 + 标签 + 排序三个维度，让用户在两次点击内找到想看的内容。"
+  immutable:
+    - "只返回已上线且已过审的剧（客户端不做过滤，但要接受列表为空）"
+    - "列表是**页码分页**：请求 page/pageSize，响应读 `data.page` 与 `data.list`"
+    - "`pageSize` 上限 100、默认 20；越界由服务端**夹取**且不报错，响应回显夹取后的值"
+    - "筛选条件变化必须回到第 1 页，且**只有最新一次请求的结果允许写回列表**"
+    - "未登录也能浏览（可选登录接口）；分类与标签接口是公开的"
+    - "列表项不含播放地址，也**不含单集定价**（定价在剧详情返回）"
+  allowed:
+    - "分类的呈现方式（顶部横向标签 / 侧边抽屉）、标签与排序的入口层级、卡片密度与栅格列数"
+
+user_goal:
+  primary: "按分类或标签找到想看的剧"
+  secondary:
+    - "按热播/最新等维度排序浏览"
+
+entry_and_context:
+  entry_points: ["底部 Tab 点击「剧场」", "分类页返回", "搜索无结果时跳转"]
+  route_arguments:
+    - name: "categoryId"
+      meaning: "可选，外部跳转时预选分类"
+  prerequisites:
+    - "无"
+
+data_model:
+  inputs:
+    - name: "categoryId"
+      type: "number"
+      required: false
+    - name: "tagId"
+      type: "number"
+      required: false
+    - name: "sort"
+      type: "string"
+      required: false
+      note: "排序方式；**完整取值枚举文档未定义**（文档示例为 hot），需后端补契约"
+    - name: "page / pageSize"
+      type: "number"
+      required: true
+      validation: "page ≥ 1；pageSize 默认 20，上限 100"
+  displayed_data:
+    - name: "分类列表"
+      note: "公开接口；只返回 ENABLED。⚠️ 响应字段结构文档未定义（T0-3）"
+    - name: "标签列表"
+      note: "同上"
+    - name: "剧卡片"
+      fields: ["id", "title", "cover", "description", "categoryName", "totalEpisodes", "freeEpisodeCount", "playCount", "favoriteCount", "likeCount", "finishStatus"]
+    - name: "分页信息"
+      fields: ["total", "page", "pageSize"]
+  mutations:
+    - "GET /api/user/content/categories"
+    - "GET /api/user/content/tags"
+    - "GET /api/user/content/dramas?categoryId&tagId&sort&page&pageSize"
+
+page_structure:
+  - id: "app_bar"
+    purpose: "页面标题与搜索入口"
+    visibility: "始终"
+    required_content: ["标题「剧场」", "搜索入口（可选）"]
+    required_actions: ["进入搜索页"]
+  - id: "category_bar"
+    purpose: "一级分类筛选"
+    visibility: "分类非空"
+    required_content: ["「全部」+ 各分类", "当前选中态"]
+    required_actions: ["选择分类（可取消选择）"]
+  - id: "filter_bar"
+    purpose: "标签与排序"
+    visibility: "始终"
+    required_content: ["标签筛选入口（可多选或单选，产品定）", "排序切换", "当前生效条件回显"]
+    required_actions: ["选择标签", "切换排序", "清除筛选"]
+  - id: "drama_grid"
+    purpose: "剧卡片列表"
+    visibility: "数据非空"
+    required_content: ["封面", "标题", "集数与免费集数说明", "连载状态", "播放量与收藏数"]
+    required_actions: ["点击进入剧详情", "上滑加载更多", "下拉刷新"]
+  - id: "empty_state"
+    purpose: "筛选结果为空"
+    visibility: "total 为 0"
+    required_content: ["说明：该条件下暂无内容", "清除筛选的入口"]
+    required_actions: ["清除筛选", "下拉刷新"]
+  - id: "loading_more_footer"
+    purpose: "翻页反馈"
+    visibility: "已加载页数 < 总页数"
+    required_content: ["加载中指示", "没有更多时的文案"]
+    required_actions: []
+
+states:
+  - id: "initial_loading"
+    trigger: "首次进入"
+    required_behavior: ["展示栅格骨架", "分类未返回时筛选条禁用"]
+  - id: "success"
+    trigger: "code == 0"
+    required_behavior: ["渲染卡片", "记录服务端回显的 page/pageSize 作为当前状态"]
+  - id: "empty"
+    trigger: "list 为空且 total 为 0"
+    required_behavior: ["展示 empty_state", "不保留上一筛选的卡片（避免误认为筛选无效）"]
+  - id: "loading_more"
+    trigger: "滚动到底部"
+    required_behavior: ["追加而不是替换列表", "同一时刻只允许一个翻页请求"]
+  - id: "no_more"
+    trigger: "已加载 page × pageSize ≥ total"
+    required_behavior: ["展示「没有更多了」", "不再触发翻页请求"]
+  - id: "refreshing"
+    trigger: "下拉刷新"
+    required_behavior: ["回到第 1 页重新请求", "保留当前筛选条件", "刷新失败时保留旧列表并提示"]
+  - id: "filter_changed"
+    trigger: "切换分类/标签/排序"
+    required_behavior: ["page 重置为 1", "清空旧列表再填充（或标记为加载中）", "**丢弃此前未返回请求的结果**（迟到的响应不得覆盖新列表）"]
+  - id: "guest"
+    trigger: "未登录"
+    required_behavior: ["正常展示列表（接口为可选登录）", "卡片上的个性化字段若为 null 则不展示该项，不显示为 0"]
+  - id: "error"
+    trigger: "网络异常或 5xx"
+    required_behavior: ["保留已加载内容", "提供重试", "首屏失败时展示整页错误态"]
+
+interactions:
+  - trigger: "切换分类"
+    preconditions: ["分类已加载"]
+    behavior: "携带新的 categoryId 重新请求第 1 页；categoryId 可取消"
+    feedback: "选中态变化 + 列表重置为骨架"
+  - trigger: "切换标签"
+    preconditions: []
+    behavior: "携带 tagId 重新请求第 1 页"
+    feedback: "同上"
+  - trigger: "切换排序"
+    preconditions: []
+    behavior: "携带 sort 重新请求第 1 页"
+    feedback: "同上"
+  - trigger: "上滑加载更多"
+    preconditions: ["还有下一页", "当前无进行中的翻页请求"]
+    behavior: "请求 page+1 并追加"
+    feedback: "底部加载指示；到底后展示「没有更多了」"
+  - trigger: "下拉刷新"
+    preconditions: []
+    behavior: "重新请求第 1 页，保留筛选条件"
+    feedback: "刷新指示器"
+  - trigger: "点击卡片"
+    preconditions: []
+    behavior: "进入剧详情"
+    feedback: "页面跳转"
+
+navigation:
+  - action: "点击剧卡片"
+    destination: "剧详情页"
+    arguments: ["dramaId"]
+    return_value: "返回后保留筛选与滚动位置"
+  - action: "点击搜索入口"
+    destination: "搜索页"
+    arguments: []
+    return_value: "无"
+
+acceptance_criteria:
+  - "切换任一筛选条件后，列表回到第 1 页且旧数据不残留"
+  - "连续快速切换筛选时，只有最后一次请求的结果被渲染（迟到的响应必须被丢弃）"
+  - "某筛选结果为空时展示空态并给出清除筛选入口"
+  - "滚动到底部只追加不替换，且不重复请求同一页"
+  - "服务端返回的 page 与请求不一致（夹取）时，客户端以服务端回显值为准"
+  - "未登录状态下能正常拿到列表，且不会因为个性化字段为 null 而显示 0"
+  - "首屏加载失败展示整页错误态；翻页失败不影响已加载内容"
+  - "卡片不出现播放按钮或播放地址"
+
+assumptions:
+  - "分类为单选且可取消（默认「全部」）"
+  - "标签为单选；多选是否需要由产品定"
+  - "卡片采用两列栅格（视觉由设计系统定）"
+
+open_questions:
+  - "T0-3：categories / tags 的响应字段与 dramas 的 sort 取值枚举未定义，契约补齐前无法锁定模型"
+  - "是否需要「筛选结果数」或「已选条件」摘要条"
+  - "D3 未定：本页是否属首版范围"
+  - "分类为空（运营未配置）时是否要展示兜底文案"

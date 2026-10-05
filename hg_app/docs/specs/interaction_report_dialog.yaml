@@ -1,0 +1,154 @@
+document:
+  type: ui_page_spec
+  version: "1.0"
+  language: zh-CN
+  page_id: "interaction_report_dialog"
+  source_file: null
+  spec_source: "hg_server/docs/c06-interaction.md 5.6/5.7（举报防重复、不能举报自己）"
+
+scope:
+  product: "红果短剧"
+  flavor: "C 端 App"
+  platform: "mobile"
+  route: "弹层：可从评论、播放页、剧详情唤起"
+  page_name: "举报"
+  design_system: "视觉表现由外部新设计系统决定；本规格只约束功能、信息、状态、交互与导航。"
+
+redesign_principle:
+  goal: "让用户三次点击内完成举报，同时避免误报与刷报。"
+  immutable:
+    - "举报目标是**三类之一**：评论（COMMENT）、剧（DRAMA）、集（EPISODE）"
+    - "同一用户对同一目标只能举报一次；重复由服务端唯一索引拒绝并返回 20903（**客户端不要先查再插**）"
+    - "不能举报自己的评论（20904）"
+    - "目标不存在时返回 20905"
+    - "举报需登录"
+    - "举报原因（reason）与补充描述（description）长度有限制（reason ≤ 64，description ≤ 512）"
+    - "举报后没有「进度跟踪」能力：无查询自己举报记录的接口"
+  allowed:
+    - "原因选项的呈现（列表/单选）、弹层形态、是否强制填写补充描述"
+
+user_goal:
+  primary: "举报违规内容"
+  secondary: []
+
+entry_and_context:
+  entry_points:
+    - "评论项的「举报」操作"
+    - "播放页的「更多 → 举报」"
+    - "剧详情页的「举报本剧」"
+  route_arguments:
+    - name: "targetType"
+      meaning: "COMMENT / DRAMA / EPISODE"
+      validation: "必须是三个枚举值之一"
+    - name: "targetId"
+      meaning: "目标 ID；评论举报时为评论 ID"
+  prerequisites:
+    - "已登录；未登录先登录后回到本弹层"
+
+data_model:
+  inputs:
+    - name: "reason"
+      type: "string"
+      required: true
+      validation: "非空，长度 ≤ 64"
+    - name: "description"
+      type: "string"
+      required: false
+      validation: "≤ 512"
+  displayed_data:
+    - name: "原因选项集合"
+      note: "客户端提供的固定选项；后端只存字符串，不校验取值"
+    - name: "目标摘要"
+      note: "如「举报这条评论」「举报本剧」，便于用户确认"
+  mutations:
+    - "POST /api/user/interaction/reports，请求 {targetType, targetId, reason, description?}"
+
+page_structure:
+  - id: "dialog_header"
+    purpose: "说明举报对象"
+    visibility: "始终"
+    required_content: ["标题「举报」", "被举报对象摘要"]
+    required_actions: ["关闭弹层"]
+  - id: "reason_picker"
+    purpose: "选择原因"
+    visibility: "始终"
+    required_content: ["固定选项列表（如：内容违规、色情低俗、虚假信息、侵权、其他）", "当前选中态"]
+    required_actions: ["选择原因"]
+  - id: "description_input"
+    purpose: "补充说明"
+    visibility: "始终（可折叠）"
+    required_content: ["多行输入框与字数提示"]
+    required_actions: ["输入补充说明"]
+  - id: "submit_action"
+    purpose: "提交"
+    visibility: "始终"
+    required_content: ["提交按钮", "取消按钮"]
+    required_actions: ["提交举报", "取消"]
+
+states:
+  - id: "initial"
+    trigger: "打开弹层"
+    required_behavior: ["未选原因时提交按钮禁用", "补充说明可选"]
+  - id: "submitting"
+    trigger: "点击提交"
+    required_behavior: ["按钮禁用防重复提交", "选中的原因不可切换"]
+  - id: "success"
+    trigger: "code == 0"
+    required_behavior: ["提示「举报已提交」", "关闭弹层", "**不做任何本地列表变更**（举报不改变内容可见性）"]
+  - id: "duplicate"
+    trigger: "code == 20903"
+    required_behavior: ["提示「你已举报过该内容」", "关闭弹层，不报错"]
+  - id: "self_report"
+    trigger: "code == 20904"
+    required_behavior: ["提示不能举报自己", "关闭弹层"]
+  - id: "target_missing"
+    trigger: "code == 20905"
+    required_behavior: ["提示内容已不存在", "关闭弹层并建议刷新"]
+  - id: "guest"
+    trigger: "未登录"
+    required_behavior: ["先登录（redirect 回原页面）", "登录成功后回到弹层或原页面"]
+  - id: "error"
+    trigger: "网络异常或 5xx"
+    required_behavior: ["保留已填内容", "允许重试"]
+
+interactions:
+  - trigger: "选择举报原因"
+    preconditions: []
+    behavior: "仅记录选择，不发起请求"
+    feedback: "选中态变化 + 提交按钮可用"
+  - trigger: "提交举报"
+    preconditions: ["已登录", "已选原因"]
+    behavior: "调用举报接口；重复举报按 20903 视为已受理"
+    feedback: "提交中 → 成功/重复/失败提示"
+  - trigger: "关闭弹层"
+    preconditions: ["非提交中"]
+    behavior: "放弃举报，不做任何请求"
+    feedback: "弹层关闭"
+
+navigation:
+  - action: "举报成功或重复"
+    destination: "返回唤起页面"
+    arguments: []
+    return_value: "无（不改变内容状态）"
+  - action: "未登录"
+    destination: "登录页"
+    arguments: ["redirect = 当前页面"]
+    return_value: "登录成功后回到原页面"
+
+acceptance_criteria:
+  - "举报对象类型正确传递（评论 / 剧 / 集），不存在把集报成剧的情况"
+  - "未选原因时无法提交"
+  - "同一目标重复举报时提示「已举报过」而不是通用错误"
+  - "举报自己的评论时提示明确原因"
+  - "举报成功不改变列表可见性，也不把内容本地隐藏"
+  - "未登录时先登录再举报"
+  - "补充说明超长时给出提示"
+
+assumptions:
+  - "原因选项由客户端固定提供；后端只存字符串"
+  - "补充说明为可选项，不强制填写"
+
+open_questions:
+  - "举报后是否需要「已受理」的跟进提示（后端无举报进度查询接口，只能一次性提示）"
+  - "剧/集举报的入口放在哪一层（播放页更多菜单或剧详情）需产品定"
+  - "是否需要「拉黑该用户」能力（后端无屏蔽用户接口，只有敏感词）"

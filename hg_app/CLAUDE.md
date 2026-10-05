@@ -9,45 +9,55 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ```bash
 flutter pub get                        # 拉依赖，克隆后第一步
+dart run build_runner build            # ⚠️ 改了 @JsonSerializable / @RestApi 之后必须重跑（生成 *.g.dart）
+                                       #    注：本机 build_runner 已移除 --delete-conflicting-outputs 选项
 flutter run                            # 跑在当前选中设备（模拟器/真机）
-flutter run -d chrome                  # Web 跑法；workspace 根 ../.vscode/launch.json 里的 F5 配置用的就是它
+flutter run -d chrome                  # ⚠️ 已废弃：D10 决定只做 iOS/Android（web 播不了加密 HLS）
+flutter run --dart-define=API_BASE_URL=http://192.168.1.10:3200   # 指定后端地址（默认见下）
 flutter run -d <device-id>             # 指定设备，flutter devices 可列 id
 
-flutter analyze                        # 静态检查（analysis_options.yaml 只 include flutter_lints 默认集，无增删）
+flutter analyze                        # 静态检查（当前 0 issue）
 flutter test                           # 全部测试
 flutter test test/widget_test.dart     # 单文件
 flutter test --plain-name '用例名'      # 单条
 
 flutter build apk --release            # Android APK；bundle 用 flutter build appbundle
 flutter build ios --release            # iOS（需 Xcode；真机安装还要签名）
-flutter build web --release            # Web，产物在 build/web
 ```
 
-**没有任何代码生成**：无 `build_runner` / `json_serializable` / `l10n.yaml` / ARB 文件 /
-`flutter_localizations`，`pubspec.yaml` 里也没开 `flutter: generate`。
-所以没有"改完要先跑生成"的步骤；将来引入这些依赖时才需要
-`dart run build_runner build` 或 `flutter gen-l10n`。
+**代码生成（2026-10-05 起引入）**：Retrofit + json_serializable 需要 `build_runner`。
+生成的 `*.g.dart` **提交入库**（避免每人本地重生成产生 diff 噪音），`.dart_tool/` 已 gitignore。
+⚠️ 版本必须成对锁：`retrofit 4.10 + retrofit_generator 10.x`（9.x 依赖 analyzer ^6.5，而 Dart 3.10
+已移除 SDK 的 `_macros`，**在 Dart 3.10 下版本无解**）；`json_annotation` 锁在 4.9.x 这条线
+（4.11+ 会把 json_serializable 推到 source_gen ^4.x，与 generator 的约束区间互斥）。改动前先看 `pubspec.yaml` 里的注释。
 
 ## 架构
 
-**现状：这就是 `flutter create` 的原始模板，尚无业务代码。**
-`lib/` 只有 `main.dart`（计数器 demo），`test/` 只有配套的 smoke test；
-只有一个 `init` commit、无 remote。状态管理、路由、网络层、本地化、assets
-声明**一概不存在，也尚未选型** —— 在此之上做新功能时是在铺第一块砖，
-不要假设存在某种既有约定。改动 `main.dart` 记得同步 `test/widget_test.dart`
-（它直接 `pumpWidget(const MyApp())`）。
+**现状（2026-10-05）**：**B0 批次已落地** —— 技术选型与分层已定，代码骨架与可联调链路已就位：
+
+- 选型（D9）：**GetX**（路由 + 状态，页面按 `logic / view / state` 组合）+ **Dio + Retrofit** + **`video_player`**；
+  目标平台 **只做 iOS / Android**（D10）。落地约定见 `docs/05-app-tech-decisions.md`。
+- `lib/core/`：`theme`（夜魅令牌 → `ThemeData`）、`network`（信封拆解 / 拦截器 / Retrofit 接口）、
+  `router`、`storage`、`session`（全局登录态与 20003 统一登出）、`di`（依赖装配）、`widgets`。
+- `lib/modules/`：主壳 4 Tab（**推荐 / 剧场 / 榜单 / 我的**，D2 已定）+ **启动页 / 登录 / 注册 / 设置**
+  （这四页对应后端 c01-auth，**是当前唯一能真联调的链路**）；剧场/榜单/推荐为占位（等 c03/c04/c05）。
+- **业务规则的事实来源是 `docs/specs/`**：23 份页面设计规格（含状态与验收标准），
+  改页面前先读对应规格；开工会话的记录在 `docs/01`–`docs/07`。
+- ⚠️ 本机 `flutter`/`dart` 需要写 `~/flutter/bin/cache`（工作区外），在受限沙箱下需授权才能运行。
 
 **项目定位**：`hongguo` workspace 的 App 端，同目录下还有
 `hg_server`（NestJS 后端）、`hg_admin`（Vue3 管理端）、`hls_tool`（Flutter 桌面切片工具）。
 后端按 C/B 端物理隔离：`/api/user/*` 是 C 端（App 侧将来对接的是这组），
 `/api/admin/*` 是管理端，见 `../hg_server/docs/00-OVERVIEW.md`。
 
-**后端地址目前无处配置**：App 侧没有 `http`/`dio` 之类依赖，没有任何
-baseUrl / host 常量，`AndroidManifest.xml` 连 `INTERNET` 权限都还没加。
-对接后端时，地址配置方案（编译期 `--dart-define` 还是别的）需要从零定，
-可参考 hg_server 默认端口 3200（`../hg_server/src/main.ts`）。
+**后端地址走编译期注入**：`--dart-define=API_BASE_URL=...`；未注入时按平台回退
+（Android 模拟器 `10.0.2.2:3200`、iOS 模拟器 `localhost:3200`，见 `lib/core/constants/app_config.dart`）。
+前缀 `/api` 原样保留（**没有 rewrite**）。当前只有 c01-auth（注册/登录/续签/登出）与
+`POST /api/user/upload/sts` 可用，其余 C 端接口会 404 —— 这不是 App 的 bug，见 `docs/03`、`docs/04`。
 
-**目标平台：android / ios / web**（`.metadata` 的 migration platforms 与三个目录一致），
+**目标平台：只做 android / ios（D10，2026-10-05 定）**。`.metadata` 里虽然有 web 平台目录，
+但**web 已排除**：Chrome 不原生支持 HLS，加密播放需要另一套实现。因此
+`flutter run -d chrome` 与根目录 `.vscode/launch.json` 里的 Chrome 配置**都不再适用**。
 没有 macos / windows / linux 平台目录。
 
 **仍是模板占位、上线前必须替换的**：
@@ -58,6 +68,6 @@ baseUrl / host 常量，`AndroidManifest.xml` 连 `INTERNET` 权限都还没加�
 - Android release 构建**用 debug 签名**（`android/app/build.gradle.kts` 里
   `signingConfig = signingConfigs.getByName("debug")` + TODO），正式出包前要配签名。
 
-**语言版本注意**：`main.dart` 用了 Dart 3.10 的 dot shorthand 语法
-（`.fromSeed(...)`、`mainAxisAlignment: .center`），旧 SDK 会编译不过 ——
-`^3.10.9` 这个下限是真实约束，不是模板惯性。
+**语言版本注意**：`pubspec.yaml` 的 `sdk: ^3.10.9` 对应本机 Dart 3.10.9，是**真实下限**
+（不是模板惯性）：依赖解析与生成的代码都按这个版本选型，例如
+`retrofit_generator 9.x` 在 Dart 3.10 下**无法解析**（它的 `analyzer ^6.5` 需要已被移除的 SDK `_macros`）。

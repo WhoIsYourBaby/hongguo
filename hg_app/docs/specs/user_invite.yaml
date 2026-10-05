@@ -1,0 +1,133 @@
+document:
+  type: ui_page_spec
+  version: "1.0"
+  language: zh-CN
+  page_id: "user_invite"
+  source_file: null
+  spec_source: "hg_server/docs/c01-auth.md 5.7（邀请码）+ c02-account.md（资料返回 inviteCode）"
+
+scope:
+  product: "红果短剧"
+  flavor: "C 端 App"
+  platform: "mobile"
+  route: "/invite（从个人中心进入）"
+  page_name: "邀请好友"
+  design_system: "视觉表现由外部新设计系统决定；本规格只约束功能、信息、状态、交互与导航。"
+
+redesign_principle:
+  goal: "把自己的邀请码讲清楚、复制得走、分享得出去。"
+  immutable:
+    - "邀请码是服务端在注册时自动生成的 **6 位字符串**（字符集剔除了易混字符 0/O/1/I/L）"
+    - "邀请码来自个人资料或注册响应（`user.inviteCode`），**客户端不得自行生成**"
+    - "被邀请关系在注册时写入且只能写一次（`invitedBy`），之后不可更改"
+    - "填了无效邀请码**会拒绝注册**（20007），所以分享出去的码必须是有效的"
+    - "**没有「我邀请了谁」的查询接口**，也没有邀请奖励接口 → 本页不能展示邀请战绩或返利"
+    - "没有专门的分享接口，分享使用系统能力"
+  allowed:
+    - "邀请卡片的视觉、复制/分享的交互方式、是否展示二维码（客户端本地生成）"
+
+user_goal:
+  primary: "把自己的邀请码分享给朋友"
+  secondary:
+    - "复制邀请码"
+
+entry_and_context:
+  entry_points: ["个人中心的邀请入口", "注册成功后的分享引导"]
+  route_arguments: []
+  prerequisites:
+    - "已登录（邀请码需要登录态获取）"
+
+data_model:
+  inputs: []
+  displayed_data:
+    - name: "inviteCode"
+      note: "来自 `GET /account/profile` 或注册响应"
+    - name: "昵称"
+      note: "用于分享文案（可选）"
+  mutations:
+    - "GET /api/user/account/profile（读取 inviteCode）"
+
+page_structure:
+  - id: "app_bar"
+    purpose: "标题与返回"
+    visibility: "始终"
+    required_content: ["返回", "标题「邀请好友」"]
+    required_actions: ["返回上一页"]
+  - id: "invite_card"
+    purpose: "展示邀请码"
+    visibility: "已登录且 inviteCode 非空"
+    required_content: ["邀请码（大字号、易读）", "复制按钮", "二维码（可选）"]
+    required_actions: ["复制邀请码"]
+  - id: "share_action"
+    purpose: "分享"
+    visibility: "已登录"
+    required_content: ["分享按钮", "分享文案（含邀请码与一句说明）"]
+    required_actions: ["调起系统分享"]
+  - id: "how_it_works"
+    purpose: "规则说明"
+    visibility: "始终"
+    required_content: ["说明：好友注册时填写该邀请码即完成绑定", "说明：**邀请码只能被使用一次绑定关系且注册后不可修改**", "如实说明本页不展示奖励（若产品无奖励）"]
+    required_actions: []
+  - id: "empty_code"
+    purpose: "无邀请码"
+    visibility: "inviteCode 为空（异常情况）"
+    required_content: ["说明：邀请码暂不可用", "重试入口"]
+    required_actions: ["重试加载"]
+
+states:
+  - id: "loading"
+    trigger: "进入页面"
+    required_behavior: ["展示骨架", "不展示空码"]
+  - id: "success"
+    trigger: "拿到 inviteCode"
+    required_behavior: ["展示邀请码与复制/分享操作"]
+  - id: "guest"
+    trigger: "未登录"
+    required_behavior: ["先登录（redirect 回本页）", "不展示任何码"]
+  - id: "copied"
+    trigger: "点击复制"
+    required_behavior: ["复制到剪贴板并提示", "复制内容只含邀请码（不含敏感信息）"]
+  - id: "share_cancelled"
+    trigger: "用户取消系统分享"
+    required_behavior: ["视为正常操作，不提示错误"]
+  - id: "empty_code"
+    trigger: "inviteCode 为空"
+    required_behavior: ["展示 empty_code", "提供重试（重新拉资料）"]
+  - id: "error"
+    trigger: "网络异常或 5xx"
+    required_behavior: ["提供重试", "不展示伪造的邀请码"]
+
+interactions:
+  - trigger: "复制邀请码"
+    preconditions: ["inviteCode 非空"]
+    behavior: "写入系统剪贴板"
+    feedback: "toast 提示已复制"
+  - trigger: "分享"
+    preconditions: ["inviteCode 非空"]
+    behavior: "调起系统分享，携带含邀请码的文案"
+    feedback: "系统分享面板；取消不报错"
+
+navigation:
+  - action: "未登录"
+    destination: "登录页"
+    arguments: ["redirect = invite"]
+    return_value: "登录成功后回到本页并展示邀请码"
+
+acceptance_criteria:
+  - "展示的邀请码与个人资料返回的 inviteCode 完全一致（6 位）"
+  - "复制的内容就是邀请码本身，可用于注册页填写"
+  - "分享文案包含邀请码"
+  - "未登录时不展示邀请码，而是先登录"
+  - "邀请码为空时不展示伪造内容，给出重试"
+  - "页面不出现邀请人数、奖励、返利等后端不存在的指标"
+
+assumptions:
+  - "分享使用系统分享能力，无后端接口"
+  - "二维码由客户端本地根据邀请码生成（可选增强）"
+
+open_questions:
+  - "**D3 已定（2026-10-05）：本页不进首版**，延后实现（首版清单见 ../06-v1-scope.md）；
+     规格先保留，等邀请奖励/统计能力具备后再启用"
+  - "是否需要邀请奖励（后端无奖励与统计接口；需要先有产品与后端设计）"
+  - "分享落地页是否存在（当前 App 无 deep link 配置，后端也无落地页）"
+  - "D3 未定：本页是否属首版范围"

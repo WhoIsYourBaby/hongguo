@@ -1,0 +1,229 @@
+document:
+  type: ui_page_spec
+  version: "1.0"
+  language: zh-CN
+  page_id: "feed_home"
+  source_file: null
+  spec_source: "hg_server/docs/c04-feed.md（推荐流，返回「剧」）+ c05-play.md（凭证与预取）"
+
+scope:
+  product: "红果短剧"
+  flavor: "C 端 App"
+  platform: "mobile"
+  route: "底部 Tab「推荐」= 冷启动默认落地页"
+  page_name: "推荐流（沉浸式首页）"
+  design_system: "视觉表现由外部新设计系统决定；本规格只约束功能、信息、状态、交互与导航。"
+
+redesign_principle:
+  goal: "一屏一剧、进入即播、上滑换剧——把「找剧」这个动作从产品里删掉，只剩「看」。"
+  immutable:
+    - "**D1 已定：全屏沉浸式**（一屏一剧，进入即起播，上滑换剧）"
+    - "feed 返回的是**剧不是集**；**剧内连播由客户端实现**（c04-feed.md:71-80）"
+    - "feed **不含播放地址**：播放凭证必须对「当前可视 + 后 2 条」单独调 c05 预取（c04-feed.md:82-89）"
+    - "游标分页：`cursor` 是 base64 不透明串，**客户端不得构造**；`nextCursor` 为 null 表示到底"
+    - "`hasMore` 为 false 时如实展示「没有更多了」，**文档明确不做循环推荐**（c04-feed.md:222-228）"
+    - "已看过的剧**降权而非排除**（progress/duration > 0.9 强降权）；未登录走无个性化排序"
+    - "内容库为空时返回空列表，**客户端不得造数据填充**"
+    - "可选登录（`@OptionalAuth`）；但**带了无效 token 一律 20003 拒绝、绝不降级匿名**"
+    - "播放侧约束全部沿用播放页规格：不缓存播放列表、密钥不落盘、切片请求不带 Authorization、凭证 2 小时、过期自动重签"
+    - "`reason` 字段**首版不上报**（D15 已定：首版不做埋点），字段保留不使用"
+  allowed:
+    - "互动栏位置与形态、信息区排版、切换动效、进度条样式、是否保留剧详情入口"
+
+user_goal:
+  primary: "一直看下去（剧内连播 + 上滑换剧）"
+  secondary:
+    - "点赞 / 收藏 / 评论"
+    - "撞付费墙时解锁或开通会员"
+
+entry_and_context:
+  entry_points: ["冷启动默认落地", "底部 Tab「推荐」", "从其他 Tab 返回时恢复上次位置"]
+  route_arguments: []
+  prerequisites:
+    - "无（匿名可刷免费集）"
+
+data_model:
+  inputs:
+    - name: "cursor"
+      type: "string"
+      required: false
+      validation: "服务端返回的原样回传"
+    - name: "limit"
+      type: "number"
+      required: true
+      validation: "默认按文档示例取 10；上限 100（以契约为准，见 open_questions）"
+  displayed_data:
+    - name: "剧条目"
+      fields: ["id", "title", "cover", "categoryName", "totalEpisodes", "freeEpisodeCount", "finishStatus", "resumeEpisodeId", "resumeProgressMs", "reason"]
+      note: "不含播放地址，不含单集定价"
+    - name: "分页游标"
+      fields: ["nextCursor", "hasMore"]
+    - name: "播放凭证（逐条预取）"
+      fields: ["episodeId", "epNo", "durationMs", "playUrl", "expiresAt", "canPlay", "nextEpisodeId", "paywall"]
+  mutations:
+    - "GET /api/user/feed?cursor=&limit="
+    - "GET /api/user/play/episodes/:id（对当前 + 后 2 条预取）"
+    - "POST /api/user/play/history（5 秒节流上报，需登录）"
+    - "POST /api/user/interaction/likes（集维度点赞）/ favorites（剧维度收藏）"
+
+page_structure:
+  - id: "feed_pager"
+    purpose: "纵向分页容器"
+    visibility: "始终"
+    required_content: ["每屏一条剧的全屏播放单元"]
+    required_actions: ["上滑切下一条", "下滑回上一条（是否支持见 open_questions）"]
+  - id: "video_stage"
+    purpose: "当前剧的当前集画面"
+    visibility: "当前条目可播"
+    required_content: ["全屏视频", "播放/缓冲状态", "集号与播放进度"]
+    required_actions: ["点击暂停/播放", "唤出控制层"]
+  - id: "info_panel"
+    purpose: "剧信息与上下文"
+    visibility: "控制层显示时，或常驻（依设计系统）"
+    required_content: ["剧名", "简介摘要（可展开）", "当前集号 / 总集数", "连载状态", "续播提示（有 resumeEpisodeId 时）", "进入剧详情的入口（可选）"]
+    required_actions: ["展开简介", "进入剧详情（可选）"]
+  - id: "side_actions"
+    purpose: "轻互动"
+    visibility: "常驻或随控制层"
+    required_content: ["点赞（集）与计数", "收藏（剧）", "评论入口与计数", "选集", "更多（含举报）"]
+    required_actions: ["点赞/取消", "收藏/取消", "打开评论面板", "打开选集面板", "举报"]
+  - id: "paywall_overlay"
+    purpose: "付费闸门"
+    visibility: "当前集 canPlay 为 false"
+    required_content: ["由 play_paywall_sheet 规格定义"]
+    required_actions: ["金币解锁", "开通会员", "去充值"]
+  - id: "end_state"
+    purpose: "内容到底"
+    visibility: "hasMore 为 false 且已滑到最后一条"
+    required_content: ["「没有更多了」", "可选的去向：剧场 / 搜索"]
+    required_actions: ["去剧场", "去搜索"]
+  - id: "empty_feed"
+    purpose: "内容库为空"
+    visibility: "首屏返回空列表"
+    required_content: ["说明：暂时没有内容", "重试入口"]
+    required_actions: ["重试"]
+  - id: "item_error_card"
+    purpose: "单条播放失败"
+    visibility: "某条凭证或切片加载失败"
+    required_content: ["失败说明", "重试", "跳过提示"]
+    required_actions: ["重试该条", "上滑跳过"]
+
+states:
+  - id: "initial_loading"
+    trigger: "冷启动进入"
+    required_behavior: ["展示占位（封面或品牌页），不白屏", "先请求 feed 第一页，再对第 1 条取凭证"]
+  - id: "ready_playing"
+    trigger: "第 1 条凭证返回且 canPlay 为 true"
+    required_behavior: ["从 resumeEpisodeId 对应的集起播（无记录则第 1 集）", "从 resumeProgressMs 继续（有记录时）", "播放器自动请求播放列表与密钥"]
+  - id: "prefetching"
+    trigger: "首条开始播放后"
+    required_behavior:
+      - "对**当前 + 后 2 条**并发预取播放凭证"
+      - "预取失败**不影响**当前播放，也不弹错"
+      - "窗口随切换滑动：新进入可视区的条目加入预取，离开窗口的条目释放凭证"
+  - id: "pager_near_end"
+    trigger: "已滑到倒数第 2–3 条"
+    required_behavior: ["提前请求下一批 feed（用 nextCursor）", "避免滑到底才加载而出现等待"]
+  - id: "paywall"
+    trigger: "当前集 canPlay 为 false"
+    required_behavior: ["展示付费墙面板", "**不换剧**：用户解锁后继续当前剧", "不得把付费墙当错误处理"]
+  - id: "episode_autoplay"
+    trigger: "当前集播放结束"
+    required_behavior:
+      - "nextEpisodeId 非 null：自动取下一集凭证并播放，**不换剧**"
+      - "下一集需要付费：进入 paywall 态"
+      - "nextEpisodeId 为 null：视为该剧看完，提示后可上滑换剧（不自动换）"
+  - id: "swiping"
+    trigger: "上滑手势"
+    required_behavior: ["切换到下一条剧", "新条目用已预取的凭证起播（未预取到则先 loading）", "旧条目停止播放并上报一次进度"]
+  - id: "guest"
+    trigger: "未登录"
+    required_behavior: ["免费集正常播放", "点赞/收藏/评论/进度上报触发登录", "登录后回到原位并续做动作"]
+  - id: "no_more"
+    trigger: "nextCursor 为 null 且 hasMore 为 false"
+    required_behavior: ["滑到最后一条后展示 end_state", "**不再请求下一页，也不循环推荐**"]
+  - id: "empty_feed"
+    trigger: "首屏 list 为空"
+    required_behavior: ["展示 empty_feed", "不展示任何占位剧或假数据"]
+  - id: "item_error"
+    trigger: "单条凭证失败（20801 已下架 / 20802 未就绪 / 网络失败）"
+    required_behavior: ["展示 item_error_card", "允许上滑跳过", "20802 用「视频处理中」文案而非故障文案"]
+  - id: "error_cursor"
+    trigger: "code == 20701（游标格式非法）"
+    required_behavior: ["重置为首页第一页重新加载", "不把游标错误暴露给用户"]
+  - id: "error_unauthorized"
+    trigger: "code == 20003 / 20004"
+    required_behavior: ["统一登出处理并跳登录", "**不得静默转为匿名继续刷**"]
+  - id: "error_network"
+    trigger: "网络异常或 5xx"
+    required_behavior: ["保留已加载的条目与当前播放进度", "提供重试"]
+  - id: "app_backgrounded"
+    trigger: "切后台"
+    required_behavior: ["暂停播放与进度上报", "回前台恢复当前位置（不自动跳下一条）"]
+
+interactions:
+  - trigger: "上滑"
+    preconditions: ["存在下一条"]
+    behavior: "切到下一条剧；若该条已有凭证直接用，否则先 loading"
+    feedback: "切换动效 + 立即起播"
+  - trigger: "点击画面"
+    preconditions: []
+    behavior: "显示/隐藏控制层，不改变播放状态"
+    feedback: "控制层显隐"
+  - trigger: "点赞 / 收藏"
+    preconditions: ["已登录"]
+    behavior: "集维度点赞、剧维度收藏；用响应计数更新 UI"
+    feedback: "图标与计数变化；失败回滚"
+  - trigger: "撞付费墙后解锁成功"
+    preconditions: ["已完成解锁或开通会员"]
+    behavior: "重新取当前集凭证并**在当前条目内**继续播放"
+    feedback: "面板关闭并续播"
+  - trigger: "曝光上报"
+    preconditions: ["条目进入可视区"]
+    behavior: "**首版不做**（D15 已定）：`reason` 字段仅透传不使用，后续接入埋点时再启用"
+    feedback: "无"
+  - trigger: "下拉刷新"
+    preconditions: ["在第 1 条"]
+    behavior: "重新拉取第一页（游标重置）"
+    feedback: "刷新指示器；当前播放不中断"
+
+navigation:
+  - action: "打开评论 / 选集 / 付费墙 / 举报"
+    destination: "对应浮层（本页内）"
+    arguments: ["episodeId / dramaId"]
+    return_value: "关闭后刷新计数与解锁状态"
+  - action: "进入剧详情（可选入口）"
+    destination: "剧详情页"
+    arguments: ["dramaId"]
+    return_value: "返回后保持在同一条目"
+  - action: "未登录触发互动"
+    destination: "登录页"
+    arguments: ["redirect = feed", "intent = 原动作"]
+    return_value: "登录后回到原位并完成动作"
+
+acceptance_criteria:
+  - "冷启动进入即播放第一条（有观看记录时从该剧的 resumeEpisodeId 与 resumeProgressMs 起播）"
+  - "预取窗口恰为「当前 + 后 2 条」；预取失败不影响当前播放且不弹错"
+  - "剧内自动连播不换剧；换剧只由上滑手势触发"
+  - "付费墙出现时不换剧，解锁后在当前条目继续播放"
+  - "已滑到倒数第 2–3 条时已提前请求下一批，滑到底不出现白屏等待"
+  - "hasMore 为 false 时展示「没有更多了」，且不再发起任何 feed 请求"
+  - "内容库为空时展示空态，不造任何占位内容"
+  - "翻页时原样回传服务端 cursor，客户端未构造游标"
+  - "带无效 token 时走登录流程，而不是静默按匿名刷流"
+  - "切后台不自动跳下一条，回前台从原位置继续"
+  - "单条加载失败时可上滑跳过，不阻塞整条信息流"
+  - "首版不产生任何埋点/曝光上报请求（D15 已定）"
+  - "页面不出现清晰度、倍速、下载、投屏、弹幕入口"
+
+assumptions:
+  - "剧详情入口保留在信息区（沉浸式下为可选，按设计系统定）"
+  - "预取的凭证在离开窗口后释放，不长期缓存"
+  - "第一个条目的封面在视频就绪前作为占位"
+
+open_questions:
+  - "D15 已定：首版不做埋点，因此本页不出现任何曝光上报请求"
+  - "`limit` 默认值与单次返回条数（文档示例用 `limit=10`，而全局分页默认 20，需对齐）"
+  - "是否支持下滑回看上一条（实现成本高，多数竞品只支持上滑）"
+  - "信息区是否常驻显示剧简介（沉浸式通常只在控制层出现）"
+  - "剧看完全部集后的去向：停在该条提示、还是自动换下一部（当前规格选择不自动换）"

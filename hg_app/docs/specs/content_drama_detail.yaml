@@ -1,0 +1,189 @@
+document:
+  type: ui_page_spec
+  version: "1.0"
+  language: zh-CN
+  page_id: "content_drama_detail"
+  source_file: null
+  spec_source: "hg_server/docs/c03-content.md（剧详情）+ c06-interaction.md（收藏）"
+
+scope:
+  product: "红果短剧"
+  flavor: "C 端 App"
+  platform: "mobile"
+  route: "/drama/:dramaId"
+  page_name: "剧详情"
+  design_system: "视觉表现由外部新设计系统决定；本规格只约束功能、信息、状态、交互与导航。"
+
+redesign_principle:
+  goal: "一屏交代「这是什么剧、我看到哪了、从哪一集继续」，并把选集与收藏放在拇指可及处。"
+  immutable:
+    - "本页**不出现评论区**：评论只在播放器内、跟随当前集（00-OVERVIEW.md:390）"
+    - "本页**不返回也不播放视频地址**，播放必须经播放凭证接口（c03-content.md:83-93）"
+    - "选集必须用响应里的 episodes 数组渲染，**不得用 totalEpisodes 推断集数**（可能大于实际可播集数，c03-content.md:133-142）"
+    - "每集能否播放只以服务端 canPlay 为准，不得用 isFree 自行判断"
+    - "收藏是**剧维度**：在本页收藏与在播放器内收藏是同一份记录"
+    - "未登录时 isFavorite 为 null，不得当作 false 渲染成「未收藏」"
+  allowed:
+    - "封面比例与信息排布、选集宫格密度、收藏与继续观看的主次关系"
+
+user_goal:
+  primary: "从某一集开始（或继续）观看"
+  secondary:
+    - "收藏/取消收藏整部剧"
+    - "了解剧情简介与集数"
+
+entry_and_context:
+  entry_points:
+    - "剧卡片点击（信息流/剧场/榜单/搜索/收藏列表）"
+    - "观看历史条目"
+    - "分享链接落地"
+  route_arguments:
+    - name: "dramaId"
+      meaning: "剧 ID；缺失时无法加载"
+  prerequisites:
+    - "无（匿名可浏览，接口为可选登录）"
+
+data_model:
+  inputs:
+    - name: "dramaId"
+      type: "number"
+      required: true
+      validation: "正整数；非法或不存在时服务端返回 20601"
+  displayed_data:
+    - name: "title"
+    - name: "cover"
+    - name: "description"
+      note: "可空"
+    - name: "categoryName / categoryId"
+    - name: "tags"
+      note: "数组，元素含 id 与 name"
+    - name: "totalEpisodes"
+      note: "**仅作参考展示**，集数以 episodes 数组为准"
+    - name: "freeEpisodeCount"
+      note: "免费试看集数，用于文案「前 N 集免费」"
+    - name: "episodePriceCoin"
+      note: "整剧统一单集金币价，用于付费说明"
+    - name: "finishStatus"
+      note: "ONGOING 连载中 / FINISHED 已完结"
+    - name: "playCount"
+    - name: "isFavorite"
+      note: "未登录为 null；已登录为 true/false"
+    - name: "creatorName"
+    - name: "resumeEpisodeId / resumeProgressMs"
+      note: "续播位置；无观看记录时为 null"
+    - name: "episodes[]"
+      note: "元素含 id, epNo, title, durationMs, isFree, likeCount, commentCount, canPlay"
+  mutations:
+    - "GET /api/user/content/dramas/:id"
+    - "POST /api/user/interaction/favorites，请求 {dramaId}，响应 {favorited, favoriteCount}"
+    - "DELETE /api/user/interaction/favorites/:dramaId"
+
+page_structure:
+  - id: "app_bar"
+    purpose: "返回与次要操作"
+    visibility: "始终（随滚动可渐变为浮层）"
+    required_content: ["返回", "剧名（滚动后显示）"]
+    required_actions: ["返回上一页"]
+  - id: "hero"
+    purpose: "建立第一印象"
+    visibility: "始终"
+    required_content: ["封面", "剧名", "分类与标签", "连载状态", "播放量（可选）"]
+    required_actions: []
+  - id: "primary_cta"
+    purpose: "进入播放入口"
+    visibility: "episodes 非空时"
+    required_content:
+      - "主按钮：有续播记录时显示「继续观看 第 N 集」，否则显示「开始观看」"
+      - "副操作：收藏/已收藏（心形或文字）"
+    required_actions: ["进入播放页并定位到目标集", "切换收藏状态"]
+  - id: "drama_meta"
+    purpose: "剧情与商业化说明"
+    visibility: "始终"
+    required_content: ["简介（可展开/收起）", "共 N 集（用数组长度）", "免费试看前 M 集", "单集价格 P 金币"]
+    required_actions: ["展开/收起简介"]
+  - id: "episode_grid"
+    purpose: "选集"
+    visibility: "episodes 非空时"
+    required_content: ["集号宫格（可切换正序/倒序若设计系统支持）", "每集的可播/加锁状态", "当前续播集的高亮"]
+    required_actions: ["点击某集进入播放页", "点击加锁集进入播放页后由付费墙承接"]
+  - id: "empty_episodes"
+    purpose: "剧已在架但还没有可播集（增量集未过审）"
+    visibility: "episodes 为空"
+    required_content: ["说明文案：暂无剧集，敬请期待"]
+    required_actions: ["下拉刷新"]
+
+states:
+  - id: "initial_loading"
+    trigger: "进入页面"
+    required_behavior: ["展示骨架屏", "不展示任何上一部剧的残留信息（路由切换必须重置）"]
+  - id: "success"
+    trigger: "code == 0"
+    required_behavior: ["按字段渲染", "resumeEpisodeId 非 null 时主按钮变为「继续观看 第 N 集」", "isFavorite 为 true 时收藏态为已选中"]
+  - id: "guest"
+    trigger: "未登录（isFavorite 为 null）"
+    required_behavior: ["收藏按钮显示为未收藏的默认态但**不显示已收藏**", "点击收藏时先走登录流程"]
+  - id: "empty_episodes"
+    trigger: "episodes 数组为空"
+    required_behavior: ["隐藏主按钮与宫格", "展示 empty_episodes 区域", "收藏仍可用"]
+  - id: "error_not_found"
+    trigger: "code == 20601"
+    required_behavior: ["展示「剧不存在或已下架」", "提供返回上一页", "不展示任何剧数据"]
+  - id: "error_network"
+    trigger: "网络异常或 5xx"
+    required_behavior: ["保留骨架并提供重试", "不清空已加载内容（若有）"]
+  - id: "favorite_submitting"
+    trigger: "点击收藏"
+    required_behavior: ["按钮进入处理中且禁止连点", "成功后用响应 favoriteCount 更新", "失败回滚到原状态并提示"]
+
+interactions:
+  - trigger: "点击主按钮"
+    preconditions: ["episodes 非空"]
+    behavior: "有续播记录则播放 resumeEpisodeId，否则播放第 1 集（episodes 升序首项）"
+    feedback: "进入播放页"
+  - trigger: "点击某集"
+    preconditions: ["该集在 episodes 数组内"]
+    behavior: "进入播放页并请求该集播放凭证；canPlay 为 false 时由付费墙承接"
+    feedback: "页面跳转；加锁集不在此页弹付费墙"
+  - trigger: "点击收藏/取消收藏"
+    preconditions: ["已登录"]
+    behavior: "调用收藏或取消收藏，收藏对象是整部剧"
+    feedback: "图标状态即时变化；失败回滚"
+  - trigger: "未登录点击收藏"
+    preconditions: ["未登录"]
+    behavior: "跳转登录，携带 redirect 回本页与 intent 表示原收藏动作"
+    feedback: "登录成功后回到本页并自动完成收藏"
+  - trigger: "下拉刷新"
+    preconditions: []
+    behavior: "重新拉取剧详情（含续播位置与收藏态）"
+    feedback: "刷新指示器"
+
+navigation:
+  - action: "进入播放"
+    destination: "播放页"
+    arguments: ["dramaId", "episodeId", "resumeProgressMs（若有）"]
+    return_value: "返回后刷新续播位置与收藏态"
+  - action: "未登录点击收藏"
+    destination: "登录页"
+    arguments: ["redirect = 本页", "intent = favorite:dramaId"]
+    return_value: "登录成功后自动完成收藏"
+
+acceptance_criteria:
+  - "页面展示的集数等于 episodes 数组长度，与 totalEpisodes 不一致时以数组为准"
+  - "每集的锁状态与接口 canPlay 完全一致（服务端 true 的集不显示锁）"
+  - "未登录时收藏不显示为已收藏；点击后跳登录并能续做收藏"
+  - "有观看记录时主按钮显示「继续观看 第 N 集」且 N 来自 resumeEpisodeId 对应的 epNo"
+  - "剧不存在/已下架时展示 20601 的提示且不渲染任何剧数据"
+  - "本页任何位置都不出现评论区入口"
+  - "本页不发起任何播放地址请求（播放地址只在播放页获取）"
+  - "收藏成功后展示的收藏数与接口返回的 favoriteCount 一致"
+
+assumptions:
+  - "简介默认折叠 3 行，可展开"
+  - "选集宫格默认正序；倒序切换是可选增强，后端不参与"
+  - "点加锁集也先进入播放页（由付费墙承接），而不是在本页弹付费面板"
+
+open_questions:
+  - "D5 未定：从 feed 进入时是否还需要经过本页（沉浸式直接起播则本页主要服务于收藏/历史入口）"
+  - "是否需要展示 creatorName（第三方创作者的曝光策略未定义）"
+  - "是否需要「举报剧」入口（后端支持 ReportTargetType.DRAMA，产品未定入口位置）"
+  - "D3 未定：本页是否属 P0"

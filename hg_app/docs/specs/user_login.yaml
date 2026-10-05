@@ -1,0 +1,153 @@
+document:
+  type: ui_page_spec
+  version: "1.0"
+  language: zh-CN
+  page_id: "user_login"
+  source_file: null
+  spec_source: "hg_server/docs/c01-auth.md + docs/s00-common.md（接口契约）"
+
+scope:
+  product: "红果短剧"
+  flavor: "C 端 App"
+  platform: "mobile"
+  route: "直接打开 /login；由需登录动作以压栈方式进入并携带 redirect 意图"
+  page_name: "登录"
+  design_system: "视觉表现由外部新设计系统决定；本规格只约束功能、信息、状态、交互与导航。"
+
+redesign_principle:
+  goal: "在「匿名可浏览」的前提下，把登录做成撞到权限墙时才出现的低摩擦流程。"
+  immutable:
+    - "只支持用户名 + 密码：无短信验证码、无第三方登录、无找回密码（c01-auth.md:9-13）"
+    - "登录失败统一提示「账号或密码错误」，不区分用户不存在与密码错误（20002，c01-auth.md:189-190）"
+    - "密码强度由服务端判定，客户端只校验非空（c01-auth.md:135-138）"
+    - "错误文案优先使用服务端 message，不自行编造"
+  allowed:
+    - "表单排布、信息层级、按钮位置、动效与空态插画"
+    - "注册入口在同一页的呈现方式（按钮或文字链）"
+
+user_goal:
+  primary: "用已有账号登录，继续刚才被打断的操作"
+  secondary:
+    - "进入注册流程"
+
+entry_and_context:
+  entry_points:
+    - "需登录的写操作（收藏/点赞/评论/举报/解锁/充值/观看历史）被拦时自动跳转"
+    - "「我的」页未登录态的登录按钮"
+    - "本地 token 失效（20003）后的全局统一跳转"
+  route_arguments:
+    - name: "redirect"
+      meaning: "登录成功后要回到的页面标识；缺省回首页"
+    - name: "intent"
+      meaning: "被打断的动作标识，用于登录后自动续做（例如 favorite:4485）；缺省无"
+  prerequisites:
+    - "无"
+
+data_model:
+  inputs:
+    - name: "username"
+      type: "string"
+      required: true
+      validation: "非空"
+    - name: "password"
+      type: "string"
+      required: true
+      validation: "非空；强度错误由服务端返回 20005"
+  displayed_data:
+    - "表单值与字段级错误"
+    - "服务端返回的 message"
+  mutations:
+    - "POST /api/user/auth/login，请求 {username, password}，响应 {token, user{id, nickname, isVip, vipExpireAt, inviteCode}}"
+    - "登录成功后静默 POST /api/user/account/devices（设备上报失败必须吞掉，不能阻断登录）"
+    - "本地持久化 access token（服务端 7 天有效，另有自首次登录起 30 天绝对上限）"
+
+page_structure:
+  - id: "app_bar"
+    purpose: "返回与页面标题"
+    visibility: "始终"
+    required_content: ["返回控件", "标题「登录」"]
+    required_actions: ["返回上一页"]
+  - id: "login_form"
+    purpose: "采集账号密码并提交"
+    visibility: "始终"
+    required_content: ["用户名输入框", "密码输入框（默认遮蔽，带显隐切换）", "提交按钮"]
+    required_actions: ["输入并编辑两个字段", "提交登录", "切换密码可见性"]
+  - id: "secondary_entry"
+    purpose: "分流到注册"
+    visibility: "始终"
+    required_content: ["注册入口"]
+    required_actions: ["进入注册页"]
+
+states:
+  - id: "initial"
+    trigger: "进入页面"
+    required_behavior: ["username 可为空；不得预填任何密码", "提交按钮禁用直到两个字段都非空"]
+  - id: "submitting"
+    trigger: "点击提交"
+    required_behavior: ["按钮进入 loading 且禁止重复点击", "两个输入框与提交按钮临时禁用", "期间不允许二次提交"]
+  - id: "success"
+    trigger: "响应 code == 0"
+    required_behavior: ["保存 token 与 user 摘要", "静默执行设备上报（失败不影响登录结果）", "按 redirect/intent 回跳"]
+  - id: "error_business"
+    trigger: "HTTP 200 且 code 非 0"
+    required_behavior:
+      - "20002 账号或密码错误：表单内提示，保留 username、清空 password"
+      - "20004 账号已被禁用：提示并停留"
+      - "20005 密码强度不足：提示服务端 message"
+      - "不得因为业务失败清空 token 或跳转其他页"
+  - id: "error_throttled"
+    trigger: "HTTP 429（登录 10 次/分，同一 IP）"
+    required_behavior: ["提示「操作过于频繁，请稍后再试」并临时禁用提交", "保留已填内容"]
+  - id: "error_network"
+    trigger: "网络异常或 5xx"
+    required_behavior: ["提示可重试，保留已填内容", "重试按钮不丢失表单状态"]
+  - id: "no_state_page_level_loading"
+    trigger: "不适用"
+    required_behavior: ["登录页本身无首屏数据加载，故不存在整页 loading 态"]
+
+interactions:
+  - trigger: "输入用户名/密码"
+    preconditions: []
+    behavior: "实时更新按钮可用状态；不做即时远程校验（避免撞限流）"
+    feedback: "字段非空即可提交；服务端错误在提交后回显"
+  - trigger: "点击提交"
+    preconditions: ["两字段非空"]
+    behavior: "调用登录接口；成功则落 token 并回跳"
+    feedback: "按钮 loading；失败按状态码分支提示"
+  - trigger: "密码框显隐切换"
+    preconditions: []
+    behavior: "只切换视觉遮蔽，不触发任何请求"
+    feedback: "图标状态变化"
+  - trigger: "点击注册入口"
+    preconditions: []
+    behavior: "压栈进入注册页并携带同一 redirect"
+    feedback: "页面跳转"
+
+navigation:
+  - action: "登录成功"
+    destination: "redirect 指向的页面；缺省为首页推荐流"
+    arguments: ["intent（若存在，登录后自动执行原动作）"]
+    return_value: "无"
+  - action: "点击返回"
+    destination: "上一页"
+    arguments: []
+    return_value: "无（放弃被打断的动作）"
+
+acceptance_criteria:
+  - "未登录状态下可正常进入本页，且页面不请求除登录以外的任何接口"
+  - "用户名或密码为空时提交按钮不可用"
+  - "错误密码返回 20002 时，页面提示服务端 message，且 password 字段被清空、username 保留"
+  - "账号被禁用返回 20004 时，页面提示且不写入 token"
+  - "登录成功后再调用任意需登录接口应返回 code 0（token 可用）"
+  - "设备上报失败（例如后端未实现 404）不影响登录成功结果"
+  - "连续快速点击提交不会发出两次登录请求"
+  - "同一 IP 第 11 次/分的登录请求被服务端拒绝时，页面给出限流提示而非普通错误"
+
+assumptions:
+  - "redirect 与 intent 参数由 App 内部路由实现，不依赖后端返回"
+  - "设备上报在登录后进行；deviceId 由客户端生成并本地持久化"
+
+open_questions:
+  - "D4 已定：匿名可浏览免费内容 → 登录页可提供「先逛逛」入口，不强制登录"
+  - "登录成功后是否强制拉取一次个人资料（E1），还是等用户进入「我的」再拉"
+  - "是否需要「记住上次登录的用户名」（用户名可预填，密码绝不预填）"

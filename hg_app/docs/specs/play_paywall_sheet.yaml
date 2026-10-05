@@ -1,0 +1,191 @@
+document:
+  type: ui_page_spec
+  version: "1.0"
+  language: zh-CN
+  page_id: "play_paywall_sheet"
+  source_file: null
+  spec_source: "hg_server/docs/c05-play.md（付费闸门与凭证）+ c07-trade.md（解锁与订单）"
+
+scope:
+  product: "红果短剧"
+  flavor: "C 端 App"
+  platform: "mobile"
+  route: "播放页内的付费墙面板（overlay），由播放凭证响应驱动"
+  page_name: "付费墙面板"
+  design_system: "视觉表现由外部新设计系统决定；本规格只约束功能、信息、状态、交互与导航。"
+
+redesign_principle:
+  goal: "在不打断观看情绪的前提下，把「这一集要付费」讲清楚，**主推会员通看**、并保留金币解锁单集这条次要路径。"
+  immutable:
+    - "**D7 已定（2026-10-05）：不做批量解锁**；批量语义由会员承担 → vip_option 是主推路径，coin_unlock_option 是次要路径"
+    - "付费墙不是错误：播放凭证接口返回 code 0 + canPlay false + paywall 对象（c05-play.md:142-143）"
+    - "单集价格只以服务端 paywall.priceCoin 为准，客户端不得传价或改价（c07-trade.md:284-288）"
+    - "余额以 paywall.coinBalance 为准，扣费结果以 unlock 响应的 balance 为准"
+    - "解锁成功后必须重新获取播放凭证再续播，不得本地直接放行"
+    - "会员权益是「期内通看、不消耗金币」，且 VIP 观看不产生永久解锁记录（00-OVERVIEW.md:382-383）"
+    - "金额字段单位是分，展示需除以 100"
+  allowed:
+    - "面板形态（底部弹层/半屏）、主推项与次要项的视觉权重、文案"
+    - "**不得**新增「一键解锁后续 N 集」「解锁整部剧」之类的批量入口（D7 已关闭）"
+
+user_goal:
+  primary: "用金币解锁当前这一集，立刻继续看"
+  secondary:
+    - "开通/续费会员通看全站"
+    - "余额不足时去充值"
+
+entry_and_context:
+  entry_points:
+    - "播放页在获取凭证时收到 canPlay == false"
+    - "剧详情页点击带锁的集"
+    - "连续播放中下一集需要付费"
+  route_arguments:
+    - name: "episodeId"
+      meaning: "待解锁的集"
+    - name: "paywall"
+      meaning: "服务端返回的付费墙对象 {dramaId, dramaTitle, priceCoin, coinBalance, vipPlan}"
+  prerequisites:
+    - "已登录（未登录时先走登录流程，登录后回到本面板）"
+
+data_model:
+  inputs:
+    - name: "episodeId"
+      type: "number"
+      required: true
+      validation: "由播放上下文提供，不由用户输入"
+    - name: "planId"
+      type: "number"
+      required: false
+      validation: "创建 VIP 订单时必填，来自套餐列表"
+  displayed_data:
+    - "dramaTitle：剧名"
+    - "epNo / 集标题：当前集"
+    - "priceCoin：本集金币价（整剧统一）"
+    - "coinBalance：当前金币余额"
+    - "vipPlan{id, name, days, priceCents}：推荐套餐；可能为 null（无可用套餐）"
+    - "解锁成功后返回的 coinCost 与 balance"
+    - "支付成功后返回的 vipExpireAt"
+  mutations:
+    - "POST /api/user/trade/unlock，请求 {episodeId}，响应 {unlocked, coinCost, balance}"
+    - "GET /api/user/trade/vip-plans"
+    - "POST /api/user/trade/vip-orders，请求 {planId}，响应 {orderNo, amountCents, status}"
+    - "POST /api/user/trade/orders/:orderNo/mock-pay，响应 {status, vipExpireAt}"
+
+page_structure:
+  - id: "sheet_header"
+    purpose: "说明为什么被拦"
+    visibility: "始终"
+    required_content: ["剧名", "当前集标识（第 N 集）", "一句说明：本集需要付费观看"]
+    required_actions: ["关闭面板（回到播放页，不解锁）"]
+  - id: "vip_option"
+    purpose: "开通会员通看（**D7 已定：本面板的主推路径**——批量语义由会员承担，不做批量解锁）"
+    visibility: "paywall.vipPlan 非 null 时"
+    required_content: ["套餐名", "天数", "价格（priceCents / 100，单位元）", "开通按钮", "权益说明：期内通看、不消耗金币、**不用一集集解锁**"]
+    required_actions: ["点击开通（进入下单与支付流程）"]
+  - id: "coin_unlock_option"
+    purpose: "金币解锁单集（**次要路径**：满足「我只要这一集」的用户）"
+    visibility: "始终（视觉权重低于 vip_option）"
+    required_content: ["消耗金币数（priceCoin）", "当前余额（coinBalance）", "解锁按钮", "余额不足时的充值引导"]
+    required_actions: ["点击解锁（进入确认）", "余额不足时进入充值"]
+  - id: "unlock_confirm_dialog"
+    purpose: "解锁前的二次确认"
+    visibility: "点击金币解锁后"
+    required_content: ["本集价格", "解锁后余额", "确认与取消"]
+    required_actions: ["确认解锁", "取消返回面板"]
+  - id: "processing_state"
+    purpose: "请求进行中的反馈"
+    visibility: "解锁或下单请求进行中"
+    required_content: ["loading 指示", "被禁用的操作按钮"]
+    required_actions: []
+
+states:
+  - id: "initial"
+    trigger: "面板打开"
+    required_behavior: ["展示 priceCoin 与 coinBalance", "余额 ≥ priceCoin 时解锁按钮可用", "余额不足时解锁按钮改为充值引导"]
+  - id: "vip_plan_loading"
+    trigger: "需要展示 VIP 选项但套餐未加载"
+    required_behavior: ["VIP 区块显示占位，金币解锁路径仍可用"]
+  - id: "vip_plan_empty"
+    trigger: "vipPlan 为 null 或无可用套餐"
+    required_behavior: ["隐藏 VIP 区块（不留空块）", "仅保留金币解锁路径"]
+  - id: "confirming"
+    trigger: "点击金币解锁"
+    required_behavior: ["弹出二次确认，展示价格与解锁后余额"]
+  - id: "processing"
+    trigger: "确认解锁或确认开通"
+    required_behavior: ["按钮禁用，防止连点重复下单/重复扣费", "面板不可被误关闭导致状态丢失"]
+  - id: "success_unlocked"
+    trigger: "unlock 响应 unlocked == true"
+    required_behavior: ["以响应 balance 更新余额", "关闭面板并重新获取播放凭证继续播放"]
+  - id: "success_already_playable"
+    trigger: "响应 code 为 21003（免费集）或 21004（会员）或幂等返回已解锁"
+    required_behavior: ["不扣费", "直接关闭面板并重新获取播放凭证"]
+  - id: "error_insufficient"
+    trigger: "code == 21001（金币余额不足）"
+    required_behavior: ["提示余额不足", "提供进入充值页的入口", "余额展示保持服务端值"]
+  - id: "error_conflict"
+    trigger: "code == 21002（并发重复解锁）"
+    required_behavior: ["视为已解锁处理：刷新凭证继续播放或提示稍后重试"]
+  - id: "error_not_playable"
+    trigger: "code == 21005（内容不可播）"
+    required_behavior: ["提示该集暂不可观看并关闭面板", "不得扣费"]
+  - id: "error_login"
+    trigger: "code == 20003"
+    required_behavior: ["先登录，登录成功后回到本面板并重试原动作"]
+  - id: "error_network"
+    trigger: "网络异常或 5xx"
+    required_behavior: ["保留面板与已填选择，允许重试"]
+
+interactions:
+  - trigger: "点击金币解锁"
+    preconditions: ["已登录", "coinBalance ≥ priceCoin"]
+    behavior: "弹出确认；确认后调用解锁接口"
+    feedback: "确认弹层 → processing → 成功则续播，失败按错误码提示"
+  - trigger: "点击开通会员"
+    preconditions: ["已登录", "vipPlan 非 null"]
+    behavior: "创建 VIP 订单并进入支付流程（当前为 mock 支付）"
+    feedback: "下单成功展示支付步骤，成功后展示会员到期时间"
+  - trigger: "点击充值"
+    preconditions: ["已登录"]
+    behavior: "跳转金币充值页，返回后刷新余额与付费墙"
+    feedback: "跳转；返回时刷新 coinBalance"
+  - trigger: "关闭面板"
+    preconditions: ["非 processing"]
+    behavior: "回到播放页；不解锁、不续播"
+    feedback: "面板关闭，播放页停留在当前集"
+
+navigation:
+  - action: "解锁成功"
+    destination: "留在播放页并重新获取播放凭证"
+    arguments: ["episodeId"]
+    return_value: "canPlay 变为 true"
+  - action: "进入充值"
+    destination: "金币充值页"
+    arguments: []
+    return_value: "返回后刷新余额"
+  - action: "未登录"
+    destination: "登录页"
+    arguments: ["redirect = 当前播放页", "intent = unlock:episodeId"]
+    return_value: "登录成功后回到本面板"
+
+acceptance_criteria:
+  - "免费集不会出现本面板（凭证直接 canPlay = true）"
+  - "面板展示的金币价与 Drama.episodePriceCoin 一致，且客户端无法篡改"
+  - "余额不足时点击解锁不会产生任何扣费，余额不变"
+  - "解锁成功后余额减少量等于 coinCost，且能立即继续播放"
+  - "快速连点解锁只产生一次扣费（不得依赖客户端防抖作为唯一防线）"
+  - "会员期内点击带锁集时不会出现本面板（服务端直接放行）"
+  - "vipPlan 为 null 时面板不出现空的会员区块"
+  - "支付流程结束后 vipExpireAt 正确展示，且紧接着获取凭证能播放付费集"
+
+assumptions:
+  - "解锁确认以弹层承载；若设计系统要求，可改成面板内的二次态"
+  - "充值流程返回后自动重试原解锁动作"
+
+open_questions:
+  - "D7 已定（2026-10-05）：**不做批量解锁**——面板不出现「一键解锁后续 N 集」；批量语义由 VIP 承担，
+     因此 vip_option 是主推路径、coin_unlock_option 是次要路径"
+  - "连播场景下，播放页会在撞墙**之前**给一次轻提示（见 play_player 规格），本面板不承担该提示"
+  - "D3 未定：本面板与其依赖的 c07 接口是否进首版 P0"
+  - "mock 支付阶段是否需要显式的「模拟支付」标注，避免误认为真实交易"
+  - "VIP 选项是否显示与原价对比（后端无原价字段，只有 priceCents）"

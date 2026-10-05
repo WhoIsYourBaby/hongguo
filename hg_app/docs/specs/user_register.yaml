@@ -1,0 +1,158 @@
+document:
+  type: ui_page_spec
+  version: "1.0"
+  language: zh-CN
+  page_id: "user_register"
+  source_file: null
+  spec_source: "hg_server/docs/c01-auth.md（接口契约）"
+
+scope:
+  product: "红果短剧"
+  flavor: "C 端 App"
+  platform: "mobile"
+  route: "/register"
+  page_name: "注册"
+  design_system: "视觉表现由外部新设计系统决定；本规格只约束功能、信息、状态、交互与导航。"
+
+redesign_principle:
+  goal: "用最少字段完成注册，同时把邀请码作为可选的分享拉新入口。"
+  immutable:
+    - "注册字段只有 username / password / nickname（可省）/ inviteCode（可省）"
+    - "昵称不填时由服务端自动生成「用户1234」"
+    - "邀请码填了就校验：无效则拒绝注册（20007），不得静默忽略"
+    - "注册会在同一事务里创建 user + coin_account，客户端无需再初始化钱包"
+    - "密码规则：长度 ≥ 8 且不能全是数字（20005）"
+  allowed:
+    - "字段顺序、分组、邀请码是否默认折叠、成功后的引导"
+
+user_goal:
+  primary: "创建一个可以看剧并保留观看记录的账号"
+  secondary:
+    - "填写朋友分享的邀请码"
+
+entry_and_context:
+  entry_points: ["登录页的注册入口", "分享链接落地页（携带 inviteCode 参数）"]
+  route_arguments:
+    - name: "inviteCode"
+      meaning: "6 位邀请码（字符集剔除 0/O/1/I/L），来自分享链接时预填"
+    - name: "redirect"
+      meaning: "注册成功后要回到的页面标识"
+  prerequisites:
+    - "服务端 sys_config.register_enabled == true；关闭时接口返回 20008"
+
+data_model:
+  inputs:
+    - name: "username"
+      type: "string"
+      required: true
+      validation: "非空；唯一性由服务端判定（20001）"
+    - name: "password"
+      type: "string"
+      required: true
+      validation: "客户端只校验非空；强度规则（≥8 位且非全数字）由服务端判定，失败 20005"
+    - name: "nickname"
+      type: "string"
+      required: false
+      validation: "不填则由服务端生成；填写时 1–20 字，命中屏蔽词 20201"
+    - name: "inviteCode"
+      type: "string"
+      required: false
+      validation: "6 位；无效返回 20007 且注册失败"
+  displayed_data:
+    - "表单值、字段级错误、服务端 message"
+    - "注册成功后返回的自己的邀请码 inviteCode（用于后续分享）"
+  mutations:
+    - "POST /api/user/auth/register → {token, user{id, nickname, isVip, inviteCode}}"
+    - "本地保存 token（注册即登录态）"
+
+page_structure:
+  - id: "app_bar"
+    purpose: "返回与标题"
+    visibility: "始终"
+    required_content: ["返回控件", "标题「注册」"]
+    required_actions: ["返回登录页"]
+  - id: "register_form"
+    purpose: "采集注册信息"
+    visibility: "始终"
+    required_content:
+      - "用户名输入框"
+      - "密码输入框（遮蔽 + 显隐切换 + 一行密码规则说明）"
+      - "昵称输入框（标注可选）"
+      - "邀请码输入框（标注可选，预填时不遮蔽）"
+      - "提交按钮"
+      - "用户协议/隐私政策的勾选或声明位"
+    required_actions: ["编辑四个字段", "提交注册"]
+  - id: "register_closed_notice"
+    purpose: "注册通道关闭时的替代内容"
+    visibility: "服务端返回 20008 时"
+    required_content: ["关闭说明", "返回登录入口"]
+    required_actions: ["返回登录"]
+
+states:
+  - id: "initial"
+    trigger: "进入页面"
+    required_behavior: ["邀请码有参数则预填并高亮", "提交按钮在两个必填字段非空前禁用"]
+  - id: "submitting"
+    trigger: "点击提交"
+    required_behavior: ["按钮 loading 且禁止重复提交", "字段临时禁用"]
+  - id: "success"
+    trigger: "code == 0"
+    required_behavior: ["保存 token，进入已登录态", "可直接展示自己的邀请码或引导进入首页"]
+  - id: "error_field"
+    trigger: "code 为 20001 / 20005 / 20007 / 20201"
+    required_behavior:
+      - "20001 用户名已存在：绑定在用户名字段"
+      - "20005 密码强度不足：绑定在密码字段，展示服务端 message"
+      - "20007 邀请码无效：绑定在邀请码字段，并说明「填写了无效邀请码会拒绝注册」"
+      - "20201 昵称不合规：绑定在昵称字段"
+  - id: "error_closed"
+    trigger: "code == 20008"
+    required_behavior: ["切换到 register_closed_notice 内容", "不保留提交按钮的可用态"]
+  - id: "error_throttled"
+    trigger: "HTTP 429（注册 5 次/小时/IP）"
+    required_behavior: ["提示「注册过于频繁，请稍后再试」", "保留已填内容"]
+  - id: "error_network"
+    trigger: "网络异常或 5xx"
+    required_behavior: ["提示可重试，保留已填内容"]
+
+interactions:
+  - trigger: "点击提交"
+    preconditions: ["username 与 password 非空", "用户协议已同意"]
+    behavior: "调用注册接口；成功即登录"
+    feedback: "按钮 loading；失败按错误码绑定到对应字段"
+  - trigger: "编辑邀请码"
+    preconditions: []
+    behavior: "仅本地编辑，不做即时远程校验（防刷）"
+    feedback: "无效邀请码在提交后回显"
+  - trigger: "注册成功后查看邀请码"
+    preconditions: ["注册成功"]
+    behavior: "使用响应里的 user.inviteCode 展示，供分享"
+    feedback: "展示邀请码与复制动作"
+
+navigation:
+  - action: "注册成功"
+    destination: "redirect 指向的页面；缺省为首页推荐流"
+    arguments: ["intent（若有）"]
+    return_value: "无"
+  - action: "点击返回"
+    destination: "登录页"
+    arguments: []
+    return_value: "无"
+
+acceptance_criteria:
+  - "昵称留空也能注册成功，且返回的昵称形如「用户1234」"
+  - "重复用户名返回 20001，错误绑定在用户名字段"
+  - "全数字密码返回 20005，错误绑定在密码字段"
+  - "填写无效邀请码返回 20007，且账号未被创建"
+  - "注册成功后直接持有可用 token（无需再调登录接口）"
+  - "sys_config.register_enabled=false 时返回 20008，页面展示通道关闭态"
+  - "同一 IP 第 6 次/小时的注册请求被限流时给出提示而非普通错误"
+
+assumptions:
+  - "邀请码输入框默认展开但可折叠；从分享链接进入时预填"
+  - "用户协议为静态声明，无独立页面时用弹层承载"
+
+open_questions:
+  - "D13 是否需要「协议必须勾选」的强制门（后端无此校验，纯前端约束）"
+  - "注册成功后是否需要立刻引导分享邀请码（奖励机制后端没有，需要产品确认）"
+  - "没有 C 端配置接口，注册关闭只能在提交后才知道；是否需要改为服务端预检接口"

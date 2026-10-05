@@ -1,0 +1,172 @@
+document:
+  type: ui_page_spec
+  version: "1.0"
+  language: zh-CN
+  page_id: "trade_coin_recharge"
+  source_file: null
+  spec_source: "hg_server/docs/c07-trade.md（金币档位、下单、mock 支付、发货）"
+
+scope:
+  product: "红果短剧"
+  flavor: "C 端 App"
+  platform: "mobile"
+  route: "/coins/recharge（可从付费墙、钱包、个人中心进入）"
+  page_name: "金币充值"
+  design_system: "视觉表现由外部新设计系统决定；本规格只约束功能、信息、状态、交互与导航。"
+
+redesign_principle:
+  goal: "让用户用最少的思考完成一次充值，并清楚看到「付多少、到账多少」。"
+  immutable:
+    - "充值走完整订单状态机（CREATED → PAID → 发货），mock 只替换支付渠道那一步（c07-trade.md:69-104）"
+    - "发货在同一事务里完成三件事：推进订单状态、增加 coin_account.balance、写 coin_ledger(type=RECHARGE)（c07-trade.md:177-179）"
+    - "到账金额是 `coinAmount`（已含赠送 `bonusCoin`），客户端不得自行相加或估算"
+    - "金额字段单位是分，展示需除以 100"
+    - "金币永不过期、不可提现、不可转赠（c07-trade.md:323-338）"
+    - "无退款能力；当前无支付渠道选择（只有 MOCK）"
+  allowed:
+    - "档位卡片呈现、赠送标签的表达、成功后的引导（去解锁 / 继续看）"
+
+user_goal:
+  primary: "充值金币以便解锁单集"
+  secondary:
+    - "查看当前余额"
+
+entry_and_context:
+  entry_points:
+    - "付费墙面板的「余额不足，去充值」"
+    - "金币钱包页的充值入口"
+    - "个人中心的余额区"
+  route_arguments:
+    - name: "from"
+      meaning: "来源标识，决定成功后的回跳目标"
+    - name: "episodeId"
+      meaning: "若由付费墙跳来，充值成功后回到该集继续解锁"
+  prerequisites:
+    - "已登录"
+
+data_model:
+  inputs:
+    - name: "planId"
+      type: "number"
+      required: true
+      validation: "必须来自档位列表"
+  displayed_data:
+    - name: "档位列表"
+      fields: ["id", "name", "coinAmount", "bonusCoin", "priceCents", "sort"]
+      note: "只返回 status=ENABLED"
+    - name: "当前余额"
+      note: "来自 coin-account 或个人资料；若由付费墙跳来可直接沿用 paywall.coinBalance"
+    - name: "下单响应"
+      fields: ["orderNo", "coinAmount", "amountCents", "status"]
+    - name: "支付响应"
+      note: "支付成功后需重新拉取余额（发货在服务端完成）"
+  mutations:
+    - "GET /api/user/trade/coin-plans"
+    - "POST /api/user/trade/coin-orders，请求 {planId}"
+    - "POST /api/user/trade/orders/:orderNo/mock-pay"
+    - "GET /api/user/trade/coin-account（成功后刷新余额）"
+
+page_structure:
+  - id: "app_bar"
+    purpose: "返回与标题"
+    visibility: "始终"
+    required_content: ["返回", "标题「金币充值」"]
+    required_actions: ["返回上一页"]
+  - id: "balance_header"
+    purpose: "当前余额与用途提示"
+    visibility: "已登录"
+    required_content: ["当前金币余额", "汇率说明：1 元 = 10 金币（来自 sys_config，请从服务端或常量取，不硬编码文案歧义）"]
+    required_actions: []
+  - id: "plan_grid"
+    purpose: "选择档位"
+    visibility: "档位非空"
+    required_content: ["每档：金币数、赠送数（bonusCoin > 0 时）、价格（元）", "选中态"]
+    required_actions: ["选择档位"]
+  - id: "pay_action"
+    purpose: "下单支付"
+    visibility: "档位非空"
+    required_content: ["应付金额", "支付按钮（需体现当前为模拟支付）"]
+    required_actions: ["创建订单并支付"]
+  - id: "empty_plans"
+    purpose: "无可用档位"
+    visibility: "档位为空"
+    required_content: ["说明：暂无可充值的档位"]
+    required_actions: ["返回"]
+
+states:
+  - id: "loading"
+    trigger: "进入页面"
+    required_behavior: ["展示骨架", "支付按钮禁用"]
+  - id: "guest"
+    trigger: "未登录"
+    required_behavior: ["先登录", "未登录不得创建订单"]
+  - id: "success"
+    trigger: "code == 0"
+    required_behavior: ["按 sort 渲染档位", "金额分转元展示", "展示当前余额"]
+  - id: "empty_plans"
+    trigger: "空数组"
+    required_behavior: ["展示 empty_plans", "隐藏支付按钮"]
+  - id: "submitting_order"
+    trigger: "点击支付"
+    required_behavior: ["按钮处理中且禁止连点", "不可切换档位"]
+  - id: "paying"
+    trigger: "订单已创建，正在支付"
+    required_behavior: ["展示支付中", "支付进行中不得再次下单"]
+  - id: "success_paid"
+    trigger: "支付响应 status == PAID"
+    required_behavior: ["重新拉取余额并在页面上展示新余额", "按 from 回跳；回付费墙时余额与付费墙数据都要刷新", "展示到账金币数（含赠送）"]
+  - id: "pay_failed"
+    trigger: "支付失败"
+    required_behavior: ["保留 orderNo 供重试", "提示服务端 message"]
+  - id: "error_network"
+    trigger: "网络异常或 5xx"
+    required_behavior: ["保留选择与订单号", "允许重试支付（不新建订单）"]
+
+interactions:
+  - trigger: "选择档位"
+    preconditions: ["档位列表非空"]
+    behavior: "更新选中态与应付金额；不发起请求"
+    feedback: "选中态与金额即时变化"
+  - trigger: "点击支付"
+    preconditions: ["已登录", "已选档位"]
+    behavior: "创建金币订单 → 支付 → 刷新余额"
+    feedback: "处理中 → 成功展示到账与余额 / 失败可重试"
+  - trigger: "支付失败后重试"
+    preconditions: ["已持有 orderNo"]
+    behavior: "对同一订单号再次支付（服务端幂等）"
+    feedback: "成功或再次失败"
+  - trigger: "充值成功返回付费墙"
+    preconditions: ["from 为 paywall"]
+    behavior: "刷新余额后再让用户执行解锁（不自动扣费）"
+    feedback: "付费墙余额已更新，解锁按钮可用"
+
+navigation:
+  - action: "支付成功"
+    destination: "from 指定页面：付费墙 / 金币钱包 / 个人中心"
+    arguments: ["episodeId（若有）"]
+    return_value: "返回后刷新余额与付费墙数据"
+  - action: "未登录"
+    destination: "登录页"
+    arguments: ["redirect = 本页"]
+    return_value: "登录成功后返回本页"
+
+acceptance_criteria:
+  - "档位数量、金币数、赠送数、价格与接口一致；价格按分转元展示"
+  - "付款金额与到账金币是两个独立字段：展示与核对都必须用服务端返回值"
+  - "支付成功后余额增加量等于 coinAmount（含赠送），且流水中出现一条 RECHARGE 记录"
+  - "重复点击支付只产生一笔到账"
+  - "未登录不创建订单"
+  - "档位为空时不展示支付按钮"
+  - "回到付费墙后余额已刷新（不是充值前的旧值）"
+  - "页面不出现退款、提现、转赠入口"
+
+assumptions:
+  - "赠送以标签形式标注在金币数旁（例如「+100 赠送」）"
+  - "mock 支付步骤可用一次确认替代渠道选择"
+  - "汇率文案取自 sys_config.coin_per_yuan 的语义，前端不做换算逻辑（换算由后端定价决定）"
+
+open_questions:
+  - "D3 未定：本页是否属首版范围"
+  - "当前只有 1 档（600 金币 = 6000 分，bonusCoin 为 0），是否需要多档与赠送档位（后台可配，无需改代码）"
+  - "mock 支付是否需要显式「模拟支付」标注"
+  - "「余额不足 → 充值 → 回来解锁」是否要自动续做解锁（默认不自动扣费，需产品确认）"

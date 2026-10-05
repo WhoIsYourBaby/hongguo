@@ -1,0 +1,168 @@
+document:
+  type: ui_page_spec
+  version: "1.0"
+  language: zh-CN
+  page_id: "account_feedback"
+  source_file: null
+  spec_source: "hg_server/docs/c02-account.md 5.4（反馈开放配图）+ s01-upload（COS 直传）"
+
+scope:
+  product: "红果短剧"
+  flavor: "C 端 App"
+  platform: "mobile"
+  route: "/feedback（从设置或个人中心进入）"
+  page_name: "意见反馈"
+  design_system: "视觉表现由外部新设计系统决定；本规格只约束功能、信息、状态、交互与导航。"
+
+redesign_principle:
+  goal: "让用户三步内提交反馈，并能回看自己提交过的内容与处理结果。"
+  immutable:
+    - "配图是本期的**开放能力**（与头像相反）：最多 **3 张**、单张 **≤ 5MB**，只支持 jpg / png / webp"
+    - "图片必须先调 `POST /api/user/upload/sts`（`scene=feedback_image`）拿临时凭证，再**直传 COS**；文件不流经服务端"
+    - "服务端会校验图片 URL 前缀必须是本桶的 `feedback/{userId}/`，**外链会被拒**"
+    - "上传只用 `putObject`，且**不得携带任何 ACL / Grant 参数**（否则 403）"
+    - "反馈内容与联系方式有长度限制；图片数量/大小超限分别返回 20205 与 10402/10403"
+    - "反馈回复**不做推送**（c02-account.md:150），只能在页面内看到状态与回复"
+    - "无账号注销、无工单系统"
+  allowed:
+    - "表单布局、图片选择器形态、记录列表样式"
+
+user_goal:
+  primary: "提交问题反馈（可选配图）"
+  secondary:
+    - "查看自己提交过的反馈与处理结果"
+
+entry_and_context:
+  entry_points: ["设置页的反馈入口", "个人中心的反馈入口"]
+  route_arguments: []
+  prerequisites:
+    - "已登录（提交与查询都需要）"
+
+data_model:
+  inputs:
+    - name: "content"
+      type: "string"
+      required: true
+      validation: "非空；长度上限 1000"
+    - name: "images"
+      type: "array<string>"
+      required: false
+      validation: "最多 3 个；每个为已直传成功的 COS 对象路径；单张 ≤ 5MB；类型限 jpg/png/webp"
+    - name: "contact"
+      type: "string"
+      required: false
+      validation: "≤ 128，便于回访"
+  displayed_data:
+    - name: "我的反馈记录"
+      note: "字段以 c02 实现为准（预期含内容、图片、状态、回复、时间）；⚠️ 响应结构文档未逐字段定义"
+    - name: "反馈状态"
+      note: "PENDING 待处理 / REPLIED 已回复 / CLOSED 已关闭"
+  mutations:
+    - "POST /api/user/upload/sts（scene=feedback_image）→ 临时凭证 + prefix"
+    - "PUT 对象到 COS（客户端直传，putObject）"
+    - "POST /api/user/account/feedback，请求 {content, images?, contact?}"
+    - "GET /api/user/account/feedback"
+
+page_structure:
+  - id: "app_bar"
+    purpose: "标题与历史入口"
+    visibility: "始终"
+    required_content: ["返回", "标题「意见反馈」", "「我的反馈」入口"]
+    required_actions: ["返回", "查看历史反馈"]
+  - id: "feedback_form"
+    purpose: "填写反馈"
+    visibility: "始终"
+    required_content: ["多行内容输入框与字数提示", "图片选择区（最多 3 张，可删除）", "联系方式输入框（可选）", "提交按钮"]
+    required_actions: ["输入内容", "添加/删除图片", "填写联系方式", "提交"]
+  - id: "upload_progress"
+    purpose: "图片上传反馈"
+    visibility: "有图片正在上传"
+    required_behavior: ["逐张展示上传状态与失败重试"]
+    required_content: ["缩略图", "进度或失败态", "删除"]
+    required_actions: ["重试单张上传", "删除该图"]
+  - id: "history_list"
+    purpose: "我的反馈记录"
+    visibility: "进入历史视图"
+    required_content: ["内容摘要", "提交时间", "状态", "回复内容（REPLIED 时）"]
+    required_actions: ["查看详情（可选）", "下拉刷新"]
+
+states:
+  - id: "initial"
+    trigger: "进入页面"
+    required_behavior: ["表单为空", "提交按钮禁用直到内容非空"]
+  - id: "picking_images"
+    trigger: "选择图片"
+    required_behavior: ["超过 3 张时拒绝并提示", "单张超 5MB 时拒绝并提示", "类型不在 jpg/png/webp 内时拒绝并提示"]
+  - id: "uploading"
+    trigger: "图片开始上传"
+    required_behavior: ["逐张上传并展示进度", "**上传中禁止提交**（否则会提交缺失图片的反馈）", "单张失败可重试，不影响其他图"]
+  - id: "submitting"
+    trigger: "点击提交"
+    required_behavior: ["按钮禁用防重复提交", "已有图片必须全部上传成功"]
+  - id: "success"
+    trigger: "code == 0"
+    required_behavior: ["提示提交成功", "清空表单", "可选跳转到历史列表并在顶部看到新记录"]
+  - id: "error_content"
+    trigger: "code == 20204"
+    required_behavior: ["提示内容不合规或超长，保留输入"]
+  - id: "error_images"
+    trigger: "code == 20205 / 10401 / 10402 / 10403"
+    required_behavior: ["定位到图片区提示具体原因（数量/大小/类型/场景）", "保留已填内容"]
+  - id: "error_upload"
+    trigger: "STS 获取失败或 COS 上传失败（403/网络）"
+    required_behavior: ["标记该图失败并提供重试", "不阻断其他图片", "不得提示已提交成功"]
+  - id: "history_loading"
+    trigger: "进入历史视图"
+    required_behavior: ["展示骨架", "无记录时展示空态"]
+  - id: "history_empty"
+    trigger: "无记录"
+    required_behavior: ["说明：还没有提交过反馈"]
+  - id: "error"
+    trigger: "网络异常或 5xx"
+    required_behavior: ["保留输入与已上传图片", "提供重试"]
+
+interactions:
+  - trigger: "添加图片"
+    preconditions: ["已登录"]
+    behavior: "校验数量/大小/类型 → 调 sts 拿凭证 → putObject 直传"
+    feedback: "缩略图 + 进度；失败可单独重试"
+  - trigger: "删除已添加图片"
+    preconditions: ["存在图片"]
+    behavior: "仅从待提交列表移除（不要求删除 COS 对象）"
+    feedback: "缩略图消失"
+  - trigger: "提交反馈"
+    preconditions: ["已登录", "内容非空", "所有图片上传完成"]
+    behavior: "提交内容 + 图片路径 + 联系方式"
+    feedback: "提交中 → 成功清空 / 错误按码提示"
+  - trigger: "查看历史反馈"
+    preconditions: ["已登录"]
+    behavior: "拉取我的反馈记录"
+    feedback: "列表展示；已回复的显示回复内容"
+
+navigation:
+  - action: "提交成功"
+    destination: "留在本页或跳转历史列表"
+    arguments: []
+    return_value: "无"
+
+acceptance_criteria:
+  - "最多只能添加 3 张图，第 4 张被拒绝并提示"
+  - "单张超过 5MB 或类型不在 jpg/png/webp 内时被拒绝并提示"
+  - "图片上传未完成时提交按钮不可用"
+  - "图片直传不携带 ACL/Grant 参数（否则会 403）"
+  - "提交的图片路径前缀属于 feedback/{userId}/，不出现外链"
+  - "提交成功后表单清空"
+  - "单张图上传失败时其他图不受影响，且整体不能提交成功"
+  - "历史列表能看到状态与回复内容（若有）"
+  - "页面不出现「联系客服」「注销账号」等不存在的入口"
+
+assumptions:
+  - "图片先上传后提交，上传失败的图片不计入提交"
+  - "历史反馈不做分页（接口未定义分页参数），一次性展示"
+  - "联系方式为可选字段，不做格式强校验"
+
+open_questions:
+  - "T0-3：`GET /account/feedback` 的响应字段未逐字段定义（是否含 reply、status、createdAt）"
+  - "是否需要删除/撤回已提交的反馈（后端无该接口）"
+  - "D3 未定：本页是否属首版范围"
+  - "反馈是否有分类选择（如「播放问题/支付问题」）；后端只存文本，可前端加分类前缀"
