@@ -115,7 +115,10 @@ class _YemeiBottomBar extends StatelessWidget {
       child: SafeArea(
         top: false,
         child: SizedBox(
-          height: 56,
+          // S0-5（08 第四节第 4 项）：稿子 `--tabbar-h: 64px`（见 feed_home.html:301）。
+          // 落点就在这儿 —— `app_theme.dart` 里没有高度字段；B0 原值 56 已按实测改为 64。
+          // ⚠️ 该令牌只在 feed_home 单页出现，属单页抽样，观感复核由主壳批次做。
+          height: 64,
           child: Row(
             children: [
               for (var i = 0; i < tabs.length; i++)

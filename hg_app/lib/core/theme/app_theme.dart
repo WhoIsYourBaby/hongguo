@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'yemei_colors.dart';
+import 'yemei_radius.dart';
 import 'yemei_typography.dart';
 
 /// 全局主题：**暗色为唯一形态**（夜魅是暗夜红调，没有浅色版本，也不做跟随系统）。
@@ -82,7 +83,9 @@ class AppTheme {
           disabledBackgroundColor: YemeiColors.quiet,
           disabledForegroundColor: YemeiColors.muted,
           minimumSize: const Size.fromHeight(48),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(YemeiRadius.control),
+          ),
           textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
         ),
       ),
@@ -91,7 +94,9 @@ class AppTheme {
           foregroundColor: YemeiColors.text,
           side: const BorderSide(color: YemeiColors.line),
           minimumSize: const Size.fromHeight(48),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(YemeiRadius.control),
+          ),
         ),
       ),
       textButtonTheme: TextButtonThemeData(
@@ -105,13 +110,15 @@ class AppTheme {
       bottomSheetTheme: const BottomSheetThemeData(
         backgroundColor: YemeiColors.raised,
         surfaceTintColor: Colors.transparent,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-        ),
+        // S0-5（08 第四节第 3/6 项）：稿子的弹层是 `22px 22px 0 0`（21 次），B0 误用 24；
+        // 遮罩用 `--scrim`（3 处真实弹层遮罩，D18 明确保留），不是设备框那 23 处投影。
+        modalBarrierColor: YemeiColors.scrim,
+        shape: RoundedRectangleBorder(borderRadius: YemeiRadius.sheet),
       ),
       dialogTheme: const DialogThemeData(
         backgroundColor: YemeiColors.raised,
         surfaceTintColor: Colors.transparent,
+        barrierColor: YemeiColors.scrim,
         titleTextStyle: TextStyle(
           fontFamily: YemeiTypography.displayFamily,
           fontFamilyFallback: YemeiTypography.displayFallback,

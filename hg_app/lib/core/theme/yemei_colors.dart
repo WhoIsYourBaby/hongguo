@@ -50,4 +50,39 @@ class YemeiColors {
 
   /// 危险/驳回（沿用主色族，避免引入页面上不存在的颜色）
   static const danger = Color(0xFFC53B5C);
+
+  // ═══════════════════════════════════════════════════════════════════════
+  // S0-5 对齐新增（`docs/08-design-audit.md` 第四节第 3 项 / D18）
+  //
+  // 稿子的 `:root` 只有这两个是「带 alpha 的混色令牌」，Flutter 没有 oklch、
+  // 也没有 `color-mix()`，因此**按 sRGB 折算成等价常量**（折算过程写在各自注释里）。
+  //
+  // ⚠️ 用途边界（D18，务必守住）：
+  //   稿子里 `var(--shade)` 出现 27 次，其中 **23 次是 `0 30px 80px var(--shade)`，
+  //   全部落在 `@media (min-width:560px)` 的 `.app` 手机外框上 —— 那是桌面预览的
+  //   设备框投影，Flutter 不照搬**。令牌本身保留，供下面 4 处**真实** UI 用法
+  //   （均已复核，将来由对应 UI 批次消费，本批次只建令牌不搬用法）：
+  //     · `content_drama_detail` → `box-shadow: 0 18px 34px var(--shade)`（剧详情浮层）
+  //     · `content_ranking`      → `box-shadow: 0 1px 6px var(--shade)`（榜单条）
+  //     · `play_player`          → `box-shadow: 0 14px 34px var(--shade)`（播放控件）
+  //     · `play_player`          → `text-shadow: 0 1px 4px var(--shade)`（压视频文字）
+  //   `--scrim` 3 次全部是真实弹层遮罩（剧库 / 榜单 / 推荐流），照收。
+  // ═══════════════════════════════════════════════════════════════════════
+
+  /// 稿子 `--shade: color-mix(in oklch, black 62%, transparent)` 的 sRGB 折算。
+  ///
+  /// `color-mix()` 按**预乘 alpha** 插值：`transparent`（即 `oklch(0 0 0 / 0)`）
+  /// 不贡献任何色相/明度，结果就是 `black` 本身、alpha = 62%。
+  /// → sRGB `rgba(0, 0, 0, 0.62)`；`0.62 × 255 = 158.1 → 158 = 0x9E`。
+  ///
+  /// 用于浮层投影 / 压视频文字阴影（见上方 4 处），**不含设备框预览投影**。
+  static const shade = Color(0x9E000000); // rgba(0, 0, 0, .62)
+
+  /// 稿子 `--scrim: color-mix(in oklch, var(--ink) 84%, transparent)` 的 sRGB 折算。
+  ///
+  /// 同上是预乘插值：色相/明度取 `--ink` = `#0B0A0E`，alpha = 84%。
+  /// → sRGB `rgba(11, 10, 14, 0.84)`；`0.84 × 255 = 214.2 → 214 = 0xD6`。
+  ///
+  /// 用于弹层遮罩（`BottomSheetThemeData.modalBarrierColor`，见 `app_theme.dart`）。
+  static const scrim = Color(0xD60B0A0E); // rgba(11, 10, 14, .84)
 }
