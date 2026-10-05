@@ -15,10 +15,16 @@ class AppRoutes {
   static const register = '/register';
   static const settings = '/settings';
 
-  // ── 后续批次登记（B1 起）──
-  // static const dramaDetail = '/drama/:id';
-  // static const theater = '/theater';
-  // static const ranking = '/ranking';
+  // ── B1（已登记）──
+  /// 剧详情（`specs/content_drama_detail.yaml`）。
+  ///
+  /// 页面内用 `Get.parameters['id']` 取剧 id；调用方传具体路径
+  /// （`Get.toNamed('/drama/4485')`），模式串只用于注册。
+  static const dramaDetail = '/drama/:id';
+
+  // ── 后续批次登记（B2 起）──
+  // ⚠️ 剧场 / 榜单 / 推荐 **不是路由** —— 它们是 shell 的 `IndexedStack` Tab 子视图
+  //    （D2 的 4 Tab），所以这里**不该**给它们登记路由常量。
   // static const search = '/search';
   // static const play = '/play';
   // static const favorites = '/favorites';

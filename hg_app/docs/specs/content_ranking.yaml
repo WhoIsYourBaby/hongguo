@@ -52,11 +52,16 @@ data_model:
     - "GET /api/user/content/rankings"
 
 page_structure:
+  # ⚠️ 勘误（2026-10-05，B1 实施时发现）：本块原先写 `required_content: ["返回", …]`
+  #    与 `required_actions: ["返回上一页"]`，与本文件 `scope.route`
+  #    （「独立 Tab 页」）及 **D2（底部 4 Tab：推荐/剧场/榜单/我的）** 自相矛盾 ——
+  #    榜单是 shell 的 Tab 子视图，Tab 页放返回键没有语义（Tab 由 shell 提供）。
+  #    故移除「返回」相关要求；剧场规格的同名区块本就没有它，两处现已一致。
   - id: "app_bar"
     purpose: "标题"
     visibility: "始终"
-    required_content: ["返回", "标题「榜单」"]
-    required_actions: ["返回上一页"]
+    required_content: ["标题「榜单」"]
+    required_actions: []
   - id: "ranking_tabs"
     purpose: "榜单维度切换"
     visibility: "始终"

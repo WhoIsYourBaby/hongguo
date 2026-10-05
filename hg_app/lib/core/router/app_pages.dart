@@ -4,6 +4,8 @@ import '../../modules/auth/login/login_logic.dart';
 import '../../modules/auth/login/login_view.dart';
 import '../../modules/auth/register/register_logic.dart';
 import '../../modules/auth/register/register_view.dart';
+import '../../modules/drama_detail/drama_detail_logic.dart';
+import '../../modules/drama_detail/drama_detail_view.dart';
 import '../../modules/settings/settings_logic.dart';
 import '../../modules/settings/settings_view.dart';
 import '../../modules/shell/shell_view.dart';
@@ -11,6 +13,7 @@ import '../../modules/splash/splash_logic.dart';
 import '../../modules/splash/splash_view.dart';
 import '../network/account_api.dart';
 import '../network/auth_api.dart';
+import '../network/content_api.dart';
 import '../session/session_controller.dart';
 import 'app_routes.dart';
 
@@ -65,6 +68,17 @@ class AppPages {
       binding: BindingsBuilder(() {
         Get.lazyPut<SettingsLogic>(
           () => SettingsLogic(Get.find<SessionController>()),
+        );
+      }),
+    ),
+    // ── B1（S1-4）──
+    // 剧详情：`dramaId` 由 logic 自己从 `Get.parameters['id']` 读，binding 不传参。
+    GetPage(
+      name: AppRoutes.dramaDetail,
+      page: () => const DramaDetailView(),
+      binding: BindingsBuilder(() {
+        Get.lazyPut<DramaDetailLogic>(
+          () => DramaDetailLogic(Get.find<ContentApi>()),
         );
       }),
     ),
