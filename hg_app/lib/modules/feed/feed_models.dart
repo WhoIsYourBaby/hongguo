@@ -1,0 +1,120 @@
+// c04-feed（推荐流）的 App 侧模型。
+//
+// ## 为什么**手写** `fromJson`，不用 json_serializable
+//
+// 本页写域只有 `lib/modules/feed/**`，而契约明确**不许跑 `build_runner`**
+// （生成物 `*.g.dart` 一旦落到 `lib/modules/feed/` 之外就没人维护；`lib/core` 也不是本页写域）。
+// 所以这里手写解析，逐字段对照 `hg_server/docs/c04-feed.md:22-32` 的响应契约。
+//
+// ⚠️ **c04 返回的是「剧」不是「集」**（`c04-feed.md:71-80`）：剧内连播由客户端自己做，
+// `resumeEpisodeId` / `resumeProgressMs` 就是为「接着上次那集继续」准备的。
+
+/// `GET /api/user/feed` 的 `list[]` 元素。
+///
+/// 字段集**恰好**这 10 个（少一个多一个都是契约漂移）：
+/// `id / title / cover / categoryName / totalEpisodes / freeEpisodeCount /
+///  finishStatus / resumeEpisodeId / resumeProgressMs / reason`。
+class FeedItem {
+  const FeedItem({
+    required this.id,
+    required this.title,
+    this.cover,
+    this.categoryName,
+    this.totalEpisodes = 0,
+    this.freeEpisodeCount = 0,
+    this.finishStatus,
+    this.resumeEpisodeId,
+    this.resumeProgressMs,
+    this.reason,
+  });
+
+  final int id;
+  final String title;
+
+  /// 带签名的**绝对 URL**（服务端签名，口径同 c03/c05）；库内空值 → `null`。
+  final String? cover;
+  final String? categoryName;
+  final int totalEpisodes;
+  final int freeEpisodeCount;
+
+  /// Prisma 枚举字符串：`ONGOING` / `FINISHED`。
+  final String? finishStatus;
+
+  /// 看过 → 续播集 id；没看过 → `null`。
+  final int? resumeEpisodeId;
+
+  /// 看过 → 该集进度毫秒；没看过 → `null`。
+  final int? resumeProgressMs;
+
+  /// 曝光埋点用。**首版只透传、不展示、不上报**（`feed_home.yaml` D15）。
+  final String? reason;
+
+  /// 是否已完结（`连载中` / `已完结` 文案判据）。
+  bool get isFinished => finishStatus == 'FINISHED';
+
+  /// 是否有续播位置（决定信息区显示「上次看到第 N 集」还是「前 N 集免费」）。
+  bool get hasResume => resumeEpisodeId != null;
+
+  factory FeedItem.fromJson(Map<String, dynamic> json) {
+    return FeedItem(
+      id: _asInt(json['id']) ?? 0,
+      title: json['title'] as String? ?? '',
+      cover: _asString(json['cover']),
+      categoryName: _asString(json['categoryName']),
+      totalEpisodes: _asInt(json['totalEpisodes']) ?? 0,
+      freeEpisodeCount: _asInt(json['freeEpisodeCount']) ?? 0,
+      finishStatus: _asString(json['finishStatus']),
+      resumeEpisodeId: _asInt(json['resumeEpisodeId']),
+      resumeProgressMs: _asInt(json['resumeProgressMs']),
+      reason: _asString(json['reason']),
+    );
+  }
+}
+
+/// `GET /api/user/feed` 的响应体：`{list, nextCursor, hasMore}`（游标型分页）。
+///
+/// ⚠️ 字段名是 **`list`**（不是 `items`），与 c05 的观看历史同形（`s00-common.md:618`）。
+class FeedPageData {
+  const FeedPageData({
+    required this.list,
+    this.nextCursor,
+    required this.hasMore,
+  });
+
+  final List<FeedItem> list;
+
+  /// **不透明 base64 串** —— 客户端只能原样回传，不得解析、不得构造。
+  /// `null` 表示没有下一页。
+  final String? nextCursor;
+
+  /// 服务端如实返回；`hasMore` 恒等于 `nextCursor != null`（服务端由游标唯一决定）。
+  final bool hasMore;
+
+  factory FeedPageData.fromJson(Map<String, dynamic> json) {
+    final rawList = json['list'];
+    final list = rawList is List
+        ? rawList
+              .whereType<Map<dynamic, dynamic>>()
+              .map((e) => FeedItem.fromJson(e.cast<String, dynamic>()))
+              .toList()
+        : <FeedItem>[];
+    return FeedPageData(
+      list: list,
+      nextCursor: _asString(json['nextCursor']),
+      hasMore: json['hasMore'] == true,
+    );
+  }
+}
+
+int? _asInt(Object? value) {
+  if (value is int) return value;
+  if (value is num) return value.toInt();
+  if (value is String) return int.tryParse(value);
+  return null;
+}
+
+String? _asString(Object? value) {
+  if (value is String) return value;
+  if (value == null) return null;
+  return value.toString();
+}

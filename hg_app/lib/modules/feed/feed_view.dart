@@ -1,27 +1,1465 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:get/get.dart';
 
-import '../../core/widgets/tab_placeholder.dart';
+import '../../core/network/content_api.dart';
+import '../../core/network/dio_client.dart';
+import '../../core/network/models/play_models.dart';
+import '../../core/network/play_api.dart';
+import '../../core/router/app_routes.dart';
+import '../../core/session/session_controller.dart';
+import '../../core/theme/yemei_colors.dart';
+import '../../core/theme/yemei_radius.dart';
+import '../../core/theme/yemei_spacing.dart';
+import '../../core/theme/yemei_typography.dart';
+import '../drama_detail/drama_detail_route.dart';
+import '../shell/shell_view.dart';
+import 'feed_api.dart';
+import 'feed_logic.dart';
+import 'feed_models.dart';
+import 'feed_player.dart';
 
-/// 推荐流（沉浸式首页）—— **B2 批次实现**，依赖后端 `c04-feed` + `c05-play`（均未实现）。
+/// 推荐流（沉浸式首页）—— 对应 `specs/feed_home.yaml`，视觉按
+/// `design/od/feed_home.html`，数据接真实 c04（推荐流）+ c05（播放凭证）。
 ///
-/// 为什么现在只是占位：契约要求「进入即起播」，没有播放凭证接口就无法产生真实首帧；
-/// 用假数据撑起来反而会掩盖契约问题（`specs/feed_home.yaml` 明确：内容为空时如实空态，不造假数据）。
+/// ## ⚠️ 它是 Tab 子视图，不是路由
+/// `shell_view.dart` 用 `IndexedStack` 直接引用本类，**类名不能改**；
+/// 也**不要**给推荐流登记路由（D2 已定：推荐/剧场/榜单/我的 是 4 个 Tab）。
 ///
-/// 实现时要落的硬约束（摘自 specs/feed_home.yaml）：
-/// - feed 返回**剧**，剧内连播由客户端做；对「当前可视 + 后 2 条」预取播放凭证；
-/// - 预取失败**不影响**当前播放，也不弹错；
-/// - 撞付费墙时**不换剧**，解锁后在同一部剧里继续；
-/// - `hasMore:false` 时如实展示「没有更多了」，**不做循环推荐**；
-/// - 顶部**没有频道条**（D2 已定：搜索走顶栏，分类筛选在「剧场」）。
-class FeedView extends StatelessWidget {
+/// ## 页面结构（从上到下）
+/// 顶部搜索入口 → 纵向分页容器（一屏一剧：画面层 / 点击层 / 信息区 / 右侧互动栏 / 进度条）
+/// → 末页「正在加载下一条…」或「没有更多了」→ 空态 / 错误态 / 网络横幅。
+///
+/// ## ⚠️ 三处与稿子/规格的取舍（已上报，未自行隐藏）
+/// 1. **稿子的底部 Tab 栏不在本页**：稿子把 `.tabbar.is-overlay` 画进了页面，
+///    但 App 里它是 shell 的 `bottomNavigationBar`（D2）。所以稿子里所有
+///    `bottom: calc(var(--tabbar-h) + X)` 的偏移在本页都**减掉 64**
+///    （body 底边已经是 Tab 栏上沿）。
+/// 2. **没有任何无限循环动画**：稿子的 `.spinner`（`spin infinite`）与 `.hint-swipe`（`bob infinite`）
+///    都做成静态版。理由与 `TheaterView` 的骨架屏相同 —— shell 的 `IndexedStack` 会保留未选中
+///    Tab 的子树，无限动画会让既有的 `test/modules/splash_boot_test.dart` 在
+///    `pumpAndSettle()` 上永不收敛。
+/// 3. **点击画面的语义取「播放/暂停」**（稿子 `act="toggle"` + 规格 `video_stage.required_actions`
+///    的「点击暂停/播放」）；规格 `interactions` 里那条「点击画面显示/隐藏控制层，不改变播放状态」
+///    与稿子冲突 —— **已在交付报告里列明，未自行取舍**。
+///    信息区与互动栏按稿子**常驻**（`info_panel.visibility` 允许「常驻」）。
+class FeedView extends StatefulWidget {
   const FeedView({super.key});
 
   @override
+  State<FeedView> createState() => _FeedViewState();
+}
+
+class _FeedViewState extends State<FeedView> with WidgetsBindingObserver {
+  late final FeedLogic _logic;
+  final PageController _pageController = PageController();
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _logic = _assembleLogic();
+  }
+
+  /// Tab 子视图没有路由 Binding 可挂（`shell_view` 不在本页写域）→ 在 view 内装配。
+  ///
+  /// ⚠️ 依赖可以缺失：既有的 `splash_boot_test.dart` 会构建 shell 的全部 4 个 Tab，
+  /// 却只注入 `DioClient` / `SessionController` / `AccountApi` —— 那时 `PlayApi` 为 null，
+  /// logic 直接进「内容服务未就绪」错误态、**不发任何真实请求**
+  /// （否则会连带打挂那条既有测试，也会在 widget 测试里真连网）。
+  FeedLogic _assembleLogic() {
+    if (Get.isRegistered<FeedLogic>()) return Get.find<FeedLogic>();
+    final FeedApi? api = Get.isRegistered<FeedApi>()
+        ? Get.find<FeedApi>()
+        : _feedApiFromDio();
+    final PlayApi? play = Get.isRegistered<PlayApi>()
+        ? Get.find<PlayApi>()
+        : null;
+    final ContentApi? content = Get.isRegistered<ContentApi>()
+        ? Get.find<ContentApi>()
+        : null;
+    final SessionController? session = Get.isRegistered<SessionController>()
+        ? Get.find<SessionController>()
+        : null;
+    final FeedPlayerFactory? factory = Get.isRegistered<FeedPlayerFactory>()
+        ? Get.find<FeedPlayerFactory>()
+        : null;
+    return Get.put(
+      FeedLogic(api, play, content, session, playerFactory: factory),
+    );
+  }
+
+  /// 生产路径：本模块自带的薄客户端（`lib/core/**` 不是本页写域，见 `feed_api.dart`）。
+  FeedApi? _feedApiFromDio() {
+    if (!Get.isRegistered<DioClient>()) return null;
+    return HttpFeedApi(Get.find<DioClient>().dio);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // 规格 `app_backgrounded`：切后台暂停播放与进度上报；回前台从原位置继续，**不自动跳下一条**。
+    if (state == AppLifecycleState.resumed) {
+      unawaited(_logic.onAppResumed());
+      return;
+    }
+    if (state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.paused) {
+      unawaited(_logic.onAppPaused());
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _pageController.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    return const TabPlaceholder(
-      title: '推荐',
-      subtitle: '沉浸式推荐流 · 一屏一剧 · 上滑换剧',
-      dependency: '等待后端 c04-feed / c05-play 交付（B2 批次）',
+    return Scaffold(
+      backgroundColor: YemeiColors.ink,
+      body: Obx(() {
+        final state = _logic.state;
+
+        // 首屏加载：封面/占位，**不白屏**（规格 `initial_loading`）
+        if (state.loading.value && state.items.isEmpty) {
+          return const _FeedLoading();
+        }
+        // 首屏错误：整页错误态（token 失效 → 给「重新登录」入口）
+        if (state.error.value.isNotEmpty && state.items.isEmpty) {
+          return _FeedError(
+            message: state.error.value,
+            needLogin: state.needLogin.value,
+            onRetry: () => unawaited(_logic.loadFirstPage()),
+            onLogin: _openLogin,
+          );
+        }
+        // 空库：如实空态，**不造任何占位剧**（规格 `empty_feed`）
+        if (state.isEmptyFeed) {
+          return _FeedEmpty(onRetry: () => unawaited(_logic.loadFirstPage()));
+        }
+
+        final items = state.items.toList();
+        final index = state.index.value.clamp(0, items.length - 1);
+        final hasMore = state.hasMore.value;
+        final banner = state.banner.value;
+        final playing = state.playing.value;
+        final buffering = state.buffering.value;
+        final progress = state.progress.value;
+        final badge = state.stageBadge.value;
+        final showHint = state.showSwipeHint.value;
+        final player = _logic.player;
+
+        return Stack(
+          children: [
+            RefreshIndicator(
+              // 规格 `refresh`：重新拉第一页（游标重置），**当前播放不中断**。
+              // PageView 自己会叠 `PageScrollPhysics`，所以这里给 clamping + always-scrollable：
+              // 既保住分页吸附，又让首条下拉产生 overscroll 从而触发刷新。
+              onRefresh: _logic.refreshFirstPage,
+              color: YemeiColors.accentHover,
+              backgroundColor: YemeiColors.raised,
+              child: PageView.builder(
+                controller: _pageController,
+                scrollDirection: Axis.vertical,
+                physics: const AlwaysScrollableScrollPhysics(
+                  parent: ClampingScrollPhysics(),
+                ),
+                onPageChanged: (next) => unawaited(_logic.onPageChanged(next)),
+                // 末页固定占一位：还有更多 → 「正在加载下一条…」；到底 → 「没有更多了」
+                itemCount: items.length + 1,
+                itemBuilder: (context, i) {
+                  if (i >= items.length) {
+                    return hasMore
+                        ? const _FeedLoadingMore()
+                        : _FeedEnd(
+                            onTheater: _openTheater,
+                            onSearch: _openSearch,
+                          );
+                  }
+                  final item = items[i];
+                  final runtime = state.runtime[item.id];
+                  return _FeedStage(
+                    item: item,
+                    isCurrent: i == index,
+                    credential: runtime?.credential,
+                    epNo: runtime?.epNo,
+                    itemError: runtime?.error,
+                    synopsis: state.synopsis[item.id],
+                    tags: state.tags[item.id] ?? const <String>[],
+                    expanded: state.expanded.contains(item.id),
+                    playing: playing && i == index,
+                    buffering: buffering && i == index,
+                    progress: i == index ? progress : 0,
+                    stageBadge: i == index ? badge : '',
+                    paywall: i == index ? state.paywall.value : null,
+                    showSwipeHint: i == 0 && showHint,
+                    player: player,
+                    onTogglePlay: () => unawaited(_logic.togglePlay()),
+                    onRetryItem: () => unawaited(_logic.retryItem()),
+                    onToggleDesc: () => _logic.toggleDesc(item.id),
+                    onDetail: () => _openDetail(item.id),
+                    onLike: () => _onInteraction('点赞'),
+                    onFavorite: () => _onInteraction('收藏'),
+                    onComment: () => _onInteraction('评论'),
+                    onPicker: () => _toast('选集面板将在后续批次开放'),
+                    onMore: () => _toast('更多面板将在后续批次开放'),
+                  );
+                },
+              ),
+            ),
+            SafeArea(
+              bottom: false,
+              child: Stack(
+                children: [
+                  Positioned(
+                    right: YemeiSpacing.md,
+                    top: YemeiSpacing.xs,
+                    child: _SearchEntry(onTap: _openSearch),
+                  ),
+                  if (banner.isNotEmpty)
+                    Positioned(
+                      left: YemeiSpacing.compact,
+                      right: YemeiSpacing.compact,
+                      top: YemeiSpacing.xs,
+                      child: _NetworkBanner(
+                        message: banner,
+                        onRetry: () => unawaited(_logic.retryBanner()),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        );
+      }),
+    );
+  }
+
+  // ══════════════════════════ 导航与提示 ══════════════════════════
+
+  /// 未登录的互动 → **走登录流程**（规格 `navigation`）；
+  /// 已登录时 c06 的点赞/收藏/评论接口还没实现（S3 批次）→ 如实提示，不假装成功。
+  void _onInteraction(String action) {
+    final loggedIn = _logic.sessionOrNull?.isLoggedIn ?? false;
+    if (!loggedIn) {
+      _toast('未登录：先登录再$action，登录后回到本条');
+      _openLogin();
+      return;
+    }
+    _toast('$action功能将在后续批次开放');
+  }
+
+  void _openLogin() {
+    if (Get.currentRoute == AppRoutes.login) return;
+    unawaited(Get.toNamed<dynamic>(AppRoutes.login));
+  }
+
+  void _openDetail(int dramaId) {
+    if (!routeRegistered(dramaDetailRoute)) {
+      _toast('剧详情页尚未注册');
+      return;
+    }
+    unawaited(Get.toNamed<dynamic>(dramaDetailPath(dramaId)));
+  }
+
+  void _openSearch() => _toast('搜索页将在后续批次开放');
+
+  /// 「去剧场」= 切到 shell 的剧场 Tab（推荐流不是路由，不能 `toNamed`）。
+  void _openTheater() {
+    if (Get.isRegistered<ShellLogic>()) {
+      Get.find<ShellLogic>().switchTo(1);
+      return;
+    }
+    _toast('剧场页尚未就绪');
+  }
+
+  void _toast(String message) {
+    if (Get.context == null) return;
+    Get.snackbar('提示', message);
+  }
+}
+
+// ══════════════════════════ 单条：一屏一剧 ══════════════════════════
+
+/// 一屏一剧的舞台：画面层 + 点击层 + 徽标 + 信息区 + 互动栏 + 进度条。
+class _FeedStage extends StatelessWidget {
+  const _FeedStage({
+    required this.item,
+    required this.isCurrent,
+    required this.credential,
+    required this.epNo,
+    required this.itemError,
+    required this.synopsis,
+    required this.tags,
+    required this.expanded,
+    required this.playing,
+    required this.buffering,
+    required this.progress,
+    required this.stageBadge,
+    required this.paywall,
+    required this.showSwipeHint,
+    required this.player,
+    required this.onTogglePlay,
+    required this.onRetryItem,
+    required this.onToggleDesc,
+    required this.onDetail,
+    required this.onLike,
+    required this.onFavorite,
+    required this.onComment,
+    required this.onPicker,
+    required this.onMore,
+  });
+
+  final FeedItem item;
+  final bool isCurrent;
+  final EpisodeCredential? credential;
+  final int? epNo;
+  final String? itemError;
+
+  /// c04 不带简介/标签，只能从 c03 详情补；补不到就是 null / 空。
+  final String? synopsis;
+  final List<String> tags;
+  final bool expanded;
+  final bool playing;
+  final bool buffering;
+  final double progress;
+  final String stageBadge;
+
+  /// 当前集不可播时的付费墙凭证（`canPlay:false` + `paywall{}`）。
+  /// ⚠️ 完整付费面板是 **B3**（`play_paywall_sheet` 规格）的交付物，本页只给一张
+  /// **如实说明卡**（价格/余额都来自服务端），不放假按钮、也不假装能解锁。
+  final EpisodeCredential? paywall;
+  final bool showSwipeHint;
+  final FeedPlayer? player;
+  final VoidCallback onTogglePlay;
+  final VoidCallback onRetryItem;
+  final VoidCallback onToggleDesc;
+  final VoidCallback onDetail;
+  final VoidCallback onLike;
+  final VoidCallback onFavorite;
+  final VoidCallback onComment;
+  final VoidCallback onPicker;
+  final VoidCallback onMore;
+
+  bool get _hasVideoTicket =>
+      credential != null &&
+      credential!.canPlay &&
+      (credential!.playUrl?.isNotEmpty ?? false);
+
+  @override
+  Widget build(BuildContext context) {
+    final player = this.player;
+    final showVideo = isCurrent && _hasVideoTicket && player != null;
+
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        // ① 画面层：可播时是视频（未就绪前用封面占位），否则只出海报
+        if (showVideo)
+          ValueListenableBuilder<FeedPlayback>(
+            valueListenable: player.playback,
+            builder: (context, value, _) => value.isInitialized
+                ? SizedBox.expand(child: player.surface())
+                : _PosterStage(item: item, showPlayButton: !playing),
+          )
+        else
+          _PosterStage(item: item, showPlayButton: !playing),
+
+        // ② 点击层：播放 / 暂停
+        Positioned.fill(
+          child: GestureDetector(
+            key: const Key('feed-stage-toggle'),
+            behavior: HitTestBehavior.opaque,
+            onTap: onTogglePlay,
+          ),
+        ),
+
+        // ③ 上下渐隐（压住画面，保证文字可读）
+        const Positioned.fill(child: _StageScrim()),
+
+        // ④ 居中徽标：该条错误 / 付费墙 / 缓冲 / 暂停 / 已看完
+        if (isCurrent && itemError != null)
+          Center(
+            child: _ItemErrorCard(message: itemError!, onRetry: onRetryItem),
+          )
+        else if (isCurrent && paywall != null)
+          Center(child: _PaywallNotice(credential: paywall!))
+        else if (isCurrent && buffering)
+          const Center(child: _StageBadge(label: '缓冲中…', spinner: true))
+        else if (isCurrent && stageBadge.isNotEmpty)
+          Center(child: _StageBadge(label: stageBadge)),
+
+        // ⑤ 上滑提示（仅首条、未被消耗）
+        if (showSwipeHint)
+          const Positioned(
+            left: 0,
+            right: 0,
+            bottom: YemeiSpacing.cozy,
+            child: _SwipeHint(),
+          ),
+
+        // ⑥ 信息区（稿子 `bottom: tabbar(64)+36` → body 内 36，收敛到刻度 32）
+        Positioned(
+          left: 0,
+          right: 0,
+          bottom: YemeiSpacing.xl,
+          child: _FeedInfo(
+            item: item,
+            credential: credential,
+            epNo: epNo,
+            synopsis: synopsis,
+            tags: tags,
+            expanded: expanded,
+            onToggleDesc: onToggleDesc,
+            onDetail: onDetail,
+          ),
+        ),
+
+        // ⑦ 右侧互动栏（稿子 `bottom: tabbar(64)+42` → body 内 42，收敛到刻度 32）
+        Positioned(
+          right: YemeiSpacing.xs,
+          bottom: YemeiSpacing.xl,
+          child: _FeedRail(
+            onLike: onLike,
+            onFavorite: onFavorite,
+            onComment: onComment,
+            onPicker: onPicker,
+            onMore: onMore,
+          ),
+        ),
+
+        // ⑧ 进度条：贴着 body 底边（稿子 `bottom: var(--tabbar-h)` → body 内 0）
+        Positioned(
+          left: 0,
+          right: 0,
+          bottom: 0,
+          child: _FeedProgressBar(progress: isCurrent ? progress : 0),
+        ),
+      ],
+    );
+  }
+}
+
+/// 海报占位（未起播 / 不可播 / 视频未就绪时的画面层）。
+class _PosterStage extends StatelessWidget {
+  const _PosterStage({required this.item, required this.showPlayButton});
+
+  final FeedItem item;
+  final bool showPlayButton;
+
+  @override
+  Widget build(BuildContext context) {
+    final cover = item.cover;
+    return Container(
+      color: YemeiColors.ink,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          // 稿子 `.poster-stage::before` 的径向主色光晕
+          DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: RadialGradient(
+                center: const Alignment(0, -0.24),
+                radius: 0.66,
+                colors: [
+                  YemeiColors.accent.withValues(alpha: 0.34),
+                  Colors.transparent,
+                ],
+              ),
+            ),
+          ),
+          Center(
+            child: cover == null || cover.isEmpty
+                ? const SizedBox.shrink()
+                : ConstrainedBox(
+                    constraints: const BoxConstraints(
+                      maxWidth: 280,
+                      maxHeight: 460,
+                    ),
+                    child: ClipRRect(
+                      borderRadius: YemeiRadius.all(YemeiRadius.medium),
+                      child: Image.network(
+                        cover,
+                        fit: BoxFit.contain,
+                        // 封面加载失败不阻塞页面：留一块暗面，**不弹错**
+                        // （规格 `item_error` 只针对播放失败）
+                        errorBuilder: (_, _, _) =>
+                            const SizedBox(width: 200, height: 300),
+                      ),
+                    ),
+                  ),
+          ),
+          if (showPlayButton)
+            Center(
+              child: Padding(
+                padding: const EdgeInsets.only(bottom: YemeiSpacing.xxl),
+                // 纯视觉提示：整块舞台（② 的点击层）就是「播放/暂停」热区，
+                // 这里再挂一个 GestureDetector 也收不到点击（被点击层盖住）。
+                child: const _PosterPlayButton(),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 海报上的圆形播放按钮（稿子 `.poster-play`，62px / 银边）。
+class _PosterPlayButton extends StatelessWidget {
+  const _PosterPlayButton();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: YemeiSpacing.huge,
+      height: YemeiSpacing.huge,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        border: Border.all(color: YemeiColors.silver),
+        color: YemeiColors.ink.withValues(alpha: 0.58),
+      ),
+      child: const Icon(
+        Icons.play_arrow_rounded,
+        color: YemeiColors.text,
+        size: YemeiSpacing.xl,
+      ),
+    );
+  }
+}
+
+/// 上下渐隐（`.media-scrim-top` / `.media-scrim-bottom`）。
+class _StageScrim extends StatelessWidget {
+  const _StageScrim();
+
+  @override
+  Widget build(BuildContext context) {
+    return IgnorePointer(
+      child: Column(
+        children: [
+          Expanded(
+            flex: 32,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    YemeiColors.ink.withValues(alpha: 0.78),
+                    Colors.transparent,
+                  ],
+                ),
+              ),
+            ),
+          ),
+          const Spacer(flex: 10),
+          Expanded(
+            flex: 58,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.bottomCenter,
+                  end: Alignment.topCenter,
+                  colors: [
+                    YemeiColors.ink,
+                    YemeiColors.ink.withValues(alpha: 0.72),
+                    Colors.transparent,
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 付费墙说明卡（B2 的**临时落点**）。
+///
+/// 规格 `page_structure.paywall_overlay` 说它的内容「由 `play_paywall_sheet` 规格定义」，
+/// 而那张完整的付费面板属 **B3** 批次 → 本页只如实展示服务端给的
+/// `paywall.priceCoin` / `paywall.coinBalance`，并明说解锁在后续批次，
+/// **不摆假按钮、不伪造解锁**。`FeedLogic.continueCurrentEpisode()` 就是 B3 的接线点。
+class _PaywallNotice extends StatelessWidget {
+  const _PaywallNotice({required this.credential});
+
+  final EpisodeCredential credential;
+
+  @override
+  Widget build(BuildContext context) {
+    final paywall = credential.paywall;
+    return Container(
+      key: const Key('feed-paywall-notice'),
+      margin: const EdgeInsets.symmetric(horizontal: YemeiSpacing.xxl),
+      padding: const EdgeInsets.all(YemeiSpacing.lg),
+      decoration: BoxDecoration(
+        color: YemeiColors.scrim,
+        borderRadius: YemeiRadius.all(YemeiRadius.large),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Text(
+            '本集需解锁',
+            style: TextStyle(
+              color: YemeiColors.text,
+              fontSize: 17,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          if (paywall != null) ...[
+            const SizedBox(height: YemeiSpacing.xs),
+            Text(
+              paywall.vipPlan == null
+                  ? '单集 ${paywall.priceCoin} 金币 · 当前余额 ${paywall.coinBalance} 金币'
+                  : '单集 ${paywall.priceCoin} 金币 · 当前余额 ${paywall.coinBalance} 金币 · '
+                        '会员 ${(paywall.vipPlan!.priceCents / 100).toStringAsFixed(2)} 元/${paywall.vipPlan!.days} 天',
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                color: YemeiColors.silver,
+                fontSize: YemeiTypography.captionSize,
+                height: 1.5,
+              ),
+            ),
+          ],
+          const SizedBox(height: YemeiSpacing.compact),
+          const Text(
+            '解锁后会在本条继续播放，不会跳走；付费面板将在后续批次开放。',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: YemeiColors.muted,
+              fontSize: YemeiTypography.labelSize,
+              height: 1.5,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 居中胶囊徽标（`.stage-badge`）。
+class _StageBadge extends StatelessWidget {
+  const _StageBadge({required this.label, this.spinner = false});
+
+  final String label;
+  final bool spinner;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(
+        horizontal: YemeiSpacing.md,
+        vertical: YemeiSpacing.roomy,
+      ),
+      decoration: BoxDecoration(
+        color: YemeiColors.scrim,
+        borderRadius: YemeiRadius.circle,
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (spinner) ...[
+            const _StaticSpinner(size: YemeiSpacing.lg),
+            const SizedBox(width: YemeiSpacing.roomy),
+          ],
+          Text(
+            label,
+            style: const TextStyle(
+              color: YemeiColors.text,
+              fontSize: YemeiTypography.captionSize,
+              height: 1,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 单条加载失败卡片（规格 `item_error`：可重试、可上滑跳过；`20802` 用「视频处理中」文案）。
+class _ItemErrorCard extends StatelessWidget {
+  const _ItemErrorCard({required this.message, required this.onRetry});
+
+  final String message;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      key: const Key('feed-item-error'),
+      margin: const EdgeInsets.symmetric(horizontal: YemeiSpacing.xxl),
+      padding: const EdgeInsets.all(YemeiSpacing.lg),
+      decoration: BoxDecoration(
+        color: YemeiColors.scrim,
+        borderRadius: YemeiRadius.all(YemeiRadius.large),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            message,
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              color: YemeiColors.silver,
+              fontSize: YemeiTypography.captionSize,
+              height: 1.5,
+            ),
+          ),
+          const SizedBox(height: YemeiSpacing.compact),
+          OutlinedButton(
+            onPressed: onRetry,
+            style: OutlinedButton.styleFrom(
+              foregroundColor: YemeiColors.text,
+              side: const BorderSide(color: YemeiColors.line),
+              minimumSize: const Size(0, 36),
+              padding: const EdgeInsets.symmetric(horizontal: YemeiSpacing.md),
+              shape: RoundedRectangleBorder(borderRadius: YemeiRadius.card),
+            ),
+            child: const Text('重试该条'),
+          ),
+          const SizedBox(height: YemeiSpacing.snug),
+          const Text(
+            '也可以上滑跳过',
+            style: TextStyle(
+              color: YemeiColors.muted,
+              fontSize: YemeiTypography.labelSize,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 信息区（`.feed-info`）：眉标 / 标题 / 简介 / 标签 / 续播提示 / 两个动作。
+class _FeedInfo extends StatelessWidget {
+  const _FeedInfo({
+    required this.item,
+    required this.credential,
+    required this.epNo,
+    required this.synopsis,
+    required this.tags,
+    required this.expanded,
+    required this.onToggleDesc,
+    required this.onDetail,
+  });
+
+  final FeedItem item;
+  final EpisodeCredential? credential;
+  final int? epNo;
+  final String? synopsis;
+  final List<String> tags;
+  final bool expanded;
+  final VoidCallback onToggleDesc;
+  final VoidCallback onDetail;
+
+  /// 「第 N 集 / 共 M 集」：集号优先取当前凭证（续播/剧内连播后它会变），否则按第 1 集。
+  String get _episodeLabel {
+    final ep = epNo ?? credential?.epNo ?? 1;
+    final total = item.totalEpisodes;
+    return total > 0 ? '第 $ep 集 / 共 $total 集' : '第 $ep 集';
+  }
+
+  /// 续播提示。⚠️ c04 只给 `resumeEpisodeId`（集 **id**）与毫秒进度，
+  /// **不给集号、也不给该集时长**；所以百分比要等这一集的凭证回来
+  /// （凭证里有 `epNo` / `durationMs`）才算得出来 —— 没回来时给中性文案，**不编造数字**。
+  String get _resumeLabel {
+    if (!item.hasResume) return '前 ${item.freeEpisodeCount} 集免费';
+    final ms = item.resumeProgressMs ?? 0;
+    final current = credential;
+    if (current != null &&
+        current.episodeId == item.resumeEpisodeId &&
+        current.durationMs > 0) {
+      final percent = ((ms / current.durationMs) * 100).clamp(0, 100).round();
+      return '上次看到第 ${current.epNo} 集，从 $percent% 继续';
+    }
+    return '继续上次观看';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final summary = item.categoryName;
+    final desc = synopsis;
+    final hasDesc = desc != null && desc.isNotEmpty;
+    return Padding(
+      // 稿子 `padding: 0 84px 0 18px`（右侧给互动栏让位）→ 收敛到 64 / 16
+      padding: const EdgeInsets.only(
+        left: YemeiSpacing.md,
+        right: YemeiSpacing.huge,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            '夜魅独播 · $_episodeLabel',
+            style: YemeiTypography.monoOf(
+              fontSize: YemeiTypography.labelSize,
+              color: YemeiColors.silver,
+              letterSpacing: 1,
+            ),
+          ),
+          const SizedBox(height: YemeiSpacing.xs),
+          Text(
+            item.title,
+            maxLines: 3,
+            overflow: TextOverflow.ellipsis,
+            // 稿子 24px → 收敛到排版刻度的 22（sectionTitleSize）
+            style: const TextStyle(
+              color: YemeiColors.text,
+              fontSize: YemeiTypography.sectionTitleSize,
+              height: 1.22,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          // 简介来自 c03 详情（c04 不带）；**拿不到就整块不显示**，不编造文案
+          if (hasDesc) ...[
+            const SizedBox(height: YemeiSpacing.xs),
+            Text(
+              desc,
+              key: const Key('feed-synopsis'),
+              maxLines: expanded ? null : 2,
+              overflow: expanded ? null : TextOverflow.ellipsis,
+              style: const TextStyle(
+                color: YemeiColors.silver,
+                fontSize: YemeiTypography.captionSize,
+                height: 1.62,
+              ),
+            ),
+          ],
+          const SizedBox(height: YemeiSpacing.xs),
+          Wrap(
+            spacing: YemeiSpacing.xs,
+            runSpacing: YemeiSpacing.xs,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              if (summary != null && summary.isNotEmpty) _Tag(label: summary),
+              for (final tag in tags) _Tag(label: tag),
+              _StatusPill(
+                label: item.isFinished ? '已完结' : '连载中',
+                muted: item.isFinished,
+              ),
+            ],
+          ),
+          const SizedBox(height: YemeiSpacing.xs),
+          Text(
+            _resumeLabel,
+            style: const TextStyle(
+              color: YemeiColors.muted,
+              fontSize: YemeiTypography.captionSize,
+            ),
+          ),
+          const SizedBox(height: YemeiSpacing.snug),
+          Row(
+            children: [
+              // 没有简介就不放「展开简介」—— 点了没反应的按钮比缺一个按钮更糟
+              if (hasDesc) ...[
+                _GhostButton(
+                  label: expanded ? '收起简介' : '展开简介',
+                  onTap: onToggleDesc,
+                ),
+                const SizedBox(width: YemeiSpacing.snug),
+              ],
+              _GhostButton(label: '剧集详情', onTap: onDetail),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 标签胶囊（`.tag`）。
+class _Tag extends StatelessWidget {
+  const _Tag({required this.label});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(
+        horizontal: YemeiSpacing.roomy,
+        vertical: 3,
+      ),
+      decoration: BoxDecoration(
+        border: Border.all(color: YemeiColors.line),
+        borderRadius: YemeiRadius.all(YemeiRadius.pill),
+      ),
+      child: Text(
+        label,
+        style: const TextStyle(
+          color: YemeiColors.silver,
+          fontSize: YemeiTypography.labelSize,
+        ),
+      ),
+    );
+  }
+}
+
+/// 连载状态小徽标（`.pill`）。
+class _StatusPill extends StatelessWidget {
+  const _StatusPill({required this.label, this.muted = false});
+
+  final String label;
+  final bool muted;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(
+        horizontal: YemeiSpacing.xs,
+        vertical: YemeiSpacing.hair,
+      ),
+      decoration: BoxDecoration(
+        color: YemeiColors.quiet,
+        borderRadius: YemeiRadius.all(YemeiRadius.badge),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          color: muted ? YemeiColors.muted : YemeiColors.silver,
+          fontSize: YemeiTypography.labelSize,
+          height: 1.5,
+        ),
+      ),
+    );
+  }
+}
+
+/// 文字按钮（`.btn-ghost`）。
+class _GhostButton extends StatelessWidget {
+  const _GhostButton({required this.label, required this.onTap});
+
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        alignment: Alignment.center,
+        constraints: const BoxConstraints(minHeight: 36),
+        padding: const EdgeInsets.symmetric(horizontal: YemeiSpacing.roomy),
+        child: Text(
+          label,
+          style: const TextStyle(
+            color: YemeiColors.silver,
+            fontSize: YemeiTypography.captionSize,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 右侧互动栏（`.rail`）：点赞 / 收藏 / 评论 / 选集 / 更多。
+///
+/// ⚠️ **不显示计数**：c04 的条目契约里没有 `likeCount` / `commentCount` / `playCount`
+/// （只有 id/title/cover/categoryName/totalEpisodes/freeEpisodeCount/finishStatus/
+/// resumeEpisodeId/resumeProgressMs/reason）。稿子上有数字位，但**没有真实数据源就宁可不显示** ——
+/// 不写死 0、也不造假（与后端「池空就返回空列表」同一条原则）。见交付报告。
+class _FeedRail extends StatelessWidget {
+  const _FeedRail({
+    required this.onLike,
+    required this.onFavorite,
+    required this.onComment,
+    required this.onPicker,
+    required this.onMore,
+  });
+
+  final VoidCallback onLike;
+  final VoidCallback onFavorite;
+  final VoidCallback onComment;
+  final VoidCallback onPicker;
+  final VoidCallback onMore;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      // 稿子 `min-width:54` → 收敛到 8 的倍数 56
+      width: YemeiSpacing.xxl + YemeiSpacing.xs,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _RailButton(
+            icon: Icons.favorite_border_rounded,
+            label: '点赞',
+            onTap: onLike,
+          ),
+          const SizedBox(height: YemeiSpacing.compact),
+          _RailButton(
+            icon: Icons.bookmark_border_rounded,
+            label: '收藏',
+            onTap: onFavorite,
+          ),
+          const SizedBox(height: YemeiSpacing.compact),
+          _RailButton(
+            icon: Icons.mode_comment_outlined,
+            label: '评论',
+            onTap: onComment,
+          ),
+          const SizedBox(height: YemeiSpacing.compact),
+          _RailButton(
+            icon: Icons.format_list_bulleted_rounded,
+            label: '选集',
+            onTap: onPicker,
+          ),
+          const SizedBox(height: YemeiSpacing.compact),
+          _RailButton(
+            icon: Icons.more_vert_rounded,
+            label: '更多',
+            onTap: onMore,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _RailButton extends StatelessWidget {
+  const _RailButton({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      behavior: HitTestBehavior.opaque,
+      child: SizedBox(
+        width: YemeiSpacing.xxl + YemeiSpacing.xs,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              icon,
+              size: YemeiSpacing.lg,
+              color: YemeiColors.text,
+            ),
+            const SizedBox(height: YemeiSpacing.tight),
+            Text(
+              label,
+              style: const TextStyle(
+                color: YemeiColors.text,
+                fontSize: YemeiTypography.labelSize,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 底部播放进度条（`.watch .progress`，3px）。
+class _FeedProgressBar extends StatelessWidget {
+  const _FeedProgressBar({required this.progress});
+
+  final double progress;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      key: const Key('feed-progress'),
+      height: 3,
+      color: YemeiColors.silver.withValues(alpha: 0.24),
+      alignment: Alignment.centerLeft,
+      child: FractionallySizedBox(
+        widthFactor: progress.clamp(0.0, 1.0),
+        child: Container(color: YemeiColors.accentHover),
+      ),
+    );
+  }
+}
+
+/// 上滑提示（稿子 `.hint-swipe`；**去掉 `bob` 无限动画**，理由见 `FeedView` 类注释）。
+class _SwipeHint extends StatelessWidget {
+  const _SwipeHint();
+
+  @override
+  Widget build(BuildContext context) {
+    return const Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(
+          Icons.keyboard_arrow_up_rounded,
+          color: YemeiColors.silver,
+          size: YemeiSpacing.lg,
+        ),
+        SizedBox(height: YemeiSpacing.tight),
+        Text(
+          '上滑换剧',
+          style: TextStyle(
+            color: YemeiColors.silver,
+            fontSize: YemeiTypography.labelSize,
+            letterSpacing: 0.9,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+// ══════════════════════════ 页级状态 ══════════════════════════
+
+/// 首屏占位：**不白屏**，也不做无限旋转动画（见 `FeedView` 类注释第 2 条）。
+class _FeedLoading extends StatelessWidget {
+  const _FeedLoading();
+
+  @override
+  Widget build(BuildContext context) {
+    return const ColoredBox(
+      color: YemeiColors.ink,
+      child: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _StaticSpinner(size: YemeiSpacing.lg),
+            SizedBox(height: YemeiSpacing.compact),
+            Text(
+              '正在加载推荐…',
+              style: TextStyle(
+                color: YemeiColors.muted,
+                fontSize: YemeiTypography.captionSize,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 末页占位：服务端说还有更多（`hasMore:true`）时的「正在加载下一条…」。
+class _FeedLoadingMore extends StatelessWidget {
+  const _FeedLoadingMore();
+
+  @override
+  Widget build(BuildContext context) {
+    return const ColoredBox(
+      color: YemeiColors.ink,
+      child: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _StaticSpinner(),
+            SizedBox(height: YemeiSpacing.compact),
+            Text(
+              '正在加载下一条…',
+              style: TextStyle(
+                color: YemeiColors.muted,
+                fontSize: YemeiTypography.captionSize,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 内容到底（规格 `no_more`：如实展示，**不循环推荐、不再请求下一页**）。
+class _FeedEnd extends StatelessWidget {
+  const _FeedEnd({required this.onTheater, required this.onSearch});
+
+  final VoidCallback onTheater;
+  final VoidCallback onSearch;
+
+  @override
+  Widget build(BuildContext context) {
+    return ColoredBox(
+      key: const Key('feed-end-state'),
+      color: YemeiColors.ink,
+      child: Center(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: YemeiSpacing.xl),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(
+                Icons.bar_chart_rounded,
+                color: YemeiColors.muted,
+                size: YemeiSpacing.xl,
+              ),
+              const SizedBox(height: YemeiSpacing.compact),
+              const Text(
+                '没有更多了',
+                style: TextStyle(
+                  color: YemeiColors.text,
+                  fontSize: 17,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: YemeiSpacing.compact),
+              const Text(
+                '今天先看到这里，去剧场或搜索发现更多短剧。',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: YemeiColors.muted,
+                  fontSize: YemeiTypography.captionSize,
+                  height: 1.65,
+                ),
+              ),
+              const SizedBox(height: YemeiSpacing.md),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _OutlineButton(label: '去剧场', onTap: onTheater),
+                  const SizedBox(width: YemeiSpacing.roomy),
+                  _OutlineButton(label: '去搜索', onTap: onSearch, ghost: true),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 内容库为空（规格 `empty_feed`：说明 + 重试；**不展示任何占位剧或假数据**）。
+class _FeedEmpty extends StatelessWidget {
+  const _FeedEmpty({required this.onRetry});
+
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    return ColoredBox(
+      key: const Key('feed-empty-state'),
+      color: YemeiColors.ink,
+      child: Center(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: YemeiSpacing.xl),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(
+                Icons.bar_chart_rounded,
+                color: YemeiColors.muted,
+                size: YemeiSpacing.xl,
+              ),
+              const SizedBox(height: YemeiSpacing.compact),
+              const Text(
+                '暂时没有内容',
+                style: TextStyle(
+                  color: YemeiColors.text,
+                  fontSize: 17,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: YemeiSpacing.compact),
+              const Text(
+                '内容库还没有可推荐的短剧，稍后再来试试。',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: YemeiColors.muted,
+                  fontSize: YemeiTypography.captionSize,
+                  height: 1.65,
+                ),
+              ),
+              const SizedBox(height: YemeiSpacing.md),
+              _OutlineButton(label: '重试', onTap: onRetry),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 首屏错误（整页）。`needLogin` 时给「重新登录」而不是「重试」。
+class _FeedError extends StatelessWidget {
+  const _FeedError({
+    required this.message,
+    required this.needLogin,
+    required this.onRetry,
+    required this.onLogin,
+  });
+
+  final String message;
+  final bool needLogin;
+  final VoidCallback onRetry;
+  final VoidCallback onLogin;
+
+  @override
+  Widget build(BuildContext context) {
+    return ColoredBox(
+      key: const Key('feed-error-state'),
+      color: YemeiColors.ink,
+      child: Center(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: YemeiSpacing.xl),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(
+                Icons.error_outline_rounded,
+                color: YemeiColors.muted,
+                size: YemeiSpacing.xl,
+              ),
+              const SizedBox(height: YemeiSpacing.compact),
+              Text(
+                message,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  color: YemeiColors.text,
+                  fontSize: YemeiTypography.bodySize,
+                ),
+              ),
+              const SizedBox(height: YemeiSpacing.md),
+              needLogin
+                  ? _OutlineButton(label: '重新登录', onTap: onLogin)
+                  : _OutlineButton(label: '重试', onTap: onRetry),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 顶部网络横幅（规格 `error_network`：保留已加载内容与播放进度，提供重试）。
+class _NetworkBanner extends StatelessWidget {
+  const _NetworkBanner({required this.message, required this.onRetry});
+
+  final String message;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      key: const Key('feed-network-banner'),
+      padding: const EdgeInsets.symmetric(
+        horizontal: YemeiSpacing.cozy,
+        vertical: YemeiSpacing.roomy,
+      ),
+      decoration: BoxDecoration(
+        color: YemeiColors.raised,
+        border: Border.all(color: YemeiColors.line),
+        borderRadius: YemeiRadius.all(YemeiRadius.container),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              message,
+              style: const TextStyle(
+                color: YemeiColors.text,
+                fontSize: 12,
+                height: 1.4,
+              ),
+            ),
+          ),
+          const SizedBox(width: YemeiSpacing.roomy),
+          _OutlineButton(label: '重试', onTap: onRetry, compact: true),
+        ],
+      ),
+    );
+  }
+}
+
+/// 顶栏搜索入口（`.search-entry`）。
+class _SearchEntry extends StatelessWidget {
+  const _SearchEntry({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      key: const Key('feed-search-entry'),
+      onTap: onTap,
+      behavior: HitTestBehavior.opaque,
+      child: Container(
+        width: 44,
+        height: 44,
+        decoration: BoxDecoration(
+          borderRadius: YemeiRadius.all(YemeiRadius.control),
+        ),
+        child: const Icon(
+          Icons.search_rounded,
+          color: YemeiColors.silver,
+          size: 22,
+        ),
+      ),
+    );
+  }
+}
+
+/// 描边按钮（`.btn` / `.btn-ghost`）。
+class _OutlineButton extends StatelessWidget {
+  const _OutlineButton({
+    required this.label,
+    required this.onTap,
+    this.ghost = false,
+    this.compact = false,
+  });
+
+  final String label;
+  final VoidCallback onTap;
+  final bool ghost;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    return OutlinedButton(
+      onPressed: onTap,
+      style: OutlinedButton.styleFrom(
+        foregroundColor: ghost ? YemeiColors.silver : YemeiColors.text,
+        side: BorderSide(color: ghost ? Colors.transparent : YemeiColors.line),
+        minimumSize: Size(0, compact ? 36 : 44),
+        padding: EdgeInsets.symmetric(
+          horizontal: compact ? YemeiSpacing.compact : YemeiSpacing.lg,
+        ),
+        shape: RoundedRectangleBorder(borderRadius: YemeiRadius.card),
+        textStyle: const TextStyle(fontSize: YemeiTypography.captionSize),
+      ),
+      child: Text(label),
+    );
+  }
+}
+
+/// **静态**转圈（替代稿子的 `animation:spin infinite`，见 `FeedView` 类注释第 2 条）。
+class _StaticSpinner extends StatelessWidget {
+  const _StaticSpinner({this.size = YemeiSpacing.xl});
+
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        border: Border.all(color: YemeiColors.quiet, width: 2),
+      ),
+      alignment: Alignment.topCenter,
+      child: Container(
+        width: size - 4,
+        height: (size - 4) / 2,
+        decoration: const BoxDecoration(
+          border: Border(
+            top: BorderSide(color: YemeiColors.accentHover, width: 2),
+          ),
+          borderRadius: BorderRadius.vertical(
+            top: Radius.circular(YemeiRadius.pill),
+          ),
+        ),
+      ),
     );
   }
 }
