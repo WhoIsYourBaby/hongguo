@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 
-import { EC } from '../../../common/constants/error-code.js';
 import { CommentTransitionService } from '../../../common/comment/comment-transition.service.js';
+import { EC } from '../../../common/constants/error-code.js';
 import { SensitiveWordService } from '../../../common/config/sensitive-word.service.js';
 import { SysConfigService } from '../../../common/config/sys-config.service.js';
 import {
@@ -678,8 +678,6 @@ export class UserInteractionService {
     });
     return row?.likeCount ?? 0;
   }
-
-  // ══════════════════════════ 内部：评论状态转移（5.10）══════════════════════════
 
   // ══════════════════════════ 内部：事务 / 游标 / 封面 ══════════════════════════
 
