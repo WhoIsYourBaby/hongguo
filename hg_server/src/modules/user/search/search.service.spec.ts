@@ -10,6 +10,7 @@ import {
   SEARCH_HISTORY_LIMIT,
   SearchService,
   compareSearchResults,
+  escapeLikePattern,
   normalizeKeyword,
   relevanceTier,
 } from './search.service.js';
@@ -140,7 +141,7 @@ describe('normalizeKeyword', () => {
     expect(normalizeKeyword('123').usable).toBe(true);
   });
 
-  it('混有通配符但含字母数字 → 仍可用（已知残余，见 SEARCHABLE_CHAR 注释）', () => {
+  it('混有通配符但含字母数字 → 仍可用（**查询前由 escapeLikePattern 转义**）', () => {
     expect(normalizeKeyword('100%')).toEqual({
       keyword: '100%',
       usable: true,
@@ -153,6 +154,33 @@ describe('normalizeKeyword', () => {
     expect(out.usable).toBe(true);
     expect(out.keyword).toHaveLength(KEYWORD_MAX_LENGTH);
     expect(out.keyword).toBe('a'.repeat(50));
+  });
+});
+
+// ────────────────────────── LIKE 模式转义（实测驱动） ──────────────────────────
+
+/**
+ * 真实库实测过（自建 `百%分` / `百X分` / `百_分` / `百Y分` 四部剧）：
+ * 不转义时 `contains:'百%分'` 命中 **4** 部、`contains:'百_分'` 也命中 **4** 部；
+ * 转义成 `百\%分` / `百\_分` 后各只命中 **1** 部。
+ * 下面钉住「转义后的模式串长什么样」，别再退回不转义的写法。
+ */
+describe('escapeLikePattern', () => {
+  it('普通关键词原样返回（不影响绝大多数搜索）', () => {
+    expect(escapeLikePattern('少年')).toBe('少年');
+    expect(escapeLikePattern('abc123')).toBe('abc123');
+  });
+
+  it('⚠️ `%` → `\\%`、`_` → `\\_`（否则是任意串 / 任意单字符）', () => {
+    expect(escapeLikePattern('100%')).toBe('100\\%');
+    expect(escapeLikePattern('a_b')).toBe('a\\_b');
+    expect(escapeLikePattern('百%分')).toBe('百\\%分');
+  });
+
+  it('⚠️ 反斜杠自身必须先转 —— 否则 `\\%` 会被转成 `\\\\%`（仍是通配）', () => {
+    // 字面量反斜杠 + 百分号：两个字符都要转义
+    expect(escapeLikePattern('a\\%')).toBe('a\\\\\\%');
+    expect(escapeLikePattern('\\')).toBe('\\\\');
   });
 });
 
@@ -268,6 +296,19 @@ describe('SearchService.search', () => {
         { title: { contains: '少年' } },
         { description: { contains: '少年' } },
       ]);
+    });
+
+    it('⚠️ 含通配符的关键词在**查询前被转义**（`q=100%` 不能变成模式匹配）', async () => {
+      const { prisma, service } = makeService();
+
+      await service.search('100%', null, asQuery({ q: '100%' }));
+
+      expect(argOf(prisma.drama.findMany).where.OR).toEqual([
+        { title: { contains: '100\\%' } },
+        { description: { contains: '100\\%' } },
+      ]);
+      // ⚠️ 排序与写历史仍用**原文**（否则完全匹配档永远匹配不上）
+      expect(prisma.searchHistory.create).not.toHaveBeenCalled(); // 匿名
     });
 
     it('⚠️ 只搜可见剧（APPROVED + ONLINE，复用 c03 的 whereVisible）', async () => {

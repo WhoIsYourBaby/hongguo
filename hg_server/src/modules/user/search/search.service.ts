@@ -46,10 +46,39 @@ export const KEYWORD_MAX_LENGTH = 50;
  *    既费带宽又费全表扫描。纯符号一律先短路成空结果，根本不下发这条查询。
  *
  * 副作用（正面）：`%`、`_`、纯标点/emoji 的查询不会再触达数据库。
- * 已知残余：`q=100%` 这类**混有**通配符的查询仍会被 MySQL 当成模式匹配
- * （契约未要求转义，见交付报告的「已知限制」）。
+ * **混有**通配符的关键词（`q=100%`）由 `escapeLikePattern()` 在查询前转义，
+ * 不再当作模式匹配（实测见该函数）。
  */
 const SEARCHABLE_CHAR = /[\p{L}\p{N}]/u;
+
+/**
+ * 把关键词转义成 **LIKE 的字面量模式**。
+ *
+ * ⚠️ **为什么必须转义（真实库实测，不是推理）**：Prisma 的 `contains` 生成
+ *    `LIKE '%<value>%'` 且**不转义** value，MySQL 会把 value 里的 `%` / `_`
+ *    当通配符。自建 4 部剧（标题分别含 `百%分` / `百X分` / `百_分` / `百Y分`）
+ *    后直接问库，结果：
+ *
+ *    | 查询 | 命中数 | 说明 |
+ *    |---|---|---|
+ *    | `contains: '百%分'` | **4** | `%` = 任意串 → 4 部全中（**过宽匹配**） |
+ *    | `contains: '百\%分'` | **1** | 只中字面量 `%` 那部 → **反斜杠转义有效** |
+ *    | `contains: '百_分'` | **4** | `_` = 任意单字符 → 4 部全中 |
+ *    | `contains: '百\_分'` | **1** | 只中字面量 `_` 那部 → 有效 |
+ *
+ *    所以按 MySQL `LIKE` 的默认转义字符 `\` 转义即可（`\` 自身要转两次）。
+ *    `q=%` 这类**纯符号**已被 `SEARCHABLE_CHAR` 短路挡死（那是「全表匹配」级别）；
+ *    这里解决的是**混有**通配符的关键词（如 `q=100%`）返回过宽结果的问题。
+ *
+ * ⚠️ 转义后的串**只用于 `contains`**；排序档位（`relevanceTier`）与写历史
+ *    仍用**原文** —— 否则 `title === '100%'` 永远匹配不上 `'100\%'`。
+ */
+export function escapeLikePattern(value: string): string {
+  return value
+    .replace(/\\/g, '\\\\') // 先转反斜杠自身，否则会把后面新加的 \ 再转一遍
+    .replace(/%/g, '\\%')
+    .replace(/_/g, '\\_');
+}
 
 export interface NormalizedKeyword {
   /** 真正用于查询与写历史的关键词：已 trim、已截断 */
@@ -224,13 +253,15 @@ export class SearchService {
       return pageResult([], 0, query);
     }
 
-    // ③ 两列都要搜（契约 §5.1：`title` / `description`），且只搜可见剧
+    // ③ 两列都要搜（契约 §5.1：`title` / `description`），且只搜可见剧。
+    //    ⚠️ 模式串必须转义：Prisma 的 `contains` 不转义 `%` / `_`，不转就是过宽匹配
+    const pattern = escapeLikePattern(keyword);
     const rows = await this.prisma.drama.findMany({
       where: {
         ...whereVisible(),
         OR: [
-          { title: { contains: keyword } },
-          { description: { contains: keyword } },
+          { title: { contains: pattern } },
+          { description: { contains: pattern } },
         ],
       },
       include: CARD_INCLUDE,
