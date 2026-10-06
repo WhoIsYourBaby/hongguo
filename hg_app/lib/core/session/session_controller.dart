@@ -3,6 +3,7 @@ import 'package:get/get.dart';
 import '../network/dio_client.dart';
 import '../network/models/auth_models.dart';
 import '../network/models/profile_models.dart';
+import '../router/app_routes.dart';
 import '../storage/local_store.dart';
 
 /// 全局会话：token + 用户摘要 + 统一登出。
@@ -23,8 +24,13 @@ class SessionController extends GetxController {
   String get token => _token.value;
   bool get isLoggedIn => _token.value.isNotEmpty;
 
-  /// 需要登录才能停留的路由（B0 里为空；收藏/历史/订单/钱包等页在后续批次登记进来）。
-  static const Set<String> requiresLoginRoutes = <String>{};
+  /// 需要登录才能停留的路由：token 失效/被踢时，**只有当前页在这个集合里**才跳登录，
+  /// 其余页面切到「未登录」态继续可用（游客能看的内容不该被登出打断）。
+  ///
+  /// ⚠️ 加进来的前提是**该页不做游客态**（或游客态无意义）。
+  /// B4 先加 `/feedback`（规格 `prerequisites: 已登录`）。
+  /// 收藏/订单/钱包等页将来按各自规格决定是否加入。
+  static const Set<String> requiresLoginRoutes = <String>{AppRoutes.feedback};
 
   Future<void> loadFromStorage() async {
     final saved = LocalStore.instance.token;

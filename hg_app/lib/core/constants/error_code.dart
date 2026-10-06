@@ -31,7 +31,16 @@ class ErrorCode {
   static const int nicknameLength = 20202;
   static const int avatarNotSupported = 20203; // 头像本期不做
   static const int feedbackContent = 20204;
-  static const int feedbackImageLimit = 20205;
+  /// 同一用户 **60 秒冷静期**（服务端 `FEEDBACK_TOO_FREQUENT`）。
+  static const int feedbackTooFrequent = 20205;
+  /// 反馈图片不可用：不在本人 `feedback/{userId}/` 下、或超 3 张
+  /// （服务端 `FEEDBACK_IMAGE_INVALID`）。
+  ///
+  /// ⚠️ **勘误（2026-10-06，B4 实现时发现）**：这里原本是
+  /// `feedbackImageLimit = 20205` —— **名字和码都错**：20205 在服务端是
+  /// 「提交过于频繁」，图片不可用是 **20206**。照旧名使用会把**冷静期误判成图片问题**，
+  /// 提示文案完全不对。已按服务端 `error-code.ts` 逐字改正。
+  static const int feedbackImageInvalid = 20206;
 
   // ── c03 content（20600–20699）──
   static const int dramaUnavailable = 20601; // 不存在或未上线（故意不区分）
@@ -81,6 +90,8 @@ class ErrorCode {
     videoNotReady: '视频处理中，请稍后再试',
     coinInsufficient: '金币余额不足',
     commentClosed: '评论功能暂时关闭',
+    feedbackTooFrequent: '提交过于频繁，请稍后再试',
+    feedbackImageInvalid: '反馈图片不可用（请先上传到自己的目录）',
   };
 
   /// 文案取值顺序：**服务端 message → 兜底表 → 通用文案**。

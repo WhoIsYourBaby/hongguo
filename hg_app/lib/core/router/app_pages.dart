@@ -6,6 +6,8 @@ import '../../modules/auth/register/register_logic.dart';
 import '../../modules/auth/register/register_view.dart';
 import '../../modules/drama_detail/drama_detail_logic.dart';
 import '../../modules/drama_detail/drama_detail_view.dart';
+import '../../modules/feedback/feedback_logic.dart';
+import '../../modules/feedback/feedback_view.dart';
 import '../../modules/play/play_history_logic.dart';
 import '../../modules/play/play_history_view.dart';
 import '../../modules/play/play_player_logic.dart';
@@ -22,11 +24,17 @@ import '../../modules/trade/coin_wallet/coin_wallet_view.dart';
 import '../../modules/trade/order_list/order_list_logic.dart';
 import '../../modules/trade/order_list/order_list_view.dart';
 import '../../modules/trade/vip_plans/vip_plans_logic.dart';
+import '../../modules/interaction/favorites_logic.dart';
+import '../../modules/interaction/favorites_view.dart';
+import '../../modules/search/search_logic.dart';
+import '../../modules/search/search_view.dart';
 import '../../modules/trade/vip_plans/vip_plans_view.dart';
 import '../network/account_api.dart';
 import '../network/auth_api.dart';
 import '../network/content_api.dart';
+import '../network/interaction_api.dart';
 import '../network/play_api.dart';
+import '../network/search_api.dart';
 import '../network/trade_api.dart';
 import '../session/session_controller.dart';
 import 'app_routes.dart';
@@ -162,6 +170,40 @@ class AppPages {
             // 规格 `route_arguments.type`（可选）：`/orders?type=VIP`
             typeFilter: Get.parameters['type'],
           ),
+        );
+      }),
+    ),
+    // ── B4（S4）──
+    // 意见反馈：**需登录** —— 已加进 `SessionController.requiresLoginRoutes`，
+    // token 失效时由统一登出直接跳登录（页面自身也带未登录态兜底）。
+    GetPage(
+      name: AppRoutes.feedback,
+      page: () => const FeedbackView(),
+      binding: BindingsBuilder(() {
+        Get.lazyPut<FeedbackLogic>(
+          () => FeedbackLogic(Get.find<AccountApi>(), Get.find<SessionController>()),
+        );
+      }),
+    ),
+    // 搜索：**游客可用**（规格 `states.guest`：搜索可用、隐藏历史区块、不提示必须登录），
+    // 所以**不**进 `requiresLoginRoutes`。剧场页顶栏的搜索按钮已带守卫，登记后自动生效。
+    GetPage(
+      name: AppRoutes.search,
+      page: () => const SearchView(),
+      binding: BindingsBuilder(() {
+        Get.lazyPut<SearchLogic>(
+          () => SearchLogic(Get.find<SearchApi>(), Get.find<SessionController>()),
+        );
+      }),
+    ),
+    // 我的收藏：**需登录**。评论面板/举报弹窗**不是路由**（bottomSheet/dialog），
+    // 由播放页与剧详情页直接调用。
+    GetPage(
+      name: AppRoutes.favorites,
+      page: () => const FavoritesView(),
+      binding: BindingsBuilder(() {
+        Get.lazyPut<FavoritesLogic>(
+          () => FavoritesLogic(api: Get.find<InteractionApi>()),
         );
       }),
     ),

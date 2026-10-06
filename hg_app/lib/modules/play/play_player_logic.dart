@@ -7,10 +7,13 @@ import '../../core/network/api_exception.dart';
 import '../../core/network/content_api.dart';
 import '../../core/network/dio_client.dart';
 import '../../core/network/models/content_models.dart';
+import '../../core/network/models/interaction_models.dart' show ReportTargetType;
 import '../../core/network/models/play_models.dart';
 import '../../core/network/play_api.dart';
 import '../../core/network/trade_api.dart';
 import '../../core/session/session_controller.dart';
+import '../interaction/comment_sheet_view.dart';
+import '../interaction/report_dialog_view.dart';
 import 'play_paywall_logic.dart';
 import 'play_paywall_state.dart';
 import 'play_player_state.dart';
@@ -435,7 +438,7 @@ class PlayPlayerLogic extends GetxController {
   /// 面板状态（view 用；与 [_paywallLogic] 同一实例）。
   PlayPaywallState get paywallState => _paywallLogic.state;
 
-  // ══════════════════════════ 轻互动（c06 缺失，如实处理）══════════════════════════
+  // ══════════════════════════ 轻互动（c06）══════════════════════════
 
   /// 点赞（集维度）。
   void tapLike() => _interaction('点赞');
@@ -443,19 +446,62 @@ class PlayPlayerLogic extends GetxController {
   /// 收藏（剧维度 —— 在播放器里收藏的也是整部剧）。
   void tapFavorite() => _interaction('收藏');
 
-  /// 评论入口。
-  void tapComment() => _interaction('评论');
+  /// 评论入口 → 唤起评论面板（**不是路由**，是 `Get.bottomSheet`）。
+  ///
+  /// 口径依据 `specs/interaction_comment_sheet.yaml`：
+  /// - `:44` 「**浏览需登录**；发布、点赞、删除均需登录」
+  /// - `:105-107` `guest` 态「可提示先登录后查看/发布」「不做静默失败」
+  ///
+  /// 所以**未登录先登录**（复用本页已有的 `_askLogin`，与其它入口一致），
+  /// 不直接弹面板 —— 面板自身的 guest 态仍作为兜底保留。
+  void tapComment() {
+    if (!_isLoggedIn()) {
+      _askLogin('评论');
+      return;
+    }
+    // `commentCount` 传 null：c03 的 `EpisodeItem` **没有**这个字段
+    // （集计数在 `drama_episode`，详情接口没吐）——面板按「拿不到就不显示条数」处理，
+    // **不要**在这里编一个数。
+    showCommentSheet(
+      episodeId: episodeId,
+      episodeNo: state.currentEpisode?.epNo,
+    );
+  }
 
-  /// 更多（含举报）。
-  void tapMore() => _interaction('举报');
+  /// 更多 → 举报本集。
+  ///
+  /// 口径依据 `specs/interaction_report_dialog.yaml`：
+  /// `:24`「举报需登录」、`:107-109` `guest` 态「先登录（redirect 回原页面）」
+  /// 「登录成功后回到弹层或原页面」。
+  ///
+  /// ⚠️ 举报**本集**（`targetType: episode`）而不是整部剧 —— 用户当前在看这一集。
+  ///
+  /// **剧详情页没有举报入口** —— 我核过 `content_drama_detail.yaml` 全文
+  /// （`:7` 只引了 c03 详情 + c06 收藏），**「举报」零命中**，所以别去那一页加一个
+  /// 规格没要求的按钮。（s1-play 交付时推测「剧详情要接举报本剧」，那是错的。）
+  void tapMore() {
+    if (!_isLoggedIn()) {
+      _askLogin('举报');
+      return;
+    }
+    showReportDialog(
+      targetType: ReportTargetType.episode,
+      targetId: episodeId,
+      redirectPath: playPath(dramaId, episodeId),
+    );
+  }
 
-  /// 未登录 → 登录拦截；已登录 → 如实说明接口未接入（不假装成功）。
+  /// 尚未接线的轻互动（点赞 / 收藏）—— 未登录先登录，已登录如实说明。
+  ///
+  /// ⚠️ **这两个是 B2 的音轨控件**，不在 B4 六页范围内。c06 现已可用，
+  /// 所以那句「尚未接入」**已经不成立**，接线（含图标回显）已另立任务。
+  /// 这里保留它只为「不静默失败」，别把它当成「功能可用」。
   void _interaction(String what) {
     if (!_isLoggedIn()) {
       _askLogin(what);
       return;
     }
-    Get.snackbar('提示', '$what接口（c06-interaction）尚未接入');
+    Get.snackbar('提示', '$what功能接线中（c06 接口已可用，UI 待接）');
   }
 
   void closeLoginDialog() => state.loginDialogVisible.value = false;
