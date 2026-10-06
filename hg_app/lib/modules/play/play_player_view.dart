@@ -177,6 +177,11 @@ class _PlayPlayerViewState extends State<PlayPlayerView>
                 onCoinUnlock: _logic.requestCoinUnlock,
                 onRecharge: _logic.requestRecharge,
                 onClose: _logic.closePaywall,
+                // ⚠️ 在同一个 Obx 闭包内读这几个 Rx：订阅才建立得起来
+                processing: _logic.paywallState.processing.value,
+                errorMessage: _logic.paywallState.error.value,
+                insufficient: _logic.paywallState.insufficient.value,
+                onRetryUnlock: _logic.retryCoinUnlock,
               ),
 
             if (state.pickerOpen.value)

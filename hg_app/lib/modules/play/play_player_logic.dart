@@ -9,7 +9,10 @@ import '../../core/network/dio_client.dart';
 import '../../core/network/models/content_models.dart';
 import '../../core/network/models/play_models.dart';
 import '../../core/network/play_api.dart';
+import '../../core/network/trade_api.dart';
 import '../../core/session/session_controller.dart';
+import 'play_paywall_logic.dart';
+import 'play_paywall_state.dart';
 import 'play_player_state.dart';
 import 'play_route.dart';
 import 'playback_engine.dart';
@@ -323,32 +326,114 @@ class PlayPlayerLogic extends GetxController {
     }
   }
 
-  /// 金币解锁本集（c07 / B3 尚未接入 —— **不假装成功**）。
+  /// 金币解锁本集（**B3 已接真实 c07**）。
+  ///
+  /// 流程：登录拦截 → `PlayPaywallLogic.unlock`（只传 episodeId，价格由服务端定）
+  /// → 成功/已解锁 → **重新取播放凭证**（c05 闸门立刻放行）→ 继续播当前进度。
   void requestCoinUnlock() {
     if (!_isLoggedIn()) {
       _askLogin('unlock:${state.paywallEpisodeId.value ?? episodeId}');
       return;
     }
-    Get.snackbar('提示', '金币解锁（c07-trade）尚未接入，暂不能解锁');
+    unawaited(_unlockPaywallEpisode());
   }
 
-  /// 开通 / 续费会员（c07 / B3 尚未接入）。
+  Future<void> _unlockPaywallEpisode() async {
+    final target = state.paywallEpisodeId.value ?? episodeId;
+    if (target <= 0) return;
+    final outcome = await _paywallLogic.unlock(target);
+    switch (outcome) {
+      case PaywallUnlockOutcome.unlocked:
+      case PaywallUnlockOutcome.alreadyPlayable:
+      case PaywallUnlockOutcome.conflict:
+        // 成功：关闭面板并**重新取凭证**（规格 navigation：留播放页并重取凭证）
+        state.paywall.value = null;
+        state.paywallBlocking.value = false;
+        await _refreshCredential();
+      case PaywallUnlockOutcome.insufficient:
+        // 余额不足：保留面板（面板内展示文案 + 充值引导），余额展示保持服务端值
+        break;
+      case PaywallUnlockOutcome.notPlayable:
+        // 内容不可播：提示并关闭面板（**未扣费**）
+        state.paywall.value = null;
+        state.paywallBlocking.value = false;
+        state.notPlayable.value = true;
+        state.notPlayableMessage.value =
+            _paywallLogic.state.error.value ?? '本集暂不可播放';
+      case PaywallUnlockOutcome.needLogin:
+        _askLogin('unlock:$target');
+      case PaywallUnlockOutcome.failed:
+        // 网络/5xx：保留面板，面板内有「重试解锁」
+        break;
+    }
+  }
+
+  /// 开通 / 续费会员（**B3 已接真实 c07**：跳交易模块的会员页下单 + 模拟支付）。
+  ///
+  /// 返回后**重新取凭证**：若已成为会员，c05 闸门会直接放行并继续播放。
   void requestVip() {
     if (!_isLoggedIn()) {
       _askLogin('vip');
       return;
     }
-    Get.snackbar('提示', '会员开通（c07-trade）尚未接入，暂不能下单');
+    unawaited(_openTradePage(playVipPlansRoutePath, '开通会员页'));
   }
 
-  /// 去充值（c07 钱包页尚未接入）。
+  /// 去充值（**B3 已接真实 c07**）。
+  ///
+  /// 返回后**重新取凭证**：付费墙会拿到最新的 `coinBalance`（规格：回到付费墙余额已刷新）。
   void requestRecharge() {
     if (!_isLoggedIn()) {
       _askLogin('recharge');
       return;
     }
-    Get.snackbar('提示', '金币充值（c07-trade）尚未接入');
+    unawaited(_openTradePage(playCoinRechargeRoutePath, '金币充值页'));
   }
+
+  /// 跳到交易模块的页面；**未登记路由只提示**（不落 `/notfound`），返回后重取凭证。
+  Future<void> _openTradePage(String route, String label) async {
+    if (!playRouteRegistered(route)) {
+      Get.snackbar('提示', '$label尚未注册路由，等 Lead 注册后即可进入');
+      return;
+    }
+    await Get.toNamed(
+      route,
+      arguments: {
+        'from': 'play',
+        'episodeId': state.paywallEpisodeId.value ?? episodeId,
+        'dramaId': dramaId,
+      },
+    );
+    // 回来时对齐一次凭证：开通会员 / 充值到账 / 解锁都会让闸门结果变化
+    if (state.paywall.value != null ||
+        !(state.credential.value?.canPlay ?? true)) {
+      await _refreshCredential();
+    }
+  }
+
+  /// 面板内的「重试解锁」。
+  void retryCoinUnlock() {
+    if (_paywallLogic.state.processing.value) return;
+    requestCoinUnlock();
+  }
+
+  /// 付费墙 logic（**解锁动作**的进行态与结果）。
+  ///
+  /// 面板的数据来自凭证响应的 `paywall`，所以这里只装配「解锁动作」这一个 logic：
+  /// 有 Binding 时直接用，否则用 DI 里的 `TradeApi` 现装配（拿不到就降级为错误态，
+  /// 与 B1/B2 的 Tab 视图同一套防御策略）。
+  PlayPaywallLogic get _paywallLogic {
+    if (Get.isRegistered<PlayPaywallLogic>()) {
+      return Get.find<PlayPaywallLogic>();
+    }
+    final TradeApi? api = Get.isRegistered<TradeApi>()
+        ? Get.find<TradeApi>()
+        : null;
+    return Get.put(PlayPaywallLogic(api));
+  }
+
+  /// 面板状态（view 用；与 [_paywallLogic] 同一实例）。
+  PlayPaywallState get paywallState => _paywallLogic.state;
 
   // ══════════════════════════ 轻互动（c06 缺失，如实处理）══════════════════════════
 
@@ -538,6 +623,8 @@ class PlayPlayerLogic extends GetxController {
     state.paywallEpisodeId.value = episodeId;
     state.paywallEpNo.value = epNo;
     state.paywallBlocking.value = blocking;
+    // 新面板/换集：清掉上一集的解锁动作态（错误、余额不足标记、最后一次结果）
+    _paywallLogic.state.reset();
   }
 
   // ══════════════════════════ 内部：定时器（上报 / 重签 / 提示 / 连播）══

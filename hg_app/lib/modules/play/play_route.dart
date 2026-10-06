@@ -15,6 +15,14 @@ const String playRoutePattern = '/play/:dramaId/:episodeId';
 /// 观看历史路由（规格 `play_watch_history.yaml`：`/history`，从个人中心进入）。
 const String playHistoryRoute = '/history';
 
+/// 交易模块（B3）的页面路由 —— 播放页的付费墙要跳过去。
+///
+/// ⚠️ 刻意**在本模块自持一份字面量**（与 `trade/trade_routes.dart` 同值）：
+/// 跨模块 import 别的模块的路由文件会把两个 UI 批次绑在一起（B1 的教训）。
+/// Lead 在 `lib/core/router/` 统一登记后，两边都可以换成 `AppRoutes.*`。
+const String playVipPlansRoutePath = '/vip';
+const String playCoinRechargeRoutePath = '/coins/recharge';
+
 /// 具体播放路径（`Get.toNamed` 需要具体路径，模式串只用于注册）。
 String playPath(int dramaId, int episodeId) => '$playRoutePrefix/$dramaId/$episodeId';
 

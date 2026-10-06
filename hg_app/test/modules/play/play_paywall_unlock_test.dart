@@ -1,0 +1,237 @@
+// 付费墙解锁 widget 测试 —— 对应 `specs/play_paywall_sheet.yaml`（B3 接真实 c07）。
+//
+// 重点守「看起来成功、其实是假的」那几条：
+//   ① 解锁请求**只带 episodeId**（价格由服务端定，客户端不传价）；
+//   ② 解锁成功后**必须重新取播放凭证**（不能本地直接放行）；
+//   ③ 余额不足（21001）→ 面板保留 + 充值引导，且不重取凭证；
+//   ④ 连点只发一次解锁请求（防重复扣费）；
+//   ⑤ 21005 内容不可播 → 关闭面板 + 不可播态（未扣费）；
+//   ⑥ 未登录 → 先走登录，不发解锁请求。
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:get/get.dart';
+import 'package:hg_app/core/network/api_envelope.dart';
+import 'package:hg_app/core/network/api_exception.dart';
+import 'package:hg_app/core/network/models/trade_models.dart';
+import 'package:hg_app/core/network/trade_api.dart';
+import 'package:hg_app/modules/play/play_player_logic.dart';
+import 'package:hg_app/modules/play/play_player_view.dart';
+
+import '../fake_content_api.dart';
+import '../trade/fake_trade_api.dart';
+import 'fake_play_apis.dart';
+
+void main() {
+  tearDown(Get.reset);
+
+  void usePhoneSurface(WidgetTester tester) {
+    tester.view.physicalSize = const Size(1200, 2400);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+  }
+
+  Future<FakePlayApi> pumpPaywall(
+    WidgetTester tester, {
+    required FakeTradeApi tradeApi,
+    required FakePlayApi playApi,
+    bool loggedIn = true,
+  }) async {
+    usePhoneSurface(tester);
+    final engine = FakePlaybackEngine();
+    final logic = PlayPlayerLogic(
+      api: playApi,
+      contentApi: FakeContentApi(
+        onDetail: (_) async => ok(dramaDetailFixture()),
+      ),
+      engine: engine,
+      isLoggedIn: () => loggedIn,
+    );
+    // 付费墙的解锁 logic 从 DI 取 TradeApi
+    Get.put<TradeApi>(tradeApi);
+    await tester.pumpWidget(
+      GetMaterialApp(
+        initialRoute: '/play/4485/7279',
+        getPages: [
+          GetPage(
+            name: '/play/:dramaId/:episodeId',
+            page: () => const PlayPlayerView(),
+            binding: BindingsBuilder(() => Get.put<PlayPlayerLogic>(logic)),
+          ),
+          GetPage(
+            name: '/login',
+            page: () => const Scaffold(body: Text('login')),
+          ),
+        ],
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+    await tester.pump();
+    return playApi;
+  }
+
+  /// 第一次给「不可播 + 付费墙（余额充足）」，之后可播 —— 模拟解锁后闸门放行。
+  FakePlayApi playableAfterUnlock() {
+    var calls = 0;
+    return FakePlayApi(
+      onCredential: (_) async {
+        calls++;
+        if (calls == 1) {
+          return ok(
+            credentialFixture(
+              canPlay: false,
+              paywall: paywallFixture(coinBalance: 100),
+            ),
+          );
+        }
+        return ok(credentialFixture());
+      },
+    );
+  }
+
+  testWidgets('⚠️ 够付：二次确认 → 只传 episodeId → 成功后**重新取凭证**', (tester) async {
+    final playApi = playableAfterUnlock();
+    final trade = FakeTradeApi();
+    await pumpPaywall(tester, tradeApi: trade, playApi: playApi);
+
+    expect(find.byKey(const Key('play-paywall')), findsOneWidget);
+    expect(find.byKey(const Key('play-paywall-coin-btn')), findsOneWidget);
+
+    // 二次确认（规格 unlock_confirm_dialog）
+    await tester.tap(find.byKey(const Key('play-paywall-coin-btn')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('play-paywall-confirm')), findsOneWidget);
+    expect(find.text('确认解锁'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('play-paywall-confirm-ok')));
+    await tester.pumpAndSettle();
+
+    // ⚠️ 请求体只有 episodeId：不传价格
+    expect(trade.unlockBodies.length, 1);
+    expect(trade.unlockBodies.single, {'episodeId': 7279});
+    // ⚠️ 解锁成功后重新取凭证（不是本地放行）。
+    // 只数**本集**的凭证请求：另有 1 次是 D7 预取下一集（7280），与本断言无关。
+    expect(playApi.credentialCalls.where((id) => id == 7279).length, 2);
+    expect(find.byKey(const Key('play-paywall')), findsNothing);
+  });
+
+  testWidgets('⚠️ 余额不足（21001）：面板保留 + 充值引导，且**不重取凭证**', (tester) async {
+    final playApi = playableAfterUnlock();
+    final trade = FakeTradeApi(
+      onUnlock: (_) async =>
+          throw const BizException(code: 21001, message: '金币余额不足'),
+    );
+    await pumpPaywall(tester, tradeApi: trade, playApi: playApi);
+
+    await tester.tap(find.byKey(const Key('play-paywall-coin-btn')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('play-paywall-confirm-ok')));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('play-paywall')), findsOneWidget);
+    expect(find.byKey(const Key('play-paywall-short-note')), findsOneWidget);
+    expect(find.textContaining('余额不足'), findsWidgets);
+    expect(
+      playApi.credentialCalls.where((id) => id == 7279).length,
+      1,
+      reason: '没解锁成功就不该重取凭证',
+    );
+    expect(find.byKey(const Key('play-paywall-recharge')), findsOneWidget);
+  });
+
+  testWidgets('⚠️ 连点解锁：只发 1 次请求（防重复扣费）', (tester) async {
+    final pending = Completer<ApiEnvelope<UnlockResult>>();
+    final playApi = playableAfterUnlock();
+    final trade = FakeTradeApi(onUnlock: (_) => pending.future);
+    await pumpPaywall(tester, tradeApi: trade, playApi: playApi);
+
+    await tester.tap(find.byKey(const Key('play-paywall-coin-btn')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('play-paywall-confirm-ok')));
+    await tester.pump();
+
+    // 在途：再点解锁（按钮已禁用 → 不弹确认、不发请求）
+    await tester.tap(
+      find.byKey(const Key('play-paywall-coin-btn')),
+      warnIfMissed: false,
+    );
+    await tester.pump();
+    expect(trade.unlockBodies.length, 1);
+    expect(find.byKey(const Key('play-paywall-processing')), findsOneWidget);
+
+    pending.complete(
+      ok(const UnlockResult(unlocked: true, coinCost: 38, balance: 62)),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('play-paywall')), findsNothing);
+  });
+
+  testWidgets('⚠️ 21005 内容不可播：关闭面板 + 不可播态（未扣费）', (tester) async {
+    final playApi = playableAfterUnlock();
+    final trade = FakeTradeApi(
+      onUnlock: (_) async =>
+          throw const BizException(code: 21005, message: '本集暂不可观看'),
+    );
+    await pumpPaywall(tester, tradeApi: trade, playApi: playApi);
+
+    await tester.tap(find.byKey(const Key('play-paywall-coin-btn')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('play-paywall-confirm-ok')));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('play-paywall')), findsNothing);
+    expect(find.byKey(const Key('play-gone')), findsOneWidget);
+    expect(
+      playApi.credentialCalls.where((id) => id == 7279).length,
+      1,
+      reason: '不可播不重取凭证',
+    );
+  });
+
+  testWidgets('未登录点解锁：先走登录，**不发解锁请求**', (tester) async {
+    final playApi = playableAfterUnlock();
+    final trade = FakeTradeApi();
+    await pumpPaywall(
+      tester,
+      tradeApi: trade,
+      playApi: playApi,
+      loggedIn: false,
+    );
+
+    await tester.tap(find.byKey(const Key('play-paywall-coin-btn')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('play-paywall-confirm-ok')));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('play-login-dialog')), findsOneWidget);
+    expect(trade.unlockBodies, isEmpty);
+    expect(find.byKey(const Key('play-paywall')), findsOneWidget);
+  });
+
+  testWidgets('余额不足时解锁按钮变成充值引导（B2 回归：键与文案保持）', (tester) async {
+    final playApi = FakePlayApi(
+      onCredential: (_) async => ok(
+        credentialFixture(
+          canPlay: false,
+          paywall: paywallFixture(coinBalance: 5),
+        ),
+      ),
+    );
+    final trade = FakeTradeApi();
+    await pumpPaywall(
+      tester,
+      tradeApi: trade,
+      playApi: playApi,
+      loggedIn: false,
+    );
+
+    expect(find.text('去充值'), findsWidgets);
+    await tester.tap(find.byKey(const Key('play-paywall-coin-btn')));
+    await tester.pump();
+    // 未登录 → 登录拦截；**不扣费、不弹确认**
+    expect(find.byKey(const Key('play-login-dialog')), findsOneWidget);
+    expect(find.byKey(const Key('play-paywall-confirm')), findsNothing);
+  });
+}

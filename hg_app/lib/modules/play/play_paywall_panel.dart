@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:get/get.dart';
 
 import '../../core/network/models/play_models.dart';
 import '../../core/theme/yemei_colors.dart';
@@ -27,6 +28,10 @@ class PlayPaywallPanel extends StatelessWidget {
     required this.onCoinUnlock,
     required this.onRecharge,
     required this.onClose,
+    this.processing = false,
+    this.errorMessage,
+    this.insufficient = false,
+    this.onRetryUnlock,
   });
 
   final Paywall paywall;
@@ -38,6 +43,110 @@ class PlayPaywallPanel extends StatelessWidget {
   final VoidCallback onCoinUnlock;
   final VoidCallback onRecharge;
   final VoidCallback onClose;
+
+  /// `processing`：解锁/下单在途 → 按钮禁用（防连点重复扣费）。
+  final bool processing;
+
+  /// 面板内失败文案（服务端 message 优先）。
+  final String? errorMessage;
+
+  /// `error_insufficient`（21001）：余额不足 → 给充值引导。
+  final bool insufficient;
+
+  /// 失败后的重试（同一动作）。
+  final VoidCallback? onRetryUnlock;
+
+  /// 余额还差多少金币（余额 ≥ 价格时为 0）。
+  int get _shortfall {
+    final short = paywall.priceCoin - paywall.coinBalance;
+    return short > 0 ? short : 0;
+  }
+
+  /// 解锁二次确认（规格 `unlock_confirm_dialog`：本集价格 / 解锁后余额 / 确认与取消）。
+  ///
+  /// 确认后才回调 [onCoinUnlock]（真正发请求）；取消则留在面板。
+  Future<void> _confirmUnlock(BuildContext context) async {
+    final epSuffix = epNo == null ? '' : ' · 第 $epNo 集';
+    final confirmed = await Get.dialog<bool>(
+      AlertDialog(
+        key: const Key('play-paywall-confirm'),
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.all(Radius.circular(YemeiRadius.large)),
+        ),
+        title: const Text(
+          '确认解锁本集',
+          style: TextStyle(
+            fontFamily: YemeiTypography.displayFamily,
+            fontFamilyFallback: YemeiTypography.displayFallback,
+            fontSize: 18,
+            fontWeight: FontWeight.w400,
+            color: YemeiColors.text,
+          ),
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '${paywall.dramaTitle}$epSuffix',
+              style: const TextStyle(
+                color: YemeiColors.muted,
+                fontSize: 13,
+                height: 1.6,
+              ),
+            ),
+            const SizedBox(height: YemeiSpacing.compact),
+            Row(
+              children: [
+                const Text(
+                  '消耗金币',
+                  style: TextStyle(color: YemeiColors.muted, fontSize: 13),
+                ),
+                const Spacer(),
+                Text(
+                  '${paywall.priceCoin} 金币',
+                  style: YemeiTypography.monoOf(
+                    fontSize: 14,
+                    color: YemeiColors.text,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: YemeiSpacing.snug),
+            Row(
+              children: [
+                const Text(
+                  '解锁后余额',
+                  style: TextStyle(color: YemeiColors.muted, fontSize: 13),
+                ),
+                const Spacer(),
+                Text(
+                  '${paywall.coinBalance - paywall.priceCoin} 金币',
+                  style: YemeiTypography.monoOf(
+                    fontSize: 14,
+                    color: YemeiColors.text,
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            key: const Key('play-paywall-confirm-cancel'),
+            onPressed: () => Get.back(result: false),
+            child: const Text('取消'),
+          ),
+          TextButton(
+            key: const Key('play-paywall-confirm-ok'),
+            onPressed: () => Get.back(result: true),
+            child: const Text('确认解锁'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) onCoinUnlock();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -172,7 +281,7 @@ class PlayPaywallPanel extends StatelessWidget {
                             width: double.infinity,
                             child: FilledButton(
                               key: const Key('play-paywall-vip-btn'),
-                              onPressed: onVip,
+                              onPressed: processing ? null : onVip,
                               style: FilledButton.styleFrom(
                                 backgroundColor: YemeiColors.accent,
                                 minimumSize: const Size.fromHeight(44),
@@ -226,8 +335,13 @@ class PlayPaywallPanel extends StatelessWidget {
                         const SizedBox(width: YemeiSpacing.compact),
                         OutlinedButton(
                           key: const Key('play-paywall-coin-btn'),
-                          // ⚠️ 余额不足 → 按钮改为充值引导（规格 initial）
-                          onPressed: canAfford ? onCoinUnlock : onRecharge,
+                          // ⚠️ 余额不足 → 按钮改为充值引导（规格 initial）；
+                          //    够付 → 先弹二次确认（规格 unlock_confirm_dialog）
+                          onPressed: processing
+                              ? null
+                              : (canAfford
+                                    ? () => _confirmUnlock(context)
+                                    : onRecharge),
                           style: OutlinedButton.styleFrom(
                             foregroundColor: YemeiColors.text,
                             side: const BorderSide(color: YemeiColors.line),
@@ -243,23 +357,78 @@ class PlayPaywallPanel extends StatelessWidget {
                     ),
                   ),
 
+                  // 余额不足说明（静态不足或服务端 21001 都会走到这里）
+                  if (!canAfford || insufficient) ...[
+                    const SizedBox(height: YemeiSpacing.compact),
+                    Text(
+                      key: const Key('play-paywall-short-note'),
+                      '余额不足，还差 $_shortfall 金币，先去充值再解锁，本集不会产生扣费。',
+                      style: const TextStyle(
+                        color: YemeiColors.muted,
+                        fontSize: 12,
+                        height: 1.55,
+                      ),
+                    ),
+                  ],
+                  // 失败态：保留面板 + 重试（不清空已填选择）
+                  if (errorMessage != null && !insufficient) ...[
+                    const SizedBox(height: YemeiSpacing.compact),
+                    Row(
+                      key: const Key('play-paywall-error'),
+                      children: [
+                        Expanded(
+                          child: Text(
+                            errorMessage!,
+                            style: const TextStyle(
+                              color: YemeiColors.text,
+                              fontSize: 12.5,
+                              height: 1.5,
+                            ),
+                          ),
+                        ),
+                        if (onRetryUnlock != null)
+                          TextButton(
+                            key: const Key('play-paywall-retry'),
+                            onPressed: processing ? null : onRetryUnlock,
+                            child: const Text('重试解锁'),
+                          ),
+                      ],
+                    ),
+                  ],
+
                   const SizedBox(height: YemeiSpacing.md),
                   Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
                       TextButton(
                         key: const Key('play-paywall-recharge'),
-                        onPressed: onRecharge,
+                        onPressed: processing ? null : onRecharge,
                         child: const Text('金币不足？去充值'),
                       ),
                       const SizedBox(width: YemeiSpacing.unit),
                       TextButton(
                         key: const Key('play-paywall-close'),
-                        onPressed: onClose,
+                        // processing：面板不可被误关闭导致状态丢失（规格 processing）
+                        onPressed: processing ? null : onClose,
                         child: const Text('暂不观看'),
                       ),
                     ],
                   ),
+                  if (processing) ...[
+                    const SizedBox(height: YemeiSpacing.xs),
+                    const Center(
+                      key: Key('play-paywall-processing'),
+                      child: SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: YemeiColors.accentHover,
+                          backgroundColor: YemeiColors.quiet,
+                        ),
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),
