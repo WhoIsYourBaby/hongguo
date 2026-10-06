@@ -32,13 +32,25 @@ class AppRoutes {
   /// 观看历史（`specs/play_watch_history.yaml`）。从「我的」压栈进入。
   static const history = '/history';
 
-  // ── 后续批次登记（B3 起）──
+  // ── B3（已登记，付费闭环）──
+  /// 开通会员（`specs/trade_vip_plans.yaml`）。从付费墙 / 个人中心压栈进入。
+  static const vipPlans = '/vip';
+
+  /// 金币充值（`specs/trade_coin_recharge.yaml`）。
+  static const coinRecharge = '/coins/recharge';
+
+  /// 金币钱包（`specs/trade_coin_wallet.yaml`）。
+  static const wallet = '/wallet';
+
+  /// 我的订单（`specs/trade_order_list.yaml`）。
+  /// 可选 `?type=VIP|COIN` 做筛选（规格 `route_arguments.type`），页面自读 `Get.parameters`。
+  static const orders = '/orders';
+
+  // ── 后续批次登记（B4 起）──
   // ⚠️ 剧场 / 榜单 / 推荐 **不是路由** —— 它们是 shell 的 `IndexedStack` Tab 子视图
   //    （D2 的 4 Tab），所以这里**不该**给它们登记路由常量。
   // static const search = '/search';
   // static const favorites = '/favorites';
-  // static const wallet = '/wallet';
-  // static const orders = '/orders';
   // static const feedback = '/feedback';
 }
 

@@ -15,10 +15,19 @@ import '../../modules/settings/settings_view.dart';
 import '../../modules/shell/shell_view.dart';
 import '../../modules/splash/splash_logic.dart';
 import '../../modules/splash/splash_view.dart';
+import '../../modules/trade/coin_recharge/coin_recharge_logic.dart';
+import '../../modules/trade/coin_recharge/coin_recharge_view.dart';
+import '../../modules/trade/coin_wallet/coin_wallet_logic.dart';
+import '../../modules/trade/coin_wallet/coin_wallet_view.dart';
+import '../../modules/trade/order_list/order_list_logic.dart';
+import '../../modules/trade/order_list/order_list_view.dart';
+import '../../modules/trade/vip_plans/vip_plans_logic.dart';
+import '../../modules/trade/vip_plans/vip_plans_view.dart';
 import '../network/account_api.dart';
 import '../network/auth_api.dart';
 import '../network/content_api.dart';
 import '../network/play_api.dart';
+import '../network/trade_api.dart';
 import '../session/session_controller.dart';
 import 'app_routes.dart';
 
@@ -108,6 +117,51 @@ class AppPages {
       binding: BindingsBuilder(() {
         Get.lazyPut<PlayHistoryLogic>(
           () => PlayHistoryLogic(api: Get.find<PlayApi>()),
+        );
+      }),
+    ),
+    // ── B3（S3）：付费闭环四页 ──
+    // ⚠️ 付费墙 sheet **不是路由** —— 它是播放页内的 overlay，由凭证响应驱动，
+    //    所以这里没有它的 GetPage（`PlayPlayerLogic` 需要时会自行装配 `PlayPaywallLogic`）。
+    GetPage(
+      name: AppRoutes.vipPlans,
+      page: () => const VipPlansView(),
+      binding: BindingsBuilder(() {
+        Get.lazyPut<VipPlansLogic>(
+          () => VipPlansLogic(
+            Get.find<TradeApi>(),
+            // 两个可选依赖：支付成功后刷新会员状态；拿不到就降级（不影响「支付成功」）
+            accountApi: Get.find<AccountApi>(),
+            session: Get.find<SessionController>(),
+          ),
+        );
+      }),
+    ),
+    GetPage(
+      name: AppRoutes.coinRecharge,
+      page: () => const CoinRechargeView(),
+      binding: BindingsBuilder(() {
+        Get.lazyPut<CoinRechargeLogic>(() => CoinRechargeLogic(Get.find<TradeApi>()));
+      }),
+    ),
+    GetPage(
+      name: AppRoutes.wallet,
+      page: () => const CoinWalletView(),
+      binding: BindingsBuilder(() {
+        Get.lazyPut<CoinWalletLogic>(() => CoinWalletLogic(Get.find<TradeApi>()));
+      }),
+    ),
+    GetPage(
+      name: AppRoutes.orders,
+      page: () => const OrderListView(),
+      binding: BindingsBuilder(() {
+        Get.lazyPut<OrderListLogic>(
+          () => OrderListLogic(
+            Get.find<TradeApi>(),
+            accountApi: Get.find<AccountApi>(),
+            // 规格 `route_arguments.type`（可选）：`/orders?type=VIP`
+            typeFilter: Get.parameters['type'],
+          ),
         );
       }),
     ),
