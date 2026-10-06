@@ -20,6 +20,7 @@ import { UserAuthModule } from './modules/user/auth/auth.module.js';
 import { UserContentModule } from './modules/user/content/content.module.js';
 import { FeedModule } from './modules/user/feed/feed.module.js';
 import { UserPlayModule } from './modules/user/play/play.module.js';
+import { UserTradeModule } from './modules/user/trade/trade.module.js';
 
 // ── 共享模块（C 端与 B 端共用）──
 import { UploadModule } from './modules/upload/upload.module.js';
@@ -46,6 +47,8 @@ import { AdminAuditModule } from './modules/admin/audit/admin-audit.module.js';
     FeedModule,
     // S1-3（c05-play）
     UserPlayModule,
+    // S2-1（c07-trade）
+    UserTradeModule,
 
     // 共享
     UploadModule,
