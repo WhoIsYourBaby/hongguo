@@ -5,6 +5,7 @@ import '../network/auth_api.dart';
 import '../network/content_api.dart';
 import '../network/dio_client.dart';
 import '../network/play_api.dart';
+import '../network/trade_api.dart';
 import '../session/session_controller.dart';
 import '../storage/local_store.dart';
 
@@ -26,6 +27,7 @@ class AppInjector {
     Get.put<AccountApi>(AccountApi(client.dio), permanent: true);
     Get.put<ContentApi>(ContentApi(client.dio), permanent: true);
     Get.put<PlayApi>(PlayApi(client.dio), permanent: true);
+    Get.put<TradeApi>(TradeApi(client.dio), permanent: true);
 
     final session = SessionController(client);
     Get.put<SessionController>(session, permanent: true);
