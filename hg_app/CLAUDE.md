@@ -33,7 +33,7 @@ flutter build ios --release            # iOS（需 Xcode；真机安装还要签
 
 ## 架构
 
-**现状（2026-10-05）**：**B0 / B1 / B2 三批已落地** —— 技术选型与分层已定，可联调链路已就位：
+**现状（2026-10-06）**：**B0 / B1 / B2 / B3 / B4 五批已落地** —— 技术选型与分层已定，可联调链路已就位：
 
 - 选型（D9）：**GetX**（路由 + 状态，页面按 `logic / view / state` 组合）+ **Dio + Retrofit** + **`video_player`**；
   目标平台 **只做 iOS / Android**（D10）。落地约定见 `docs/05-app-tech-decisions.md`。
@@ -43,12 +43,15 @@ flutter build ios --release            # iOS（需 Xcode；真机安装还要签
   `video_player_platform_interface` / `flutter`，不涉及 analyzer / source_gen）。
 - `lib/core/`：`theme`（夜魅令牌 → `ThemeData`）、`network`（信封拆解 / 拦截器 / Retrofit 接口）、
   `router`、`storage`、`session`（全局登录态与 20003 统一登出）、`di`（依赖装配）、`widgets`。
-- `lib/modules/`：主壳 4 Tab（**推荐 / 剧场 / 榜单 / 我的**，D2 已定）+ **启动页 / 登录 / 注册 / 设置**
-  —— 这四页已接真实 c01-auth；**剧场 / 榜单 / 剧详情（B1）、推荐流 / 播放 / 选集 / 观看历史（B2）
-  也已接真实 c03/c04/c05**，不再是占位。
+- `lib/modules/`：主壳 4 Tab（**推荐 / 剧场 / 榜单 / 我的**，D2 已定）+ **启动页 / 登录 / 注册 / 设置 /
+  个人中心 / 意见反馈 / 我的收藏 / 评论面板 / 举报弹窗 / 搜索** —— 全部已接真实接口，**无占位页**。
+  批次归属见 `design/od/README.md` 的批次表（B0–B4）。
 - **业务规则的事实来源是 `docs/specs/`**：23 份页面设计规格（含状态与验收标准），
   改页面前先读对应规格；开工会话的记录在 `docs/01`–`docs/07`。
 - ⚠️ 本机 `flutter`/`dart` 需要写 `~/flutter/bin/cache`（工作区外），在受限沙箱下需授权才能运行。
+- ⚠️ **已知未接线**（规格要求、后端已可用，尚未做）：播放页的**点赞 / 收藏**与剧详情的**收藏**
+  —— 按钮目前会提示「接线中」/「暂不能修改收藏状态」，见任务 `task-34`。
+  **剧详情页规格里没有举报入口**，不要凭空加。
 
 **项目定位**：`hongguo` workspace 的 App 端，同目录下还有
 `hg_server`（NestJS 后端）、`hg_admin`（Vue3 管理端）、`hls_tool`（Flutter 桌面切片工具）。
@@ -57,10 +60,12 @@ flutter build ios --release            # iOS（需 Xcode；真机安装还要签
 
 **后端地址走编译期注入**：`--dart-define=API_BASE_URL=...`；未注入时按平台回退
 （Android 模拟器 `10.0.2.2:3200`、iOS 模拟器 `localhost:3200`，见 `lib/core/constants/app_config.dart`）。
-前缀 `/api` 原样保留（**没有 rewrite**）。C 端已可用：c01-auth（注册/登录/续签/登出）、
-`POST /api/user/upload/sts`、**c03-content（分类/标签/剧列表/详情/榜单）**、
-**c04-feed（推荐流）**、**c05-play（凭证/播放列表/密钥/观看历史）** —— 均已在服务端注册。
-其余（c02-account / c06-interaction / c07-trade / c08-search）尚未实现，调用会 404 —— 那不是 App 的 bug，见 `docs/03`、`docs/04`。
+前缀 `/api` 原样保留（**没有 rewrite**）。**C 端 8 个模块已全部在服务端注册、App 侧全部接上**：
+c01-auth（注册/登录/续签/登出）、`POST /api/user/upload/sts`、
+c02-account（资料/设备/反馈）、c03-content（分类/标签/剧列表/详情/榜单）、
+c04-feed（推荐流）、c05-play（凭证/播放列表/密钥/观看历史）、
+c06-interaction（收藏/点赞/评论/举报）、c07-trade（金币/会员/订单）、c08-search（搜索/热搜/历史）。
+（2026-10-06 更正：本文原写「c02/c06/c07/c08 尚未实现，调用会 404」—— 已过时，四个模块都已实现并注册。）
 
 **目标平台：只做 android / ios（D10，2026-10-05 定）**。`.metadata` 里虽然有 web 平台目录，
 但**web 已排除**：Chrome 不原生支持 HLS，加密播放需要另一套实现。因此
