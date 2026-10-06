@@ -47,8 +47,10 @@ FeedItem _item({
   int totalEpisodes = 2,
   int freeEpisodeCount = 1,
   String? finishStatus = 'ONGOING',
+  String? description,
   int? resumeEpisodeId,
   int? resumeProgressMs,
+  int? firstEpisodeId,
 }) => FeedItem(
   id: id,
   title: title,
@@ -57,8 +59,10 @@ FeedItem _item({
   totalEpisodes: totalEpisodes,
   freeEpisodeCount: freeEpisodeCount,
   finishStatus: finishStatus,
+  description: description,
   resumeEpisodeId: resumeEpisodeId,
   resumeProgressMs: resumeProgressMs,
+  firstEpisodeId: firstEpisodeId,
   reason: '热门',
 );
 
@@ -339,7 +343,7 @@ void main() {
 
   testWidgets('冷启动：起播第一条 + 上滑提示；到底后展示「没有更多了」', (tester) async {
     final feed = _FakeFeedApi(
-      (_, _) async => _ok(_page([_item(id: 4485, title: '你好少年')])),
+      (_, _) async => _ok(_page([_item(id: 4485, title: '你好少年', firstEpisodeId: 7279)])),
     );
     final play = _FakePlayApi(
       (id) async => _ok(_credential(episodeId: id)),
@@ -369,6 +373,9 @@ void main() {
     expect(find.text('上滑换剧'), findsOneWidget);
     // 无续播位 → 显示免费集数
     expect(find.text('前 1 集免费'), findsOneWidget);
+    // ⚠️ 起播用的是 c04 给的 firstEpisodeId → **一次 c03 详情都不打**
+    //    （即使 ContentApi 就在手边，也不该被调用）
+    expect(content.detailCalls, isEmpty);
 
     // 上滑 → 末页（hasMore:false）如实展示「没有更多了」，**不循环推荐**
     await tester.drag(find.byType(PageView), const Offset(0, -600));
@@ -384,11 +391,11 @@ void main() {
     final feed = _FakeFeedApi(
       (_, _) async => _ok(
         _page([
-          _item(id: 1, title: '剧一'),
-          _item(id: 2, title: '剧二'),
-          _item(id: 3, title: '剧三'),
-          _item(id: 4, title: '剧四'),
-          _item(id: 5, title: '剧五'),
+          _item(id: 1, title: '剧一', firstEpisodeId: 101),
+          _item(id: 2, title: '剧二', firstEpisodeId: 201),
+          _item(id: 3, title: '剧三', firstEpisodeId: 301),
+          _item(id: 4, title: '剧四', firstEpisodeId: 401),
+          _item(id: 5, title: '剧五', firstEpisodeId: 501),
         ]),
       ),
     );
@@ -408,6 +415,190 @@ void main() {
     expect(play.credentialCalls, hasLength(3));
     expect(play.credentialCalls, containsAll(<int>[101, 201, 301]));
     expect(play.credentialCalls, isNot(contains(401)));
+    // ⚠️ **这就是「省下每屏 3 次请求」的证据**：整个预取窗口
+    //    （首屏 3 条）消耗 **0 次 c03 详情** —— 全走 c04 的 firstEpisodeId。
+    expect(content.detailCalls, isEmpty);
+  });
+
+  testWidgets('⚠️ 有 firstEpisodeId → c03 详情调用次数为 0（首页 N+1 已消除）', (tester) async {
+    final feed = _FakeFeedApi(
+      (_, _) async => _ok(
+        _page([
+          _item(id: 1, title: '剧一', firstEpisodeId: 101),
+          _item(id: 2, title: '剧二', firstEpisodeId: 201),
+          _item(id: 3, title: '剧三', firstEpisodeId: 301),
+        ]),
+      ),
+    );
+    final play = _FakePlayApi((id) async => _ok(_credential(episodeId: id)));
+    // 故意给一个**完整可用**的 ContentApi：它一次都不该被用到
+    final content = _FakeContentApi({
+      for (var i = 1; i <= 3; i++)
+        i: _detail(
+          id: i,
+          title: '剧$i',
+          episodes: [EpisodeItem(id: i * 100 + 1, epNo: 1, isFree: true, canPlay: true)],
+          description: '这段简介不该被拉到 feed 页',
+        ),
+    });
+
+    final player = await pumpFeed(
+      tester,
+      feed: feed,
+      play: play,
+      content: content,
+    );
+
+    expect(content.detailCalls, isEmpty);
+    // 起播与预取都直接吃 firstEpisodeId
+    expect(play.credentialCalls, containsAll(<int>[101, 201, 301]));
+    expect(player.loads.single.path, contains('/ep101/'));
+  });
+
+  testWidgets('无 firstEpisodeId → 仍走 c03 详情兜底（降级路径必须留）', (tester) async {
+    final feed = _FakeFeedApi(
+      (_, _) async => _ok(
+        _page([_item(id: 4485, title: '你好少年')]), // firstEpisodeId 缺省 = null
+      ),
+    );
+    final play = _FakePlayApi((id) async => _ok(_credential(episodeId: id)));
+    final content = _FakeContentApi({
+      4485: _detail(
+        id: 4485,
+        title: '你好少年',
+        episodes: const [EpisodeItem(id: 7279, epNo: 1, isFree: true, canPlay: true)],
+        description: '现代灵魂穿越大景朝。',
+      ),
+    });
+
+    final player = await pumpFeed(
+      tester,
+      feed: feed,
+      play: play,
+      content: content,
+    );
+
+    expect(content.detailCalls, <int>[4485]);
+    expect(play.credentialCalls, <int>[7279]);
+    expect(player.loads.single.path, contains('/ep7279/'));
+    // 兜底那条路顺带把简介也补上了（条目没带 description 时靠它兜）
+    expect(find.byKey(const Key('feed-synopsis')), findsOneWidget);
+    expect(find.text('现代灵魂穿越大景朝。'), findsOneWidget);
+  });
+
+  testWidgets('兜底路径：条目自带 description 时以**条目**为准（c03 仍为取首集而被调用）', (tester) async {
+    final feed = _FakeFeedApi(
+      (_, _) async => _ok(
+        _page([
+          _item(
+            id: 4485,
+            title: '你好少年',
+            description: '条目自带的简介', // 有简介，但**没有** firstEpisodeId
+          ),
+        ]),
+      ),
+    );
+    final play = _FakePlayApi((id) async => _ok(_credential(episodeId: id)));
+    final content = _FakeContentApi({
+      4485: _detail(
+        id: 4485,
+        title: '你好少年',
+        episodes: const [EpisodeItem(id: 7279, epNo: 1, isFree: true, canPlay: true)],
+        description: 'c03 兜底那份简介',
+      ),
+    });
+
+    await pumpFeed(tester, feed: feed, play: play, content: content);
+
+    // 首集仍要靠 c03 兜底
+    expect(content.detailCalls, <int>[4485]);
+    expect(play.credentialCalls, <int>[7279]);
+    // 简介以条目字段为准（view 的优先级：item.description ?? state.synopsis）
+    expect(find.text('条目自带的简介'), findsOneWidget);
+    expect(find.text('c03 兜底那份简介'), findsNothing);
+  });
+
+  testWidgets('⚠️ 有 firstEpisodeId → 简介来自**条目字段**、c03 调用 0 次，且简介块确实渲染', (tester) async {
+    final feed = _FakeFeedApi(
+      (_, _) async => _ok(
+        _page([
+          _item(
+            id: 4485,
+            title: '你好少年',
+            firstEpisodeId: 7279,
+            // 简介**就在条目里**（服务端 §5.9.1：与其它标量列同批读出）
+            description: '阿斌学习不好，很早就辍学了',
+          ),
+        ]),
+      ),
+    );
+    final play = _FakePlayApi((id) async => _ok(_credential(episodeId: id)));
+    // 故意给一个**完整可用**的 ContentApi：它不该被用来取简介
+    final content = _FakeContentApi({
+      4485: _detail(
+        id: 4485,
+        title: '你好少年',
+        episodes: const [EpisodeItem(id: 7279, epNo: 1, isFree: true, canPlay: true)],
+        description: 'c03 详情里那份简介（不该被用到）',
+      ),
+    });
+
+    await pumpFeed(tester, feed: feed, play: play, content: content);
+
+    // ① 请求账：简介没让 c03 多挨一次调用
+    expect(content.detailCalls, isEmpty);
+    // ② 但界面**必须真的把简介渲染出来**（本次修复的重点，不能只断言请求数）
+    expect(find.byKey(const Key('feed-synopsis')), findsOneWidget);
+    expect(find.text('阿斌学习不好，很早就辍学了'), findsOneWidget);
+    expect(find.text('c03 详情里那份简介（不该被用到）'), findsNothing);
+    // ③ 规格 `info_panel.required_actions`：必须有「展开简介」，且点击后能收起。
+    //    ⚠️ 这一条同时是**订阅回归守卫**：`PageView.builder` 的 itemBuilder 里读 Rx
+    //    不会建立订阅（layout 阶段收集代理已失效），曾导致「状态变了、按钮文案不动」。
+    expect(find.text('展开简介'), findsOneWidget);
+    await tester.tap(find.text('展开简介'));
+    await tester.pump();
+    expect(find.text('收起简介'), findsOneWidget);
+    expect(find.byKey(const Key('feed-synopsis')), findsOneWidget);
+    expect(find.byKey(const Key('feed-synopsis')), findsOneWidget);
+  });
+
+  testWidgets('条目没带 description 时不摆空按钮（简介块与「展开简介」都不显示）', (tester) async {
+    final feed = _FakeFeedApi(
+      (_, _) async => _ok(
+        _page([_item(id: 4485, title: '你好少年', firstEpisodeId: 7279)]),
+      ),
+    );
+    final play = _FakePlayApi((id) async => _ok(_credential(episodeId: id)));
+
+    await pumpFeed(tester, feed: feed, play: play);
+
+    expect(find.byKey(const Key('feed-synopsis')), findsNothing);
+    expect(find.text('展开简介'), findsNothing);
+    // 主体信息照常在
+    expect(find.text('你好少年'), findsOneWidget);
+    expect(find.text('剧集详情'), findsOneWidget);
+  });
+
+  testWidgets('firstEpisodeId 与续播位都为 null、详情也没有 ONLINE 集 → 20802「视频处理中」', (tester) async {
+    final feed = _FakeFeedApi(
+      (_, _) async => _ok(_page([_item(id: 9, title: '还没有可播的集')])),
+    );
+    final play = _FakePlayApi((id) async => _ok(_credential(episodeId: id)));
+    final content = _FakeContentApi({
+      9: _detail(id: 9, title: '还没有可播的集', episodes: const []),
+    });
+
+    final player = await pumpFeed(
+      tester,
+      feed: feed,
+      play: play,
+      content: content,
+    );
+
+    // 不崩、不空转：如实给「视频处理中」（不是故障文案），也不去要凭证
+    expect(find.text('视频处理中，请稍后再试'), findsOneWidget);
+    expect(play.credentialCalls, isEmpty);
+    expect(player.loads, isEmpty);
   });
 
   testWidgets('空库：如实空态，不造任何占位剧、也不取凭证', (tester) async {
@@ -430,7 +621,7 @@ void main() {
         failed = true;
         throw const NetworkFailure(message: '网络不可用，请检查网络后重试');
       }
-      return _ok(_page([_item(id: 7, title: '重试成功剧')]));
+      return _ok(_page([_item(id: 7, title: '重试成功剧', firstEpisodeId: 71)]));
     });
     final play = _FakePlayApi((id) async => _ok(_credential(episodeId: id)));
     final content = _FakeContentApi({
@@ -472,15 +663,15 @@ void main() {
   });
 
   testWidgets('翻页：滑到倒数第 3 条才用原样游标请求下一批（提前加载、不空转）', (tester) async {
-    final pageTwo = _item(id: 4, title: '剧四');
+    final pageTwo = _item(id: 4, title: '剧四', firstEpisodeId: 401);
     final feed = _FakeFeedApi((cursor, _) async {
       if (cursor == null) {
         return _ok(
           _page(
             [
-              _item(id: 1, title: '剧一'),
-              _item(id: 2, title: '剧二'),
-              _item(id: 3, title: '剧三'),
+              _item(id: 1, title: '剧一', firstEpisodeId: 101),
+              _item(id: 2, title: '剧二', firstEpisodeId: 201),
+              _item(id: 3, title: '剧三', firstEpisodeId: 301),
             ],
             nextCursor: 'eyJpZCI6M30',
             hasMore: true,
@@ -520,8 +711,8 @@ void main() {
     final feed = _FakeFeedApi(
       (_, _) async => _ok(
         _page([
-          _item(id: 1, title: '好剧'),
-          _item(id: 2, title: '坏剧'),
+          _item(id: 1, title: '好剧', firstEpisodeId: 11),
+          _item(id: 2, title: '坏剧', firstEpisodeId: 21),
         ]),
       ),
     );
@@ -564,8 +755,8 @@ void main() {
     final feed = _FakeFeedApi(
       (_, _) async => _ok(
         _page([
-          _item(id: 1, title: '好剧'),
-          _item(id: 2, title: '坏剧'),
+          _item(id: 1, title: '好剧', firstEpisodeId: 11),
+          _item(id: 2, title: '坏剧', firstEpisodeId: 21),
         ]),
       ),
     );
@@ -602,7 +793,7 @@ void main() {
 
   testWidgets('付费墙：canPlay:false → 不换剧、不起播，如实展示价格与余额', (tester) async {
     final feed = _FakeFeedApi(
-      (_, _) async => _ok(_page([_item(id: 4485, title: '你好少年')])),
+      (_, _) async => _ok(_page([_item(id: 4485, title: '你好少年', firstEpisodeId: 7279)])),
     );
     final play = _FakePlayApi(
       (id) async => _ok(
@@ -650,7 +841,7 @@ void main() {
 
   testWidgets('剧内连播：nextEpisodeId 非空 → 取下一集继续播，不换剧', (tester) async {
     final feed = _FakeFeedApi(
-      (_, _) async => _ok(_page([_item(id: 4485, title: '你好少年')])),
+      (_, _) async => _ok(_page([_item(id: 4485, title: '你好少年', firstEpisodeId: 7279)])),
     );
     final play = _FakePlayApi(
       (id) async => _ok(
@@ -695,8 +886,8 @@ void main() {
     final feed = _FakeFeedApi(
       (_, _) async => _ok(
         _page([
-          _item(id: 1, title: '剧一'),
-          _item(id: 2, title: '剧二'),
+          _item(id: 1, title: '剧一', firstEpisodeId: 101),
+          _item(id: 2, title: '剧二', firstEpisodeId: 201),
         ]),
       ),
     );
@@ -732,8 +923,8 @@ void main() {
     final feed = _FakeFeedApi(
       (_, _) async => _ok(
         _page([
-          _item(id: 1, title: '剧一'),
-          _item(id: 2, title: '剧二'),
+          _item(id: 1, title: '剧一', firstEpisodeId: 101),
+          _item(id: 2, title: '剧二', firstEpisodeId: 201),
         ]),
       ),
     );
@@ -770,7 +961,7 @@ void main() {
 
   testWidgets('未登录不上报进度；登录后按 5 秒节流上报', (tester) async {
     final feed = _FakeFeedApi(
-      (_, _) async => _ok(_page([_item(id: 1, title: '剧一')])),
+      (_, _) async => _ok(_page([_item(id: 1, title: '剧一', firstEpisodeId: 101)])),
     );
     final play = _FakePlayApi((id) async => _ok(_credential(episodeId: id)));
     final content = _FakeContentApi({
@@ -798,7 +989,7 @@ void main() {
   testWidgets('登录后播放中上报一次，5 秒内重复推进不再上报', (tester) async {
     final session = await loggedInSession();
     final feed = _FakeFeedApi(
-      (_, _) async => _ok(_page([_item(id: 1, title: '剧一')])),
+      (_, _) async => _ok(_page([_item(id: 1, title: '剧一', firstEpisodeId: 101)])),
     );
     final play = _FakePlayApi((id) async => _ok(_credential(episodeId: id)));
     final content = _FakeContentApi({
@@ -822,7 +1013,7 @@ void main() {
     await tester.pump();
     expect(play.reportCalls, hasLength(1));
     expect(play.reportCalls.first.dramaId, 1);
-    expect(play.reportCalls.first.episodeId, 11);
+    expect(play.reportCalls.first.episodeId, 101); // 该条的 firstEpisodeId
     expect(play.reportCalls.first.durationMs, 60000);
 
     // 位置继续推进，但 5 秒节流窗口内不再发第二次
@@ -832,7 +1023,7 @@ void main() {
     expect(play.reportCalls, hasLength(1));
   });
 
-  testWidgets('续播：有 resumeEpisodeId / resumeProgressMs 时从那条那一集那一处continue', (tester) async {
+  testWidgets('续播：resumeEpisodeId 优先于 firstEpisodeId（且不打 c03 详情）', (tester) async {
     final feed = _FakeFeedApi(
       (_, _) async => _ok(
         _page([
@@ -841,6 +1032,9 @@ void main() {
             title: '你好少年',
             resumeEpisodeId: 7279,
             resumeProgressMs: 20000,
+            // ⚠️ 两者同时存在时，**续播位必须赢**（规格 `ready_playing`：
+            //    「从 resumeEpisodeId 起播，无记录则第 1 集」）
+            firstEpisodeId: 1111,
           ),
         ]),
       ),
@@ -857,10 +1051,46 @@ void main() {
       content: content,
     );
 
-    // 续播集直接用 c04 给的 resumeEpisodeId，**不需要**先查详情
+    // 用的是续播集 7279，不是首集 1111；且**一次详情都没打**
     expect(play.credentialCalls, <int>[7279]);
+    expect(content.detailCalls, isEmpty);
     expect(player.startAt.first, const Duration(milliseconds: 20000));
     // 凭证回来后能算出百分比（resumeProgressMs / durationMs）
     expect(find.text('上次看到第 1 集，从 50% 继续'), findsOneWidget);
+  });
+
+  test('FeedItem.fromJson 解析 firstEpisodeId，且 preferredEpisodeId 续播优先', () {
+    final wire = FeedItem.fromJson(<String, dynamic>{
+      'id': 4485,
+      'title': '你好少年',
+      'cover': 'https://cos.test/cover.jpg',
+      'categoryName': '逆袭',
+      'totalEpisodes': 2,
+      'freeEpisodeCount': 1,
+      'finishStatus': 'ONGOING',
+      'resumeEpisodeId': null,
+      'resumeProgressMs': null,
+      'firstEpisodeId': 7279,
+      'reason': '热门',
+    });
+    expect(wire.firstEpisodeId, 7279);
+    expect(wire.preferredEpisodeId, 7279);
+
+    // 字段缺失（老版本服务端）→ null，走兜底
+    final missing = FeedItem.fromJson(<String, dynamic>{
+      'id': 1,
+      'title': '老服务端',
+    });
+    expect(missing.firstEpisodeId, isNull);
+    expect(missing.preferredEpisodeId, isNull);
+
+    // 续播位优先于首集
+    final both = FeedItem.fromJson(<String, dynamic>{
+      'id': 1,
+      'title': '都给了',
+      'resumeEpisodeId': 5,
+      'firstEpisodeId': 9,
+    });
+    expect(both.preferredEpisodeId, 5);
   });
 }

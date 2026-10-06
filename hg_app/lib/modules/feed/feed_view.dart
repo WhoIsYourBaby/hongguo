@@ -150,7 +150,32 @@ class _FeedViewState extends State<FeedView> with WidgetsBindingObserver {
         final progress = state.progress.value;
         final badge = state.stageBadge.value;
         final showHint = state.showSwipeHint.value;
+        final paywall = state.paywall.value;
         final player = _logic.player;
+
+        // ⚠️ **逐条状态必须先在这里快照成纯值**（同 `TheaterView` 的做法）。
+        //
+        // 理由：GetX 的 `Obx` 只订阅**闭包内直接读到**的 Rx。而 `PageView.builder` 的
+        // `itemBuilder` 是 **layout 阶段惰性构建**的，那时 Rx 的收集代理已失效 ——
+        // 在 itemBuilder 里读 `state.runtime[...]` / `state.expanded` / `state.synopsis`
+        // **不会建立订阅**。表现就是：状态变了但界面不刷新
+        // （实测：点「展开简介」后 `state.expanded` 已变，按钮文案却纹丝不动）。
+        // 快照之后，这些读都发生在 Obx 闭包内，订阅正常建立。
+        final stages = <_FeedStageVm>[
+          for (var i = 0; i < items.length; i++)
+            _FeedStageVm(
+              item: items[i],
+              isCurrent: i == index,
+              credential: state.runtime[items[i].id]?.credential,
+              epNo: state.runtime[items[i].id]?.epNo,
+              itemError: state.runtime[items[i].id]?.error,
+              // 简介**优先用条目自带的字段**（服务端 §5.9.1，零额外请求）；
+              // `state.synopsis` 只是 `firstEpisodeId` 缺失时那次 c03 兜底的顺带产物。
+              synopsis: items[i].description ?? state.synopsis[items[i].id],
+              tags: state.tags[items[i].id] ?? const <String>[],
+              expanded: state.expanded.contains(items[i].id),
+            ),
+        ];
 
         return Stack(
           children: [
@@ -169,9 +194,9 @@ class _FeedViewState extends State<FeedView> with WidgetsBindingObserver {
                 ),
                 onPageChanged: (next) => unawaited(_logic.onPageChanged(next)),
                 // 末页固定占一位：还有更多 → 「正在加载下一条…」；到底 → 「没有更多了」
-                itemCount: items.length + 1,
+                itemCount: stages.length + 1,
                 itemBuilder: (context, i) {
-                  if (i >= items.length) {
+                  if (i >= stages.length) {
                     return hasMore
                         ? const _FeedLoadingMore()
                         : _FeedEnd(
@@ -179,28 +204,28 @@ class _FeedViewState extends State<FeedView> with WidgetsBindingObserver {
                             onSearch: _openSearch,
                           );
                   }
-                  final item = items[i];
-                  final runtime = state.runtime[item.id];
+                  final stage = stages[i];
+                  final dramaId = stage.item.id;
                   return _FeedStage(
-                    item: item,
-                    isCurrent: i == index,
-                    credential: runtime?.credential,
-                    epNo: runtime?.epNo,
-                    itemError: runtime?.error,
-                    synopsis: state.synopsis[item.id],
-                    tags: state.tags[item.id] ?? const <String>[],
-                    expanded: state.expanded.contains(item.id),
-                    playing: playing && i == index,
-                    buffering: buffering && i == index,
-                    progress: i == index ? progress : 0,
-                    stageBadge: i == index ? badge : '',
-                    paywall: i == index ? state.paywall.value : null,
+                    item: stage.item,
+                    isCurrent: stage.isCurrent,
+                    credential: stage.credential,
+                    epNo: stage.epNo,
+                    itemError: stage.itemError,
+                    synopsis: stage.synopsis,
+                    tags: stage.tags,
+                    expanded: stage.expanded,
+                    playing: playing && stage.isCurrent,
+                    buffering: buffering && stage.isCurrent,
+                    progress: stage.isCurrent ? progress : 0,
+                    stageBadge: stage.isCurrent ? badge : '',
+                    paywall: stage.isCurrent ? paywall : null,
                     showSwipeHint: i == 0 && showHint,
                     player: player,
                     onTogglePlay: () => unawaited(_logic.togglePlay()),
                     onRetryItem: () => unawaited(_logic.retryItem()),
-                    onToggleDesc: () => _logic.toggleDesc(item.id),
-                    onDetail: () => _openDetail(item.id),
+                    onToggleDesc: () => _logic.toggleDesc(dramaId),
+                    onDetail: () => _openDetail(dramaId),
                     onLike: () => _onInteraction('点赞'),
                     onFavorite: () => _onInteraction('收藏'),
                     onComment: () => _onInteraction('评论'),
@@ -283,6 +308,33 @@ class _FeedViewState extends State<FeedView> with WidgetsBindingObserver {
 }
 
 // ══════════════════════════ 单条：一屏一剧 ══════════════════════════
+
+/// 一条剧在**本次 build 时的纯值快照**。
+///
+/// ⚠️ 存在理由见 `FeedView.build` 里的注释：`PageView.builder` 的 `itemBuilder`
+/// 在 layout 阶段惰性执行，那里读 Rx **不会建立订阅**（点了按钮状态变、界面不动）。
+/// 因此所有逐条状态都在 `Obx` 闭包内先读成纯值。
+class _FeedStageVm {
+  const _FeedStageVm({
+    required this.item,
+    required this.isCurrent,
+    required this.credential,
+    required this.epNo,
+    required this.itemError,
+    required this.synopsis,
+    required this.tags,
+    required this.expanded,
+  });
+
+  final FeedItem item;
+  final bool isCurrent;
+  final EpisodeCredential? credential;
+  final int? epNo;
+  final String? itemError;
+  final String? synopsis;
+  final List<String> tags;
+  final bool expanded;
+}
 
 /// 一屏一剧的舞台：画面层 + 点击层 + 徽标 + 信息区 + 互动栏 + 进度条。
 class _FeedStage extends StatelessWidget {

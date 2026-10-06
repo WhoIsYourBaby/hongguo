@@ -11,9 +11,10 @@
 
 /// `GET /api/user/feed` 的 `list[]` 元素。
 ///
-/// 字段集**恰好**这 10 个（少一个多一个都是契约漂移）：
+/// 字段集**恰好**这 12 个（少一个多一个都是契约漂移）：
 /// `id / title / cover / categoryName / totalEpisodes / freeEpisodeCount /
-///  finishStatus / resumeEpisodeId / resumeProgressMs / reason`。
+///  finishStatus / description / resumeEpisodeId / resumeProgressMs /
+///  firstEpisodeId / reason`。
 class FeedItem {
   const FeedItem({
     required this.id,
@@ -23,8 +24,10 @@ class FeedItem {
     this.totalEpisodes = 0,
     this.freeEpisodeCount = 0,
     this.finishStatus,
+    this.description,
     this.resumeEpisodeId,
     this.resumeProgressMs,
+    this.firstEpisodeId,
     this.reason,
   });
 
@@ -40,11 +43,29 @@ class FeedItem {
   /// Prisma 枚举字符串：`ONGOING` / `FINISHED`。
   final String? finishStatus;
 
+  /// 剧简介 —— 首页信息区「简介摘要（可展开）」的数据源（服务端 §5.9.1）。
+  ///
+  /// ⚠️ **它就在条目里**（服务端与其它标量列同批读出，零额外查询），
+  /// 所以渲染简介**不需要**再打一次 c03 详情。
+  /// `null`/空串 → 界面**不显示**简介块与「展开简介」（没有内容就不摆按钮）。
+  final String? description;
+
   /// 看过 → 续播集 id；没看过 → `null`。
   final int? resumeEpisodeId;
 
   /// 看过 → 该集进度毫秒；没看过 → `null`。
   final int? resumeProgressMs;
+
+  /// 首集 id —— 「**无观看记录时从第 1 集起播**」用（服务端 §5.9）。
+  ///
+  /// ⚠️ **有它就不用再打 c03 详情**：`firstEpisodeId` 与
+  /// `GET /content/dramas/:id` 的 `episodes[0].id` 是**同一个集**
+  /// （服务端两处口径逐字一致），所以推荐流可以只调 `c05` 凭证。
+  /// 这正是消除首页 N+1 的关键字段。
+  ///
+  /// `null` = 服务端说该剧**当前没有 `ONLINE` 的集**（增量集还没上架）或老版本服务端
+  /// —— 此时才降级去问 c03 详情。
+  final int? firstEpisodeId;
 
   /// 曝光埋点用。**首版只透传、不展示、不上报**（`feed_home.yaml` D15）。
   final String? reason;
@@ -55,6 +76,12 @@ class FeedItem {
   /// 是否有续播位置（决定信息区显示「上次看到第 N 集」还是「前 N 集免费」）。
   bool get hasResume => resumeEpisodeId != null;
 
+  /// 起播集 id 的**首选**来源：续播位优先，其次首集。
+  ///
+  /// ⚠️ 续播优先关系不能变（`feed_home.yaml` 的 `ready_playing`：
+  /// 「从 resumeEpisodeId 对应的集起播，**无记录则第 1 集**」）。
+  int? get preferredEpisodeId => resumeEpisodeId ?? firstEpisodeId;
+
   factory FeedItem.fromJson(Map<String, dynamic> json) {
     return FeedItem(
       id: _asInt(json['id']) ?? 0,
@@ -64,8 +91,10 @@ class FeedItem {
       totalEpisodes: _asInt(json['totalEpisodes']) ?? 0,
       freeEpisodeCount: _asInt(json['freeEpisodeCount']) ?? 0,
       finishStatus: _asString(json['finishStatus']),
+      description: _asString(json['description']),
       resumeEpisodeId: _asInt(json['resumeEpisodeId']),
       resumeProgressMs: _asInt(json['resumeProgressMs']),
+      firstEpisodeId: _asInt(json['firstEpisodeId']),
       reason: _asString(json['reason']),
     );
   }

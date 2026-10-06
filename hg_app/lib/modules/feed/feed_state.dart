@@ -93,15 +93,15 @@ class FeedState {
   /// 简介是否展开（按 dramaId）。
   final expanded = <int>{}.obs;
 
-  /// dramaId → 剧简介。
+  /// dramaId → 剧简介（**兜底来源**）。
   ///
-  /// ⚠️ **c04 的条目契约里没有 `description`**（只有 id/title/cover/categoryName/
-  /// totalEpisodes/freeEpisodeCount/finishStatus/resumeEpisodeId/resumeProgressMs/reason），
-  /// 所以简介只能从 c03 详情（`/content/dramas/:id`）补；**补不到就不显示**，
-  /// 不编造文案。见交付报告「契约缺口」。
+  /// ⚠️ 简介的**主来源是条目自带的 `FeedItem.description`**（服务端 c04 条目已带该字段，
+  /// 与其它标量列同批读出、零额外查询）。这里只存「`firstEpisodeId` 缺失时那次
+  /// c03 兜底顺带拿到的简介」，供条目没带简介时兜一下 —— view 的优先级是
+  /// `item.description ?? state.synopsis[id]`。
   final synopsis = <int, String>{}.obs;
 
-  /// dramaId → 标签名（同样来自 c03 详情，补不到就只显示分类）。
+  /// dramaId → 标签名。**只有走了 c03 兜底的条目才有**（c04 刻意不带 `tags`，规格没要求）。
   final tags = <int, List<String>>{}.obs;
 
   /// 「已看完，上滑可换下一部」之类的居中徽标文案（空串 = 不显示）。

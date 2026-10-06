@@ -304,14 +304,12 @@ class FeedLogic extends GetxController {
     try {
       final episodeId = await _resolveEpisodeId(item);
       if (episodeId == null) {
+        // 两条路都拿不到集 id：该剧**当前没有 ONLINE 的集**（增量集未上架）。
+        // 按 20802 处理 —— 不是故障态，文案是「视频处理中，请稍后再试」（规格 `item_error`）。
         throw const BizException(
           code: ErrorCode.videoNotReady,
           message: '视频处理中，请稍后再试',
         );
-      }
-      // 简介 / 标签只能从 c03 详情补（c04 不带）；**best-effort，不阻塞起播**。
-      if (item.resumeEpisodeId != null) {
-        unawaited(_loadDramaMeta(item.id));
       }
       final credential = (await _play!.episodeCredential(episodeId)).unwrap();
       if (_credentialSeq[dramaId] != seq) return; // 迟到响应
@@ -336,22 +334,31 @@ class FeedLogic extends GetxController {
     }
   }
 
-  /// 解析「该从哪一集起播」。
+  /// 解析「该从哪一集起播」。**三级，顺序不能变**：
   ///
-  /// ⚠️ **契约缺口**：c04 **只给续播集**（`resumeEpisodeId`，没看过时是 `null`），
-  /// **从不给首集 id**；而规格 `ready_playing` 要求「无记录则第 1 集」。
-  /// 所以无续播位时用 c03 详情（`GET /content/dramas/:id`，只返回 ONLINE 的集）取首集 id。
-  /// 见交付报告「契约缺口」。
+  /// 1. `resumeEpisodeId` —— 看过就从那一集继续（规格 `ready_playing` 的第一条）
+  /// 2. `firstEpisodeId` —— 服务端在 c04 条目里直接给的首集（`c04-feed.md` §5.9）；
+  ///    **命中就不再打 c03 详情**，这是消除首页 N+1 的关键一步
+  /// 3. 兜底：`firstEpisodeId` 为 `null`（该剧当前没有 `ONLINE` 的集，或老版本服务端）
+  ///    → 才去问一次 c03 详情。**这条降级路径必须留着**（字段可空）
   Future<int?> _resolveEpisodeId(FeedItem item) async {
-    final resume = item.resumeEpisodeId;
-    if (resume != null) return resume;
-    if (_firstEpisode.containsKey(item.id)) return _firstEpisode[item.id];
+    final preferred = item.preferredEpisodeId; // resumeEpisodeId ?? firstEpisodeId
+    if (preferred != null) return preferred;
     return _loadDramaMeta(item.id);
   }
 
-  /// 拉一次 c03 详情：补**首集 id**、**简介**、**标签**，成功才缓存。
+  /// c03 详情的**兜底**：只有 `firstEpisodeId` 缺失时才会被调用。
   ///
-  /// 失败返回 `null`（**不缓存失败**，下次重试还能再问）；`ContentApi` 缺失时直接返回 null。
+  /// 一次调用拿到三样东西：首集 id（兜底）、简介、标签。成功才缓存
+  /// （`_metaLoaded`），失败返回 `null` 且**不缓存** —— 下次重试还能再问一次。
+  ///
+  /// ⚠️ 语义边界（改过两次，别再改回去）：
+  /// - **简介的主来源是条目自带的 `item.description`**（服务端 §5.9.1，零额外查询）。
+  ///   这里顺带填的 `state.synopsis` 只是**兜底产物**，供条目没带简介时兜一下。
+  /// - 上一版曾在「有续播位」时也无条件 best-effort 打一次详情，于是每条剧仍有
+  ///   1 次 c03 调用 —— 那等于没省。现在只要 `firstEpisodeId` 命中就**零 c03 调用**。
+  /// - **标签只在这里能拿到**（c04 刻意不带 `tags`，规格没要求），所以有
+  ///   `firstEpisodeId` 的条目上只见分类标签，没有额外标签行。
   Future<int?> _loadDramaMeta(int dramaId) async {
     if (_metaLoaded.contains(dramaId)) return _firstEpisode[dramaId];
     final content = _content;
@@ -365,6 +372,7 @@ class FeedLogic extends GetxController {
       _metaLoaded.add(dramaId);
 
       final description = detail.description;
+      // 兜底产物：条目自带 `description` 时，view 会优先用条目那份（见 feed_view）。
       if (description != null && description.isNotEmpty) {
         state.synopsis[dramaId] = description;
       }
@@ -373,7 +381,7 @@ class FeedLogic extends GetxController {
       }
       return first;
     } catch (_) {
-      // 详情只是补充信息（简介/首集 id）：失败**不弹错**，由凭证那条链路决定该条的成败
+      // 详情只是补充信息（首集 id / 简介 / 标签）：失败**不弹错**，由凭证那条链路决定该条成败
       return null;
     }
   }
