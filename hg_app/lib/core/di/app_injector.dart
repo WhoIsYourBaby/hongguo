@@ -4,7 +4,9 @@ import '../network/account_api.dart';
 import '../network/auth_api.dart';
 import '../network/content_api.dart';
 import '../network/dio_client.dart';
+import '../network/interaction_api.dart';
 import '../network/play_api.dart';
+import '../network/search_api.dart';
 import '../network/trade_api.dart';
 import '../session/session_controller.dart';
 import '../storage/local_store.dart';
@@ -28,6 +30,8 @@ class AppInjector {
     Get.put<ContentApi>(ContentApi(client.dio), permanent: true);
     Get.put<PlayApi>(PlayApi(client.dio), permanent: true);
     Get.put<TradeApi>(TradeApi(client.dio), permanent: true);
+    Get.put<InteractionApi>(InteractionApi(client.dio), permanent: true);
+    Get.put<SearchApi>(SearchApi(client.dio), permanent: true);
 
     final session = SessionController(client);
     Get.put<SessionController>(session, permanent: true);

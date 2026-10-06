@@ -14,6 +14,8 @@ import 'package:hg_app/core/network/account_api.dart';
 import 'package:hg_app/core/network/api_envelope.dart';
 import 'package:hg_app/core/network/api_exception.dart';
 import 'package:hg_app/core/network/dio_client.dart';
+import 'package:hg_app/core/network/models/common_models.dart';
+import 'package:hg_app/core/network/models/feedback_models.dart';
 import 'package:hg_app/core/network/models/profile_models.dart';
 import 'package:hg_app/core/router/app_pages.dart';
 import 'package:hg_app/core/router/app_routes.dart';
@@ -50,6 +52,25 @@ class _FakeAccountApi implements AccountApi {
   @override
   Future<ApiEnvelope<UserProfile>> updateProfile(UpdateProfileRequest body) =>
       throw UnimplementedError();
+
+  // ── c02 的另外 3 个接口（S2-2 补齐）──
+  // 冷启动链路只用 `profile()`，这三个不会被调到；
+  // 但 `implements AccountApi` 要求实现全部成员，所以显式写明「本 spec 不涉及」，
+  // 而不是留个空实现假装它们能用。
+  @override
+  Future<ApiEnvelope<OkResult>> reportDevice(DeviceReportRequest body) =>
+      throw UnimplementedError('冷启动链路不使用设备上报');
+
+  @override
+  Future<ApiEnvelope<CreateFeedbackResult>> createFeedback(
+    CreateFeedbackRequest body,
+  ) => throw UnimplementedError('冷启动链路不使用意见反馈');
+
+  @override
+  Future<ApiEnvelope<PagedData<FeedbackItem>>> feedback({
+    int? page,
+    int? pageSize,
+  }) => throw UnimplementedError('冷启动链路不使用意见反馈列表');
 }
 
 /// 按 `main()` 的顺序装配依赖后 pump 整个路由表（真假掺半：只有网络对象是假的）。
