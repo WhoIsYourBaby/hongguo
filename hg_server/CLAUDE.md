@@ -121,4 +121,14 @@ COS 是私有桶，m3u8 里的切片行是相对路径、不带签名，**必须
 
 ### 当前实现范围
 
-已落地：`common/`、`prisma/`、`user/auth`（c01）、`upload`（s01）、`admin/auth`（b01）、`admin/account`（b02）、`admin/content`（b03）、`admin/audit`（b04）。**其余模块（c02–c08、b05–b08）只有 `docs/` 下的设计文档，`src/` 里还没有代码** —— 在 `docs/` 里读到它们不等于已实现，动手前先对照 `docs/00-OVERVIEW.md` 第六节的施工顺序表。
+已落地：`common/`、`prisma/`、`upload`（s01）、
+**`user/auth`（c01）、`user/content`（c03）、`user/feed`（c04）、`user/play`（c05）、`user/trade`（c07）**、
+`admin/auth`（b01）、`admin/account`（b02）、`admin/content`（b03）、`admin/audit`（b04）。
+
+**尚未实现**：`user/account`（c02）、`user/interaction`（c06）、`user/search`（c08）、`admin/*` 的 b05–b08
+—— 它们**只有 `docs/` 下的设计文档，`src/` 里还没有代码**。在 `docs/` 里读到不等于已实现，
+动手前先对照 `docs/00-OVERVIEW.md` 第六节的施工顺序表。
+
+> 2026-10-06 更新：C 端 c03/c04/c05/c07 已陆续交付（B1/B2 与 B3 的后端前置），
+> 全部已在 `src/app.module.ts` 注册并有 e2e 覆盖（`npm run test:e2e` 连远程库串行跑）。
+> 本文件上一版只列到 b04，已过时 —— 若你又发现不一致，**以 `src/modules/` 的实际目录为准**。
