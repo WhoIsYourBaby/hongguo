@@ -1,5 +1,11 @@
 import 'package:json_annotation/json_annotation.dart';
 
+// 分页/ok 这类**协议元素**已收敛到 `common_models.dart`（c02/c03/c05/c06/c07/c08 共用）。
+// 这里 re-export 是为了不动已提交的调用方与测试（它们 import 本文件就能拿到 `PagedData`）。
+// ⚠️ Dart 的指令顺序是 **import → export → part**：export 必须排在 `part` **之前**，
+//    否则 build_runner 会报 `Export directives must precede part directives`。
+export 'common_models.dart' show CursorData, OkResult, PagedData;
+
 part 'content_models.g.dart';
 
 /// c03-content 的模型。
@@ -202,33 +208,6 @@ class DramaDetail {
   factory DramaDetail.fromJson(Map<String, dynamic> json) =>
       _$DramaDetailFromJson(json);
   Map<String, dynamic> toJson() => _$DramaDetailToJson(this);
-}
-
-/// 页码型分页信封：`{list,total,page,pageSize}`。
-///
-/// ⚠️ **没有 `totalPages`**（`00-OVERVIEW.md:203`）—— 总页数由 `total / pageSize` 自己算。
-/// ⚠️ 越界是**夹取**：`page=999` 不报错，响应回显夹取后的 `page`。
-@JsonSerializable(genericArgumentFactories: true)
-class PagedData<T> {
-  const PagedData({
-    required this.list,
-    required this.total,
-    required this.page,
-    required this.pageSize,
-  });
-
-  final List<T> list;
-  final int total;
-  final int page;
-  final int pageSize;
-
-  factory PagedData.fromJson(
-    Map<String, dynamic> json,
-    T Function(Object? json) fromJsonT,
-  ) => _$PagedDataFromJson(json, fromJsonT);
-
-  Map<String, dynamic> toJson(Object? Function(T value) toJsonT) =>
-      _$PagedDataToJson(this, toJsonT);
 }
 
 /// `/dramas` 的 `sort` 取值（**可选，不传即 `default`**；非法值服务端给 `10001`）。

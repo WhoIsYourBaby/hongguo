@@ -110,28 +110,3 @@ Map<String, dynamic> _$PlayHistoryItemToJson(PlayHistoryItem instance) =>
       'durationMs': instance.durationMs,
       'updatedAt': instance.updatedAt?.toIso8601String(),
     };
-
-CursorData<T> _$CursorDataFromJson<T>(
-  Map<String, dynamic> json,
-  T Function(Object? json) fromJsonT,
-) => CursorData<T>(
-  list: (json['list'] as List<dynamic>).map(fromJsonT).toList(),
-  nextCursor: json['nextCursor'] as String?,
-  hasMore: json['hasMore'] as bool,
-);
-
-Map<String, dynamic> _$CursorDataToJson<T>(
-  CursorData<T> instance,
-  Object? Function(T value) toJsonT,
-) => <String, dynamic>{
-  'list': instance.list.map(toJsonT).toList(),
-  'nextCursor': instance.nextCursor,
-  'hasMore': instance.hasMore,
-};
-
-OkResult _$OkResultFromJson(Map<String, dynamic> json) =>
-    OkResult(ok: json['ok'] as bool);
-
-Map<String, dynamic> _$OkResultToJson(OkResult instance) => <String, dynamic>{
-  'ok': instance.ok,
-};

@@ -1,5 +1,11 @@
 import 'package:json_annotation/json_annotation.dart';
 
+// `{ok:true}` 与游标分页信封已收敛到 `common_models.dart`
+// （c01/c02/c05/c06 共用同一个协议元素）。这里 **re-export** 是为了不动
+// 已提交的 `play_contract_test.dart` 与调用方。
+// ⚠️ 指令顺序必须是 import → export → part（export 在 `part` 之前）。
+export 'common_models.dart' show CursorData, OkResult;
+
 part 'play_models.g.dart';
 
 /// c05-play 的模型。
@@ -185,41 +191,6 @@ class PlayHistoryItem {
 
 /// 游标分页信封：`{list,nextCursor,hasMore}`。
 ///
-/// ⚠️ 与 c03 的**页码型**不同 —— 这里**没有** `total`/`page`/`pageSize`。
-/// `nextCursor` 为 `null` 表示到底了。
-@JsonSerializable(genericArgumentFactories: true)
-class CursorData<T> {
-  const CursorData({
-    required this.list,
-    this.nextCursor,
-    required this.hasMore,
-  });
+/// ⚠️ **已收敛到 `common_models.dart`**（c05 观看历史与 c06 评论列表共用同一个协议元素）。
+/// 见文件顶部的 re-export。
 
-  final List<T> list;
-
-  /// **不透明串**（base64），客户端不得解析其内容，只能原样回传。
-  final String? nextCursor;
-  final bool hasMore;
-
-  factory CursorData.fromJson(
-    Map<String, dynamic> json,
-    T Function(Object? json) fromJsonT,
-  ) => _$CursorDataFromJson(json, fromJsonT);
-
-  Map<String, dynamic> toJson(Object? Function(T value) toJsonT) =>
-      _$CursorDataToJson(this, toJsonT);
-}
-
-/// 那几个「只关心成功与否」的写接口的响应体（`{ok:true}`）。
-///
-/// 对照 c01 的 `logout` 同形。
-@JsonSerializable()
-class OkResult {
-  const OkResult({required this.ok});
-
-  final bool ok;
-
-  factory OkResult.fromJson(Map<String, dynamic> json) =>
-      _$OkResultFromJson(json);
-  Map<String, dynamic> toJson() => _$OkResultToJson(this);
-}
