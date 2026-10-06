@@ -40,10 +40,18 @@
 | POST | `/api/user/trade/unlock` | **用金币解锁单集** `{ episodeId }` |
 
 ```jsonc
-// POST /vip-orders      → { "code": 0, "data": { "orderNo": "V20260928153012A1B2", "amountCents": 10000, "status": "CREATED" } }
+// POST /vip-orders      → { "code": 0, "data": { "orderNo": "V20260928153012A1B2", "amountCents": 10000, "days": 30, "status": "CREATED" } }
+// POST /coin-orders     → { "code": 0, "data": { "orderNo": "C20260928153012A1B2", "amountCents": 6000, "coinAmount": 600, "status": "CREATED" } }
 // POST /orders/:no/mock-pay → { "code": 0, "data": { "status": "PAID", "vipExpireAt": "2026-10-28T..." } }
 // POST /unlock          → { "code": 0, "data": { "unlocked": true, "coinCost": 8, "balance": 592 } }
 ```
+
+> ⚠️ **勘误（2026-10-06，S2-1 实施时补齐）**：上面两条「创建订单」的示例原先**漏了 `days` / `coinAmount`**。
+> 这两个字段是 App 规格明确需要的（`hg_app/docs/specs/trade_vip_plans.yaml:66` 要 `days`、
+> `trade_coin_recharge.yaml` 要金币数量），且都是 schema 上的**快照列**（下单时从套餐抄进订单），
+> 不是新造字段。创建订单是**契约超集**：客户端拿得到就不必再回查套餐。
+> `mock-pay` 仍**严格只回** `{status, vipExpireAt}` —— 充值后 App 按
+> `trade_coin_recharge.yaml:67` 再调 `GET /coin-account` 刷余额，**响应里不塞余额**（职责更干净）。
 
 ### 2.1 订单列表 / 金币流水（S0-3 字段级契约）
 
@@ -226,12 +234,13 @@ private async fulfillVipOrder(orderNo: string, payChannel: PayChannel) {
     // 2) 发货：延长 VIP —— 必须用 5.3 的原子 SQL
     //    ⚠️ 不能「读 vipExpireAt → 应用层加天数 → 写回」：
     //       两台设备并发支付时两个事务会读到同一个旧值，后写覆盖先写，丢天数
+    //    ⚠️⚠️ 时间函数必须用 `UTC_TIMESTAMP()`，**不是 `NOW()`** —— 见 5.3 的时区陷阱说明
     await tx.$executeRaw`
       UPDATE user
          SET vip_expire_at = IF(
-               vip_expire_at IS NOT NULL AND vip_expire_at > NOW(),
+               vip_expire_at IS NOT NULL AND vip_expire_at > UTC_TIMESTAMP(),
                DATE_ADD(vip_expire_at, INTERVAL ${order.days} DAY),
-               DATE_ADD(NOW(), INTERVAL ${order.days} DAY)
+               DATE_ADD(UTC_TIMESTAMP(), INTERVAL ${order.days} DAY)
              )
        WHERE id = ${order.userId}`;
 
@@ -290,13 +299,19 @@ const newExpireAt = addDays(base, order.days);
 
 **方案 1：SQL 原子叠加（推荐，无需显式锁）**
 
+> ⚠️⚠️ **时区陷阱（2026-10-06 S2-1 实测踩到并修正）**：下面用的是 **`UTC_TIMESTAMP()`**，
+> **不要写 `NOW()`**。本库 `@@session.time_zone = SYSTEM`（**+08:00**），`NOW()` 返回的是
+> **本地墙上时间**；而 `user.vip_expire_at` 列按 **UTC 墙上时间**存取（Prisma 全链路如此）。
+> 用 `NOW()` 写进去的值会比真实时刻**快 8 小时** —— 实测「现在 + 30 天」变成 **+30 天 8 小时**。
+> 任何复用本 SQL 的地方（如 b05 的 VIP 补偿）都要同样改成 `UTC_TIMESTAMP()`。
+
 ```ts
 await tx.$executeRaw`
   UPDATE user
      SET vip_expire_at = IF(
-           vip_expire_at IS NOT NULL AND vip_expire_at > NOW(),
+           vip_expire_at IS NOT NULL AND vip_expire_at > UTC_TIMESTAMP(),
            DATE_ADD(vip_expire_at, INTERVAL ${days} DAY),
-           DATE_ADD(NOW(), INTERVAL ${days} DAY)
+           DATE_ADD(UTC_TIMESTAMP(), INTERVAL ${days} DAY)
          )
    WHERE id = ${userId}`;
 ```
@@ -459,8 +474,17 @@ MVP 明确不做这三件事。这避免了资金合规问题。
 
 1. **是否需要「金币充值优惠档」？** `coin_plan.bonusCoin` 字段已预留，MVP 只有一档且 `bonusCoin=0`
 2. **订单是否需要超时关闭？** mock 支付即时成功，暂无必要；接真支付后需加（如 30 分钟未支付自动关闭）
-3. **`RECHARGE` / `ADMIN_ADJUST` 流水的 `refType`/`refId` 该写什么？**
-   schema 里 `ref_type` 是 `VarChar(32)`、无枚举约束，文档目前只确证了 `UNLOCK` → `"episode"`（5.4）。
-   需要拍板一个取值约定（如 `RECHARGE` → `"coin_order"`、`ADMIN_ADJUST` → `"admin_operation_log"`），
-   否则 App 无法做「点流水跳到关联剧集」的解析。**S0-3 未编造**，示例里只给了 `UNLOCK` 一条。
+3. ~~**`RECHARGE` / `ADMIN_ADJUST` 流水的 `refType`/`refId` 该写什么？**~~
+   ✅ **已定（2026-10-06，Lead 裁定）** —— 采用本条原先的建议值，`refType` 是 `VarChar(32)`、
+   `refId` 是 **`Int?`**，所以 `refId` 用**主键 id**（不是 `orderNo` 字符串）：
+
+   | 流水类型 | `refType` | `refId` |
+   |---|---|---|
+   | `UNLOCK` | `"episode"` | `episode.id` |
+   | `RECHARGE` | `"coin_order"` | `coin_order.id` |
+   | `ADMIN_ADJUST` | `"admin_operation_log"` | 操作日志 id（本期未实现，先把约定定死） |
+
+   理由：① 这三个值本就是本条建议的，不是新造；② 不写 `null` 时 App 才能做
+   「点金币流水跳到关联订单 / 关联剧集」的解析；③ **`refId` 是 Int，必须用主键 `id`** ——
+   用 `orderNo`（字符串）会类型不匹配。
 4. **是否需要按 `status` 筛选订单？** S0-3 只定义了 `type`（`VIP`/`COIN`）+ 分页；App 订单页不需要状态筛选。
