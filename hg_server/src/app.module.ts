@@ -17,9 +17,12 @@ import { validationExceptionFactory } from './common/dto/validation.factory.js';
 // ⚠️ 按 09 的分工：模块由 Lead 统一注册（各模块 owner 不得改本文件）。
 //    每路交付后**立即**注册，否则该路跑 HTTP 断言必然 404。
 import { UserAuthModule } from './modules/user/auth/auth.module.js';
+import { UserAccountModule } from './modules/user/account/account.module.js';
 import { UserContentModule } from './modules/user/content/content.module.js';
 import { FeedModule } from './modules/user/feed/feed.module.js';
+import { UserInteractionModule } from './modules/user/interaction/interaction.module.js';
 import { UserPlayModule } from './modules/user/play/play.module.js';
+import { UserSearchModule } from './modules/user/search/search.module.js';
 import { UserTradeModule } from './modules/user/trade/trade.module.js';
 
 // ── 共享模块（C 端与 B 端共用）──
@@ -49,6 +52,12 @@ import { AdminAuditModule } from './modules/admin/audit/admin-audit.module.js';
     UserPlayModule,
     // S2-1（c07-trade）
     UserTradeModule,
+    // S2-2（c02-account）
+    UserAccountModule,
+    // S3-1（c06-interaction）
+    UserInteractionModule,
+    // S3-2（c08-search）
+    UserSearchModule,
 
     // 共享
     UploadModule,

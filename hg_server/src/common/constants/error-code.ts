@@ -74,6 +74,11 @@ export const EC = {
   AVATAR_NOT_AVAILABLE: 20203,
   FEEDBACK_EMPTY: 20204,
   FEEDBACK_TOO_FREQUENT: 20205,
+  // 反馈配图不可用（不在本人的 `feedback/{userId}/` 目录下、或超张数上限）。
+  // ⚠️ 与 `BANNER_IMAGE_INVALID: 20423` 同一类问题，**不要复用通用的 `10001`**：
+  //    那个码在 DTO 校验失败时是 HTTP 400、在 Service 里抛时是 HTTP 200，
+  //    按状态码分派的客户端会走错分支；而且它跨了模块段。
+  FEEDBACK_IMAGE_INVALID: 20206,
 
   // ── b02-account 20300-20399 ──
   CANNOT_OPERATE_SELF: 20301,
@@ -292,6 +297,7 @@ export const ERROR_MESSAGE: Readonly<Record<number, string>> = {
   [EC.AVATAR_NOT_AVAILABLE]: '头像功能暂未开放',
   [EC.FEEDBACK_EMPTY]: '反馈内容不能为空',
   [EC.FEEDBACK_TOO_FREQUENT]: '反馈提交过于频繁',
+  [EC.FEEDBACK_IMAGE_INVALID]: '反馈图片不可用（请先上传到自己的目录）',
 
   [EC.CANNOT_OPERATE_SELF]: '不能对自己执行此操作',
   [EC.ADMIN_USERNAME_TAKEN]: '该用户名已被占用',

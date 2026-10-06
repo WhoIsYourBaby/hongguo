@@ -58,4 +58,16 @@ export const THROTTLE = {
     limit: envInt('THROTTLE_SEARCH_LIMIT', 30),
     ttl: MINUTE,
   },
+
+  /**
+   * 意见反馈：**IP 级**兜底，防「多账号轮着刷」。
+   *
+   * ⚠️ 与业务级的 `20205`（同用户 60 秒冷静期）**是两个层次**，别互相替代：
+   * 业务级管单账号频率（能给出「请稍后再试」的友好文案），
+   * 这一条管跨账号刷（只能给通用的 `20006`/429）。
+   */
+  FEEDBACK: {
+    limit: envInt('THROTTLE_FEEDBACK_LIMIT', 10),
+    ttl: MINUTE,
+  },
 } satisfies Record<string, ThrottleRule>;
