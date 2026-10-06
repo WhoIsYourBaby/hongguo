@@ -32,7 +32,7 @@ describe('UserFeed (e2e)', { timeout: 30_000 }, () => {
   const API = '/api/user/feed';
 
   /**
-   * 契约里条目**恰好**这 10 个字段（`c04-feed.md:22-32`）。
+   * 契约里条目**恰好**这 12 个字段（`c04-feed.md` 的响应契约）。
    *
    * ⚠️ **本数组必须保持字典序**：断言左边是 `Object.keys(item).sort()`，
    *    而数组 `toEqual` 顺序敏感 —— 顺序错了会「集合相同却变红」。
@@ -41,7 +41,9 @@ describe('UserFeed (e2e)', { timeout: 30_000 }, () => {
   const ITEM_KEYS = [
     'categoryName',
     'cover',
+    'description',
     'finishStatus',
+    'firstEpisodeId',
     'freeEpisodeCount',
     'id',
     'reason',
@@ -62,6 +64,22 @@ describe('UserFeed (e2e)', { timeout: 30_000 }, () => {
     finishStatus: string;
     resumeEpisodeId: number | null;
     resumeProgressMs: number | null;
+
+    /**
+     * 首集 id（无观看记录时起播用）。
+     *
+     * ⚠️ 必须**等于 c03 详情 `episodes[0].id`**（同一可见性口径），
+     *    否则 App 走 feed 与走详情会拿到不同的集 —— 下面有跨模块断言守着。
+     */
+    firstEpisodeId: number | null;
+
+    /**
+     * 剧简介（首页「简介摘要（可展开）」用）。
+     *
+     * ⚠️ 与 c03 详情的同名字段**同源**（同一列、同一个 SELECT 多取的一列），
+     *    所以两者必须相等 —— 下面有跨模块断言守着。
+     */
+    description: string | null;
     reason: string;
   }
 
@@ -275,5 +293,55 @@ describe('UserFeed (e2e)', { timeout: 30_000 }, () => {
       expect(item.resumeEpisodeId).toBeNull();
       expect(item.resumeProgressMs).toBeNull();
     }
+  });
+
+  it('⚠️ firstEpisodeId 必须等于 c03 详情 episodes[0].id（跨模块口径一致）', async () => {
+    const page = await fetchPage(20);
+    expect(page.list.length).toBeGreaterThan(0);
+
+    for (const item of page.list) {
+      // c03 详情：只含 ONLINE 的集、epNo 升序（与候选池里那次嵌套 select 的口径相同）
+      const detailRes = await request(app.getHttpServer()).get(
+        `/api/user/content/dramas/${item.id}`,
+      );
+      expect(detailRes.status).toBe(200);
+      expect(detailRes.body.code).toBe(0);
+
+      const episodes = detailRes.body.data.episodes as { id: number }[];
+      const firstFromDetail = episodes.length > 0 ? episodes[0]!.id : null;
+      expect(item.firstEpisodeId).toBe(firstFromDetail);
+    }
+  });
+
+  it('⚠️ description 必须等于 c03 详情的同名字段，且非空（首页简介块的数据源）', async () => {
+    const page = await fetchPage(20);
+    expect(page.list.length).toBeGreaterThan(0);
+
+    for (const item of page.list) {
+      const detailRes = await request(app.getHttpServer()).get(
+        `/api/user/content/dramas/${item.id}`,
+      );
+      expect(detailRes.body.code).toBe(0);
+
+      const detailDescription = detailRes.body.data.description as string | null;
+      // 同一列、同一个 SELECT 多取的一列 → 两边必须一致
+      expect(item.description).toBe(detailDescription);
+    }
+
+    // 现网样本（剧 4485）必须有简介 —— 否则首页信息区按规格要显示的那一块就没了
+    expect(page.list[0]!.description).toBeTruthy();
+  });
+
+  it('⚠️ 首集 id 来自候选池：连续两屏请求不会让服务端多查一次库', async () => {
+    // 池是「启动预构建 + 5 分钟缓存」，所以同一次运行内 repeated 请求不应产生额外查询。
+    // ⚠️ 这里只能做**行为层**断言（响应稳定 + firstEpisodeId 不变）；
+    //    「查询次数」的硬断言在单测里（mock 计数），见 feed.service.spec.ts。
+    const first = await fetchPage(20);
+    const second = await fetchPage(20);
+
+    const idsOf = (list: { id: number; firstEpisodeId: number | null }[]) =>
+      list.map((item) => `${item.id}:${item.firstEpisodeId}`);
+
+    expect(idsOf(second.list)).toEqual(idsOf(first.list));
   });
 });

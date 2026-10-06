@@ -56,6 +56,27 @@ export interface FeedItemVo {
   resumeEpisodeId: number | null;
   /** 看过 → 该集进度毫秒；没看过 → null */
   resumeProgressMs: number | null;
+  /**
+   * 首集 id（「无观看记录时从第 1 集起播」用）—— 与 `resumeEpisodeId` 并列。
+   *
+   * ⚠️ 没有它，客户端只能对每条再打一次 `c03` 详情（`episodes[0].id`），
+   *    推荐流「当前 + 后 2 条」的预取就变成**每屏 3 次额外请求**（首页 N+1）。
+   *    本字段在**候选池构建时**由一次嵌套 select 取到，响应阶段零额外查询。
+   *
+   * 口径与 c03 详情**逐字一致**：`shelfStatus = ONLINE`、`epNo` 升序的第一条 ——
+   * 两边给出同一个集 id，客户端无论走哪条路都得到同一集。
+   * 该剧当前没有 `ONLINE` 的集 → `null`。
+   */
+  firstEpisodeId: number | null;
+  /**
+   * 剧简介（首页信息区「简介摘要（可展开）」用）。
+   *
+   * ⚠️ 它来自**候选池那次 SELECT 的同一行**（多取一列），所以**不增加查询**；
+   *    App 因此不需要为简介再打一次 c03 详情。
+   * 库内为空 + 没有简介 → `null`（客户端据此决定要不要渲染简介块与「展开简介」）。
+   * 与 c03 详情的同名字段**同源**（同一列），取值必然一致。
+   */
+  description: string | null;
   /** 曝光埋点用。**首版只透传、不上报**（`feed_home.yaml` D15） */
   reason: string;
 }
@@ -211,6 +232,10 @@ export class FeedService implements OnModuleInit, OnModuleDestroy {
    * 可见性口径与 c03 一致：`APPROVED` + `ONLINE`（`09-agent-team-plan.md` §三 冻结口径）。
    * 打分只能在内存里做（`drama` 表没有 `score` 列），所以候选集必须先取出来 ——
    * 冷启动期内容库只有几十到几百部，这一步不在请求路径上（池缓存 + 5 分钟刷新）。
+   *
+   * ⚠️ **首集 id 也在这里取**（嵌套 select，Prisma 对整批剧发一条 `IN (...)` 查询）——
+   *    这是「不在响应阶段逐条 join」的关键：池构建只发生在启动与每 5 分钟，
+   *    每屏请求因此**零额外查询**（`docs/c04-feed.md` §5.9）。
    */
   private async buildPool(): Promise<ScoredDrama[]> {
     const rows = await this.prisma.drama.findMany({
@@ -225,11 +250,25 @@ export class FeedService implements OnModuleInit, OnModuleDestroy {
         totalEpisodes: true,
         freeEpisodeCount: true,
         finishStatus: true,
+        // 简介：**同一行上的标量列** —— 同一个 SELECT 多取一列，查询数不变。
+        // 首页信息区按规格必须显示「简介摘要（可展开）」；若让 App 为它单打一次 c03 详情，
+        // 就把 firstEpisodeId 换来的「零额外查询」收益吃掉了（§5.9）。
+        description: true,
         playCount: true,
         favoriteCount: true,
         sort: true,
         publishedAt: true,
         category: { select: { name: true } },
+        // 首集：口径必须与 c03 详情（`content.service.ts` 的 `getDrama`）**逐字一致**，
+        // 否则「feed 的 firstEpisodeId」与「详情页的 episodes[0].id」会指向不同的集。
+        // 两处都是：`shelfStatus = ONLINE` + `epNo` 升序 + 取第一条（**刻意不过滤 auditStatus**，
+        // 与 c03 相同；能不能播由 c05 的凭证接口把关）。
+        episodes: {
+          where: { shelfStatus: ShelfStatus.ONLINE },
+          orderBy: { epNo: 'asc' },
+          take: 1,
+          select: { id: true },
+        },
       },
     });
 
@@ -247,6 +286,9 @@ export class FeedService implements OnModuleInit, OnModuleDestroy {
       favoriteCount: row.favoriteCount,
       sort: row.sort,
       publishedAt: row.publishedAt,
+      firstEpisodeId: row.episodes[0]?.id ?? null,
+      // 简介与其它标量列同一批读出；库内空串按契约统一给 null（§8.1 空值一律 null）
+      description: row.description || null,
     }));
 
     return buildCandidatePool(candidates, new Date());
@@ -301,6 +343,10 @@ export class FeedService implements OnModuleInit, OnModuleDestroy {
       // 只有真看过（有 play_history 行）才给续播位置，其余一律 null
       resumeEpisodeId: watch?.episodeId ?? null,
       resumeProgressMs: watch?.progressMs ?? null,
+      // 首集 id 直接取池里已算好的值 —— **响应阶段不查库、不 join**（§5.9）
+      firstEpisodeId: drama.firstEpisodeId,
+      // 简介同样来自池（同一个 SELECT 多取的一列），响应阶段零查询
+      description: drama.description,
       reason: filler ? REASON_RANDOM : REASON_HOT,
     };
   }

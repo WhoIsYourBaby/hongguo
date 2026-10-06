@@ -58,7 +58,7 @@ export const FINISHED_PROGRESS_RATIO = 0.9;
 export const WATCHED_FINISHED_PENALTY = 1;
 export const WATCHED_PARTIAL_PENALTY = 0.4;
 
-/** 候选剧（`drama` 表里参与打分的列 + 分类名） */
+/** 候选剧（`drama` 表里参与打分的列 + 分类名 + 首集 id） */
 export interface FeedCandidate {
   id: number;
   title: string;
@@ -71,6 +71,29 @@ export interface FeedCandidate {
   favoriteCount: number;
   sort: number;
   publishedAt: Date | null;
+  /**
+   * 「无观看记录时从第 1 集起播」所需的集 id。
+   *
+   * ⚠️ **在候选池构建时一次取到**（`buildPool()` 的嵌套 select；口径与 c03 详情
+   *    完全一致：`shelfStatus = ONLINE` + `epNo` 升序取第一条），
+   *    **绝不在响应阶段逐条 join** —— 池是「启动预构建 + 5 分钟缓存」，
+   *    所以每屏请求的额外查询数是 **0**。
+   *
+   * 该剧当前没有 `ONLINE` 的集 → `null`（`null` 不等于「剧不可见」，只是暂时取不到可播的集）。
+   */
+  firstEpisodeId: number | null;
+  /**
+   * 剧简介 —— 与 `drama` 行上的其它标量列**在同一批里读出来**
+   * （`buildPool()` 的 `select` 多取一列），**查询数不变**。
+   *
+   * 存在的理由：首页信息区按规格（`feed_home.yaml:83`）必须显示
+   * 「简介摘要（可展开）」；若 App 为此单独打一次 c03 详情，
+   * 就把 `firstEpisodeId` 换来的「零额外查询」收益吃掉了。
+   *
+   * ⚠️ 只加 `description`，**不加 tags** —— 规格没要求标签（`:83` 逐字列出的
+   *    内容是剧名/简介/集号/连载状态/续播提示/详情入口）。
+   */
+  description: string | null;
 }
 
 /** 用户在某部剧上的观看进度（`play_history` 每 (user, drama) 唯一一行） */

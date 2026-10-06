@@ -37,6 +37,9 @@ function candidate(overrides: Partial<FeedCandidate> = {}): FeedCandidate {
     favoriteCount: 0,
     sort: 0,
     publishedAt: NOW,
+    // 首集 id 只透传、**不参与打分**（池构建时取到，见 `FeedCandidate.firstEpisodeId`）
+    firstEpisodeId: 101,
+    description: '剧简介',
     ...overrides,
   };
 }

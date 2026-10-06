@@ -24,19 +24,26 @@
 //       "id": 1, "title": "逆袭人生", "cover": "https://...",
 //       "categoryName": "逆袭", "totalEpisodes": 100, "freeEpisodeCount": 2,
 //       "finishStatus": "FINISHED",
+//       "description": "阿斌学习不好，很早就辍学了",  // 首页「简介摘要（可展开）」用，见 5.9
 //       "resumeEpisodeId": 5,        // 看过则给续播位置，没看过为 null
 //       "resumeProgressMs": 42000,
-//       "reason": "热门"              // 曝光埋点用，见 5.5
+//       "firstEpisodeId": 88,        // 首集 id（无续播记录时从这里起播），见 5.9
+//       "reason": "热门"              // 曝光埋点用，见 5.8
 //     }],
 //     "nextCursor": "eyJpZCI6NDB9",
 //     "hasMore": true } }
 ```
+
+> `firstEpisodeId` 与 `description` 都是 2026-10-05 为消除首页 N+1 补的字段
+> （**方案 A**，决策依据与查询位置见 5.9）：前者让 App 不必问「首集是谁」，
+> 后者让 App 不必为简介再打一次 c03 详情 —— 两者都**不增加任何查询**。
 
 ## 三、涉及数据表
 
 | 表 | 操作 |
 |---|---|
 | `drama` | 只读 |
+| `drama_episode` | 只读（**仅候选池构建时**取首集 id，见 5.9） |
 | `play_history` | 只读（已看去重 + 续播位置） |
 | `category` | 只读 |
 
@@ -244,6 +251,70 @@ private padFirstPage(fromPool: ScoredDrama[], limit: number): ScoredDrama[] {
 `reason` 字段返回给客户端，客户端上报曝光时一并带上，用于后续分析
 「人工编排」和「热门兜底」各自的转化率。这是将来做算法时的训练数据来源。
 
+### 5.9 `firstEpisodeId`：为什么要把首集 id 下发（2026-10-05 定案）
+
+**问题**（B2 推荐流实施时暴露）：App 要「进入即起播」，就必须有一个**集 id** 去调
+`c05` 的播放凭证。而本模块原来的条目里只有 `resumeEpisodeId` —— 它**仅在有观看记录时非 null**。
+于是没有观看记录时，App 只能再打一次 `c03` 的
+`GET /api/user/content/dramas/:id` 取 `episodes[0].id`。
+
+后果是**首页 N+1**：推荐流对「当前 + 后 2 条」预取凭证（见 `hg_app/docs/specs/feed_home.yaml`
+的 `prefetching`），每条都要先打一次详情 → **每屏多 3 次请求**，而且把
+「首集是谁」这个**后端知识泄漏到了客户端**。
+
+**定案**：条目增加字段 **`firstEpisodeId: number | null`**（与 `resumeEpisodeId` 并列）。
+
+| 项 | 口径 |
+|---|---|
+| 可见性 | `drama_episode.shelf_status = ONLINE`、按 `ep_no` **升序**取第一条 |
+| 与 `c03` 详情的关系 | **逐字一致** —— `content.service.ts` 的 `getDrama` 用的就是同一条件，所以 `firstEpisodeId === episodes[0].id`（e2e 有跨模块断言守着） |
+| 为 `null` 时 | 该剧**当前没有 ONLINE 的集**（增量集都还没上架）→ 客户端取不到可播凭证，按 `20802` 处理；**`null` 不代表剧不可见** |
+| 覆盖 `resumeEpisodeId` 的场景 | 「无记录则第 1 集」直接用本字段；**有记录时仍以 `resumeEpisodeId` 为准**（续播位置优先） |
+
+**⚠️ 计算发生在哪：候选池构建时，不是在响应时。**
+
+```ts
+// buildPool() 里的一次嵌套 select —— 整批剧共用一条 IN (...) 关系查询
+episodes: {
+  where: { shelfStatus: ShelfStatus.ONLINE },
+  orderBy: { epNo: 'asc' },
+  take: 1,
+  select: { id: true },
+}
+```
+
+候选池是「**启动预构建 + 5 分钟刷新**」（见 5.6），所以：
+
+- **每屏请求的额外查询数 = 0** —— 响应阶段只是把池里早已算好的字段映射出去
+- 每次池构建多 1 条关系查询（整批剧一次），与「每屏 3 次详情」不是一个量级
+- **绝不要在 `toItemVo` / 分页逻辑里逐条 join** —— 那等于把 N+1 从客户端搬到服务端
+
+**为什么不直接下发整个 `episodes` 数组**：feed 是「推荐流」不是「选集页」，
+数组会让响应体积随集数膨胀（一部 100 集的剧要下 100 个对象），而客户端此刻只需要
+**一个** id。选集数据走 `c03` 详情（`GET /dramas/:id`）。
+
+> 该字段不参与打分（`w1..w5`），只做透传 —— 打分与排序口径不受影响。
+
+#### 5.9.1 同批补上的 `description`（2026-10-05，同日追加）
+
+`firstEpisodeId` 让 App 不再为「首集是谁」打 c03 详情，但**首页信息区按规格
+（`hg_app/docs/specs/feed_home.yaml:83-84`）还必须显示「简介摘要（可展开）」+「展开简介」**。
+简介原先只能从 c03 详情拿 —— 那就等于**为了补一块 UI 又把 N+1 打回来**。
+
+**定案**：条目再带一个 **`description: string | null`**。
+
+| 项 | 口径 |
+|---|---|
+| 来源 | `drama.description`（**同一行上的标量列**），在候选池那次 `findMany` 的 `select` 里多取一列 |
+| 查询成本 | **零增加** —— 同一个 SELECT 多一列，不是一次 join、更不是每屏一次查询 |
+| 与 c03 的关系 | 与 `GET /dramas/:id` 的 `description` **同源同列**，取值必然一致（e2e 有跨模块断言） |
+| 空值 | 库内为 `NULL` 或空串 → `null`（`s08` 口径：空值一律 null，不吐空串）；客户端据此决定要不要渲染简介块与「展开简介」 |
+| 库内为空时 | 客户端**不显示**简介块与「展开简介」（没有内容就不摆按钮），其余信息照常 |
+
+**⚠️ 刻意不加 `tags`**：规格 `feed_home.yaml:83` 逐字列出的内容是
+「剧名、简介摘要（可展开）、当前集号 / 总集数、连载状态、续播提示、进入剧详情的入口（可选）」，
+**没有标签**。多带一个字段就多一份契约面与一致性负担，等规格明确要求再说。
+
 ## 六、错误码（本模块占用 `20700-20799`）
 
 | 码 | 含义 |
@@ -258,6 +329,9 @@ private padFirstPage(fromPool: ScoredDrama[], limit: number): ScoredDrama[] {
 - [ ] 已看完的剧排在明显靠后的位置（或不出现在第一页）
 - [ ] 看到一半的剧，返回正确的 `resumeEpisodeId` / `resumeProgressMs`
 - [ ] 内容库只有 3 部剧时，请求 `limit=10`：首屏有填充不为空，且 `nextCursor` 为 `null`（**不循环推荐**）
+- [ ] 每条都带 `firstEpisodeId`，且**等于** `GET /api/user/content/dramas/:id` 的 `episodes[0].id`（§5.9）
+- [ ] 每条都带 `description`，且**等于** c03 详情的同名字段（非空样本：剧 4485；§5.9.1）
+- [ ] 同一候选池内的连续请求**不产生**额外查询（首集 id / 简介都来自池，不在响应阶段 join）
 - [ ] 服务启动后**第一个请求**的响应时间 < 200ms（验证候选池已预构建）
 - [ ] 候选池缓存 5 分钟后自动刷新
 

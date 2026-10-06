@@ -22,6 +22,9 @@ const CANDIDATE: FeedCandidate = {
   favoriteCount: 0,
   sort: 0,
   publishedAt: null,
+  // 首集 id / 简介都与分页无关（只透传），这里给固定值
+  firstEpisodeId: null,
+  description: null,
 };
 
 /** 造一个「已按 score 降序排好」的候选池：id 顺序即排名顺序 */

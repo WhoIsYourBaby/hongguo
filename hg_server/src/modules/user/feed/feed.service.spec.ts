@@ -16,11 +16,14 @@ interface DramaRow {
   totalEpisodes: number;
   freeEpisodeCount: number;
   finishStatus: string;
+  description: string | null;
   playCount: number;
   favoriteCount: number;
   sort: number;
   publishedAt: Date | null;
   category: { name: string } | null;
+  /** 池构建时的嵌套 select：`shelfStatus=ONLINE` + `epNo` 升序 + take 1 */
+  episodes: { id: number }[];
 }
 
 interface HistoryRow {
@@ -37,7 +40,9 @@ const USER = { id: 7 } as unknown as CurrentUserEntity;
 const ITEM_KEYS = [
   'categoryName',
   'cover',
+  'description',
   'finishStatus',
+  'firstEpisodeId',
   'freeEpisodeCount',
   'id',
   'reason',
@@ -56,11 +61,13 @@ function dramaRow(overrides: Partial<DramaRow> = {}): DramaRow {
     totalEpisodes: 100,
     freeEpisodeCount: 2,
     finishStatus: 'FINISHED',
+    description: '逆袭人生的简介',
     playCount: 0,
     favoriteCount: 0,
     sort: 0,
     publishedAt: new Date('2026-10-01T00:00:00.000Z'),
     category: { name: '逆袭' },
+    episodes: [{ id: 101 }],
     ...overrides,
   };
 }
@@ -131,8 +138,69 @@ describe('候选池构建（可见性口径与启动预构建）', () => {
         'sort',
         'publishedAt',
         'category',
+        'episodes',
       ]),
     );
+    expect(args.select['episodes']).toEqual({
+      where: { shelfStatus: 'ONLINE' },
+      orderBy: { epNo: 'asc' },
+      take: 1,
+      select: { id: true },
+    });
+  });
+
+  it('⚠️ 首集 id 在**池构建**时取（响应阶段零额外查询）', async () => {
+    const { service, dramaFindMany } = makeService([
+      dramaRow({ id: 1 }),
+      dramaRow({ id: 2 }),
+    ]);
+
+    // 同一池内的两次请求
+    await service.getFeed(ANONYMOUS, query(10));
+    await service.getFeed(ANONYMOUS, query(10));
+
+    // 只构建一次池 → 只查一次库（首集的嵌套 select 就在这一次里）
+    expect(dramaFindMany).toHaveBeenCalledTimes(1);
+  });
+
+  it('响应里的 firstEpisodeId 取自池内已算好的值；没有 ONLINE 的集时为 null', async () => {
+    const { service, dramaFindMany } = makeService([
+      dramaRow({ id: 1, episodes: [{ id: 7279 }] }),
+      dramaRow({ id: 2, episodes: [] }),
+    ]);
+
+    const { list } = await service.getFeed(ANONYMOUS, query(10));
+
+    const withEpisode = list.find((item) => item.id === 1);
+    const withoutEpisode = list.find((item) => item.id === 2);
+    expect(withEpisode?.firstEpisodeId).toBe(7279);
+    expect(withoutEpisode?.firstEpisodeId).toBeNull();
+    // 拿 firstEpisodeId 没有再查任何库
+    expect(dramaFindMany).toHaveBeenCalledTimes(1);
+  });
+
+  it('简介：池构建时与其它标量列同批读出（同一个 SELECT 多一列，查询数不变）', async () => {
+    const { service, dramaFindMany } = makeService([
+      dramaRow({ id: 1, description: '阿斌学习不好，很早就辍学了' }),
+      dramaRow({ id: 2, description: null }),
+      dramaRow({ id: 3, description: '' }),
+    ]);
+
+    const { list } = await service.getFeed(ANONYMOUS, query(10));
+
+    expect(list.find((item) => item.id === 1)?.description).toBe(
+      '阿斌学习不好，很早就辍学了',
+    );
+    expect(list.find((item) => item.id === 2)?.description).toBeNull();
+    // 库内空串按契约统一给 null（§8.1），不吐空串
+    expect(list.find((item) => item.id === 3)?.description).toBeNull();
+
+    // 简介没有额外查询：仍是池构建那一次
+    expect(dramaFindMany).toHaveBeenCalledTimes(1);
+    const args = dramaFindMany.mock.calls[0]![0] as {
+      select: Record<string, unknown>;
+    };
+    expect(args.select['description']).toBe(true);
   });
 
   it('启动时先构建一次候选池（否则冷启动首个请求全表扫描）', async () => {
@@ -213,8 +281,10 @@ describe('返回「剧」不是「集」', () => {
       totalEpisodes: 100,
       freeEpisodeCount: 2,
       finishStatus: 'FINISHED',
+      description: '逆袭人生的简介',
       resumeEpisodeId: null,
       resumeProgressMs: null,
+      firstEpisodeId: 101,
       reason: '热门',
     });
   });
