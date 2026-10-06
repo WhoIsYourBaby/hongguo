@@ -2,6 +2,7 @@ import { Global, Module } from '@nestjs/common';
 import { JwtModule } from '@nestjs/jwt';
 
 import { JwtKeyService } from './auth/jwt-key.service.js';
+import { CommentTransitionService } from './comment/comment-transition.service.js';
 import { SysConfigService } from './config/sys-config.service.js';
 import { SensitiveWordService } from './config/sensitive-word.service.js';
 import { CosService } from './storage/cos.service.js';
@@ -26,6 +27,9 @@ import { StsService } from './storage/sts.service.js';
     SensitiveWordService,
     CosService,
     StsService,
+    // 评论状态转移：c06（用户删自己的）与 b07（管理员隐藏/删除/恢复）**共用的唯一实现**。
+    // 放全局是刻意的 —— 契约 §5.10 存在的唯一理由就是防止两处各写一份 delta 计算而漂移。
+    CommentTransitionService,
   ],
   exports: [
     JwtModule,
@@ -34,6 +38,7 @@ import { StsService } from './storage/sts.service.js';
     SensitiveWordService,
     CosService,
     StsService,
+    CommentTransitionService,
   ],
 })
 export class CommonModule {}
