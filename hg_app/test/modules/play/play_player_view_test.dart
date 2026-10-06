@@ -93,13 +93,37 @@ void main() {
     await pumpPlayer(tester, playApi: api, engine: engine);
 
     expect(find.byKey(const Key('play-paywall')), findsOneWidget);
-    expect(find.text('第 1 集需要解锁'), findsOneWidget);
-    // 价格与余额都来自服务端 paywall
-    expect(find.textContaining('单集 38 金币 · 余额 0 金币'), findsOneWidget);
+    // 新版式（`play_paywall_sheet.html`）：集号是头部 pill，说明句单独一行
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('play-paywall')),
+        matching: find.text('第 1 集'),
+      ),
+      findsOneWidget,
+    );
+    expect(find.textContaining('本集需要付费观看'), findsOneWidget);
+    // 价格与余额都来自服务端 paywall（新版式：`本集价格` / `当前余额` 两行 kv）
+    expect(find.text('本集价格'), findsOneWidget);
+    expect(find.text('当前余额'), findsOneWidget);
+    expect(
+      tester.widget<Text>(find.byKey(const Key('play-paywall-price-coin'))).data,
+      '38',
+    );
+    expect(
+      tester
+          .widget<Text>(find.byKey(const Key('play-paywall-balance-coin')))
+          .data,
+      '0',
+    );
     // 主推会员路径 + 金币解锁路径都在
     expect(find.byKey(const Key('play-paywall-vip')), findsOneWidget);
     expect(find.byKey(const Key('play-paywall-coin')), findsOneWidget);
-    expect(find.text('¥100.00'), findsOneWidget);
+    // 会员价按「分 → 元」展示（稿子：数字 + 「元」，不再带 ¥ 前缀）
+    expect(
+      tester.widget<Text>(find.byKey(const Key('play-paywall-vip-price'))).data,
+      '100.00',
+    );
+    expect(find.text('元'), findsOneWidget);
     // ⚠️ 付费集**不初始化播放器**
     expect(engine.loadedUrls, isEmpty);
   });
@@ -233,7 +257,14 @@ void main() {
     await tester.tap(find.byKey(const Key('play-hint-open')));
     await tester.pump();
     expect(find.byKey(const Key('play-paywall')), findsOneWidget);
-    expect(find.text('第 2 集需要解锁'), findsOneWidget);
+    // 新版式：集号在头部 pill 上（这里必须是**第 2 集**，证明是下一集的付费墙）
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('play-paywall')),
+        matching: find.text('第 2 集'),
+      ),
+      findsOneWidget,
+    );
   });
 
   testWidgets('D7：忽略提示后仍能正常播完本集（本集不被中断）', (tester) async {
