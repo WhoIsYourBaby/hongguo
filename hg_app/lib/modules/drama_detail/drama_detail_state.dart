@@ -44,4 +44,24 @@ class DramaDetailState {
 
   /// 续播进度（毫秒）。
   int? get resumeProgressMs => detail.value?.resumeProgressMs;
+
+  // ── 收藏（c06，剧维度）──
+
+  /// 本页操作后的收藏态（**本地优先**：操作成功后以 c06 响应为准，
+  /// 而不是等下一次详情刷新）。
+  ///
+  /// 每次 `load()` 拿到新详情时清空，回到「以服务端详情为准」。
+  final favoriteOverride = RxnBool();
+
+  /// 服务端返回的整剧收藏数（**只有 c06 写接口会返回**；c03 详情没有这个字段
+  /// → 未操作过为 `null`，界面不显示数字，**不编**）。
+  final favoriteCount = RxnInt();
+
+  /// 收藏请求在途（防连点）。
+  final favoriteSubmitting = false.obs;
+
+  /// 生效的收藏态 —— **三态**（规格 `:25`）：
+  /// `null` = 未登录/未知（**不得当 false 渲染成「未收藏」**，只能按默认未选中态渲染
+  /// 且点击先走登录）；`true`/`false` 才是已知的收藏状态。
+  bool? get isFavorite => favoriteOverride.value ?? detail.value?.isFavorite;
 }

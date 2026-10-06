@@ -284,18 +284,26 @@ class _PlayPlayerViewState extends State<PlayPlayerView>
       bottom: 122,
       child: Column(
         children: [
+          // 点赞（集维度）：选中态由 c06 写接口的响应回显（`isLiked` 无初值来源 → 首帧未选中）；
+          // 计数优先用服务端返回的变更后计数，未操作过则用 c03 里该集的 `likeCount`（不编数）。
           _RailButton(
             buttonKey: const Key('play-rail-like'),
-            icon: Icons.favorite_border,
-            label: episode == null ? null : formatCount(episode.likeCount),
+            icon: state.isLiked.value == true ? Icons.favorite : Icons.favorite_border,
+            selected: state.isLiked.value == true,
+            label: state.likeCount.value != null
+                ? formatCount(state.likeCount.value!)
+                : (episode == null ? null : formatCount(episode.likeCount)),
             onTap: _logic.tapLike,
           ),
-          // ⚠️ 收藏数暂缺：c03 详情**没有 favoriteCount 字段**（B1 已上报同一缺口）
-          //    → 不编数字，只给图标与文案。
+          // 收藏（**剧维度**）：初值来自 c03 详情的三态 `isFavorite`（null 不得当 false）。
+          // ⚠️ `favoriteCount` 只有 c06 写接口会返回（c03 详情没有该字段）→ 未操作过不显示数字。
           _RailButton(
             buttonKey: const Key('play-rail-favorite'),
-            icon: Icons.star_border,
-            label: null,
+            icon: state.isFavorite.value == true ? Icons.star : Icons.star_border,
+            selected: state.isFavorite.value == true,
+            label: state.favoriteCount.value == null
+                ? null
+                : formatCount(state.favoriteCount.value!),
             onTap: _logic.tapFavorite,
           ),
           _RailButton(
@@ -796,12 +804,16 @@ class _RailButton extends StatelessWidget {
     required this.icon,
     required this.label,
     required this.onTap,
+    this.selected = false,
   });
 
   final Key buttonKey;
   final IconData icon;
   final String? label;
   final VoidCallback onTap;
+
+  /// 选中态（已点赞 / 已收藏）—— 图标与描边走强调色。
+  final bool selected;
 
   @override
   Widget build(BuildContext context) {
@@ -817,18 +829,24 @@ class _RailButton extends StatelessWidget {
               width: 44,
               height: 44,
               decoration: BoxDecoration(
-                color: const Color(0x940B0A0E),
+                color: selected ? YemeiColors.accentSoft : const Color(0x940B0A0E),
                 shape: BoxShape.circle,
-                border: Border.all(color: const Color(0x29F5F0ED)),
+                border: Border.all(
+                  color: selected ? YemeiColors.accentHover : const Color(0x29F5F0ED),
+                ),
               ),
-              child: Icon(icon, size: 21, color: YemeiColors.text),
+              child: Icon(
+                icon,
+                size: 21,
+                color: selected ? YemeiColors.accentHover : YemeiColors.text,
+              ),
             ),
             if (label != null) ...[
               const SizedBox(height: YemeiSpacing.tight),
               Text(
                 label!,
-                style: const TextStyle(
-                  color: YemeiColors.text,
+                style: TextStyle(
+                  color: selected ? YemeiColors.accentHover : YemeiColors.text,
                   fontSize: 11,
                 ),
               ),

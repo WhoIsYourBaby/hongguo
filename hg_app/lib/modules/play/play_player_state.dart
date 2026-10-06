@@ -66,6 +66,32 @@ class PlayPlayerState {
   /// 该付费墙是否**卡住了当前集**（true：面板关闭意味着离开页面）。
   final paywallBlocking = false.obs;
 
+  // ── 轻互动（c06 写接口）──
+  //
+  // ⚠️ **初值只信服务端**：
+  // - `isFavorite` 的初值来自 **c03 详情**（`DramaDetail.isFavorite`，三态：
+  //   `null` = 未登录/未知 → 图标按未选中渲染，但**不假装 false**）；
+  // - `isLiked` **没有初值来源**（c03/c05 都不吐点赞态）→ 首帧 `null`，只影响图标选中态；
+  // - `likeCount` 未操作过时用 `currentEpisode.likeCount`（c03 详情里有，**不是编的**）；
+  // - `favoriteCount` **只有 c06 写接口会返回**（c03 详情没有这个字段）→ 未操作过为 `null`，
+  //   界面就不显示数字（规格 `:80` 提到它，但接口没给，不编）。
+
+  /// 本集是否已点赞（集维度）。`null` = 未知。
+  final isLiked = RxnBool();
+
+  /// 点赞数 —— c06 写接口返回的**变更后**计数优先（规格 `:27`）。
+  final likeCount = RxnInt();
+
+  /// 是否已收藏（**剧维度** —— 播放器里收藏的也是整部剧）。
+  final isFavorite = RxnBool();
+
+  /// 整剧收藏数（只有 c06 写接口会给）。
+  final favoriteCount = RxnInt();
+
+  /// 点赞 / 收藏请求在途（防连点）。
+  final likeSubmitting = false.obs;
+  final favoriteSubmitting = false.obs;
+
   // ── 交互层 ──
 
   /// 控制层是否可见（点击画面切换，数秒无操作由视图自动隐藏）。

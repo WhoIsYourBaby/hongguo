@@ -26,12 +26,16 @@ import 'drama_detail_state.dart';
 /// - **`isFavorite == null` = 未登录** → 按「未收藏」默认态渲染，绝不显示「已收藏」；
 /// - **本页不出现评论区**、**不请求播放地址**、**不在本页弹付费墙**（加锁集也先进播放页）。
 ///
-/// ## ⚠️ 两处缺口（已上报，未假装实现）
-/// 1. **收藏接口缺失**：`POST/DELETE /api/user/interaction/favorites` 属 c06，
-///    `lib/core/network/` 里没有它（core 是 Lead 独占写域）→ 已登录用户点收藏只提示
-///    「接口未接入」，**不假装切换**；未登录仍按规格跳登录（带 redirect/intent）。
-///    另外 `DramaDetail` **没有 `favoriteCount` 字段** → 稿子收藏按钮上的数字无法渲染。
-/// 2. **播放页属 B2**：`/play` 尚未注册 → 点击主按钮/选集走路由守卫提示。
+/// ## 收藏（c06 已接线）
+/// - **剧维度**：与播放器里的收藏是同一份记录（规格 `:24`）；
+/// - **三态 `isFavorite`**（规格 `:25`）：`null` = 未登录/未知 → 按钮按「未收藏默认态」渲染，
+///   **绝不显示已收藏**；点击**先走登录流程**（规格 `:124`）；
+/// - 切换后用**服务端返回的 `favorited`** 更新（不做本地取反）；
+/// - `DramaDetail` **没有 `favoriteCount` 字段** → 按钮上**不显示数字**（接口没给，不编）。
+///
+/// ## 其它
+/// - 播放页属 B2：`/play` 由路由守卫兜底（未登记时给提示，不落 `/notfound`）。
+/// - **本页没有举报入口** —— `content_drama_detail.yaml` 全文「举报」零命中，别加。
 class DramaDetailView extends StatefulWidget {
   const DramaDetailView({super.key});
 
@@ -930,12 +934,15 @@ class _CtaBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // ⚠️ 自持 Obx：收藏态是本页**局部可变**的（切换后不等详情刷新），
+    //    而 observable 的读取必须发生在这个 widget 自己的 build 里才被 GetX 追踪。
+    return Obx(() {
     final bottomInset = MediaQuery.paddingOf(context).bottom;
     final resume = state.resumeEpisode;
     final solo = !state.hasEpisodes;
-    final favorite = state.detail.value?.isFavorite;
-    // ⚠️ isFavorite == null = 未登录 → 只按「未收藏」默认态渲染，绝不显示「已收藏」
-    final favorited = favorite == true;
+    // ⚠️ 三态：null = 未登录/未知 → 只按「未收藏」默认态渲染，**绝不显示已收藏**
+    final favorited = state.isFavorite == true;
+    final favoriteBusy = state.favoriteSubmitting.value;
     return Container(
       padding: EdgeInsets.fromLTRB(
         YemeiSpacing.md,
@@ -969,12 +976,14 @@ class _CtaBar extends StatelessWidget {
                 Expanded(
                   child: _FavoriteButton(
                     favorited: favorited,
+                    busy: favoriteBusy,
                     onTap: logic.toggleFavorite,
                   ),
                 )
               else ...[
                 _FavoriteButton(
                   favorited: favorited,
+                  busy: favoriteBusy,
                   onTap: logic.toggleFavorite,
                 ),
                 const SizedBox(width: YemeiSpacing.roomy),
@@ -1005,6 +1014,7 @@ class _CtaBar extends StatelessWidget {
         ],
       ),
     );
+    });
   }
 }
 
@@ -1013,16 +1023,23 @@ class _CtaBar extends StatelessWidget {
 /// ⚠️ 稿子按钮上还有一个收藏数（`.fav-count`），但 `DramaDetail` **没有 `favoriteCount`
 /// 字段**（只有 `isFavorite`）→ 数字无法渲染，已写入交付报告。
 class _FavoriteButton extends StatelessWidget {
-  const _FavoriteButton({required this.favorited, required this.onTap});
+  const _FavoriteButton({
+    required this.favorited,
+    required this.onTap,
+    this.busy = false,
+  });
 
   final bool favorited;
   final VoidCallback onTap;
+
+  /// 请求在途（防连点：按钮置灰）。
+  final bool busy;
 
   @override
   Widget build(BuildContext context) {
     return OutlinedButton(
       key: const Key('detail-favorite'),
-      onPressed: onTap,
+      onPressed: busy ? null : onTap,
       style: OutlinedButton.styleFrom(
         minimumSize: const Size(0, 44),
         padding: const EdgeInsets.symmetric(horizontal: YemeiSpacing.cozy),

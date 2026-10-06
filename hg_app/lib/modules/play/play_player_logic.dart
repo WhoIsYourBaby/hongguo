@@ -5,6 +5,7 @@ import 'package:get/get.dart';
 import '../../core/constants/error_code.dart';
 import '../../core/network/api_exception.dart';
 import '../../core/network/content_api.dart';
+import '../../core/network/interaction_api.dart';
 import '../../core/network/dio_client.dart';
 import '../../core/network/models/content_models.dart';
 import '../../core/network/models/interaction_models.dart' show ReportTargetType;
@@ -39,18 +40,23 @@ import 'video_playback_engine.dart';
 /// 7. **D7 配套**：连播撞到付费集**之前**给一次轻提示（不打断播放、不自动扣费、同一集只提示一次）。
 /// 8. **付费墙是 `code:0` 的业务状态** → 渲染面板，**绝不弹错误 toast**。
 ///
-/// ## 未接入的部分（如实标注，不假装实现）
-/// 点赞 / 收藏 / 评论 / 举报属 c06，`lib/core/network/` 里**没有对应 API**
-/// （core 是 Lead 独占写域）→ 未登录走登录拦截，已登录如实提示「接口未接入」。
-/// 解锁 / 开通会员 / 充值属 c07（且付费墙面板本体是 B3 批次）→ 同样不假装成功。
+/// ## 轻互动（c06，已接线）
+/// 点赞（**集维度**）/ 收藏（**剧维度**）/ 评论（面板）/ 举报（弹窗）都接真实 c06：
+/// - 未登录 → 本页统一的 `_askLogin` 门（不静默失败）；
+/// - **写接口返回的计数直接用于更新 UI**（规格 `:27`）—— 不做本地 ±1；
+/// - 点赞态没有初值来源（c03/c05 都不吐）→ `isLiked` 首帧 `null`，只影响图标选中态，
+///   收藏态初值取 c03 详情的三态 `isFavorite`（`null` 不得当 false 渲染）。
+/// 解锁 / 开通会员 / 充值属 c07（付费墙面板本体是 B3）→ 已接。
 class PlayPlayerLogic extends GetxController {
   PlayPlayerLogic({
     PlayApi? api,
     ContentApi? contentApi,
+    InteractionApi? interactionApi,
     PlaybackEngine? engine,
     bool Function()? isLoggedIn,
   }) : _api = api,
        _contentApi = contentApi,
+       _interactionApi = interactionApi ?? _defaultInteractionApi(),
        _engine = engine ?? VideoPlaybackEngine(),
        _isLoggedIn = isLoggedIn ?? _defaultIsLoggedIn {
     _engine.addListener(_onEngineChanged);
@@ -58,6 +64,11 @@ class PlayPlayerLogic extends GetxController {
 
   final PlayApi? _api;
   final ContentApi? _contentApi;
+
+  /// 轻互动（c06）。`InteractionApi` 已在 `lib/core/di/app_injector.dart` 全局注册，
+  /// 所以这里默认从 DI 取 —— **不需要改 `app_pages.dart` 的 binding**（那是 Lead 的域）。
+  final InteractionApi? _interactionApi;
+
   final PlaybackEngine _engine;
   final bool Function() _isLoggedIn;
 
@@ -183,6 +194,10 @@ class PlayPlayerLogic extends GetxController {
 
   /// 切换集：**重新取凭证**，不是本地放行（`play_episode_picker` 硬线）。
   Future<void> switchToEpisode(int nextEpisodeId) async {
+    if (nextEpisodeId > 0 && nextEpisodeId != episodeId) {
+      // ⚠️ 点赞态/点赞数属于**上一集** → 必须清掉（收藏是剧维度，保留）
+      _resetEpisodeInteraction();
+    }
     if (nextEpisodeId <= 0 || nextEpisodeId == episodeId) {
       // 点击当前集：视为重新开始播放（规格 `interactions` 允许两种实现，取"重播"）
       await _restartCurrent();
@@ -440,11 +455,81 @@ class PlayPlayerLogic extends GetxController {
 
   // ══════════════════════════ 轻互动（c06）══════════════════════════
 
-  /// 点赞（集维度）。
-  void tapLike() => _interaction('点赞');
+  /// 点赞 / 取消点赞（**集维度**）。
+  ///
+  /// ⚠️ 口径：
+  /// - 未登录先登录（复用本页统一的 `_askLogin`，与本页其它入口一致）；
+  /// - `isLiked == null`（未知）时按「点赞」发 —— 服务端幂等，不会重复计数；
+  /// - 成功后用**服务端返回的 `likeCount`** 更新 UI（规格 `:27`），不本地 ±1；
+  /// - 在途防连点（`state.likeSubmitting`）。
+  Future<void> tapLike() async {
+    if (!_isLoggedIn()) {
+      _askLogin('点赞');
+      return;
+    }
+    if (state.likeSubmitting.value) return;
+    final api = _interactionApi;
+    if (api == null) {
+      _toast('提示', '互动服务未就绪');
+      return;
+    }
+    final unliking = state.isLiked.value == true;
+    state.likeSubmitting.value = true;
+    try {
+      final result = unliking
+          ? (await api.unlike(episodeId)).unwrap()
+          : (await api.like({'episodeId': episodeId})).unwrap();
+      state.isLiked.value = result.liked;
+      state.likeCount.value = result.likeCount; // 服务端计数（变更后）
+    } on BizException catch (e) {
+      if (_isAuthError(e.code)) {
+        _askLogin('点赞');
+        return;
+      }
+      _toast(unliking ? '取消点赞失败' : '点赞失败', e.message);
+    } catch (e) {
+      _toast(unliking ? '取消点赞失败' : '点赞失败', describeError(e));
+    } finally {
+      state.likeSubmitting.value = false;
+    }
+  }
 
-  /// 收藏（剧维度 —— 在播放器里收藏的也是整部剧）。
-  void tapFavorite() => _interaction('收藏');
+  /// 收藏 / 取消收藏（**剧维度** —— 播放器里收藏的也是整部剧，与剧详情同一份记录）。
+  ///
+  /// ⚠️ 初始 `isFavorite` 可能为 `null`（未登录 / c03 未吐）→ 按「收藏」发（幂等）；
+  /// 成功后用服务端返回的 `favoriteCount` 更新 UI。
+  Future<void> tapFavorite() async {
+    if (!_isLoggedIn()) {
+      _askLogin('收藏');
+      return;
+    }
+    if (state.favoriteSubmitting.value) return;
+    final api = _interactionApi;
+    if (api == null) {
+      _toast('提示', '互动服务未就绪');
+      return;
+    }
+    final unfavoriting = state.isFavorite.value == true;
+    state.favoriteSubmitting.value = true;
+    try {
+      final result = unfavoriting
+          ? (await api.unfavorite(dramaId)).unwrap()
+          : (await api.favorite({'dramaId': dramaId})).unwrap();
+      state.isFavorite.value = result.favorited;
+      state.favoriteCount.value = result.favoriteCount;
+      _toast(result.favorited ? '已收藏' : '已取消收藏', state.dramaTitle.value);
+    } on BizException catch (e) {
+      if (_isAuthError(e.code)) {
+        _askLogin('收藏');
+        return;
+      }
+      _toast(unfavoriting ? '取消收藏失败' : '收藏失败', e.message);
+    } catch (e) {
+      _toast(unfavoriting ? '取消收藏失败' : '收藏失败', describeError(e));
+    } finally {
+      state.favoriteSubmitting.value = false;
+    }
+  }
 
   /// 评论入口 → 唤起评论面板（**不是路由**，是 `Get.bottomSheet`）。
   ///
@@ -489,19 +574,6 @@ class PlayPlayerLogic extends GetxController {
       targetId: episodeId,
       redirectPath: playPath(dramaId, episodeId),
     );
-  }
-
-  /// 尚未接线的轻互动（点赞 / 收藏）—— 未登录先登录，已登录如实说明。
-  ///
-  /// ⚠️ **这两个是 B2 的音轨控件**，不在 B4 六页范围内。c06 现已可用，
-  /// 所以那句「尚未接入」**已经不成立**，接线（含图标回显）已另立任务。
-  /// 这里保留它只为「不静默失败」，别把它当成「功能可用」。
-  void _interaction(String what) {
-    if (!_isLoggedIn()) {
-      _askLogin(what);
-      return;
-    }
-    Get.snackbar('提示', '$what功能接线中（c06 接口已可用，UI 待接）');
   }
 
   void closeLoginDialog() => state.loginDialogVisible.value = false;
@@ -792,6 +864,15 @@ class PlayPlayerLogic extends GetxController {
 
   // ══════════════════════════ 内部：剧集列表 / 下一集预取 ══════════════════════════
 
+  /// 换集：清掉「上一集」的点赞态与计数。
+  ///
+  /// `isLiked` **没有初值来源**（c03/c05 都不吐点赞态）→ 置 `null`（未知，图标回未选中）；
+  /// `likeCount` 置 `null` → 视图回落到 c03 详情里**该集**的 `EpisodeItem.likeCount`。
+  void _resetEpisodeInteraction() {
+    state.isLiked.value = null;
+    state.likeCount.value = null;
+  }
+
   Future<void> _loadEpisodes() async {
     final api = _contentApi;
     if (api == null || dramaId <= 0) return;
@@ -804,6 +885,8 @@ class PlayPlayerLogic extends GetxController {
       state.episodePriceCoin.value = detail.episodePriceCoin;
       // ⚠️ 集数一律以数组长度为准（`totalEpisodes` 可能更大，绝不补空位）
       state.episodes.assignAll(detail.episodes);
+      // 收藏态初值：c03 详情给的**三态** `isFavorite`（null = 未登录/未知）
+      state.isFavorite.value = detail.isFavorite;
     } catch (e) {
       state.episodesError.value = describeError(e);
     } finally {
@@ -903,6 +986,23 @@ class PlayPlayerLogic extends GetxController {
       }
     }
     return 0;
+  }
+
+  /// 20003/20004 → 当未登录处理（走本页登录门，而不是弹一个看不懂的错误）。
+  static bool _isAuthError(int code) =>
+      code == ErrorCode.unauthorized || code == ErrorCode.accountDisabled;
+
+
+  /// 轻提示 —— **提示是 UI 副作用**：没有挂载 UI（纯逻辑单测、页面已卸载）时直接跳过，
+  /// 否则 GetX 的 snackbar 队列会抛**异步未捕获异常**，把业务结果一起带崩。
+  void _toast(String title, String message) {
+    if (Get.context == null) return;
+    Get.snackbar(title, message);
+  }
+
+  static InteractionApi? _defaultInteractionApi() {
+    if (Get.isRegistered<InteractionApi>()) return Get.find<InteractionApi>();
+    return null;
   }
 
   static bool _defaultIsLoggedIn() {

@@ -3,8 +3,10 @@ import 'package:get/get.dart';
 import '../../core/constants/error_code.dart';
 import '../../core/network/api_exception.dart';
 import '../../core/network/content_api.dart';
+import '../../core/network/interaction_api.dart';
 import '../../core/network/dio_client.dart';
 import '../../core/network/models/content_models.dart';
+import '../../core/session/session_controller.dart';
 import 'drama_detail_route.dart';
 import 'drama_detail_state.dart';
 
@@ -15,6 +17,9 @@ import 'drama_detail_state.dart';
 /// 2. **每集能否播放只信 `canPlay`**（不做 `isFree` 自行推导）。
 /// 3. **未登录时 `isFavorite == null`** → 收藏按「未收藏默认态」渲染，
 ///    **绝不显示「已收藏」**；点击先走登录。
+/// 3b. **收藏已接 c06**（`POST/DELETE /api/user/interaction/favorites`）：
+///    切换后以**服务端返回的 `favorited`** 为准更新本页状态；登录回来后重取详情
+///    （那时才拿得到登录态的三态 `isFavorite`）。
 /// 4. `20601` 单独成态（`notFound`），且**不渲染任何剧数据**。
 /// 5. 本页**不请求播放地址**：播放必须经 B2 的播放页 + c05 凭证接口。
 ///
@@ -22,9 +27,20 @@ import 'drama_detail_state.dart';
 /// 与 `TheaterLogic` 一致：视图允许在 DI 缺失时降级为错误态而不是抛异常
 /// （既有 `test/modules/splash_boot_test.dart` 只注入了部分依赖）。
 class DramaDetailLogic extends GetxController {
-  DramaDetailLogic(this._api);
+  DramaDetailLogic(
+    this._api, {
+    InteractionApi? interactionApi,
+    bool Function()? isLoggedIn,
+  }) : _interactionApi = interactionApi ?? _defaultInteractionApi(),
+       _isLoggedIn = isLoggedIn ?? _defaultIsLoggedIn;
 
   final ContentApi? _api;
+
+  /// 收藏（c06，**剧维度**）。已在 `lib/core/di/app_injector.dart` 全局注册 →
+  /// 默认从 DI 取，**不需要改 `app_pages.dart` 的 binding**。
+  final InteractionApi? _interactionApi;
+
+  final bool Function() _isLoggedIn;
 
   final state = DramaDetailState();
 
@@ -71,6 +87,8 @@ class DramaDetailLogic extends GetxController {
       state.detail.value = detail;
       state.notFound.value = false;
       state.error.value = null;
+      // 新详情到手 → 丢掉本地收藏覆盖（以服务端的三态为准）
+      state.favoriteOverride.value = null;
     } on BizException catch (e) {
       if (seq != _seq) return;
       if (e.code == ErrorCode.dramaUnavailable) {
@@ -99,28 +117,81 @@ class DramaDetailLogic extends GetxController {
   /// （内部走 `update()` 通知），重名会把框架语义盖掉。
   Future<void> refreshDetail() => load(refreshing: true);
 
-  /// 收藏（剧维度）。
+  /// 切换收藏（**剧维度**：本页收藏与播放器内是同一份记录，规格 `:24`）。
   ///
-  /// ⚠️ **本期没有收藏接口**：`POST/DELETE /api/user/interaction/favorites` 属 c06，
-  /// 而 `lib/core/network/` 里只有 `content_api.dart`（core 是 Lead 独占写域）——
-  /// 所以这里**只做能如实做到的两件事**：
-  /// - `isFavorite == null`（未登录）→ 跳登录，携带 `redirect` 回本页与 `intent`（规格
-  ///   `navigation` 的未登录分支）；
-  /// - 已登录 → 如实提示接口未接入，**不假装切换成功**（收藏态唯一可信来源是服务端）。
+  /// 口径（`content_drama_detail.yaml`）：
+  /// - `:25` 未登录时 `isFavorite == null` → **不得当 false 渲染成「未收藏」**；
+  /// - `:124` `guest` 态：按钮显示未收藏默认态但**不显示已收藏**，点击**先走登录流程**；
+  /// - `:127` `empty_episodes` 时收藏**仍可用**（本方法不依赖 `episodes`）；
+  /// - `:32/:98` 支持「收藏 / 取消收藏整部剧」的切换。
+  ///
+  /// ⚠️ 更新 UI 用**服务端返回的 `favorited`**（写接口的返回值），不做本地取反。
   Future<void> toggleFavorite() async {
     final detail = state.detail.value;
     if (detail == null) return;
-    if (detail.isFavorite == null) {
-      Get.toNamed(
+
+    final current = state.isFavorite; // 三态：null = 未登录/未知
+    if (current == null) {
+      await Get.toNamed(
         '/login',
         arguments: {
           'redirect': dramaDetailPath(dramaId),
           'intent': 'favorite:$dramaId',
         },
       );
+      // 登录回来重取详情：只有在登录态下，详情里才会给出真实的 `isFavorite`
+      if (_isLoggedIn()) await load(refreshing: true);
       return;
     }
-    Get.snackbar('提示', '收藏接口（c06）尚未接入，暂不能修改收藏状态');
+
+    if (state.favoriteSubmitting.value) return;
+    final api = _interactionApi;
+    if (api == null) {
+      _toast('提示', '互动服务未就绪');
+      return;
+    }
+
+    state.favoriteSubmitting.value = true;
+    try {
+      final result = current
+          ? (await api.unfavorite(dramaId)).unwrap()
+          : (await api.favorite({'dramaId': dramaId})).unwrap();
+      state.favoriteOverride.value = result.favorited; // 服务端说了算
+      state.favoriteCount.value = result.favoriteCount;
+      _toast(result.favorited ? '已收藏' : '已取消收藏', state.detail.value?.title ?? '');
+    } on BizException catch (e) {
+      if (e.code == ErrorCode.unauthorized || e.code == ErrorCode.accountDisabled) {
+        // 会话失效：交给统一登出逻辑，并回到 guest 的「未知」三态
+        state.favoriteOverride.value = null;
+        _toast('提示', e.message);
+        return;
+      }
+      _toast(current ? '取消收藏失败' : '收藏失败', e.message);
+    } catch (e) {
+      _toast(current ? '取消收藏失败' : '收藏失败', describeError(e));
+    } finally {
+      state.favoriteSubmitting.value = false;
+    }
+  }
+
+
+  /// 轻提示 —— **提示是 UI 副作用**：没有挂载 UI（纯逻辑单测、页面已卸载）时直接跳过，
+  /// 否则 GetX 的 snackbar 队列会抛**异步未捕获异常**，把业务结果一起带崩。
+  void _toast(String title, String message) {
+    if (Get.context == null) return;
+    Get.snackbar(title, message);
+  }
+
+  static InteractionApi? _defaultInteractionApi() {
+    if (Get.isRegistered<InteractionApi>()) return Get.find<InteractionApi>();
+    return null;
+  }
+
+  static bool _defaultIsLoggedIn() {
+    if (Get.isRegistered<SessionController>()) {
+      return Get.find<SessionController>().isLoggedIn;
+    }
+    return false;
   }
 
   /// 主按钮：有续播记录 → 播该集；否则 → 播 `episodes` 的**首项**（服务端已升序）。
