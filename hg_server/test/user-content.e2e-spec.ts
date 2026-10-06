@@ -372,6 +372,64 @@ describe('UserContent (e2e)', { timeout: 30_000 }, () => {
       }
     });
 
+    it('⚠️ 详情 `favoriteCount`：存在、整数、与列表卡片及库内**同源同值**', async () => {
+      const detail = await request(app.getHttpServer()).get(
+        `${API}/dramas/${DRAMA_ID}`,
+      );
+      const list = await request(app.getHttpServer())
+        .get(`${API}/dramas`)
+        .query({ pageSize: 100 });
+
+      const data = detail.body.data;
+
+      // 是数字且非 null（`null` 语义只属于 isFavorite）
+      expect(typeof data.favoriteCount).toBe('number');
+      expect(Number.isInteger(data.favoriteCount)).toBe(true);
+
+      // 与库内 `drama.favorite_count` 一致
+      const row = await prisma.drama.findUnique({
+        where: { id: DRAMA_ID },
+        select: { favoriteCount: true },
+      });
+      expect(data.favoriteCount).toBe(row!.favoriteCount);
+
+      // 与列表卡片同源同值（同一列，两个出口）
+      const card = list.body.data.list.find(
+        (d: { id: number }) => d.id === DRAMA_ID,
+      );
+      expect(card).toBeTruthy();
+      expect(card.favoriteCount).toBe(data.favoriteCount);
+    });
+
+    it('详情响应字段集合与契约 §2 示例逐个一致（多一个少一个都算违约）', async () => {
+      const res = await request(app.getHttpServer()).get(
+        `${API}/dramas/${DRAMA_ID}`,
+      );
+
+      expect(Object.keys(res.body.data).sort()).toEqual(
+        [
+          'id',
+          'title',
+          'cover',
+          'description',
+          'categoryId',
+          'categoryName',
+          'tags',
+          'totalEpisodes',
+          'freeEpisodeCount',
+          'episodePriceCoin',
+          'finishStatus',
+          'playCount',
+          'favoriteCount',
+          'isFavorite',
+          'creatorName',
+          'resumeEpisodeId',
+          'resumeProgressMs',
+          'episodes',
+        ].sort(),
+      );
+    });
+
     it('⚠️ 未登录 `isFavorite` 是 `null`（不是 false）；resume 为 null', async () => {
       const res = await request(app.getHttpServer()).get(
         `${API}/dramas/${DRAMA_ID}`,

@@ -45,6 +45,7 @@
 //     "categoryId": 1, "categoryName": "逆袭", "tags": [{"id":3,"name":"爽剧"}],
 //     "totalEpisodes": 100, "freeEpisodeCount": 2, "episodePriceCoin": 8,
 //     "finishStatus": "FINISHED", "playCount": 15230,
+//     "favoriteCount": 320,                     // 整剧收藏总数，与列表卡片同义
 //     "isFavorite": true,                       // 未登录时 null
 //     "creatorName": "某某工作室",
 //     "resumeEpisodeId": 5, "resumeProgressMs": 42000,   // 续播位置，无记录时 null
@@ -58,6 +59,22 @@
 //       "canPlay": false                        // ← 前端据此显示锁图标
 //     }] } }
 ```
+
+> **`favoriteCount` vs `isFavorite`（两个字段都要，不要合并）**：
+>
+> | 字段 | 是什么 | 取值来源 |
+> |---|---|---|
+> | `favoriteCount` | **整剧的收藏总数**（社会证明，所有人看得见） | `drama.favorite_count`，**与列表卡片 `DramaCard.favoriteCount` 同源同值** |
+> | `isFavorite` | **当前用户**有没有收藏这部剧 | `user_favorite`，**未登录为 `null`** |
+>
+> 详情页在**收藏动作发生之前**也要显示收藏数（`content_drama_detail.yaml`
+> 验收：「收藏成功后展示的收藏数与接口返回的 `favoriteCount` 一致」）——
+> 那个初始值只能来自本接口：`c06` 的 `POST /api/user/interaction/favorites`
+> 只在**动作之后**才返回 `favoriteCount`。没有它，前端只能画图标、画不出数字。
+>
+> `favoriteCount` **恒为整数、无 `null`**（`isFavorite` 才有 `null` 语义，
+> 两者别搞混：把 `null` 当 0 渲染会把「没登录」显示成「0 人收藏」）。
+
 
 ### 2.1 分类 / 标签 / 榜单的请求与响应（S0-3 字段级契约）
 

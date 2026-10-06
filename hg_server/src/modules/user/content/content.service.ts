@@ -156,6 +156,18 @@ export interface DramaDetailVo {
   episodePriceCoin: number;
   finishStatus: FinishStatus;
   playCount: number;
+  /**
+   * **整剧的收藏总数**（`drama.favorite_count`）—— 与列表卡片
+   * `DramaCardVo.favoriteCount` **同源同值**。
+   *
+   * ⚠️ 与 `isFavorite` **是两个字段，不要合并**：这个所有人看得见（社会证明），
+   *    那个是「当前用户收没收藏」。详情页在**收藏动作发生之前**也要显示数字，
+   *    而 `c06` 的收藏接口只在动作之后才回 `favoriteCount` —— 初始值只能来自这里。
+   *
+   * ⚠️ **恒为整数、无 `null`**（`isFavorite` 才有 `null` 语义；把它的 `null`
+   *    当成 0 渲染会把「没登录」显示成「0 人收藏」）。
+   */
+  favoriteCount: number;
   /** 未登录为 `null`（**不是 `false`**）—— 客户端不得当成「未收藏」 */
   isFavorite: boolean | null;
   creatorName: string;
@@ -430,6 +442,9 @@ export class ContentService {
       episodePriceCoin: drama.episodePriceCoin,
       finishStatus: drama.finishStatus,
       playCount: drama.playCount,
+      // ⚠️ `findFirst` 用的是 `include`（不是 `select`），所以整行标量都在手上，
+      //    无需为此改查询 —— 只需要把它放进 VO
+      favoriteCount: drama.favoriteCount,
       // 未登录是 null（不是 false）—— 客户端据此区分「没登录」与「没收藏」
       isFavorite: user ? favorite !== null : null,
       creatorName: drama.creator.nickname,

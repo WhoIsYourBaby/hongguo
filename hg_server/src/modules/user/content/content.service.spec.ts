@@ -70,6 +70,7 @@ type DetailRow = {
   episodePriceCoin: number;
   finishStatus: 'ONGOING' | 'FINISHED';
   playCount: number;
+  favoriteCount: number;
   category: { name: string } | null;
   creator: { nickname: string };
   tags: { tag: { id: number; name: string } }[];
@@ -164,6 +165,7 @@ function detailRow(over: Partial<DetailRow> = {}): DetailRow {
     episodePriceCoin: 38,
     finishStatus: 'ONGOING',
     playCount: 1234,
+    favoriteCount: 320,
     category: { name: '都市' },
     creator: { nickname: '某某工作室' },
     tags: [{ tag: { id: 3, name: '爽剧' } }],
@@ -704,15 +706,52 @@ describe('ContentService.getDrama', () => {
       episodePriceCoin: 38,
       finishStatus: 'ONGOING',
       playCount: 1234,
+      favoriteCount: 320,
       isFavorite: null,
       creatorName: '某某工作室',
       resumeEpisodeId: null,
       resumeProgressMs: null,
       episodes: [],
     });
-    // 契约里**没有** favoriteCount / likeCount（那是列表卡片的字段）
-    expect(vo).not.toHaveProperty('favoriteCount');
+    // 详情**没有** likeCount / commentCount（那是列表卡片与集维度的字段）
     expect(vo).not.toHaveProperty('likeCount');
+    expect(vo).not.toHaveProperty('commentCount');
+  });
+
+  it('⚠️ `favoriteCount` 与列表卡片**同源同值**（都是 `drama.favorite_count`）', async () => {
+    const { prisma, service } = makeService();
+    // 同一部剧：列表卡片 vs 详情，两边都取 320
+    prisma.drama.findMany.mockResolvedValueOnce([
+      cardRow({ id: 4485, favoriteCount: 320 }),
+    ]);
+    prisma.drama.findFirst.mockResolvedValueOnce(detailRow({ favoriteCount: 320 }));
+    prisma.dramaEpisode.findMany.mockResolvedValueOnce([]);
+
+    const { list } = await service.listDramas(asQuery({}));
+    const detail = await service.getDrama(null, 4485);
+
+    expect(list[0]!.favoriteCount).toBe(320);
+    expect(detail.favoriteCount).toBe(320);
+    expect(detail.favoriteCount).toBe(list[0]!.favoriteCount);
+
+    // ⚠️ 恒为整数、**无 null**（`null` 语义只属于 `isFavorite`）
+    expect(Number.isInteger(detail.favoriteCount)).toBe(true);
+    expect(detail.favoriteCount).not.toBeNull();
+  });
+
+  it('`favoriteCount` 与登录态无关（匿名 / 已登录都得同一份整剧总数）', async () => {
+    const { prisma, service } = makeService();
+    prisma.drama.findFirst.mockResolvedValue(detailRow({ favoriteCount: 7 }));
+    prisma.dramaEpisode.findMany.mockResolvedValue([]);
+
+    const anon = await service.getDrama(null, 4485);
+    const loggedIn = await service.getDrama(currentUser(), 4485);
+
+    expect(anon.favoriteCount).toBe(7);
+    expect(loggedIn.favoriteCount).toBe(7);
+    // 登录态只影响 isFavorite，不影响 favoriteCount
+    expect(anon.isFavorite).toBeNull();
+    expect(loggedIn.isFavorite).toBe(false);
   });
 });
 
