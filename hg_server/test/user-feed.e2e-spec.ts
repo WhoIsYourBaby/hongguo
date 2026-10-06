@@ -328,8 +328,15 @@ describe('UserFeed (e2e)', { timeout: 30_000 }, () => {
       expect(item.description).toBe(detailDescription);
     }
 
-    // 现网样本（剧 4485）必须有简介 —— 否则首页信息区按规格要显示的那一块就没了
-    expect(page.list[0]!.description).toBeTruthy();
+    // 现网样本（剧 4485）必须有简介 —— 否则首页信息区按规格要显示的那一块就没了。
+    // ⚠️ **按 id 找，不要拿 `list[0]`**：`list[0]` 取决于打分排序，一旦库里
+    //    混进别的可见剧（例如某次 e2e 被打断、其 `afterAll` 没跑而留下的自建剧），
+    //    这条断言就会因为**别人的数据**变红，看起来像 feed 的回归。
+    //    实测踩过：一次病态运行留下 4 部 `description=null` 的自建剧，
+    //    把这条用例带崩，排查了很久才发现与本模块无关。
+    const sample = page.list.find((x) => x.id === 4485);
+    expect(sample, '现网样本剧 4485 应出现在推荐流里').toBeTruthy();
+    expect(sample!.description).toBeTruthy();
   });
 
   it('⚠️ 首集 id 来自候选池：连续两屏请求不会让服务端多查一次库', async () => {

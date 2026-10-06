@@ -17,7 +17,11 @@ import { PrismaService } from '../src/prisma/prisma.service.js';
  *
  * 用例**自带账号**，不依赖 `npm run seed`（同 `auth.e2e-spec.ts` 的理由）。
  */
-describe('AdminAccount (e2e)', () => {
+// ⚠️ 与 audit / content / taxonomy / play / trade / user-* 同级重 spec 一致，放宽到 30s。
+//    本文件 852 行、用例动辄十几次远程 MySQL 往返，用全局默认的 5s 会偶发超时
+//    （实测：「重置密码后可登录」「操作自己 → 20301」两条在库慢时超 5s 而红，
+//     但逻辑本身没问题 —— 单独重跑即过）。5s 只适合轻量 spec。
+describe('AdminAccount (e2e)', { timeout: 30_000 }, () => {
   let app: INestApplication;
   let prisma: PrismaService;
 
