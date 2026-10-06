@@ -27,7 +27,7 @@
 ```jsonc
 // GET /profile
 // → { "code": 0, "data": {
-//     "id": 1, "username": "zhangsan", "nickname": "张三", "avatar": "https://...",
+//     "id": 1, "username": "zhangsan", "nickname": "张三", "avatar": null,
 //     "isVip": true, "vipExpireAt": "2026-10-28T00:00:00.000Z",
 //     "coinBalance": 600,
 //     "favoriteCount": 3,        // 收藏数
