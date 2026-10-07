@@ -77,6 +77,43 @@ export interface FeedItemVo {
    * 与 c03 详情的同名字段**同源**（同一列），取值必然一致。
    */
   description: string | null;
+  /**
+   * **整剧的收藏总数**（`drama.favorite_count`）—— 与 `c03` 详情的
+   * `DramaDetailVo.favoriteCount`、剧卡片的 `DramaCardVo.favoriteCount` **同源同值**。
+   *
+   * ⚠️ 与 `isFavorite` 是**两个字段，不要合并**：这个所有人看得见（社会证明、恒为整数），
+   *    那个是「当前用户收没收藏」（有 `null` 语义）。
+   *
+   * ⚠️ 它**本来就在候选池那次 SELECT 里**（与 `playCount` 同批读出），所以**零额外查询** ——
+   *    只是原先没放进 VO。首页 rail 要显示收藏数（`feed_home.yaml:88`），这个是初值来源：
+   *    c06 的收藏接口只在**动作之后**才回计数，光靠它进页面永远没有数字。
+   */
+  favoriteCount: number;
+  /**
+   * **首个集**（`firstEpisodeId`）的点赞数 —— 集维度，与 `isLiked` 配套。
+   * 该剧当前没有 `ONLINE` 的集时（`firstEpisodeId` 为 `null`）取 `0`。
+   */
+  likeCount: number;
+  /**
+   * **首个集**的评论数 —— 集维度。首页 rail 的「评论入口与计数」用它
+   * （`feed_home.yaml:88`）。无首集时取 `0`。
+   */
+  commentCount: number;
+  /**
+   * 当前用户**收没收藏整部剧**。**未登录为 `null`（不是 `false`）** ——
+   * 与 `c03` 的 `isFavorite`、`c05` 凭证口径**完全一致**，客户端不得把 `null` 当「未收藏」渲染。
+   *
+   * ⚠️ 这是**首页能正确回显收藏态的唯一初值来源**（c06 只在动作之后才回 `favorited`）。
+   * 登录时由**一次批量查询**（`user_favorite` 按本页剧 id）得出，**不在循环里查库**；
+   * 匿名**不查**。
+   */
+  isFavorite: boolean | null;
+  /**
+   * 当前用户**赞没赞首个集**（集维度）。**未登录为 `null`（不是 `false`）**，同上。
+   *
+   * ⚠️ 同理：这是首页点赞态的初值来源，登录时一次批量查询（`user_like` 按本页首集 id）。
+   */
+  isLiked: boolean | null;
   /** 曝光埋点用。**首版只透传、不上报**（`feed_home.yaml` D15） */
   reason: string;
 }
@@ -86,8 +123,21 @@ export interface FeedItemVo {
  * - `热门`：`c04-feed.md:29` 的响应示例
  * - `随机推荐`：`c04-feed.md:211` 的 filler
  */
-const REASON_HOT = '热门';
-const REASON_RANDOM = '随机推荐';
+/**
+ * 本页条目里「**看人而变**」的互动状态 —— 由 {@link FeedService.loadViewerState} 按页批查。
+ *
+ * ⚠️ `loggedIn` 是**必须的**：未登录要输出 `null` 而不是 `false`
+ *    （`null` = 不知道/没登录，`false` = 确定没收藏/没点赞，客户端据此区分渲染）。
+ */
+interface FeedViewerState {
+  loggedIn: boolean;
+  /** 本页里当前用户已收藏的**剧** id（剧维度） */
+  favorites: Set<number>;
+  /** 本页里当前用户已点赞的**集** id（集维度，即各条的 `firstEpisodeId`） */
+  likedEpisodeIds: Set<number>;
+}
+
+const REASON_HOT = '热门';const REASON_RANDOM = '随机推荐';
 
 /**
  * c04-feed · 推荐流（`GET /api/user/feed`）。
@@ -188,11 +238,15 @@ export class FeedService implements OnModuleInit, OnModuleDestroy {
     const ranked = rankForUser(pool, watchByDrama);
     const page = sliceFeedPage(ranked, cursorId, query.limit);
 
+    // 「看人而变」的互动状态按页查（见 `loadViewerState` 的说明）
+    const viewer = await this.loadViewerState(user, page.items);
+
     const list = page.items.map((drama, index) =>
       this.toItemVo(
         drama,
         watchByDrama.get(drama.id) ?? null,
         index >= page.fromPoolCount,
+        viewer,
       ),
     );
 
@@ -267,7 +321,10 @@ export class FeedService implements OnModuleInit, OnModuleDestroy {
           where: { shelfStatus: ShelfStatus.ONLINE },
           orderBy: { epNo: 'asc' },
           take: 1,
-          select: { id: true },
+          // ⚠️ 多取 `likeCount` / `commentCount` **不增加查询** —— 首页 rail 要显示
+          //    「点赞（集）与计数」「评论入口与计数」（`feed_home.yaml:88`），
+          //    让客户端为此再打一次 c03 详情就把 `firstEpisodeId` 换来的零额外查询吃掉了。
+          select: { id: true, likeCount: true, commentCount: true },
         },
       },
     });
@@ -287,6 +344,9 @@ export class FeedService implements OnModuleInit, OnModuleDestroy {
       sort: row.sort,
       publishedAt: row.publishedAt,
       firstEpisodeId: row.episodes[0]?.id ?? null,
+      // 首集的点赞/评论数 —— 同一次嵌套 select 多取的两列，查询数不变
+      firstEpisodeLikeCount: row.episodes[0]?.likeCount ?? 0,
+      firstEpisodeCommentCount: row.episodes[0]?.commentCount ?? 0,
       // 简介与其它标量列同一批读出；库内空串按契约统一给 null（§8.1 空值一律 null）
       description: row.description || null,
     }));
@@ -329,6 +389,7 @@ export class FeedService implements OnModuleInit, OnModuleDestroy {
     drama: ScoredDrama,
     watch: FeedWatchState | null,
     filler: boolean,
+    viewer: FeedViewerState,
   ): FeedItemVo {
     return {
       id: drama.id,
@@ -347,7 +408,74 @@ export class FeedService implements OnModuleInit, OnModuleDestroy {
       firstEpisodeId: drama.firstEpisodeId,
       // 简介同样来自池（同一个 SELECT 多取的一列），响应阶段零查询
       description: drama.description,
+      // 整剧收藏数也来自池（`drama.favorite_count`，与 `playCount` 同批读出）
+      favoriteCount: drama.favoriteCount,
+      // 首集的点赞/评论数 —— 池的嵌套 select 多取的两列
+      likeCount: drama.firstEpisodeLikeCount,
+      commentCount: drama.firstEpisodeCommentCount,
+      // ⚠️ 这两个**看人而变**，只能取按页批查的结果；**未登录是 `null`（不是 `false`）** ——
+      //    客户端据此区分「没登录」与「没收藏 / 没点赞」，不得当 false 渲染。
+      isFavorite: viewer.loggedIn ? viewer.favorites.has(drama.id) : null,
+      // 没有首集时用 -1：它不可能在 Set 里，等价于「没赞过」；
+      // 但**未登录仍然给 `null`**（`loggedIn` 那一层已经挡住）。
+      isLiked: viewer.loggedIn
+          ? viewer.likedEpisodeIds.has(drama.firstEpisodeId ?? -1)
+          : null,
       reason: filler ? REASON_RANDOM : REASON_HOT,
+    };
+  }
+
+  /**
+   * 本页条目的「**看人而变**」互动状态。
+   *
+   * ## 为什么必须在**响应阶段**按页查，而不是放进候选池
+   *
+   * 候选池是**全局共享**的一份缓存（`c04-feed.md:190-192`：用户请求 → 从池取 →
+   * 内存里做已看去重与分页）。把「这个用户收没收藏 / 赞没赞」写进池里，
+   * **A 用户的状态会显示给 B 用户** —— 与 `rankForUser` 不把已看惩罚写进池是同一条理由。
+   *
+   * ## 代价：登录时 **2 条批量查询**，匿名 **0 条**
+   *
+   * 两条都**一次查全装 Set、不在循环里查库**（与 c03 详情里 `episode_unlock` /
+   * `user_like` 的做法逐字一致）。
+   */
+  private async loadViewerState(
+    user: CurrentUserEntity | null,
+    items: ScoredDrama[],
+  ): Promise<FeedViewerState> {
+    if (!user || items.length === 0) {
+      return { loggedIn: user !== null, favorites: new Set(), likedEpisodeIds: new Set() };
+    }
+    // ⚠️ **去重**：候选池里同一部剧可能重复出现（填充用的 filler 会复用剧，
+    //    见 `c04-feed.md:211`），一页里同一个 id 可能出现多次 ——
+    //    不去重会把 `IN (1,1,1,1,1,2,...)` 原样发给数据库。
+    const dramaIds = [...new Set(items.map((it) => it.id))];
+    const episodeIds = [
+      ...new Set(
+        items
+          .map((it) => it.firstEpisodeId)
+          .filter((id): id is number => id !== null),
+      ),
+    ];
+
+    const [favoriteRows, likeRows] = await Promise.all([
+      this.prisma.userFavorite.findMany({
+        where: { userId: user.id, dramaId: { in: dramaIds } },
+        select: { dramaId: true },
+      }),
+      // 一条都没有首集时不发这条空查询
+      episodeIds.length === 0
+        ? Promise.resolve<{ episodeId: number }[]>([])
+        : this.prisma.userLike.findMany({
+            where: { userId: user.id, episodeId: { in: episodeIds } },
+            select: { episodeId: true },
+          }),
+    ]);
+
+    return {
+      loggedIn: true,
+      favorites: new Set(favoriteRows.map((row) => row.dramaId)),
+      likedEpisodeIds: new Set(likeRows.map((row) => row.episodeId)),
     };
   }
 }

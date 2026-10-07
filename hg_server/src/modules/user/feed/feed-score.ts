@@ -94,6 +94,16 @@ export interface FeedCandidate {
    *    内容是剧名/简介/集号/连载状态/续播提示/详情入口）。
    */
   description: string | null;
+  /**
+   * **首个集**（`firstEpisodeId`）的点赞数 / 评论数 —— 首页 rail 的「点赞（集）与计数」
+   * 「评论入口与计数」用它（`feed_home.yaml:88`）。
+   *
+   * ⚠️ 与 `firstEpisodeId` **同一次嵌套 select 多取两列**，所以**查询数不变**。
+   *    没有首集时（`firstEpisodeId` 为 `null`）取 `0`。
+   * ⚠️ **是集维度的数**，别与 `favoriteCount`（整剧）混 —— 两者来源不同列。
+   */
+  firstEpisodeLikeCount: number;
+  firstEpisodeCommentCount: number;
 }
 
 /** 用户在某部剧上的观看进度（`play_history` 每 (user, drama) 唯一一行） */

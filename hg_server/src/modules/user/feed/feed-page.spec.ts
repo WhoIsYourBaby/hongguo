@@ -24,6 +24,8 @@ const CANDIDATE: FeedCandidate = {
   publishedAt: null,
   // 首集 id / 简介都与分页无关（只透传），这里给固定值
   firstEpisodeId: null,
+  firstEpisodeLikeCount: 0,
+  firstEpisodeCommentCount: 0,
   description: null,
 };
 

@@ -40,12 +40,17 @@ describe('UserFeed (e2e)', { timeout: 30_000 }, () => {
    */
   const ITEM_KEYS = [
     'categoryName',
+    'commentCount',
     'cover',
     'description',
+    'favoriteCount',
     'finishStatus',
     'firstEpisodeId',
     'freeEpisodeCount',
     'id',
+    'isFavorite',
+    'isLiked',
+    'likeCount',
     'reason',
     'resumeEpisodeId',
     'resumeProgressMs',
@@ -80,6 +85,16 @@ describe('UserFeed (e2e)', { timeout: 30_000 }, () => {
      *    所以两者必须相等 —— 下面有跨模块断言守着。
      */
     description: string | null;
+    /** 整剧收藏数（社会证明，恒为整数、无 null）—— 首页 rail 收藏数的初值来源 */
+    favoriteCount: number;
+    /** **首个集**的点赞数（集维度） */
+    likeCount: number;
+    /** **首个集**的评论数（集维度） */
+    commentCount: number;
+    /** 当前用户收没收藏整剧。**未登录为 null**（不是 false），不得当 false 渲染 */
+    isFavorite: boolean | null;
+    /** 当前用户赞没赞首个集。**未登录为 null**（不是 false），同上 */
+    isLiked: boolean | null;
     reason: string;
   }
 
@@ -188,6 +203,38 @@ describe('UserFeed (e2e)', { timeout: 30_000 }, () => {
     expect(raw).not.toContain('videoUrl');
     expect(raw).not.toContain('playUrl');
   });
+
+    it('⚠️ 匿名：`isFavorite` / `isLiked` 必须是 **null**（不是 false），计数是整数', async () => {
+      const page = await fetchPage(20);
+
+      for (const item of page.list) {
+        // `null` = 没登录/不知道；`false` = 确定没收藏/没点赞 —— 客户端据此区分渲染，
+        // 给 `false` 会把「没登录」显示成「没收藏」
+        expect(item.isFavorite).toBeNull();
+        expect(item.isLiked).toBeNull();
+        // 对照：三个计数是**社会证明**，与登录态无关、恒为整数
+        expect(typeof item.favoriteCount).toBe('number');
+        expect(typeof item.likeCount).toBe('number');
+        expect(typeof item.commentCount).toBe('number');
+        expect(item.favoriteCount).toBeGreaterThanOrEqual(0);
+      }
+    });
+
+    it('⚠️ `favoriteCount` 与剧列表卡片的同名字段**同源同值**（首页 rail 的初值来源）', async () => {
+      const page = await fetchPage(20);
+      const withFirst = page.list.find((it) => it.firstEpisodeId !== null);
+      if (!withFirst) return; // 现网没有带 ONLINE 集的剧就跳过（当前有 4485）
+
+      const listed = await request(app.getHttpServer())
+        .get('/api/user/content/dramas')
+        .query({ pageSize: 50 });
+      expect(listed.body.code).toBe(0);
+      const same = (listed.body.data.list as { id: number; favoriteCount: number }[]).find(
+        (d) => d.id === withFirst.id,
+      );
+      expect(same, `剧 ${withFirst.id} 应同时出现在 feed 与剧列表里`).toBeTruthy();
+      expect(withFirst.favoriteCount).toBe(same!.favoriteCount);
+    });
 
   it('首页条数符合「池内剧数 + limit」规则（含 1 部剧时的边界，裁定 A）', async () => {
     const limit = 20;

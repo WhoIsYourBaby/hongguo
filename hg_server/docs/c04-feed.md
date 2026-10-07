@@ -342,21 +342,42 @@ episodes: {
 | 「不感兴趣」按钮 | **不做**。不需要 `user_feed_dislike` 表 |
 | 分类「频道」 | **M1 不做**。按分类浏览走 `c03-content` 的列表接口 |
 
-## 九、待决：feed 的点赞/收藏**初值**从哪来
+## 九、已定：feed 条目的**计数与互动态**由本模块提供
 
-feed 卡片的 rail 上将来会有「点赞 / 收藏」按钮（App 侧现在还是占位 toast）。真接线时会
-**再撞一次 c03/c05 那次的问题**：c06 的写接口只在**动作之后**才回状态与计数，
-所以必须有一个「动作之前」的来源，否则用户进首页看到的永远是「未点赞 / 未收藏」。
+`specs/feed_home.yaml` 的 rail 要求 `:88`「点赞（集）**与计数**」「收藏（剧）」「评论入口**与计数**」，
+`:178-180` 又要求「集维度点赞、剧维度收藏；**用响应计数更新 UI**」。
+而 c06 的写接口**只在动作之后**才回状态与计数 —— 所以 feed 条目必须自带初值，
+否则用户进首页看到的永远是「未点赞 / 未收藏 / 无数字」。
 
-现状：**本模块的 `FeedItemVo` 与 c05 凭证都不含点赞态**（`c04` 只给 `firstEpisodeId`、
-`description` 等），而 feed 只为「当前 + 后 2 条」预取 c05 凭证。
+### 现状核对（2026-10-06，逐行读查询与 VO）
 
-两条出路（**未定，接线前必须选一条**）：
-
-| 方案 | 代价 |
+| 数据 | 现状 |
 |---|---|
-| feed 条目里补 `isLiked` / `isFavorite`（服务端按批查 `user_like` / `user_favorite`） | 每次推荐流请求多 1–2 条查询（可批量、非 N+1）；契约变更 |
-| 客户端对每条再打一次 c03 详情 | 一屏 N 个请求，明确更差 |
+| `drama.favoriteCount` | ⚠️ **查询里已经 select 了**，只是 `FeedItemVo` **没暴露** → 加字段**零额外查询** |
+| `drama.playCount` | 同上（也已 select） |
+| 首个集的 `likeCount` / `commentCount` | 首个集的 `select` 只有 `{ id: true }` → **同一条查询多取两列**，零额外查询 |
+| `isFavorite` / `isLiked` | 看人而变 → **必须额外查**（匿名**不查**） |
 
-⚠️ **不要**用「首帧先渲染成未点赞、等用户点一下再自愈」——那正是 `c03` 那次踩过的坑
-（用户明明赞过却显示未赞，想取消要点两下）。
+### 决定：`FeedItemVo` 补 5 个字段
+
+```ts
+favoriteCount: number;          // 整剧收藏数（社会证明，恒为整数、无 null）
+likeCount: number;              // **首个集**的点赞数
+commentCount: number;           // **首个集**的评论数
+isFavorite: boolean | null;     // 当前用户收没收藏**整剧**；未登录为 null（不是 false）
+isLiked: boolean | null;        // 当前用户赞没赞**首个集**；未登录为 null（不是 false）
+```
+
+⚠️ **计数与「看人而变」的态是两个字段、不要合并**（同 `c03` 的
+`favoriteCount` vs `isFavorite`）：前三个所有人可见、恒为整数；后两个有 `null` 语义。
+
+### 代价：登录时 **2 条批量查询**，匿名 **0 条**
+
+- `userFavorite.findMany({ where: { userId, dramaId: { in: 本页剧 id } } })`
+- `userLike.findMany({ where: { userId, episodeId: { in: 本页首个集 id } } })`
+
+都是**一次查全装 Set、不在循环里查库**（与 `c03` 详情里 `episode_unlock` / `user_like`
+的做法逐字一致）。**明确不接受**「客户端逐条再打 c03 详情」——那是 N 个请求。
+
+⚠️ **也不要**用「首帧先渲染成未点赞、等用户点一下再自愈」：那正是 `c03` 那次踩过的坑
+（用户明明赞过却显示未赞、想取消要点两下）。

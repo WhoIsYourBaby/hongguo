@@ -23,7 +23,8 @@ interface DramaRow {
   publishedAt: Date | null;
   category: { name: string } | null;
   /** 池构建时的嵌套 select：`shelfStatus=ONLINE` + `epNo` 升序 + take 1 */
-  episodes: { id: number }[];
+  // select 里多了 likeCount / commentCount（首页 rail 要显示集维度的两个计数）
+  episodes: { id: number; likeCount: number; commentCount: number }[];
 }
 
 interface HistoryRow {
@@ -39,12 +40,17 @@ const USER = { id: 7 } as unknown as CurrentUserEntity;
 /** 响应条目的完整字段集 —— 多一个少一个都要在这里被发现 */
 const ITEM_KEYS = [
   'categoryName',
+  'commentCount',
   'cover',
   'description',
+  'favoriteCount',
   'finishStatus',
   'firstEpisodeId',
   'freeEpisodeCount',
   'id',
+  'isFavorite',
+  'isLiked',
+  'likeCount',
   'reason',
   'resumeEpisodeId',
   'resumeProgressMs',
@@ -67,7 +73,7 @@ function dramaRow(overrides: Partial<DramaRow> = {}): DramaRow {
     sort: 0,
     publishedAt: new Date('2026-10-01T00:00:00.000Z'),
     category: { name: '逆袭' },
-    episodes: [{ id: 101 }],
+    episodes: [{ id: 101, likeCount: 5, commentCount: 3 }],
     ...overrides,
   };
 }
@@ -89,6 +95,9 @@ function makeService(
   const prisma = {
     drama: { findMany: dramaFindMany },
     playHistory: { findMany: historyFindMany },
+    // 「看人而变」的互动状态按页批查（未登录时**不该被调到**，有用例守着）
+    userFavorite: { findMany: vi.fn(async () => []) },
+    userLike: { findMany: vi.fn(async () => []) },
   } as unknown as PrismaService;
   const cos = { getSignedUrl: sign } as unknown as CosService;
 
@@ -96,6 +105,8 @@ function makeService(
     service: new FeedService(prisma, cos),
     dramaFindMany,
     historyFindMany,
+    // 供「匿名不查互动状态表」那类用例断言调用次数
+    prisma,
   };
 }
 
@@ -145,8 +156,19 @@ describe('候选池构建（可见性口径与启动预构建）', () => {
       where: { shelfStatus: 'ONLINE' },
       orderBy: { epNo: 'asc' },
       take: 1,
-      select: { id: true },
+      // 首页 rail 要显示「点赞（集）与计数」「评论入口与计数」（`feed_home.yaml:88`）——
+      // **同一次嵌套 select 多取两列**，查询数不变
+      select: { id: true, likeCount: true, commentCount: true },
     });
+  });
+
+  it('⚠️ 未登录**不查**互动状态表（`user_favorite` / `user_like`）', async () => {
+    const { service, prisma } = makeService([dramaRow()]);
+    await service.getFeed(ANONYMOUS, query(10));
+
+    // 匿名时「看人而变」的两个字段必须是 `null`，不需要任何查询
+    expect(prisma.userFavorite.findMany).not.toHaveBeenCalled();
+    expect(prisma.userLike.findMany).not.toHaveBeenCalled();
   });
 
   it('⚠️ 首集 id 在**池构建**时取（响应阶段零额外查询）', async () => {
@@ -165,7 +187,7 @@ describe('候选池构建（可见性口径与启动预构建）', () => {
 
   it('响应里的 firstEpisodeId 取自池内已算好的值；没有 ONLINE 的集时为 null', async () => {
     const { service, dramaFindMany } = makeService([
-      dramaRow({ id: 1, episodes: [{ id: 7279 }] }),
+      dramaRow({ id: 1, episodes: [{ id: 7279, likeCount: 0, commentCount: 0 }] }),
       dramaRow({ id: 2, episodes: [] }),
     ]);
 
@@ -224,6 +246,8 @@ describe('候选池构建（可见性口径与启动预构建）', () => {
     const prisma = {
       drama: { findMany: dramaFindMany },
       playHistory: { findMany: vi.fn(async () => []) },
+      userFavorite: { findMany: vi.fn(async () => []) },
+      userLike: { findMany: vi.fn(async () => []) },
     } as unknown as PrismaService;
     const service = new FeedService(prisma, {
       getSignedUrl: fakeSigner,
@@ -285,6 +309,13 @@ describe('返回「剧」不是「集」', () => {
       resumeEpisodeId: null,
       resumeProgressMs: null,
       firstEpisodeId: 101,
+      // 计数来自池（`favoriteCount` 与 `playCount` 同批读出；首集两个来自嵌套 select）
+      favoriteCount: 0,
+      likeCount: 5,
+      commentCount: 3,
+      // ⚠️ 匿名必须是 **null**（不是 false）—— 客户端据此区分「没登录」与「没收藏」
+      isFavorite: null,
+      isLiked: null,
       reason: '热门',
     });
   });
@@ -362,6 +393,43 @@ describe('已看过的处理（降权不排除 + 续播位置）', () => {
     expect(historyFindMany).not.toHaveBeenCalled();
     expect(list[0]!.resumeEpisodeId).toBeNull();
     expect(list[0]!.resumeProgressMs).toBeNull();
+  });
+
+  it('⚠️ 登录后按页批查互动态：收藏（剧维度）与点赞（集维度）各一次，不在循环里查库', async () => {
+    const { service, prisma } = makeService([
+      dramaRow({ id: 1, episodes: [{ id: 101, likeCount: 5, commentCount: 3 }] }),
+      dramaRow({ id: 2, episodes: [{ id: 102, likeCount: 0, commentCount: 0 }] }),
+    ]);
+    // 只收藏了剧 1；只赞了剧 1 的首集
+    (prisma.userFavorite.findMany as ReturnType<typeof vi.fn>).mockResolvedValueOnce([
+      { dramaId: 1 },
+    ]);
+    (prisma.userLike.findMany as ReturnType<typeof vi.fn>).mockResolvedValueOnce([
+      { episodeId: 101 },
+    ]);
+
+    const { list } = await service.getFeed(USER, query(10));
+
+    expect(prisma.userFavorite.findMany).toHaveBeenCalledTimes(1);
+    expect(prisma.userLike.findMany).toHaveBeenCalledTimes(1);
+    // ⚠️ 必须是 `in` 批量，不是逐条查
+    // ⚠️ 断言「**批量** `in` 而不是逐条查」，但**不比数组顺序** ——
+    //    页面顺序由打分决定，比顺序会让用例变脆。
+    const favArgs = (prisma.userFavorite.findMany as ReturnType<typeof vi.fn>).mock
+      .calls[0]![0] as { where: { userId: number; dramaId: { in: number[] } } };
+    expect(favArgs.where.userId).toBe(7);
+    // ⚠️ 池里有 filler 会复用剧 → 必须**去重**后再发 `IN`
+    expect([...new Set(favArgs.where.dramaId.in)].sort((a, b) => a - b)).toEqual([1, 2]);
+    expect(favArgs.where.dramaId.in.length).toBe(new Set(favArgs.where.dramaId.in).size);
+
+    expect(list.find((i) => i.id === 1)).toMatchObject({
+      isFavorite: true,
+      isLiked: true,
+    });
+    expect(list.find((i) => i.id === 2)).toMatchObject({
+      isFavorite: false,
+      isLiked: false,
+    });
   });
 
   it('登录后按 userId 取历史，看过的一半给续播位置，没看过的给 null', async () => {
