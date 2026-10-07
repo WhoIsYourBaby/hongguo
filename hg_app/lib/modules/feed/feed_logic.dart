@@ -114,6 +114,19 @@ class FeedLogic extends GetxController {
 
   bool _wasPlayingBeforeBackground = false;
 
+  /// 本页是否可见（没被整页路由盖住、也没切到别的 Tab）。
+  ///
+  /// shell 用 `IndexedStack` 常驻 4 个 Tab，本页被 push 覆盖 / 切走时**都不会被 dispose** ——
+  /// 不显式暂停的话，播放器会在用户已经离开的页面背后继续出声（见 [onPageHidden]）。
+  bool _pageVisible = true;
+
+  /// 「回到本页后该不该接着播」。
+  ///
+  /// ⚠️ 只在「暂停是因为**被盖住 / 切后台**」时置位：用户自己点的暂停**不置位**，
+  /// 免得回来时偷偷出声。刻意与 [onAppPaused] 的标志分开记 —— 两者会叠加发生
+  /// （先 push 到详情页、再把 App 切后台），共用一个标志会丢状态。
+  bool _resumeWhenVisible = false;
+
   /// 游标失效自愈只做一次，避免服务端持续异常时无限重取。
   bool _cursorResetDone = false;
 
@@ -444,6 +457,17 @@ class FeedLogic extends GetxController {
       Uri.parse(playUrl),
       startAt: _startOffsetFor(dramaId, credential),
     );
+    // ⚠️ 冷启动就落在别的 Tab 时（`ShellLogic` 会恢复「上次所在 Tab」），本页从一开始就不可见：
+    //    只把凭证交给播放器**加载**（位置/画面就位），**不自动出声** ——
+    //    否则用户还没打开推荐流，声音先响了。切回本 Tab 时由 `onPageShown()` 接着播。
+    if (!_pageVisible) {
+      _resumeWhenVisible = true;
+      await player.pause();
+      state.playing.value = false;
+      state.paused.value = true;
+      state.stageBadge.value = '';
+      return;
+    }
     state.playing.value = true;
     state.paused.value = false;
     state.stageBadge.value = '';
@@ -849,8 +873,47 @@ class FeedLogic extends GetxController {
   /// 回前台：从原位置继续（播放器位置没动），**不自动跳下一条**。
   Future<void> onAppResumed() async {
     if (!_wasPlayingBeforeBackground) return;
+    _wasPlayingBeforeBackground = false;
+    // 回前台时本页还被整页路由盖着（少见但会发生）→ 等回到本页再接着播
+    if (!_pageVisible) {
+      _resumeWhenVisible = true;
+      return;
+    }
+    await _resumePlayback();
+  }
+
+  /// 本页被**整页路由**盖住（剧详情 / 搜索 / 登录 / 交易页），或主壳切到了别的 Tab
+  /// → 暂停播放（**不重载、不改进度、不换剧**）。
+  ///
+  /// 与 [onAppPaused] 分开记标志：两者会叠加（先 push、再切后台），共用会丢状态。
+  /// 用户本来就没在播（手动暂停 / 付费墙 / 错误态）时不置续播标志 —— 回来保持原样。
+  Future<void> onPageHidden() async {
+    if (!_pageVisible) return;
+    _pageVisible = false;
+    if (!state.playing.value) return;
+    _resumeWhenVisible = true;
+    await _reportProgress(force: true); // 离开本页顺手结一次进度，与上滑换剧同口径
+    await _player?.pause();
+    state.playing.value = false;
+    state.paused.value = true;
+    state.stageBadge.value = '';
+  }
+
+  /// 回到本页（盖住的路由弹回，或切回推荐 Tab）→ 离开前在播就继续播。
+  Future<void> onPageShown() async {
+    if (_pageVisible) return;
+    _pageVisible = true;
+    if (!_resumeWhenVisible) return;
+    _resumeWhenVisible = false;
+    await _resumePlayback();
+  }
+
+  /// 「接着播」的唯一落点：付费墙态 / 播放器缺失时**不假装播放**（状态与播放器对齐）。
+  Future<void> _resumePlayback() async {
     if (state.paywall.value != null) return;
-    await _player?.play();
+    final player = _player;
+    if (player == null) return;
+    await player.play();
     state.playing.value = true;
     state.paused.value = false;
     state.stageBadge.value = '';

@@ -8,6 +8,7 @@ import '../../core/network/dio_client.dart';
 import '../../core/network/models/play_models.dart';
 import '../../core/network/play_api.dart';
 import '../../core/network/models/interaction_models.dart';
+import '../../core/router/app_route_observer.dart';
 import '../../core/router/app_routes.dart';
 import '../../core/session/session_controller.dart';
 import '../../core/theme/yemei_colors.dart';
@@ -49,6 +50,15 @@ import 'feed_player.dart';
 ///    的「点击暂停/播放」）；规格 `interactions` 里那条「点击画面显示/隐藏控制层，不改变播放状态」
 ///    与稿子冲突 —— **已在交付报告里列明，未自行取舍**。
 ///    信息区与互动栏按稿子**常驻**（`info_panel.visibility` 允许「常驻」）。
+///
+/// ## 离开本页要暂停（本页不是路由，不会被 dispose）
+/// `IndexedStack` 常驻 4 个 Tab，push 到别的页面 / 切到别的 Tab 时本页**都还活着** ——
+/// 播放器默认会继续出声。所以这里挂了两个可见性来源（见 [FeedLogic.onPageHidden]）：
+/// 1. **整页路由**：`AppRouteObserver` + `RouteAware`（`didPushNext` / `didPopNext`）。
+///    ⚠️ 评论面板 / 举报弹窗这类**浮层不算**离开本页（`opaque == false` 已被过滤），点开评论不停播。
+/// 2. **主壳 Tab**：只读 `ShellLogic.index`（同 `ProfileView` 的做法，不改 shell）。
+///
+/// 回来时**原位续播**；离开前就是用户手动暂停的，回来保持暂停（不偷偷出声）。
 class FeedView extends StatefulWidget {
   const FeedView({super.key});
 
@@ -56,15 +66,91 @@ class FeedView extends StatefulWidget {
   State<FeedView> createState() => _FeedViewState();
 }
 
-class _FeedViewState extends State<FeedView> with WidgetsBindingObserver {
+class _FeedViewState extends State<FeedView>
+    with WidgetsBindingObserver, RouteAware {
   late final FeedLogic _logic;
   final PageController _pageController = PageController();
+
+  /// 推荐流是 shell 的**第 0 个 Tab**（`shell_view.dart` 的 `_tabs` 顺序即索引）。
+  static const int _feedTabIndex = 0;
+
+  /// 监听主壳 Tab 切换（`ShellLogic` 不在本页写域，只读）。
+  Worker? _tabWorker;
+
+  /// 本页所在路由是否被**整页**路由盖住（浮层不算，见 `AppRouteObserver`）。
+  bool _routeCovered = false;
+
+  /// 主壳是否切到了别的 Tab（本页在 `IndexedStack` 里仍然活着）。
+  bool _tabHidden = false;
+
+  /// 上面两者的合成结果：**变一次才通知一次** logic（避免两个来源各通知一遍）。
+  bool _pageHidden = false;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _logic = _assembleLogic();
+    _bindPageVisibility();
+  }
+
+  /// 把「本页是否可见」告诉 logic —— 两个来源：主壳 Tab 选中态 + 是否被整页路由盖住。
+  ///
+  /// 独立 pump（widget 测试 / 单独预览）时没有 shell → 视为可见（同 `ProfileView`）。
+  void _bindPageVisibility() {
+    final ShellLogic? shell = Get.isRegistered<ShellLogic>()
+        ? Get.find<ShellLogic>()
+        : null;
+    if (shell != null) {
+      _tabHidden = shell.index.value != _feedTabIndex;
+      _tabWorker = ever<int>(shell.index, (index) => _onShellTabChanged(index));
+    }
+    _syncPageVisibility();
+  }
+
+  void _onShellTabChanged(int index) {
+    final hidden = index != _feedTabIndex;
+    if (hidden == _tabHidden) return;
+    _tabHidden = hidden;
+    _syncPageVisibility();
+  }
+
+  /// 两个来源合成后**只在结论变化时**通知 logic（logic 侧也幂等，双保险）。
+  void _syncPageVisibility() {
+    final hidden = _routeCovered || _tabHidden;
+    if (hidden == _pageHidden) return;
+    _pageHidden = hidden;
+    unawaited(hidden ? _logic.onPageHidden() : _logic.onPageShown());
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // 本页不是路由，但 `ModalRoute.of` 能拿到**承载它的那条路由**（shell）——
+    // 订阅它就能收到「有整页路由盖上来 / 又弹回去」。多次调用幂等（Set 去重）。
+    final ModalRoute<dynamic>? route = ModalRoute.of<dynamic>(context);
+    if (route != null) appRouteObserver.subscribe(this, route);
+  }
+
+  // ── RouteAware：被整页路由盖住 / 又露出来（浮层不会走到这里）──────────────
+
+  @override
+  void didPush() {
+    // 只在 `subscribe` 时回调一次：本页所在路由就在最上层，状态已在 initState 算好
+    _routeCovered = false;
+    _syncPageVisibility();
+  }
+
+  @override
+  void didPushNext() {
+    _routeCovered = true;
+    _syncPageVisibility();
+  }
+
+  @override
+  void didPopNext() {
+    _routeCovered = false;
+    _syncPageVisibility();
   }
 
   /// Tab 子视图没有路由 Binding 可挂（`shell_view` 不在本页写域）→ 在 view 内装配。
@@ -117,6 +203,8 @@ class _FeedViewState extends State<FeedView> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    appRouteObserver.unsubscribe(this);
+    _tabWorker?.dispose();
     _pageController.dispose();
     super.dispose();
   }

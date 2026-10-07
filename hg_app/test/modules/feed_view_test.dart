@@ -8,6 +8,7 @@
 //
 // 覆盖的关键态：加载 / 空库 / 首屏错误 / token 失效 / 起播 / 预取窗口 /
 // 预取失败静默 / 单条失败（20802 文案）/ 付费墙不换剧 / 剧内连播 / 切后台 /
+// 离开本页（push 整页路由 / 切 Tab）暂停与回来续播 /
 // 未登录不上报 + 登录后 5 秒节流。
 import 'dart:async';
 
@@ -24,6 +25,7 @@ import 'package:hg_app/core/network/models/auth_models.dart';
 import 'package:hg_app/core/network/models/content_models.dart';
 import 'package:hg_app/core/network/models/play_models.dart';
 import 'package:hg_app/core/network/play_api.dart';
+import 'package:hg_app/core/router/app_route_observer.dart';
 import 'package:hg_app/core/session/session_controller.dart';
 import 'package:hg_app/core/storage/local_store.dart';
 import 'package:hg_app/modules/feed/feed_api.dart';
@@ -31,6 +33,7 @@ import 'package:hg_app/modules/feed/feed_logic.dart';
 import 'package:hg_app/modules/feed/feed_models.dart';
 import 'package:hg_app/modules/feed/feed_player.dart';
 import 'package:hg_app/modules/feed/feed_view.dart';
+import 'package:hg_app/modules/shell/shell_view.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 ApiEnvelope<T> _ok<T>(T data) => ApiEnvelope<T>(
@@ -304,6 +307,9 @@ void main() {
 
   /// 只注入网络与播放依赖，让 `FeedView` 自己装配 `FeedLogic`
   /// （与 App 的真实路径一致：Tab 子视图没有路由 Binding）。
+  ///
+  /// ⚠️ 这里把 App 的 `appRouteObserver` 一并挂到 `navigatorObservers` —— 生产路径在
+  /// `main.dart` 里做同一件事，挂上它「push 整页路由 → 暂停」这条链路才真的被覆盖到。
   Future<_FakePlayer> pumpFeed(
     WidgetTester tester, {
     required _FakeFeedApi feed,
@@ -320,12 +326,52 @@ void main() {
     if (session != null) Get.put<SessionController>(session);
     Get.put<FeedPlayerFactory>(_FakePlayerFactory(fakePlayer));
 
-    await tester.pumpWidget(const GetMaterialApp(home: FeedView()));
+    await tester.pumpWidget(
+      GetMaterialApp(
+        home: const FeedView(),
+        navigatorObservers: <NavigatorObserver>[appRouteObserver],
+      ),
+    );
     // 拉首页 → 解首集 → 取凭证 → 起播 → 预取，需要几拍
     await tester.pump();
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 20));
     return fakePlayer;
+  }
+
+  /// 单条剧的「起播即就绪」夹具：feed 一条 + 凭证 + 播放器。
+  Future<_FakePlayer> pumpOnePlayingItem(WidgetTester tester) async {
+    final feed = _FakeFeedApi(
+      (_, _) async =>
+          _ok(_page([_item(id: 1, title: '剧一', firstEpisodeId: 101)])),
+    );
+    final play = _FakePlayApi((id) async => _ok(_credential(episodeId: id)));
+    final content = _FakeContentApi({
+      1: _detail(
+        id: 1,
+        title: '剧一',
+        episodes: const [
+          EpisodeItem(id: 101, epNo: 1, isFree: true, canPlay: true),
+        ],
+      ),
+    });
+    return pumpFeed(tester, feed: feed, play: play, content: content);
+  }
+
+  /// push 一条**整页**路由（模拟「进入剧详情 / 搜索 / 登录 / 交易页」）。
+  Future<NavigatorState> pushOpaqueRoute(WidgetTester tester) async {
+    final navigator = tester.state<NavigatorState>(
+      find.byType(Navigator).first,
+    );
+    unawaited(
+      navigator.push<void>(
+        MaterialPageRoute<void>(
+          builder: (_) => const Scaffold(body: Text('剧集详情页')),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    return navigator;
   }
 
   Future<SessionController> loggedInSession() async {
@@ -957,6 +1003,111 @@ void main() {
     // 没有自动跳下一条（条数与下标都不变）
     expect(player.loads, hasLength(loadsBefore));
     expect(find.text('剧一'), findsOneWidget);
+  });
+
+  // ══════════════ 离开本页暂停 / 回来续播（push 整页路由 + 切 Tab）══════════════
+  //
+  // 本页是 shell 的 Tab 子视图（`IndexedStack` 常驻），**不会被 dispose** ——
+  // 不显式暂停的话，push 到剧详情页之后视频还在背后出声。
+
+  testWidgets('push 整页路由：离开本页暂停；返回后原位续播（不重新加载）', (tester) async {
+    final player = await pumpOnePlayingItem(tester);
+    final logic = Get.find<FeedLogic>();
+    final loadsBefore = player.loads.length;
+    expect(logic.state.playing.value, isTrue);
+
+    final navigator = await pushOpaqueRoute(tester);
+    expect(find.text('剧集详情页'), findsOneWidget);
+
+    // 已经离开本页 → 暂停；没有重新 load（进度不丢，也没换剧）
+    expect(logic.state.playing.value, isFalse);
+    expect(player.pauseCalls, greaterThanOrEqualTo(1));
+    expect(player.loads, hasLength(loadsBefore));
+
+    navigator.pop();
+    await tester.pumpAndSettle();
+
+    // 回到本页 → 原位续播（靠播放器自己的位置，不重新加载）
+    expect(logic.state.playing.value, isTrue);
+    expect(player.playCalls, greaterThanOrEqualTo(1));
+    expect(player.loads, hasLength(loadsBefore), reason: '续播不得重新 load');
+    expect(find.text('剧一'), findsOneWidget);
+  });
+
+  testWidgets('浮层（底部弹层 / 弹窗）不算离开本页：不停播', (tester) async {
+    final player = await pumpOnePlayingItem(tester);
+    final logic = Get.find<FeedLogic>();
+
+    // 评论面板 = `Get.bottomSheet`（`GetModalBottomSheetRoute`，`PopupRoute` → `opaque == false`），
+    // 举报弹窗 = `Get.dialog`（`GetDialogRoute`，同样是 `PopupRoute`）。
+    unawaited(
+      Get.bottomSheet<void>(
+        const SizedBox(height: 200, child: Text('评论面板')),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('评论面板'), findsOneWidget);
+    expect(logic.state.playing.value, isTrue, reason: '浮层只盖住一部分画面，不该打断播放');
+    expect(player.pauseCalls, 0);
+  });
+
+  testWidgets('离开前是用户手动暂停的：返回后保持暂停（不偷偷出声）', (tester) async {
+    final player = await pumpOnePlayingItem(tester);
+    final logic = Get.find<FeedLogic>();
+
+    await logic.togglePlay(); // 用户点画面暂停
+    await tester.pump();
+    expect(logic.state.playing.value, isFalse);
+
+    final navigator = await pushOpaqueRoute(tester);
+    navigator.pop();
+    await tester.pumpAndSettle();
+
+    expect(logic.state.playing.value, isFalse);
+    expect(player.playCalls, 0, reason: '用户自己暂停的，回来不得自动播放');
+  });
+
+  testWidgets('切到别的 Tab：暂停；切回推荐 Tab：续播', (tester) async {
+    SharedPreferences.setMockInitialValues(<String, Object>{});
+    await LocalStore.init();
+    final shell = Get.put(ShellLogic());
+
+    final player = await pumpOnePlayingItem(tester);
+    final logic = Get.find<FeedLogic>();
+    expect(logic.state.playing.value, isTrue);
+
+    shell.switchTo(1); // 去剧场
+    await tester.pump();
+    await tester.pump();
+    expect(logic.state.playing.value, isFalse, reason: '切走后不该在别的 Tab 背后出声');
+    expect(player.pauseCalls, greaterThanOrEqualTo(1));
+
+    shell.switchTo(0); // 回推荐
+    await tester.pump();
+    await tester.pump();
+    expect(logic.state.playing.value, isTrue);
+  });
+
+  testWidgets('冷启动就落在别的 Tab：凭证已就位但不出声，切回推荐才开始播', (tester) async {
+    SharedPreferences.setMockInitialValues(<String, Object>{});
+    await LocalStore.init();
+    // 模拟 `ShellLogic` 恢复「上次所在 Tab = 剧场」
+    Get.put(ShellLogic()).switchTo(1);
+
+    final player = await pumpOnePlayingItem(tester);
+    final logic = Get.find<FeedLogic>();
+
+    // 凭证/画面已经就位（`load` 过一次），但没有自动播
+    expect(player.loads, hasLength(1));
+    expect(logic.state.playing.value, isFalse);
+    expect(player.pauseCalls, greaterThanOrEqualTo(1));
+
+    Get.find<ShellLogic>().switchTo(0);
+    await tester.pump();
+    await tester.pump();
+    expect(logic.state.playing.value, isTrue);
+    expect(player.playCalls, greaterThanOrEqualTo(1));
   });
 
   testWidgets('未登录不上报进度；登录后按 5 秒节流上报', (tester) async {

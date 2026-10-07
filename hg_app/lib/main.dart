@@ -4,6 +4,7 @@ import 'package:get/get.dart';
 import 'core/constants/app_config.dart';
 import 'core/di/app_injector.dart';
 import 'core/router/app_pages.dart';
+import 'core/router/app_route_observer.dart';
 import 'core/router/app_routes.dart';
 import 'core/theme/app_theme.dart';
 
@@ -35,6 +36,9 @@ class HgApp extends StatelessWidget {
       defaultTransition: Transition.cupertino,
       locale: const Locale('zh', 'CN'),
       fallbackLocale: const Locale('zh', 'CN'),
+      // 让「页面被整页路由盖住」这件事可被订阅（推荐流靠它暂停播放，见
+      // `core/router/app_route_observer.dart` 的类注释）。
+      navigatorObservers: <NavigatorObserver>[appRouteObserver],
       // 全局错误兜底：不能被任何未捕获异常卡在白屏
       builder: (context, child) => child ?? const SizedBox.shrink(),
     );
