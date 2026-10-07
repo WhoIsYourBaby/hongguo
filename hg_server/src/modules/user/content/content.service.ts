@@ -138,6 +138,24 @@ export interface DramaEpisodeVo {
   isFree: boolean;
   likeCount: number;
   commentCount: number;
+  /**
+   * 当前用户**是否点过赞**这一集。
+   *
+   * ⚠️ **未登录为 `null`（不是 `false`）** —— 与 `isFavorite` **同一口径**。
+   *    客户端据此区分「没登录」与「没点赞」，不得把 `null` 当成「未点赞」渲染。
+   *
+   * ## 为什么必须有这个字段
+   *
+   * 点赞是**集维度**（`user_like`），而**写接口只在动作之后才回 `liked`** ——
+   * 于是播放页刷新后**拿不到点赞态的初值**：用户明明赞过，图标却显示未选中，
+   * 想取消要点两下（点一下拿到 `liked:true` 变实心、再点一下才取消）。
+   * 详情里的剧集列表是**唯一**能在「动作发生之前」给出初值的地方，
+   * 与 `DramaDetailVo.favoriteCount` 为收藏动作提供初值是同一个道理。
+   *
+   * ⚠️ `likeCount` 是**所有人可见的社会证明**，本字段是**当前用户的私有状态** ——
+   *    两个字段不要合并（同 `favoriteCount` / `isFavorite` 的关系）。
+   */
+  isLiked: boolean | null;
   /** 服务端判定的可播状态（`canPlay` 纯函数），前端据此显示锁图标 */
   canPlay: boolean;
 }
@@ -389,7 +407,7 @@ export class ContentService {
 
     if (!drama) throw new BizException(EC.DRAMA_NOT_AVAILABLE);
 
-    const [episodes, favorite, unlockRows, history] = await Promise.all([
+    const [episodes, favorite, unlockRows, history, likeRows] = await Promise.all([
       // ⚠️ 只给 ONLINE 的集 —— 未过审的新集不展示（§5.4）
       // ⚠️ select 里**没有** videoUrl / hlsKey / videoSize（§5.1）
       this.prisma.dramaEpisode.findMany({
@@ -424,9 +442,19 @@ export class ContentService {
             select: { episodeId: true, progressMs: true },
           })
         : Promise.resolve(null),
+      // 该用户在此剧点过赞的集 —— 一次查全装 Set，**不在循环里查库**（同 `unlockRows`）。
+      // ⚠️ `user_like` **没有** `dramaId` 列，所以走 `episode` 关系过滤（不像
+      //    `episode_unlock` 那样能直接按 `dramaId` 查）。
+      user
+        ? this.prisma.userLike.findMany({
+            where: { userId: user.id, episode: { dramaId: id } },
+            select: { episodeId: true },
+          })
+        : Promise.resolve([]),
     ]);
 
     const unlockedEpisodeIds = new Set(unlockRows.map((u) => u.episodeId));
+    const likedEpisodeIds = new Set(likeRows.map((l) => l.episodeId));
     const now = new Date();
 
     return {
@@ -459,6 +487,8 @@ export class ContentService {
         isFree: ep.isFree,
         likeCount: ep.likeCount,
         commentCount: ep.commentCount,
+        // 未登录是 null（不是 false）—— 客户端据此区分「没登录」与「没点赞」
+        isLiked: user ? likedEpisodeIds.has(ep.id) : null,
         canPlay: canPlay(user, ep, unlockedEpisodeIds, now),
       })),
     };

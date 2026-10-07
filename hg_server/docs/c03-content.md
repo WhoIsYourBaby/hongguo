@@ -52,13 +52,33 @@
 //     "episodes": [{
 //       "id": 1, "epNo": 1, "title": "第1集", "durationMs": 95000,
 //       "isFree": true, "likeCount": 120, "commentCount": 8,
+//       "isLiked": true,                        // ← 当前用户赞没赞，未登录为 null（见 5.3）
 //       "canPlay": true                         // ← 服务端判定，见 5.1
 //     }, {
 //       "id": 3, "epNo": 3, "durationMs": 88000,
 //       "isFree": false, "likeCount": 45, "commentCount": 2,
+//       "isLiked": false,
 //       "canPlay": false                        // ← 前端据此显示锁图标
 //     }] } }
 ```
+
+> **`episodes[].likeCount` vs `episodes[].isLiked`（两个字段都要，不要合并）**：
+>
+> 与下面 `favoriteCount` / `isFavorite` 是**同一组关系**，理由也一样：
+>
+> - `likeCount` 是**所有人可见的社会证明**（`drama_episode.like_count`），恒为整数、无 `null`
+> - `isLiked` 是**当前用户的私有状态**，**未登录为 `null`**（不是 `false`）
+>
+> ⚠️ **为什么 `isLiked` 必须在详情里给**：点赞是**集维度**（`user_like`），而
+> `c06` 的写接口**只在动作之后**才回 `liked` —— 于是播放页刷新后**拿不到初值**：
+> 用户明明赞过，图标却显示未选中，想取消要点两下（点一下才拿到 `liked:true` 变实心）。
+> 详情里的剧集列表是**唯一**能在「动作发生之前」给出初值的地方。
+>
+> ⚠️ **实现口径**：一次 `user_like.findMany` 查全该用户在本剧的点赞、装 `Set` 逐集判定
+> （**不在循环里查库**，与 `canPlay` 用 `episode_unlock` 装 Set 是同一个做法）。
+> ⚠️ `user_like` **没有** `dramaId` 列，所以走 `episode: { dramaId }` 关系过滤
+> （不像 `episode_unlock` 能直接按 `dramaId` 查）。
+> ⚠️ **未登录不查这张表**（少一次无意义的库往返）。
 
 > **`favoriteCount` vs `isFavorite`（两个字段都要，不要合并）**：
 >
@@ -333,6 +353,9 @@ const dramas = await prisma.drama.findMany({
   （验证 §5.5 与 §2.2 没有口径漂移）
 - [ ] 传非法 `sort=xxx` 返回 `10001` + HTTP 400；不传 `sort` 时按 `default` 排序
 - [ ] `resumeEpisodeId` 与 `play_history` 中的记录一致
+- [ ] `episodes[].isLiked`：未登录为 **`null`**（不是 `false`，且**不查** `user_like` 表）；
+      登录后赞过某集 → 该集 `true`、其余 `false`；取消赞后再查 → 变回 `false`
+      （验证它是**点赞动作的初值来源**，见 §三 的 `likeCount` vs `isLiked`）
 
 ## 八、待确认
 

@@ -440,6 +440,45 @@ describe('UserContent (e2e)', { timeout: 30_000 }, () => {
       expect(res.body.data.resumeProgressMs).toBeNull();
     });
 
+    it('⚠️ 未登录 `episodes[].isLiked` 是 `null`（不是 false）—— 点赞动作的初值来源', async () => {
+      const res = await request(app.getHttpServer()).get(
+        `${API}/dramas/${DRAMA_ID}`,
+      );
+      const episodes = res.body.data.episodes as {
+        isLiked: unknown;
+        likeCount: unknown;
+      }[];
+
+      expect(episodes.length).toBeGreaterThan(0);
+      for (const ep of episodes) {
+        // `null` 才能让客户端区分「没登录」与「没点赞」；给 `false` 会渲染成「未点赞」
+        expect(ep.isLiked).toBeNull();
+        // 对照：`likeCount` 是**社会证明**，与登录态无关，恒为整数（不是 null）
+        expect(typeof ep.likeCount).toBe('number');
+      }
+    });
+
+    it('episodes 元素字段集合与契约一致（含 isLiked，多一个少一个都算违约）', async () => {
+      const res = await request(app.getHttpServer()).get(
+        `${API}/dramas/${DRAMA_ID}`,
+      );
+      const first = (res.body.data.episodes as Record<string, unknown>[])[0]!;
+
+      expect(Object.keys(first).sort()).toEqual(
+        [
+          'id',
+          'epNo',
+          'title',
+          'durationMs',
+          'isFree',
+          'likeCount',
+          'commentCount',
+          'isLiked',
+          'canPlay',
+        ].sort(),
+      );
+    });
+
     it('⚠️ episodes 只含 ONLINE 的集，按 epNo 升序，且与库内 ONLINE 集数一致', async () => {
       const res = await request(app.getHttpServer()).get(
         `${API}/dramas/${DRAMA_ID}`,

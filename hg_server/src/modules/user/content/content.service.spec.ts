@@ -89,6 +89,10 @@ function makePrisma() {
     userFavorite: { findUnique: vi.fn(async (): Promise<unknown> => null) },
     episodeUnlock: { findMany: vi.fn(async (): Promise<unknown[]> => []) },
     playHistory: { findUnique: vi.fn(async (): Promise<unknown> => null) },
+    // 点赞（集维度）—— 详情用它给每集算 `isLiked` 初值。
+    // ⚠️ `user_like` **没有** `dramaId` 列，所以服务端走 `episode: { dramaId }` 关系过滤
+    //    （不像 `episodeUnlock` 能直接按 `dramaId` 查）；同样一次查全装 Set。
+    userLike: { findMany: vi.fn(async (): Promise<unknown[]> => []) },
   };
 }
 
@@ -542,10 +546,42 @@ describe('ContentService.getDrama', () => {
         'epNo',
         'id',
         'isFree',
+        'isLiked',
         'likeCount',
         'title',
       ].sort(),
     );
+  });
+
+  it('⚠️ `episodes[].isLiked` 未登录为 null（不是 false）—— 与 isFavorite 同口径', async () => {
+    const { prisma, service } = makeService();
+    prisma.drama.findFirst.mockResolvedValueOnce(detailRow());
+    prisma.dramaEpisode.findMany.mockResolvedValueOnce([episodeRow()]);
+
+    const vo = await service.getDrama(null, 4485);
+
+    // `null` 才能让客户端区分「没登录」与「没点赞」；给 `false` 会渲染成「未点赞」
+    expect(vo.episodes[0]!.isLiked).toBeNull();
+    // 匿名时**不该**去查点赞表（少一次无意义的库往返）
+    expect(prisma.userLike.findMany).not.toHaveBeenCalled();
+  });
+
+  it('⚠️ `episodes[].isLiked` 已登录时按 user_like 逐集判定（初值来源）', async () => {
+    const { prisma, service } = makeService();
+    prisma.drama.findFirst.mockResolvedValueOnce(detailRow());
+    prisma.dramaEpisode.findMany.mockResolvedValueOnce([
+      episodeRow({ id: 7279 }),
+      episodeRow({ id: 7280, epNo: 2 }),
+    ]);
+    // 只赞过第 1 集
+    prisma.userLike.findMany.mockResolvedValueOnce([{ episodeId: 7279 }]);
+
+    const vo = await service.getDrama(currentUser(), 4485);
+
+    expect(vo.episodes[0]!.isLiked).toBe(true);
+    expect(vo.episodes[1]!.isLiked).toBe(false);
+    // 装 Set 一次查全：**不按集数发查询**（2 集也只有 1 次）
+    expect(prisma.userLike.findMany).toHaveBeenCalledTimes(1);
   });
 
   it('tags 只映射 {id,name}（不是整行 tag）', async () => {
