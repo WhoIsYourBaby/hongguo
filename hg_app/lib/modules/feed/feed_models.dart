@@ -11,10 +11,12 @@
 
 /// `GET /api/user/feed` 的 `list[]` 元素。
 ///
-/// 字段集**恰好**这 12 个（少一个多一个都是契约漂移）：
+/// 字段集**恰好**这 17 个（少一个多一个都是契约漂移）：
 /// `id / title / cover / categoryName / totalEpisodes / freeEpisodeCount /
 ///  finishStatus / description / resumeEpisodeId / resumeProgressMs /
-///  firstEpisodeId / reason`。
+///  firstEpisodeId / reason` +
+/// `favoriteCount / likeCount / commentCount / isFavorite / isLiked`
+/// （后 5 个见 `hg_server/docs/c04-feed.md` **§九**，`2026-10-06` 定）。
 class FeedItem {
   const FeedItem({
     required this.id,
@@ -29,6 +31,11 @@ class FeedItem {
     this.resumeProgressMs,
     this.firstEpisodeId,
     this.reason,
+    this.favoriteCount = 0,
+    this.likeCount = 0,
+    this.commentCount = 0,
+    this.isFavorite,
+    this.isLiked,
   });
 
   final int id;
@@ -70,6 +77,28 @@ class FeedItem {
   /// 曝光埋点用。**首版只透传、不展示、不上报**（`feed_home.yaml` D15）。
   final String? reason;
 
+  // ── 计数与互动态（`c04-feed.md` §九，rail 的初值来源）────────────────
+
+  /// **整剧**收藏数（社会证明）。**恒为整数、无 `null`** —— `0` 是「已知的 0」，
+  /// 要显示（与下面两个 `null` 语义的态**不是一回事**）。
+  final int favoriteCount;
+
+  /// **首个集**（`firstEpisodeId`）的点赞数 —— **不是整剧的**。
+  final int likeCount;
+
+  /// **首个集**（`firstEpisodeId`）的评论数。
+  final int commentCount;
+
+  /// 当前用户有没有收藏**整剧**。
+  ///
+  /// ⚠️ **`null` = 未登录/未知，不是 `false`**（服务端 §九）——
+  /// 界面**不得**把它渲染成「未收藏」（那正是 c03 踩过的坑：用户明明收藏了却显示未收藏，
+  /// 想取消要点两下）。计数与它是**两个字段**，别合并。
+  final bool? isFavorite;
+
+  /// 当前用户有没有赞**首个集**。`null` 语义同上。
+  final bool? isLiked;
+
   /// 是否已完结（`连载中` / `已完结` 文案判据）。
   bool get isFinished => finishStatus == 'FINISHED';
 
@@ -96,6 +125,13 @@ class FeedItem {
       resumeProgressMs: _asInt(json['resumeProgressMs']),
       firstEpisodeId: _asInt(json['firstEpisodeId']),
       reason: _asString(json['reason']),
+      // §九 的 5 个字段：计数缺字段按 0（契约保证恒为整数），
+      // 两个「看人而变」的态缺字段/非布尔一律 **null（未知）**，绝不当 false。
+      favoriteCount: _asInt(json['favoriteCount']) ?? 0,
+      likeCount: _asInt(json['likeCount']) ?? 0,
+      commentCount: _asInt(json['commentCount']) ?? 0,
+      isFavorite: _asBool(json['isFavorite']),
+      isLiked: _asBool(json['isLiked']),
     );
   }
 }
@@ -139,6 +175,14 @@ int? _asInt(Object? value) {
   if (value is int) return value;
   if (value is num) return value.toInt();
   if (value is String) return int.tryParse(value);
+  return null;
+}
+
+/// 布尔解析：**只有真正的 `true`/`false` 才算已知**；
+/// 缺字段、`null`、或给了别的类型一律返回 `null`（未知）——
+/// `isFavorite` / `isLiked` 的 `null` 语义不允许被压成 `false`。
+bool? _asBool(Object? value) {
+  if (value is bool) return value;
   return null;
 }
 

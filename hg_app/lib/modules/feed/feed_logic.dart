@@ -6,9 +6,14 @@ import '../../core/constants/error_code.dart';
 import '../../core/network/api_exception.dart';
 import '../../core/network/content_api.dart';
 import '../../core/network/dio_client.dart';
+import '../../core/network/interaction_api.dart';
+import '../../core/network/models/content_models.dart';
 import '../../core/network/models/play_models.dart';
 import '../../core/network/play_api.dart';
+import '../../core/network/trade_api.dart';
 import '../../core/session/session_controller.dart';
+import '../play/play_paywall_logic.dart';
+import '../play/play_paywall_state.dart';
 import 'feed_api.dart';
 import 'feed_models.dart';
 import 'feed_player.dart';
@@ -36,13 +41,26 @@ class FeedLogic extends GetxController {
     this._play,
     this._content,
     this._session, {
+    InteractionApi? interactionApi,
+    PlayPaywallLogic? paywall,
     FeedPlayerFactory? playerFactory,
-  }) : _playerFactory = playerFactory ?? const VideoPlayerFeedPlayerFactory();
+  }) : _interactionApi = interactionApi ?? _defaultInteractionApi(),
+       _paywall = paywall ?? _defaultPaywallLogic(),
+       _playerFactory = playerFactory ?? const VideoPlayerFeedPlayerFactory();
 
   final FeedApi? _api;
   final PlayApi? _play;
   final ContentApi? _content;
   final SessionController? _session;
+
+  /// 轻互动（c06：点赞/收藏）。已在 `app_injector.dart` 全局注册 → 默认从 DI 取。
+  final InteractionApi? _interactionApi;
+
+  /// 付费墙（c07 解锁）。feed 的付费浮层点「金币解锁」时用它 ——
+  /// 与播放页**同一套逻辑**（`play_paywall_logic.dart`，规格说付费浮层由
+  /// `play_paywall_sheet` 定义），所以本页不另写一份解锁流程。
+  final PlayPaywallLogic? _paywall;
+
   final FeedPlayerFactory _playerFactory;
 
   final state = FeedState();
@@ -77,6 +95,16 @@ class FeedLogic extends GetxController {
 
   /// 已经成功取过 c03 详情的剧（失败不进这里，允许重试）。
   final Set<int> _metaLoaded = <int>{};
+
+  /// dramaId → 剧集列表（**只为选集面板服务**，来自上面同一次 c03 详情）。
+  ///
+  /// ⚠️ 这是**按需**的：只有用户真的点开「选集」才可能触发那一次 c03 详情
+  /// （条目自带 `firstEpisodeId` 时平时一次都不打）—— 所以不会变成一屏 N 个请求。
+  final Map<int, List<EpisodeItem>> _episodes = <int, List<EpisodeItem>>{};
+
+  /// dramaId → 选集面板头部要的两个字段（与剧集同一次请求拿到）。
+  final Map<int, ({int freeEpisodeCount, int episodePriceCoin})> _episodeMeta =
+      <int, ({int freeEpisodeCount, int episodePriceCoin})>{};
 
   /// 每条剧上次上报进度的时刻（5 秒节流，按剧分别记）。
   final Map<int, DateTime> _lastReportAt = <int, DateTime>{};
@@ -282,6 +310,7 @@ class FeedLogic extends GetxController {
     int dramaId, {
     bool playNow = false,
     bool force = false,
+    int? episodeIdOverride,
   }) async {
     final item = _itemOf(dramaId);
     if (item == null) return;
@@ -302,7 +331,7 @@ class FeedLogic extends GetxController {
     );
 
     try {
-      final episodeId = await _resolveEpisodeId(item);
+      final episodeId = episodeIdOverride ?? await _resolveEpisodeId(item);
       if (episodeId == null) {
         // 两条路都拿不到集 id：该剧**当前没有 ONLINE 的集**（增量集未上架）。
         // 按 20802 处理 —— 不是故障态，文案是「视频处理中，请稍后再试」（规格 `item_error`）。
@@ -370,6 +399,12 @@ class FeedLogic extends GetxController {
       final first = episodes.isEmpty ? null : episodes.first.id;
       _firstEpisode[dramaId] = first;
       _metaLoaded.add(dramaId);
+      // 顺带缓存剧集列表：**选集面板复用同一次 c03 详情**（面板打开时零额外请求）
+      _episodes[dramaId] = episodes;
+      _episodeMeta[dramaId] = (
+        freeEpisodeCount: detail.freeEpisodeCount,
+        episodePriceCoin: detail.episodePriceCoin,
+      );
 
       final description = detail.description;
       // 兜底产物：条目自带 `description` 时，view 会优先用条目那份（见 feed_view）。
@@ -517,6 +552,253 @@ class FeedLogic extends GetxController {
     } else {
       state.expanded.add(dramaId);
     }
+  }
+
+  // ══════════════════════════ ③b 轻互动（c06）══════════════════════════
+  //
+  // ⚠️ **维度别记混**（`c04-feed.md` §九）：
+  // - **点赞是「集」维度**，而且服务端给的 `likeCount` / `isLiked` 是
+  //   **首个集**（`firstEpisodeId`）的 → 所以点赞也打在 `firstEpisodeId` 上，
+  //   否则计数与状态会指向两个不同的集。
+  // - **收藏是「剧」维度**（`item.id`）。
+  // - **用响应返回的计数更新 UI**（规格 `:178-180`），不做本地 ±1。
+
+  /// 首集 id —— 点赞/评论/举报都打在这一集上（与 §九 的 `likeCount`/`commentCount` 同源）。
+  int? firstEpisodeIdOf(FeedItem item) => item.firstEpisodeId;
+
+  /// 点赞 / 取消点赞（集维度，作用于**首个集**）。
+  Future<void> toggleLike() async {
+    final item = state.current;
+    if (item == null) return;
+    final api = _interactionApi;
+    final episodeId = firstEpisodeIdOf(item);
+    if (api == null) {
+      _toast('互动服务未就绪');
+      return;
+    }
+    if (episodeId == null) {
+      // 该剧当前没有 ONLINE 的集（`firstEpisodeId == null`）→ 没有可点赞的集，
+      // 不编一个 id、也不打在别的集上（§九的计数只对首个集有意义）。
+      _toast('本条暂无可点赞的剧集');
+      return;
+    }
+    if (state.likeSubmitting.contains(item.id)) return;
+
+    final unliking = state.isLikedOf(item) == true;
+    state.likeSubmitting.add(item.id);
+    try {
+      final result = unliking
+          ? (await api.unlike(episodeId)).unwrap()
+          : (await api.like({'episodeId': episodeId})).unwrap();
+      final existing = state.interaction[item.id] ?? const FeedInteraction();
+      state.interaction[item.id] = existing.copyWith(
+        likeCount: result.likeCount, // ⚠️ 服务端的变更后计数
+        isLiked: result.liked,
+      );
+    } on BizException catch (e) {
+      _toast(e.message);
+    } catch (e) {
+      _toast(describeError(e));
+    } finally {
+      state.likeSubmitting.remove(item.id);
+    }
+  }
+
+  /// 收藏 / 取消收藏（**剧维度**）。
+  Future<void> toggleFavorite() async {
+    final item = state.current;
+    if (item == null) return;
+    final api = _interactionApi;
+    if (api == null) {
+      _toast('互动服务未就绪');
+      return;
+    }
+    if (state.favoriteSubmitting.contains(item.id)) return;
+
+    // ⚠️ `null`（未登录/未知）时按「收藏」发 —— 服务端幂等，不会重复计数；
+    //    绝不因为 null 就去发取消（那会把已收藏的剧取消掉）。
+    final unfavoriting = state.isFavoriteOf(item) == true;
+    state.favoriteSubmitting.add(item.id);
+    try {
+      final result = unfavoriting
+          ? (await api.unfavorite(item.id)).unwrap()
+          : (await api.favorite({'dramaId': item.id})).unwrap();
+      final existing = state.interaction[item.id] ?? const FeedInteraction();
+      state.interaction[item.id] = existing.copyWith(
+        favoriteCount: result.favoriteCount,
+        isFavorite: result.favorited,
+      );
+    } on BizException catch (e) {
+      _toast(e.message);
+    } catch (e) {
+      _toast(describeError(e));
+    } finally {
+      state.favoriteSubmitting.remove(item.id);
+    }
+  }
+
+  /// 评论发布成功回调 —— **评论写接口只回 `{id,content,createdAt}`，没有计数**
+  /// （契约明文），所以这里只能把「已知的计数」本地 +1；计数未知时保持不变。
+  ///
+  /// 这与点赞/收藏「用响应计数」**不一样**，别照抄。
+  void onCommentPosted(int dramaId) {
+    final item = _itemOf(dramaId);
+    if (item == null) return;
+    final existing = state.interaction[dramaId] ?? const FeedInteraction();
+    state.interaction[dramaId] = existing.copyWith(
+      commentCount: state.commentCountOf(item) + 1,
+    );
+  }
+
+  // ══════════════════════════ ③c 选集面板（懒加载 + 缓存）══════════════════════════
+
+  /// 打开选集面板。
+  ///
+  /// feed 条目**只有 `firstEpisodeId`**，没有剧集列表 —— 所以这里按需拉一次
+  /// `c03` 详情并**按剧缓存**（`_episodes`）；平时（条目自带 `firstEpisodeId`）
+  /// 一次都不打。面板先以 `loading` 态弹出，拿到数据后原地填充（不卡界面）。
+  Future<void> openPicker() async {
+    final item = state.current;
+    if (item == null) return;
+    state.pickerDramaId.value = item.id;
+    state.pickerOpen.value = true;
+    state.pickerError.value = null;
+
+    final cached = _episodes[item.id];
+    if (cached != null) {
+      _applyEpisodes(item.id, cached);
+      return;
+    }
+    state.pickerEpisodes.clear();
+    await _loadEpisodesForPicker(item.id);
+  }
+
+  void closePicker() {
+    state.pickerOpen.value = false;
+    state.pickerDramaId.value = null;
+    state.pickerError.value = null;
+  }
+
+  /// 面板里重试（上次加载失败）。
+  Future<void> retryPicker() async {
+    final dramaId = state.pickerDramaId.value;
+    if (dramaId == null) return;
+    await _loadEpisodesForPicker(dramaId, force: true);
+  }
+
+  /// 面板里点某一集：**换到那一集继续播**（加锁集也先切过去，由付费墙承接 —— 与播放页同口径）。
+  Future<void> selectEpisode(EpisodeItem episode) async {
+    final dramaId = state.pickerDramaId.value;
+    closePicker();
+    if (dramaId == null) return;
+    await _ensureCredential(
+      dramaId,
+      playNow: true,
+      force: true,
+      episodeIdOverride: episode.id,
+    );
+  }
+
+  Future<void> _loadEpisodesForPicker(int dramaId, {bool force = false}) async {
+    final content = _content;
+    if (content == null) {
+      state.pickerError.value = '内容服务未就绪';
+      return;
+    }
+    state.pickerLoading.value = true;
+    state.pickerError.value = null;
+    try {
+      final detail = (await content.dramaDetail(dramaId)).unwrap();
+      final episodes = [...detail.episodes]
+        ..sort((a, b) => a.epNo.compareTo(b.epNo));
+      _episodes[dramaId] = episodes;
+      _episodeMeta[dramaId] = (
+        freeEpisodeCount: detail.freeEpisodeCount,
+        episodePriceCoin: detail.episodePriceCoin,
+      );
+      // 顺手把 `firstEpisodeId` 的兜底也补上（与 `_loadDramaMeta` 同源）
+      _firstEpisode[dramaId] = episodes.isEmpty ? null : episodes.first.id;
+      _metaLoaded.add(dramaId);
+      if (state.pickerDramaId.value == dramaId) {
+        _applyEpisodes(dramaId, episodes);
+      }
+    } catch (e) {
+      if (state.pickerDramaId.value == dramaId) {
+        state.pickerError.value = describeError(e);
+      }
+    } finally {
+      if (state.pickerDramaId.value == dramaId) {
+        state.pickerLoading.value = false;
+      }
+    }
+  }
+
+  void _applyEpisodes(int dramaId, List<EpisodeItem> episodes) {
+    state.pickerEpisodes.assignAll(episodes);
+    final meta = _episodeMeta[dramaId];
+    state.pickerFreeEpisodeCount.value = meta?.freeEpisodeCount ?? 0;
+    state.pickerEpisodePriceCoin.value = meta?.episodePriceCoin ?? 0;
+    state.pickerLoading.value = false;
+  }
+
+  // ══════════════════════════ ③d 付费墙（c07 解锁）══════════════════════════
+
+  /// 当前条目是否卡在付费墙（有 `canPlay:false` 的凭证）。
+  bool get paywallBlocking => state.paywall.value != null;
+
+  /// 金币解锁**当前集**：走与播放页同一套 `PlayPaywallLogic`，
+  /// 成功后 `continueCurrentEpisode()`（重取凭证 → 在本条继续播，不换剧）。
+  Future<void> unlockCurrentEpisode() async {
+    final credential = state.paywall.value;
+    final episodeId = credential?.episodeId;
+    final paywall = _paywall;
+    if (episodeId == null) {
+      _toast('暂无可解锁的剧集');
+      return;
+    }
+    if (paywall == null) {
+      _toast('交易服务未就绪');
+      return;
+    }
+    if (state.unlocking.value) return;
+
+    state.unlocking.value = true;
+    try {
+      final outcome = await paywall.unlock(episodeId);
+      switch (outcome) {
+        case PaywallUnlockOutcome.unlocked:
+        case PaywallUnlockOutcome.conflict: // 并发重复：服务端已解锁
+        case PaywallUnlockOutcome.alreadyPlayable:
+          await continueCurrentEpisode();
+        case PaywallUnlockOutcome.insufficient:
+          _toast(paywall.state.error.value ?? '金币余额不足');
+        case PaywallUnlockOutcome.notPlayable:
+          _toast(paywall.state.error.value ?? '本集暂不可播放');
+        case PaywallUnlockOutcome.needLogin:
+          _toast('请先登录');
+        case PaywallUnlockOutcome.failed:
+          _toast(paywall.state.error.value ?? '解锁失败，请稍后重试');
+      }
+    } finally {
+      state.unlocking.value = false;
+    }
+  }
+
+  void _toast(String message) {
+    if (Get.context == null) return;
+    Get.snackbar('提示', message);
+  }
+
+  static InteractionApi? _defaultInteractionApi() {
+    if (Get.isRegistered<InteractionApi>()) return Get.find<InteractionApi>();
+    return null;
+  }
+
+  static PlayPaywallLogic? _defaultPaywallLogic() {
+    // 播放页用 `Get.put` 复用同一个实例；feed 是 Tab 子视图，没有 binding，
+    // 所以这里**自建一份**（它只依赖 TradeApi，无状态耦合）。
+    if (Get.isRegistered<TradeApi>()) return PlayPaywallLogic(Get.find<TradeApi>());
+    return null;
   }
 
   // ══════════════════════════ ④ 进度上报与生命周期 ══════════════════════════

@@ -1,7 +1,45 @@
 import 'package:get/get.dart';
 
+import '../../core/network/models/content_models.dart';
 import '../../core/network/models/play_models.dart';
 import 'feed_models.dart';
+
+/// 一条剧的**互动覆盖**（c06 写接口返回的**变更后**值）。
+///
+/// feed 条目自带初值（服务端 `c04-feed.md` §九），用户点过之后以**响应值**覆盖它
+/// —— 规格 `feed_home.yaml:178-180`「集维度点赞、剧维度收藏；**用响应计数更新 UI**」。
+///
+/// ⚠️ 这里每个字段都是「**覆盖值**」，`null` = 还没被覆盖（不是「值是 null」）：
+/// 生效值一律用 `覆盖 ?? 条目初值`，而 `isLiked`/`isFavorite` 的三态语义由条目字段承载。
+class FeedInteraction {
+  const FeedInteraction({
+    this.likeCount,
+    this.isLiked,
+    this.favoriteCount,
+    this.isFavorite,
+    this.commentCount,
+  });
+
+  final int? likeCount;
+  final bool? isLiked;
+  final int? favoriteCount;
+  final bool? isFavorite;
+  final int? commentCount;
+
+  FeedInteraction copyWith({
+    int? likeCount,
+    bool? isLiked,
+    int? favoriteCount,
+    bool? isFavorite,
+    int? commentCount,
+  }) => FeedInteraction(
+    likeCount: likeCount ?? this.likeCount,
+    isLiked: isLiked ?? this.isLiked,
+    favoriteCount: favoriteCount ?? this.favoriteCount,
+    isFavorite: isFavorite ?? this.isFavorite,
+    commentCount: commentCount ?? this.commentCount,
+  );
+}
 
 /// 一条剧的**运行时状态**（凭证 / 当前集 / 进度 / 错误）。
 ///
@@ -121,6 +159,48 @@ class FeedState {
   FeedItemRuntime? runtimeOf(int dramaId) => runtime[dramaId];
 
   bool isExpanded(int dramaId) => expanded.contains(dramaId);
+
+  // ── 互动（c06）────────────────────────────────────────────────────────
+
+  /// dramaId → 互动覆盖（写接口返回的变更后计数/状态）。
+  final interaction = <int, FeedInteraction>{}.obs;
+
+  /// 点赞 / 收藏请求在途的剧（各自防连点）。
+  final likeSubmitting = <int>{}.obs;
+  final favoriteSubmitting = <int>{}.obs;
+
+  /// 解锁请求在途（付费墙的「金币解锁」按钮防连点）。
+  final unlocking = false.obs;
+
+  /// 生效的互动值：**覆盖优先，否则用条目初值**（规格 `:178-180`）。
+  ///
+  /// ⚠️ 三态：`isLiked` / `isFavorite` 返回 `null` 表示**未知**（未登录），
+  /// 调用方不得把它当 `false` 渲染成「未点赞/未收藏」。
+  int likeCountOf(FeedItem item) => interaction[item.id]?.likeCount ?? item.likeCount;
+  bool? isLikedOf(FeedItem item) => interaction[item.id]?.isLiked ?? item.isLiked;
+  int commentCountOf(FeedItem item) =>
+      interaction[item.id]?.commentCount ?? item.commentCount;
+  int favoriteCountOf(FeedItem item) =>
+      interaction[item.id]?.favoriteCount ?? item.favoriteCount;
+  bool? isFavoriteOf(FeedItem item) =>
+      interaction[item.id]?.isFavorite ?? item.isFavorite;
+
+  // ── 选集面板（feed 条目没有剧集列表 → 打开时懒加载一次 c03 详情并缓存）──
+
+  /// 面板是否打开。
+  final pickerOpen = false.obs;
+
+  /// 面板针对哪部剧（null = 未打开）。
+  final pickerDramaId = RxnInt();
+
+  /// 面板里的剧集（**只放该剧的**，切换剧时整体替换）。
+  final pickerEpisodes = <EpisodeItem>[].obs;
+  final pickerLoading = false.obs;
+  final pickerError = RxnString();
+
+  /// 面板头部要用到的两个 `c03` 字段（与剧集同一次请求拿到）。
+  final pickerFreeEpisodeCount = 0.obs;
+  final pickerEpisodePriceCoin = 0.obs;
 
   /// 首屏整页空态（内容库为空，**不造数据**）。
   bool get isEmptyFeed => items.isEmpty && !loading.value && error.value.isEmpty;

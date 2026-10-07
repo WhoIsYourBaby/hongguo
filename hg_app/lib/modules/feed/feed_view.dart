@@ -7,6 +7,7 @@ import '../../core/network/content_api.dart';
 import '../../core/network/dio_client.dart';
 import '../../core/network/models/play_models.dart';
 import '../../core/network/play_api.dart';
+import '../../core/network/models/interaction_models.dart';
 import '../../core/router/app_routes.dart';
 import '../../core/session/session_controller.dart';
 import '../../core/theme/yemei_colors.dart';
@@ -14,6 +15,10 @@ import '../../core/theme/yemei_radius.dart';
 import '../../core/theme/yemei_spacing.dart';
 import '../../core/theme/yemei_typography.dart';
 import '../drama_detail/drama_detail_route.dart';
+import '../interaction/comment_sheet_view.dart';
+import '../interaction/report_dialog_view.dart';
+import '../play/play_episode_picker_sheet.dart';
+import '../play/play_format.dart';
 import '../shell/shell_view.dart';
 import 'feed_api.dart';
 import 'feed_logic.dart';
@@ -174,6 +179,14 @@ class _FeedViewState extends State<FeedView> with WidgetsBindingObserver {
               synopsis: items[i].description ?? state.synopsis[items[i].id],
               tags: state.tags[items[i].id] ?? const <String>[],
               expanded: state.expanded.contains(items[i].id),
+              // 计数/互动态：**写接口的响应值优先**，否则用条目初值（规格 :178-180）
+              likeCount: state.likeCountOf(items[i]),
+              isLiked: state.isLikedOf(items[i]),
+              commentCount: state.commentCountOf(items[i]),
+              favoriteCount: state.favoriteCountOf(items[i]),
+              isFavorite: state.isFavoriteOf(items[i]),
+              likeBusy: state.likeSubmitting.contains(items[i].id),
+              favoriteBusy: state.favoriteSubmitting.contains(items[i].id),
             ),
         ];
 
@@ -215,6 +228,13 @@ class _FeedViewState extends State<FeedView> with WidgetsBindingObserver {
                     synopsis: stage.synopsis,
                     tags: stage.tags,
                     expanded: stage.expanded,
+                    likeCount: stage.likeCount,
+                    isLiked: stage.isLiked,
+                    commentCount: stage.commentCount,
+                    favoriteCount: stage.favoriteCount,
+                    isFavorite: stage.isFavorite,
+                    likeBusy: stage.likeBusy,
+                    favoriteBusy: stage.favoriteBusy,
                     playing: playing && stage.isCurrent,
                     buffering: buffering && stage.isCurrent,
                     progress: stage.isCurrent ? progress : 0,
@@ -226,11 +246,19 @@ class _FeedViewState extends State<FeedView> with WidgetsBindingObserver {
                     onRetryItem: () => unawaited(_logic.retryItem()),
                     onToggleDesc: () => _logic.toggleDesc(dramaId),
                     onDetail: () => _openDetail(dramaId),
-                    onLike: () => _onInteraction('点赞'),
-                    onFavorite: () => _onInteraction('收藏'),
-                    onComment: () => _onInteraction('评论'),
-                    onPicker: () => _toast('选集面板将在后续批次开放'),
-                    onMore: () => _toast('更多面板将在后续批次开放'),
+                    onLike: () => _onLike(stage.item),
+                    onFavorite: () => _onFavorite(stage.item),
+                    onComment: () => _onComment(stage.item),
+                    onPicker: () => unawaited(_logic.openPicker()),
+                    onMore: () => _onMore(stage.item),
+                    paywallBusy: state.unlocking.value,
+                    onPaywallUnlock: () => unawaited(_logic.unlockCurrentEpisode()),
+                    onPaywallVip: () => unawaited(
+                      _openTradePage(AppRoutes.vipPlans, '开通会员页'),
+                    ),
+                    onPaywallRecharge: () => unawaited(
+                      _openTradePage(AppRoutes.coinRecharge, '金币充值页'),
+                    ),
                   );
                 },
               ),
@@ -257,6 +285,27 @@ class _FeedViewState extends State<FeedView> with WidgetsBindingObserver {
                 ],
               ),
             ),
+
+            // ⑨ 选集面板（覆盖整页）
+            //
+            // ⚠️ feed 条目**只有 `firstEpisodeId`**，没有剧集列表 —— 所以面板打开时
+            //    **按需拉一次 c03 详情并按剧缓存**（`FeedLogic._episodes`），
+            //    平时（条目自带 firstEpisodeId）一次都不打；不是「一屏每条都拉」。
+            //    面板自身有 `loading` 态，先弹出骨架再原地填充，不卡界面。
+            if (state.pickerOpen.value)
+              PlayEpisodePickerSheet(
+                episodes: state.pickerEpisodes,
+                currentEpisodeId:
+                    state.runtime[state.pickerDramaId.value]?.episodeId,
+                dramaTitle: state.current?.title ?? '',
+                loading: state.pickerLoading.value,
+                error: state.pickerError.value,
+                freeEpisodeCount: state.pickerFreeEpisodeCount.value,
+                episodePriceCoin: state.pickerEpisodePriceCoin.value,
+                onSelect: (episode) => unawaited(_logic.selectEpisode(episode)),
+                onClose: _logic.closePicker,
+                onRetry: () => unawaited(_logic.retryPicker()),
+              ),
           ],
         );
       }),
@@ -265,16 +314,69 @@ class _FeedViewState extends State<FeedView> with WidgetsBindingObserver {
 
   // ══════════════════════════ 导航与提示 ══════════════════════════
 
-  /// 未登录的互动 → **走登录流程**（规格 `navigation`）；
-  /// 已登录时 c06 的点赞/收藏/评论接口还没实现（S3 批次）→ 如实提示，不假装成功。
-  void _onInteraction(String action) {
+  /// 未登录的互动 → **走登录流程**（规格 `:141`「点赞/收藏/评论/进度上报触发登录，
+  /// 登录后回到原位并续做动作」）。
+  ///
+  /// 返回 `true` = 已登录，可以继续做动作。
+  bool _requireLoginFor(String action) {
     final loggedIn = _logic.sessionOrNull?.isLoggedIn ?? false;
-    if (!loggedIn) {
-      _toast('未登录：先登录再$action，登录后回到本条');
-      _openLogin();
+    if (loggedIn) return true;
+    _toast('未登录：先登录再$action，登录后回到本条');
+    _openLogin();
+    return false;
+  }
+
+  /// 点赞（**集维度**，作用于本条的首个集）—— c06 已接线，用响应计数更新 UI。
+  void _onLike(FeedItem item) {
+    if (!_requireLoginFor('点赞')) return;
+    if (_logic.firstEpisodeIdOf(item) == null) {
+      _toast('本条暂无可点赞的剧集');
       return;
     }
-    _toast('$action功能将在后续批次开放');
+    unawaited(_logic.toggleLike());
+  }
+
+  /// 收藏（**剧维度**）。
+  void _onFavorite(FeedItem item) {
+    if (!_requireLoginFor('收藏')) return;
+    unawaited(_logic.toggleFavorite());
+  }
+
+  /// 评论面板（**集维度**，挂在首个集上；面板里显示的是该集的评论）。
+  ///
+  /// ⚠️ 评论写接口**只回 `{id,content,createdAt}`，没有计数** —— 所以发成功后
+  /// 用 `onCommentPosted` 把「已知的计数」本地 +1（`CommentSheetLogic` 自己也这么做）。
+  void _onComment(FeedItem item) {
+    if (!_requireLoginFor('评论')) return;
+    final episodeId = _logic.firstEpisodeIdOf(item);
+    if (episodeId == null) {
+      _toast('本条暂无可评论的剧集');
+      return;
+    }
+    unawaited(
+      showCommentSheet(
+        episodeId: episodeId,
+        commentCount: _logic.state.commentCountOf(item),
+        onCommentPosted: () => _logic.onCommentPosted(item.id),
+      ),
+    );
+  }
+
+  /// 更多 → 举报本集（弹窗，不是路由）。
+  void _onMore(FeedItem item) {
+    if (!_requireLoginFor('举报')) return;
+    final episodeId = _logic.firstEpisodeIdOf(item);
+    if (episodeId == null) {
+      _toast('本条暂无可举报的剧集');
+      return;
+    }
+    unawaited(
+      showReportDialog(
+        targetType: ReportTargetType.episode,
+        targetId: episodeId,
+        redirectPath: AppRoutes.shell,
+      ),
+    );
   }
 
   void _openLogin() {
@@ -290,7 +392,26 @@ class _FeedViewState extends State<FeedView> with WidgetsBindingObserver {
     unawaited(Get.toNamed<dynamic>(dramaDetailPath(dramaId)));
   }
 
-  void _openSearch() => _toast('搜索页将在后续批次开放');
+  /// 「去搜索」—— 与 `profile._openFavorites()` 同款：**带路由守卫**，
+  /// 登记后自动生效（硬编码 toast 是「登记了也不通电」的根源）。
+  void _openSearch() {
+    if (!routeRegistered(AppRoutes.search)) {
+      _toast('搜索页未登记');
+      return;
+    }
+    unawaited(Get.toNamed<dynamic>(AppRoutes.search));
+  }
+
+  /// 跳交易页（开通会员 / 金币充值）：**带路由守卫**，返回后重取凭证 ——
+  /// 若在那边成了会员，c05 闸门会直接放行并在本条继续播（与播放页同口径）。
+  Future<void> _openTradePage(String route, String label) async {
+    if (!routeRegistered(route)) {
+      _toast('$label未登记');
+      return;
+    }
+    await Get.toNamed<dynamic>(route, arguments: {'from': 'feed'});
+    await _logic.continueCurrentEpisode();
+  }
 
   /// 「去剧场」= 切到 shell 的剧场 Tab（推荐流不是路由，不能 `toNamed`）。
   void _openTheater() {
@@ -324,6 +445,13 @@ class _FeedStageVm {
     required this.synopsis,
     required this.tags,
     required this.expanded,
+    required this.likeCount,
+    required this.isLiked,
+    required this.commentCount,
+    required this.favoriteCount,
+    required this.isFavorite,
+    required this.likeBusy,
+    required this.favoriteBusy,
   });
 
   final FeedItem item;
@@ -334,6 +462,19 @@ class _FeedStageVm {
   final String? synopsis;
   final List<String> tags;
   final bool expanded;
+
+  /// 互动栏的生效值（**服务端写接口的变更后值优先**，否则用条目初值）。
+  final int likeCount;
+
+  /// ⚠️ 三态：`null` = 未登录/未知 → 图标按未选中渲染，但**不当作 false**。
+  final bool? isLiked;
+  final int commentCount;
+  final int favoriteCount;
+  final bool? isFavorite;
+
+  /// 请求在途（防连点：按钮置灰）。
+  final bool likeBusy;
+  final bool favoriteBusy;
 }
 
 /// 一屏一剧的舞台：画面层 + 点击层 + 徽标 + 信息区 + 互动栏 + 进度条。
@@ -347,6 +488,13 @@ class _FeedStage extends StatelessWidget {
     required this.synopsis,
     required this.tags,
     required this.expanded,
+    required this.likeCount,
+    required this.isLiked,
+    required this.commentCount,
+    required this.favoriteCount,
+    required this.isFavorite,
+    required this.likeBusy,
+    required this.favoriteBusy,
     required this.playing,
     required this.buffering,
     required this.progress,
@@ -363,6 +511,10 @@ class _FeedStage extends StatelessWidget {
     required this.onComment,
     required this.onPicker,
     required this.onMore,
+    required this.paywallBusy,
+    required this.onPaywallUnlock,
+    required this.onPaywallVip,
+    required this.onPaywallRecharge,
   });
 
   final FeedItem item;
@@ -375,6 +527,15 @@ class _FeedStage extends StatelessWidget {
   final String? synopsis;
   final List<String> tags;
   final bool expanded;
+  final int likeCount;
+
+  /// ⚠️ 三态：`null` = 未知（未登录）→ 按未选中渲染，**不得当 false**。
+  final bool? isLiked;
+  final int commentCount;
+  final int favoriteCount;
+  final bool? isFavorite;
+  final bool likeBusy;
+  final bool favoriteBusy;
   final bool playing;
   final bool buffering;
   final double progress;
@@ -395,6 +556,12 @@ class _FeedStage extends StatelessWidget {
   final VoidCallback onComment;
   final VoidCallback onPicker;
   final VoidCallback onMore;
+
+  /// 解锁请求在途（付费卡上的按钮置灰）。
+  final bool paywallBusy;
+  final VoidCallback onPaywallUnlock;
+  final VoidCallback onPaywallVip;
+  final VoidCallback onPaywallRecharge;
 
   bool get _hasVideoTicket =>
       credential != null &&
@@ -438,7 +605,15 @@ class _FeedStage extends StatelessWidget {
             child: _ItemErrorCard(message: itemError!, onRetry: onRetryItem),
           )
         else if (isCurrent && paywall != null)
-          Center(child: _PaywallNotice(credential: paywall!))
+          Center(
+            child: _PaywallNotice(
+              credential: paywall!,
+              busy: paywallBusy,
+              onUnlock: onPaywallUnlock,
+              onVip: onPaywallVip,
+              onRecharge: onPaywallRecharge,
+            ),
+          )
         else if (isCurrent && buffering)
           const Center(child: _StageBadge(label: '缓冲中…', spinner: true))
         else if (isCurrent && stageBadge.isNotEmpty)
@@ -475,6 +650,12 @@ class _FeedStage extends StatelessWidget {
           right: YemeiSpacing.xs,
           bottom: YemeiSpacing.xl,
           child: _FeedRail(
+            likeCount: likeCount,
+            isLiked: isLiked,
+            commentCount: commentCount,
+            isFavorite: isFavorite,
+            likeBusy: likeBusy,
+            favoriteBusy: favoriteBusy,
             onLike: onLike,
             onFavorite: onFavorite,
             onComment: onComment,
@@ -629,16 +810,28 @@ class _StageScrim extends StatelessWidget {
   }
 }
 
-/// 付费墙说明卡（B2 的**临时落点**）。
+/// 付费墙卡（feed 的 `paywall_overlay`）。
 ///
-/// 规格 `page_structure.paywall_overlay` 说它的内容「由 `play_paywall_sheet` 规格定义」，
-/// 而那张完整的付费面板属 **B3** 批次 → 本页只如实展示服务端给的
-/// `paywall.priceCoin` / `paywall.coinBalance`，并明说解锁在后续批次，
-/// **不摆假按钮、不伪造解锁**。`FeedLogic.continueCurrentEpisode()` 就是 B3 的接线点。
+/// 价格/余额一律来自服务端（`paywall.priceCoin` / `paywall.coinBalance`），
+/// 三个动作用**真实接口**：
+/// - **金币解锁** → `FeedLogic.unlockCurrentEpisode()`（走与播放页同一套
+///   `PlayPaywallLogic` → c07），成功后**在本条继续播放**（`continueCurrentEpisode`）；
+/// - **开通会员** → `/vip`；**去充值** → `/coins/recharge`（都带路由守卫，
+///   返回后重取凭证 —— 成了会员 c05 闸门会直接放行）。
 class _PaywallNotice extends StatelessWidget {
-  const _PaywallNotice({required this.credential});
+  const _PaywallNotice({
+    required this.credential,
+    required this.busy,
+    required this.onUnlock,
+    required this.onVip,
+    required this.onRecharge,
+  });
 
   final EpisodeCredential credential;
+  final bool busy;
+  final VoidCallback onUnlock;
+  final VoidCallback onVip;
+  final VoidCallback onRecharge;
 
   @override
   Widget build(BuildContext context) {
@@ -679,7 +872,7 @@ class _PaywallNotice extends StatelessWidget {
           ],
           const SizedBox(height: YemeiSpacing.compact),
           const Text(
-            '解锁后会在本条继续播放，不会跳走；付费面板将在后续批次开放。',
+            '解锁后会在本条继续播放，不会跳走。',
             textAlign: TextAlign.center,
             style: TextStyle(
               color: YemeiColors.muted,
@@ -687,7 +880,78 @@ class _PaywallNotice extends StatelessWidget {
               height: 1.5,
             ),
           ),
+          const SizedBox(height: YemeiSpacing.md),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              if (paywall?.vipPlan != null)
+                _PaywallAction(
+                  buttonKey: const Key('feed-paywall-vip'),
+                  label: '开通会员',
+                  onTap: busy ? null : onVip,
+                ),
+              if (paywall != null) ...[
+                const SizedBox(width: YemeiSpacing.xs),
+                _PaywallAction(
+                  buttonKey: const Key('feed-paywall-unlock'),
+                  label: busy ? '解锁中…' : '${paywall.priceCoin} 金币解锁',
+                  primary: true,
+                  onTap: busy ? null : onUnlock,
+                ),
+              ],
+              const SizedBox(width: YemeiSpacing.xs),
+              _PaywallAction(
+                buttonKey: const Key('feed-paywall-recharge'),
+                label: '去充值',
+                onTap: busy ? null : onRecharge,
+              ),
+            ],
+          ),
         ],
+      ),
+    );
+  }
+}
+
+/// 付费卡上的小按钮。
+class _PaywallAction extends StatelessWidget {
+  const _PaywallAction({
+    required this.buttonKey,
+    required this.label,
+    required this.onTap,
+    this.primary = false,
+  });
+
+  final Key buttonKey;
+  final String label;
+  final VoidCallback? onTap;
+  final bool primary;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      key: buttonKey,
+      onTap: onTap,
+      behavior: HitTestBehavior.opaque,
+      child: Container(
+        padding: const EdgeInsets.symmetric(
+          horizontal: YemeiSpacing.compact,
+          vertical: YemeiSpacing.xs,
+        ),
+        decoration: BoxDecoration(
+          color: primary ? YemeiColors.accent : YemeiColors.quiet,
+          borderRadius: BorderRadius.circular(YemeiRadius.control),
+          border: Border.all(
+            color: onTap == null ? YemeiColors.line : Colors.transparent,
+          ),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            color: onTap == null ? YemeiColors.muted : YemeiColors.text,
+            fontSize: YemeiTypography.labelSize,
+          ),
+        ),
       ),
     );
   }
@@ -1018,6 +1282,12 @@ class _GhostButton extends StatelessWidget {
 /// 不写死 0、也不造假（与后端「池空就返回空列表」同一条原则）。见交付报告。
 class _FeedRail extends StatelessWidget {
   const _FeedRail({
+    required this.likeCount,
+    required this.isLiked,
+    required this.commentCount,
+    required this.isFavorite,
+    required this.likeBusy,
+    required this.favoriteBusy,
     required this.onLike,
     required this.onFavorite,
     required this.onComment,
@@ -1025,6 +1295,15 @@ class _FeedRail extends StatelessWidget {
     required this.onMore,
   });
 
+  /// 点赞数（**首个集**的）—— 已显示的 0 是「已知的 0」。
+  final int likeCount;
+
+  /// ⚠️ 三态：`null` = 未知（未登录）→ 未选中态，**不得渲染成「未点赞」的确定态**。
+  final bool? isLiked;
+  final int commentCount;
+  final bool? isFavorite;
+  final bool likeBusy;
+  final bool favoriteBusy;
   final VoidCallback onLike;
   final VoidCallback onFavorite;
   final VoidCallback onComment;
@@ -1039,21 +1318,31 @@ class _FeedRail extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
+          // 点赞（**集维度**，作用于首个集）：稿子 `.rail-btn` 上用**计数**当文案，
+          // `aria-pressed=true` 时图标实心 + 强调色。
           _RailButton(
-            icon: Icons.favorite_border_rounded,
-            label: '点赞',
+            icon: isLiked == true ? Icons.favorite : Icons.favorite_border_rounded,
+            label: formatCount(likeCount),
+            selected: isLiked == true,
+            busy: likeBusy,
             onTap: onLike,
           ),
           const SizedBox(height: YemeiSpacing.compact),
+          // 收藏（**剧维度**）：稿子是文字「收藏」+ 选中态（不显示计数）。
           _RailButton(
-            icon: Icons.bookmark_border_rounded,
+            icon: isFavorite == true
+                ? Icons.bookmark
+                : Icons.bookmark_border_rounded,
             label: '收藏',
+            selected: isFavorite == true,
+            busy: favoriteBusy,
             onTap: onFavorite,
           ),
           const SizedBox(height: YemeiSpacing.compact),
+          // 评论（**首个集**的计数）
           _RailButton(
             icon: Icons.mode_comment_outlined,
-            label: '评论',
+            label: formatCount(commentCount),
             onTap: onComment,
           ),
           const SizedBox(height: YemeiSpacing.compact),
@@ -1079,16 +1368,25 @@ class _RailButton extends StatelessWidget {
     required this.icon,
     required this.label,
     required this.onTap,
+    this.selected = false,
+    this.busy = false,
   });
 
   final IconData icon;
   final String label;
   final VoidCallback onTap;
 
+  /// 选中态（已点赞 / 已收藏）→ 图标实心 + 强调色（稿子 `aria-pressed="true"`）。
+  final bool selected;
+
+  /// 请求在途：压暗并忽略点击（防连点）。
+  final bool busy;
+
   @override
   Widget build(BuildContext context) {
+    final color = selected ? YemeiColors.accentHover : YemeiColors.text;
     return GestureDetector(
-      onTap: onTap,
+      onTap: busy ? null : onTap,
       behavior: HitTestBehavior.opaque,
       child: SizedBox(
         width: YemeiSpacing.xxl + YemeiSpacing.xs,
@@ -1098,14 +1396,15 @@ class _RailButton extends StatelessWidget {
             Icon(
               icon,
               size: YemeiSpacing.lg,
-              color: YemeiColors.text,
+              color: busy ? YemeiColors.muted : color,
             ),
             const SizedBox(height: YemeiSpacing.tight),
             Text(
               label,
-              style: const TextStyle(
-                color: YemeiColors.text,
+              style: TextStyle(
+                color: busy ? YemeiColors.muted : color,
                 fontSize: YemeiTypography.labelSize,
+                fontFeatures: YemeiTypography.monoFeatures,
               ),
             ),
           ],
