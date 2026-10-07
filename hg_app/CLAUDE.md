@@ -14,6 +14,7 @@ dart run build_runner build            # ⚠️ 改了 @JsonSerializable / @Rest
 flutter run                            # 跑在当前选中设备（模拟器/真机）
 flutter run -d chrome                  # ⚠️ 已废弃：D10 决定只做 iOS/Android（web 播不了加密 HLS）
 flutter run --dart-define=API_BASE_URL=http://192.168.1.10:3200   # 指定后端地址（默认见下）
+flutter run --dart-define=PAGE_TAG=false   # 关掉「页面角落显示类名」的角标（debug 默认开，见下）
 flutter run -d <device-id>             # 指定设备，flutter devices 可列 id
 
 flutter analyze                        # 静态检查（当前 0 issue）
@@ -42,7 +43,12 @@ flutter build ios --release            # iOS（需 Xcode；真机安装还要签
   加 `video_player` 已实测**不会**扰动上面那对锁定（它只依赖
   `video_player_platform_interface` / `flutter`，不涉及 analyzer / source_gen）。
 - `lib/core/`：`theme`（夜魅令牌 → `ThemeData`）、`network`（信封拆解 / 拦截器 / Retrofit 接口）、
-  `router`、`storage`、`session`（全局登录态与 20003 统一登出）、`di`（依赖装配）、`widgets`。
+  `router`、`storage`、`session`（全局登录态与 20003 统一登出）、`di`（依赖装配）、`widgets`、
+  `debug`（**页面角标** `PageTagFrame`：debug 运行时在页面角落显示该页类名 + 路由，用于
+  「看到界面 → 定位代码」；`flutter test` 与 release 下恒关，不影响布局）。
+  接入点只有两处：`core/router/app_pages.dart` 的每个 `GetPage`（**新增路由要照抄那层包装**）、
+  `modules/shell/shell_view.dart` 的 4 个 Tab 子视图（**它们不是路由**，不包就看不到各自类名）。
+  回归用例 `test/core/page_tag_test.dart` 会检查漏包。
 - `lib/modules/`：主壳 4 Tab（**推荐 / 剧场 / 榜单 / 我的**，D2 已定）+ **启动页 / 登录 / 注册 / 设置 /
   个人中心 / 意见反馈 / 我的收藏 / 评论面板 / 举报弹窗 / 搜索** —— 全部已接真实接口，**无占位页**。
   批次归属见 `design/od/README.md` 的批次表（B0–B4）。

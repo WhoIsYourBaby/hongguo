@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../../core/debug/page_tag.dart';
 import '../../core/storage/local_store.dart';
 import '../../core/theme/yemei_colors.dart';
 import '../feed/feed_view.dart';
@@ -46,11 +47,14 @@ class MainShellView extends StatelessWidget {
       body: Obx(
         () => IndexedStack(
           index: logic.index.value,
+          // ⚠️ 每个 Tab 子视图都包了一层 `PageTagFrame`（debug 角标）：这 4 个页面
+          // **没有自己的路由**，只在路由层包的话它们会全显示成 `MainShellView`。
+          // 默认左下角；推荐流底部有信息区，所以它单独放到左上（顶部搜索入口在右侧）。
           children: const [
-            FeedView(),
-            TheaterView(),
-            RankingView(),
-            ProfileView(),
+            PageTagFrame(alignment: Alignment.topLeft, child: FeedView()),
+            PageTagFrame(child: TheaterView()),
+            PageTagFrame(child: RankingView()),
+            PageTagFrame(child: ProfileView()),
           ],
         ),
       ),

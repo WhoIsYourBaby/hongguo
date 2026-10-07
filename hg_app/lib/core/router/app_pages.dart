@@ -29,6 +29,7 @@ import '../../modules/interaction/favorites_view.dart';
 import '../../modules/search/search_logic.dart';
 import '../../modules/search/search_view.dart';
 import '../../modules/trade/vip_plans/vip_plans_view.dart';
+import '../debug/page_tag.dart';
 import '../network/account_api.dart';
 import '../network/auth_api.dart';
 import '../network/content_api.dart';
@@ -42,13 +43,19 @@ import 'app_routes.dart';
 /// 路由表 + 每页的依赖绑定（GetX）。
 ///
 /// 纪律：**一页一 Binding**，页面用到的 logic 在这里装配，视图里不 `Get.put` 业务对象。
+///
+/// ⚠️ 每个 `page` 外面都包了一层 `PageTagFrame`：debug 运行（`flutter run`）时在页面
+/// 角落显示该页类名，便于「看到界面 → 定位代码」。它在 `flutter test` 与 release 下
+/// 完全关闭且不产生任何额外布局，见 `core/debug/page_tag.dart`。
+/// **新增路由时照抄这层包装**（`test/core/page_tag_test.dart` 会检查有没有漏包）；
+/// 4 个 Tab 子视图不是路由，它们在 `shell_view.dart` 里各自包了一层。
 class AppPages {
   const AppPages._();
 
   static final pages = <GetPage>[
     GetPage(
       name: AppRoutes.splash,
-      page: () => const SplashView(),
+      page: () => const PageTagFrame(child: SplashView()),
       binding: BindingsBuilder(() {
         // ⚠️ 这里必须用 `Get.put`，**不能**换成 `Get.lazyPut`：
         // 启动页 logic 的唯一入口是 `onReady → boot()`，而 `GetView` 只在视图里
@@ -63,11 +70,11 @@ class AppPages {
     ),
     GetPage(
       name: AppRoutes.shell,
-      page: () => const MainShellView(),
+      page: () => const PageTagFrame(child: MainShellView()),
     ),
     GetPage(
       name: AppRoutes.login,
-      page: () => const LoginView(),
+      page: () => const PageTagFrame(child: LoginView()),
       binding: BindingsBuilder(() {
         Get.lazyPut<LoginLogic>(
           () => LoginLogic(Get.find<AuthApi>(), Get.find<SessionController>()),
@@ -76,7 +83,7 @@ class AppPages {
     ),
     GetPage(
       name: AppRoutes.register,
-      page: () => const RegisterView(),
+      page: () => const PageTagFrame(child: RegisterView()),
       binding: BindingsBuilder(() {
         Get.lazyPut<RegisterLogic>(
           () =>
@@ -86,7 +93,7 @@ class AppPages {
     ),
     GetPage(
       name: AppRoutes.settings,
-      page: () => const SettingsView(),
+      page: () => const PageTagFrame(child: SettingsView()),
       binding: BindingsBuilder(() {
         Get.lazyPut<SettingsLogic>(
           () => SettingsLogic(Get.find<SessionController>()),
@@ -97,7 +104,7 @@ class AppPages {
     // 剧详情：`dramaId` 由 logic 自己从 `Get.parameters['id']` 读，binding 不传参。
     GetPage(
       name: AppRoutes.dramaDetail,
-      page: () => const DramaDetailView(),
+      page: () => const PageTagFrame(child: DramaDetailView()),
       binding: BindingsBuilder(() {
         Get.lazyPut<DramaDetailLogic>(
           () => DramaDetailLogic(Get.find<ContentApi>()),
@@ -109,7 +116,7 @@ class AppPages {
     // `engine` / `isLoggedIn` 走生产默认值（`VideoPlaybackEngine` + `SessionController`）。
     GetPage(
       name: AppRoutes.play,
-      page: () => const PlayPlayerView(),
+      page: () => const PageTagFrame(child: PlayPlayerView()),
       binding: BindingsBuilder(() {
         Get.lazyPut<PlayPlayerLogic>(
           () => PlayPlayerLogic(
@@ -121,7 +128,7 @@ class AppPages {
     ),
     GetPage(
       name: AppRoutes.history,
-      page: () => const PlayHistoryView(),
+      page: () => const PageTagFrame(child: PlayHistoryView()),
       binding: BindingsBuilder(() {
         Get.lazyPut<PlayHistoryLogic>(
           () => PlayHistoryLogic(api: Get.find<PlayApi>()),
@@ -133,7 +140,7 @@ class AppPages {
     //    所以这里没有它的 GetPage（`PlayPlayerLogic` 需要时会自行装配 `PlayPaywallLogic`）。
     GetPage(
       name: AppRoutes.vipPlans,
-      page: () => const VipPlansView(),
+      page: () => const PageTagFrame(child: VipPlansView()),
       binding: BindingsBuilder(() {
         Get.lazyPut<VipPlansLogic>(
           () => VipPlansLogic(
@@ -147,21 +154,21 @@ class AppPages {
     ),
     GetPage(
       name: AppRoutes.coinRecharge,
-      page: () => const CoinRechargeView(),
+      page: () => const PageTagFrame(child: CoinRechargeView()),
       binding: BindingsBuilder(() {
         Get.lazyPut<CoinRechargeLogic>(() => CoinRechargeLogic(Get.find<TradeApi>()));
       }),
     ),
     GetPage(
       name: AppRoutes.wallet,
-      page: () => const CoinWalletView(),
+      page: () => const PageTagFrame(child: CoinWalletView()),
       binding: BindingsBuilder(() {
         Get.lazyPut<CoinWalletLogic>(() => CoinWalletLogic(Get.find<TradeApi>()));
       }),
     ),
     GetPage(
       name: AppRoutes.orders,
-      page: () => const OrderListView(),
+      page: () => const PageTagFrame(child: OrderListView()),
       binding: BindingsBuilder(() {
         Get.lazyPut<OrderListLogic>(
           () => OrderListLogic(
@@ -178,7 +185,7 @@ class AppPages {
     // token 失效时由统一登出直接跳登录（页面自身也带未登录态兜底）。
     GetPage(
       name: AppRoutes.feedback,
-      page: () => const FeedbackView(),
+      page: () => const PageTagFrame(child: FeedbackView()),
       binding: BindingsBuilder(() {
         Get.lazyPut<FeedbackLogic>(
           () => FeedbackLogic(Get.find<AccountApi>(), Get.find<SessionController>()),
@@ -189,7 +196,7 @@ class AppPages {
     // 所以**不**进 `requiresLoginRoutes`。剧场页顶栏的搜索按钮已带守卫，登记后自动生效。
     GetPage(
       name: AppRoutes.search,
-      page: () => const SearchView(),
+      page: () => const PageTagFrame(child: SearchView()),
       binding: BindingsBuilder(() {
         Get.lazyPut<SearchLogic>(
           () => SearchLogic(Get.find<SearchApi>(), Get.find<SessionController>()),
@@ -200,7 +207,7 @@ class AppPages {
     // 由播放页与剧详情页直接调用。
     GetPage(
       name: AppRoutes.favorites,
-      page: () => const FavoritesView(),
+      page: () => const PageTagFrame(child: FavoritesView()),
       binding: BindingsBuilder(() {
         Get.lazyPut<FavoritesLogic>(
           () => FavoritesLogic(api: Get.find<InteractionApi>()),
