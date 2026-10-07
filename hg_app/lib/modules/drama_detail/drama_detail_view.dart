@@ -31,7 +31,9 @@ import 'drama_detail_state.dart';
 /// - **三态 `isFavorite`**（规格 `:25`）：`null` = 未登录/未知 → 按钮按「未收藏默认态」渲染，
 ///   **绝不显示已收藏**；点击**先走登录流程**（规格 `:124`）；
 /// - 切换后用**服务端返回的 `favorited`** 更新（不做本地取反）；
-/// - `DramaDetail` **没有 `favoriteCount` 字段** → 按钮上**不显示数字**（接口没给，不编）。
+/// - 收藏数取 `state.favoriteCount`：**动作后**用 c06 响应的值，**动作前**回落
+///   `DramaDetail.favoriteCount`（c03 详情）。两处缺一不可 —— 只认 c06 的话，
+///   用户一进页面就永远看不到数字。
 ///
 /// ## 其它
 /// - 播放页属 B2：`/play` 由路由守卫兜底（未登记时给提示，不落 `/notfound`）。
@@ -943,6 +945,8 @@ class _CtaBar extends StatelessWidget {
     // ⚠️ 三态：null = 未登录/未知 → 只按「未收藏」默认态渲染，**绝不显示已收藏**
     final favorited = state.isFavorite == true;
     final favoriteBusy = state.favoriteSubmitting.value;
+    // 收藏数：动作后以 c06 响应为准，动作前用 c03 详情的初值（详情没加载完时为 null → 不显示数字）
+    final favoriteCount = state.favoriteCount;
     return Container(
       padding: EdgeInsets.fromLTRB(
         YemeiSpacing.md,
@@ -977,6 +981,7 @@ class _CtaBar extends StatelessWidget {
                   child: _FavoriteButton(
                     favorited: favorited,
                     busy: favoriteBusy,
+                    count: favoriteCount,
                     onTap: logic.toggleFavorite,
                   ),
                 )
@@ -984,6 +989,7 @@ class _CtaBar extends StatelessWidget {
                 _FavoriteButton(
                   favorited: favorited,
                   busy: favoriteBusy,
+                  count: favoriteCount,
                   onTap: logic.toggleFavorite,
                 ),
                 const SizedBox(width: YemeiSpacing.roomy),
@@ -1020,23 +1026,29 @@ class _CtaBar extends StatelessWidget {
 
 /// 收藏按钮（稿子 `.fav-btn`：描边 + 心形；已收藏时酒红描边 + 实心）。
 ///
-/// ⚠️ 稿子按钮上还有一个收藏数（`.fav-count`），但 `DramaDetail` **没有 `favoriteCount`
-/// 字段**（只有 `isFavorite`）→ 数字无法渲染，已写入交付报告。
+/// 稿子的 `.fav-count`（收藏数）来自 **c03 详情的 `favoriteCount`**，而不是 c06 ——
+/// c06 的收藏接口**只在动作之后**才回计数，光靠它进页面时永远没有数字。
 class _FavoriteButton extends StatelessWidget {
   const _FavoriteButton({
     required this.favorited,
     required this.onTap,
+    this.count,
     this.busy = false,
   });
 
   final bool favorited;
   final VoidCallback onTap;
 
+  /// 整剧收藏总数。`null` = 详情尚未加载出来 → **不显示数字**
+  /// （**不要**用 `?? 0` 顶上，那会显示成「0 人收藏」）。
+  final int? count;
+
   /// 请求在途（防连点：按钮置灰）。
   final bool busy;
 
   @override
   Widget build(BuildContext context) {
+    final count = this.count;
     return OutlinedButton(
       key: const Key('detail-favorite'),
       onPressed: busy ? null : onTap,
@@ -1060,6 +1072,21 @@ class _FavoriteButton extends StatelessWidget {
           ),
           const SizedBox(width: YemeiSpacing.snug + 1),
           Text(favorited ? '已收藏' : '收藏'),
+          if (count != null) ...[
+            const SizedBox(width: YemeiSpacing.snug),
+            Text(
+              // ⚠️ 用**本页**的 `_formatCount`，不要用 play 模块的 `formatCount`：
+              //    两份实现**故意不同**，各自逐字对齐自己的 OD 稿
+              //    （本页稿 `content_drama_detail.html:698`：亿 `toFixed(2)`、万 `toFixed(1)`、无空格；
+              //     play / ranking 的稿各有各的写法，见各自文件注释）。
+              _formatCount(count),
+              key: const Key('detail-favorite-count'),
+              style: const TextStyle(
+                fontSize: 12,
+                color: YemeiColors.silver,
+              ),
+            ),
+          ],
         ],
       ),
     );

@@ -157,7 +157,7 @@ class DramaDetailLogic extends GetxController {
           ? (await api.unfavorite(dramaId)).unwrap()
           : (await api.favorite({'dramaId': dramaId})).unwrap();
       state.favoriteOverride.value = result.favorited; // 服务端说了算
-      state.favoriteCount.value = result.favoriteCount;
+      state.favoriteCountOverride.value = result.favoriteCount;
       _toast(result.favorited ? '已收藏' : '已取消收藏', state.detail.value?.title ?? '');
     } on BizException catch (e) {
       if (e.code == ErrorCode.unauthorized || e.code == ErrorCode.accountDisabled) {

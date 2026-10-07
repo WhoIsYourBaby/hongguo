@@ -68,25 +68,54 @@ class PlayPlayerState {
 
   // ── 轻互动（c06 写接口）──
   //
-  // ⚠️ **初值只信服务端**：
-  // - `isFavorite` 的初值来自 **c03 详情**（`DramaDetail.isFavorite`，三态：
-  //   `null` = 未登录/未知 → 图标按未选中渲染，但**不假装 false**）；
-  // - `isLiked` **没有初值来源**（c03/c05 都不吐点赞态）→ 首帧 `null`，只影响图标选中态；
-  // - `likeCount` 未操作过时用 `currentEpisode.likeCount`（c03 详情里有，**不是编的**）；
-  // - `favoriteCount` **只有 c06 写接口会返回**（c03 详情没有这个字段）→ 未操作过为 `null`，
-  //   界面就不显示数字（规格 `:80` 提到它，但接口没给，不编）。
+  // ⚠️ **一律「写接口覆盖值 ?? 详情初值」**，与剧详情页的 `isFavorite` 同一个模式：
+  //   写接口只在**动作之后**才回状态，所以初值必须来自详情，否则用户一进页面
+  //   看到的就是「未点赞 / 未收藏」。
+  // - `isLiked`   ← c03 详情的 `episodes[].isLiked`（**集维度**，随当前集自动跟随）
+  // - `likeCount` ← c03 详情的 `episodes[].likeCount`（同上）
+  // - `isFavorite` / `favoriteCount` ← c03 详情的 `DramaDetail`（**剧维度**，不随换集变）
+  //
+  // ⚠️ 三个 `*Override` 是**写接口的返回值**，只在 `_loadEpisodes` 与换集时清空 ——
+  //   换集必须清 `isLiked`/`likeCount`（属上一集），**不能清** `isFavorite`/`favoriteCount`
+  //   （剧维度，换集不变）。
 
-  /// 本集是否已点赞（集维度）。`null` = 未知。
-  final isLiked = RxnBool();
+  /// 点赞动作**之后** c06 返回的点赞态。
+  final isLikedOverride = RxnBool();
 
-  /// 点赞数 —— c06 写接口返回的**变更后**计数优先（规格 `:27`）。
-  final likeCount = RxnInt();
+  /// 点赞动作**之后** c06 返回的**变更后**计数（规格 `:27`：直接用于更新 UI）。
+  final likeCountOverride = RxnInt();
 
-  /// 是否已收藏（**剧维度** —— 播放器里收藏的也是整部剧）。
-  final isFavorite = RxnBool();
+  /// 收藏动作**之后** c06 返回的收藏态。
+  final favoriteOverride = RxnBool();
 
-  /// 整剧收藏数（只有 c06 写接口会给）。
-  final favoriteCount = RxnInt();
+  /// 收藏动作**之后** c06 返回的整剧收藏数。
+  final favoriteCountOverride = RxnInt();
+
+  /// 详情带来的**剧维度**初值 —— 换集时**不清**（收藏是整部剧，不是这一集）。
+  final dramaIsFavorite = RxnBool();
+  final dramaFavoriteCount = RxnInt();
+
+  /// 本集是否已点赞。`null` = 未登录/未知（**不得当 `false` 渲染成「未点赞」**）。
+  ///
+  /// 初值来自 c03 详情里该集的 `isLiked` —— 这是点赞态**唯一**能在动作之前取到的
+  /// 来源（c06 的写接口只在动作后才回 `liked`）。写成 getter 而不是手动播种，
+  /// 是为了让它在**换集后自动跟随** `currentEpisode`。
+  bool? get isLiked => isLikedOverride.value ?? currentEpisode?.isLiked;
+
+  /// 点赞数：动作后用 c06 的变更后计数，动作前用 c03 详情的**该集**计数
+  /// （详情里就有，不是编的）。
+  int? get likeCount => likeCountOverride.value ?? currentEpisode?.likeCount;
+
+  /// 是否已收藏（**剧维度**）。三态：`null` = 未登录/未知。
+  bool? get isFavorite => favoriteOverride.value ?? dramaIsFavorite.value;
+
+  /// 整剧收藏数：动作后用 c06 的返回值，动作前用 c03 详情的初值。
+  ///
+  /// ⚠️ `DramaDetail.favoriteCount` **恒为整数、无 `null`**（与 `isFavorite` 不同）；
+  /// 这里的 `null` 只可能是「详情还没加载出来」→ 界面不显示数字，
+  /// **不要**用 `?? 0` 顶上（会显示成「0 人收藏」）。
+  int? get favoriteCount =>
+      favoriteCountOverride.value ?? dramaFavoriteCount.value;
 
   /// 点赞 / 收藏请求在途（防连点）。
   final likeSubmitting = false.obs;

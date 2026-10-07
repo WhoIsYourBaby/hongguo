@@ -163,6 +163,9 @@ EpisodeItem epFixture({
   int durationMs = 49680,
   bool isFree = false,
   bool canPlay = false,
+  int likeCount = 0,
+  int commentCount = 0,
+  bool? isLiked,
 }) => EpisodeItem(
   id: id,
   epNo: epNo,
@@ -170,6 +173,9 @@ EpisodeItem epFixture({
   durationMs: durationMs,
   isFree: isFree,
   canPlay: canPlay,
+  likeCount: likeCount,
+  commentCount: commentCount,
+  isLiked: isLiked,
 );
 
 /// 剧详情夹具。
@@ -189,6 +195,7 @@ DramaDetail detailFixture({
   int episodePriceCoin = 38,
   FinishStatus? finishStatus = FinishStatus.ongoing,
   int playCount = 32,
+  int favoriteCount = 320,
   bool? isFavorite,
   int? resumeEpisodeId,
   int? resumeProgressMs,
@@ -206,6 +213,7 @@ DramaDetail detailFixture({
   episodePriceCoin: episodePriceCoin,
   finishStatus: finishStatus,
   playCount: playCount,
+  favoriteCount: favoriteCount,
   isFavorite: isFavorite,
   resumeEpisodeId: resumeEpisodeId,
   resumeProgressMs: resumeProgressMs,

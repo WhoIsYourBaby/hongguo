@@ -83,6 +83,7 @@ EpisodeItem _$EpisodeItemFromJson(Map<String, dynamic> json) => EpisodeItem(
   isFree: json['isFree'] as bool? ?? false,
   likeCount: (json['likeCount'] as num?)?.toInt() ?? 0,
   commentCount: (json['commentCount'] as num?)?.toInt() ?? 0,
+  isLiked: json['isLiked'] as bool?,
   canPlay: json['canPlay'] as bool? ?? false,
 );
 
@@ -95,6 +96,7 @@ Map<String, dynamic> _$EpisodeItemToJson(EpisodeItem instance) =>
       'isFree': instance.isFree,
       'likeCount': instance.likeCount,
       'commentCount': instance.commentCount,
+      'isLiked': instance.isLiked,
       'canPlay': instance.canPlay,
     };
 
@@ -118,6 +120,7 @@ DramaDetail _$DramaDetailFromJson(Map<String, dynamic> json) => DramaDetail(
     json['finishStatus'],
   ),
   playCount: (json['playCount'] as num?)?.toInt() ?? 0,
+  favoriteCount: (json['favoriteCount'] as num?)?.toInt() ?? 0,
   isFavorite: json['isFavorite'] as bool?,
   creatorName: json['creatorName'] as String?,
   resumeEpisodeId: (json['resumeEpisodeId'] as num?)?.toInt(),
@@ -143,6 +146,7 @@ Map<String, dynamic> _$DramaDetailToJson(DramaDetail instance) =>
       'episodePriceCoin': instance.episodePriceCoin,
       'finishStatus': _$FinishStatusEnumMap[instance.finishStatus],
       'playCount': instance.playCount,
+      'favoriteCount': instance.favoriteCount,
       'isFavorite': instance.isFavorite,
       'creatorName': instance.creatorName,
       'resumeEpisodeId': instance.resumeEpisodeId,

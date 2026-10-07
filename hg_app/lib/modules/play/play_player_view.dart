@@ -284,26 +284,24 @@ class _PlayPlayerViewState extends State<PlayPlayerView>
       bottom: 122,
       child: Column(
         children: [
-          // 点赞（集维度）：选中态由 c06 写接口的响应回显（`isLiked` 无初值来源 → 首帧未选中）；
-          // 计数优先用服务端返回的变更后计数，未操作过则用 c03 里该集的 `likeCount`（不编数）。
+          // 点赞（集维度）：初值来自 c03 详情里**该集**的 `isLiked`，动作后由 c06 响应覆盖。
+          // 计数同理：动作后用 c06 的变更后计数，动作前用该集的 `likeCount`（不编数）。
           _RailButton(
             buttonKey: const Key('play-rail-like'),
-            icon: state.isLiked.value == true ? Icons.favorite : Icons.favorite_border,
-            selected: state.isLiked.value == true,
-            label: state.likeCount.value != null
-                ? formatCount(state.likeCount.value!)
-                : (episode == null ? null : formatCount(episode.likeCount)),
+            icon: state.isLiked == true ? Icons.favorite : Icons.favorite_border,
+            selected: state.isLiked == true,
+            label: state.likeCount == null ? null : formatCount(state.likeCount!),
             onTap: _logic.tapLike,
           ),
-          // 收藏（**剧维度**）：初值来自 c03 详情的三态 `isFavorite`（null 不得当 false）。
-          // ⚠️ `favoriteCount` 只有 c06 写接口会返回（c03 详情没有该字段）→ 未操作过不显示数字。
+          // 收藏（**剧维度**）：初值来自 c03 详情的三态 `isFavorite`（null 不得当 false）
+          // 与整剧 `favoriteCount`；动作后由 c06 响应覆盖。
           _RailButton(
             buttonKey: const Key('play-rail-favorite'),
-            icon: state.isFavorite.value == true ? Icons.star : Icons.star_border,
-            selected: state.isFavorite.value == true,
-            label: state.favoriteCount.value == null
+            icon: state.isFavorite == true ? Icons.star : Icons.star_border,
+            selected: state.isFavorite == true,
+            label: state.favoriteCount == null
                 ? null
-                : formatCount(state.favoriteCount.value!),
+                : formatCount(state.favoriteCount!),
             onTap: _logic.tapFavorite,
           ),
           _RailButton(

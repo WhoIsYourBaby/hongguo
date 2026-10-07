@@ -139,6 +139,7 @@ class EpisodeItem {
     this.isFree = false,
     this.likeCount = 0,
     this.commentCount = 0,
+    this.isLiked,
     this.canPlay = false,
   });
 
@@ -149,6 +150,17 @@ class EpisodeItem {
   final bool isFree;
   final int likeCount;
   final int commentCount;
+
+  /// 当前用户**是否点过赞这一集**。**未登录为 `null`**（不是 `false`）。
+  ///
+  /// ⚠️ 与 [likeCount] 是**两个字段，不要合并**：那个是所有人可见的社会证明
+  /// （恒为整数），这个是当前用户的私有状态（有 `null` 语义）。
+  ///
+  /// ⚠️ **点赞态的初值只能来自这里**：点赞是集维度，而 c06 的写接口**只在动作之后**
+  /// 才回 `liked` —— 播放页刷新后若不消费本字段，用户明明赞过、图标却显示未选中，
+  /// 想取消要点两下。详情里的剧集列表是唯一能在动作之前给出初值的地方。
+  /// **不要**把 `null` 当成「未点赞」渲染（那会把「没登录」显示成「没赞过」）。
+  final bool? isLiked;
 
   /// 服务端判定，客户端只信它（锁标记也只看它）。
   final bool canPlay;
@@ -176,6 +188,7 @@ class DramaDetail {
     this.episodePriceCoin = 0,
     this.finishStatus,
     this.playCount = 0,
+    this.favoriteCount = 0,
     this.isFavorite,
     this.creatorName,
     this.resumeEpisodeId,
@@ -197,6 +210,19 @@ class DramaDetail {
   final int episodePriceCoin;
   final FinishStatus? finishStatus;
   final int playCount;
+
+  /// **整剧的收藏总数**（`drama.favorite_count`）—— 与剧卡片 `DramaCard.favoriteCount`
+  /// **同源同值**。
+  ///
+  /// ⚠️ 与 [isFavorite] 是**两个字段，不要合并**：这个所有人看得见（社会证明），
+  /// 那个是「当前用户收没收藏」。
+  ///
+  /// ⚠️ **详情页在收藏动作发生之前也要显示数字，而 c06 的收藏接口只在动作之后
+  /// 才回 `favoriteCount` —— 初始值只能来自这里。** 不消费它，收藏数就永远显示不出来。
+  ///
+  /// ⚠️ **恒为整数、无 `null`**（`null` 语义只属于 [isFavorite]；把它的 `null`
+  /// 当成 0 渲染会把「没登录」显示成「0 人收藏」）。
+  final int favoriteCount;
 
   /// ⚠️ **未登录时是 `null`，不是 `false`** —— 三态：null 未知 / true 已收藏 / false 未收藏。
   final bool? isFavorite;

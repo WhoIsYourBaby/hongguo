@@ -95,7 +95,7 @@ void main() {
       expect(api.unfavoriteCalls, [4485], reason: '收藏是剧维度，传剧 id');
       expect(api.favoriteCalls, isEmpty);
       expect(logic.state.isFavorite, isFalse, reason: '用服务端返回的 favorited 更新');
-      expect(logic.state.favoriteCount.value, 320);
+      expect(logic.state.favoriteCountOverride.value, 320);
     });
 
     test('⚠️ `isFavorite == false` → 点击是**收藏**；用服务端返回的 favorited 更新', () async {
@@ -109,7 +109,7 @@ void main() {
 
       expect(api.favoriteCalls, [4485]);
       expect(logic.state.isFavorite, isTrue);
-      expect(logic.state.favoriteCount.value, 321);
+      expect(logic.state.favoriteCountOverride.value, 321);
     });
 
     test('⚠️ `isFavorite == null`（未登录/未知）→ **不发请求**，状态保持 null', () async {
@@ -165,7 +165,7 @@ void main() {
       await logic.toggleFavorite();
 
       expect(logic.state.isFavorite, isFalse, reason: '失败不得假装已收藏');
-      expect(logic.state.favoriteCount.value, isNull);
+      expect(logic.state.favoriteCountOverride.value, isNull);
     });
 
     test('⚠️ 重新加载详情 → 丢掉本地覆盖（回到以服务端三态为准）', () async {
@@ -249,6 +249,88 @@ void main() {
       expect(find.text('登录页占位'), findsOneWidget, reason: '规格 :124「点击收藏时先走登录流程」');
       expect(interaction.favoriteCalls, isEmpty);
       expect(interaction.unfavoriteCalls, isEmpty);
+    });
+  });
+
+  // ══════════════════════════════════════════════════════════════════════════
+  // 收藏数（稿子 `.fav-count`）—— 根治「剧详情收藏数字显示不出来」
+  //
+  // 修复前：App 的 `DramaDetail` 模型**没声明** `favoriteCount`（服务端 `DramaDetailVo`
+  // 一直在返回它）→ 字段在反序列化时被丢掉，数字永远渲染不出来。
+  // ══════════════════════════════════════════════════════════════════════════
+  group('收藏数（`.fav-count`）', () {
+    testWidgets('⚠️ 动作**之前**就显示服务端给的收藏数（来自 c03 详情，不是 c06）', (tester) async {
+      final interaction = FakeInteractionApi();
+      await pumpDetail(
+        tester,
+        content: FakeContentApi(
+          onDetail: (_) async => ok(detailFixture(favoriteCount: 320)),
+        ),
+        interaction: interaction,
+      );
+
+      expect(find.byKey(const Key('detail-favorite-count')), findsOneWidget);
+      expect(find.text('320'), findsOneWidget);
+    });
+
+    testWidgets('⚠️ 收藏动作**之后**用 c06 响应里的变更后计数覆盖', (tester) async {
+      final interaction = FakeInteractionApi(
+        onFavorite: (_) async =>
+            ok(const FavoriteState(favorited: true, favoriteCount: 321)),
+      );
+      await pumpDetail(
+        tester,
+        content: FakeContentApi(
+          // ⚠️ 必须给**已知**的 `false`：`null` 表示「未登录/未知」，
+          //    `toggleFavorite` 会先走登录（规格 `:124`），压根不会发接口。
+          onDetail: (_) async =>
+              ok(detailFixture(isFavorite: false, favoriteCount: 320)),
+        ),
+        interaction: interaction,
+      );
+      expect(find.text('320'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('detail-favorite')));
+      await tester.pumpAndSettle();
+
+      expect(interaction.favoriteCalls, [4485], reason: '先确认动作真的发出去了');
+      expect(find.text('321'), findsOneWidget, reason: '服务端说了算，不本地 +1');
+
+      // 清掉 GetX snackbar 的定时器
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('⚠️ 大数按**本页稿**的格式折「万」（`content_drama_detail.html:698`）', (tester) async {
+      final interaction = FakeInteractionApi();
+      await pumpDetail(
+        tester,
+        content: FakeContentApi(
+          onDetail: (_) async => ok(detailFixture(favoriteCount: 34000)),
+        ),
+        interaction: interaction,
+      );
+
+      // ⚠️ 本页稿是 `toFixed(1)` → `3.4万`；ranking 稿是 `round` → `3万`、play 稿只有「万」。
+      //    三份**故意不同**（各自逐字对齐自己的 OD 稿），所以这里断言的是**本页**口径。
+      expect(find.text('3.4万'), findsOneWidget);
+    });
+
+    testWidgets('详情拉取失败 → **不显示数字**，也不显示「0」', (tester) async {
+      final interaction = FakeInteractionApi();
+      await pumpDetail(
+        tester,
+        content: FakeContentApi(
+          onDetail: (_) async => throw BizException(code: 90002, message: '炸'),
+        ),
+        interaction: interaction,
+      );
+
+      expect(
+        find.byKey(const Key('detail-favorite-count')),
+        findsNothing,
+        reason: '拿不到计数就不显示 —— 绝不能 `?? 0` 变成「0 人收藏」',
+      );
     });
   });
 }

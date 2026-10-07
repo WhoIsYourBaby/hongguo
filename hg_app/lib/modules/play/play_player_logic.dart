@@ -473,14 +473,14 @@ class PlayPlayerLogic extends GetxController {
       _toast('提示', '互动服务未就绪');
       return;
     }
-    final unliking = state.isLiked.value == true;
+    final unliking = state.isLiked == true;
     state.likeSubmitting.value = true;
     try {
       final result = unliking
           ? (await api.unlike(episodeId)).unwrap()
           : (await api.like({'episodeId': episodeId})).unwrap();
-      state.isLiked.value = result.liked;
-      state.likeCount.value = result.likeCount; // 服务端计数（变更后）
+      state.isLikedOverride.value = result.liked;
+      state.likeCountOverride.value = result.likeCount; // 服务端计数（变更后）
     } on BizException catch (e) {
       if (_isAuthError(e.code)) {
         _askLogin('点赞');
@@ -509,14 +509,14 @@ class PlayPlayerLogic extends GetxController {
       _toast('提示', '互动服务未就绪');
       return;
     }
-    final unfavoriting = state.isFavorite.value == true;
+    final unfavoriting = state.isFavorite == true;
     state.favoriteSubmitting.value = true;
     try {
       final result = unfavoriting
           ? (await api.unfavorite(dramaId)).unwrap()
           : (await api.favorite({'dramaId': dramaId})).unwrap();
-      state.isFavorite.value = result.favorited;
-      state.favoriteCount.value = result.favoriteCount;
+      state.favoriteOverride.value = result.favorited;
+      state.favoriteCountOverride.value = result.favoriteCount;
       _toast(result.favorited ? '已收藏' : '已取消收藏', state.dramaTitle.value);
     } on BizException catch (e) {
       if (_isAuthError(e.code)) {
@@ -544,12 +544,14 @@ class PlayPlayerLogic extends GetxController {
       _askLogin('评论');
       return;
     }
-    // `commentCount` 传 null：c03 的 `EpisodeItem` **没有**这个字段
-    // （集计数在 `drama_episode`，详情接口没吐）——面板按「拿不到就不显示条数」处理，
-    // **不要**在这里编一个数。
+    // ⚠️ `commentCount` **要给**：c03 详情的剧集元素里就有这个字段
+    //    （`DramaEpisodeVo.commentCount`）。我上一版曾误认为它没有、传了 `null`，
+    //    导致面板头部白丢一个计数 —— 已更正。
+    final episode = state.currentEpisode;
     showCommentSheet(
       episodeId: episodeId,
-      episodeNo: state.currentEpisode?.epNo,
+      episodeNo: episode?.epNo,
+      commentCount: episode?.commentCount,
     );
   }
 
@@ -864,13 +866,14 @@ class PlayPlayerLogic extends GetxController {
 
   // ══════════════════════════ 内部：剧集列表 / 下一集预取 ══════════════════════════
 
-  /// 换集：清掉「上一集」的点赞态与计数。
+  /// 换集：清掉**上一集**的点赞态与计数（**剧维度**的收藏绝不动 —— 收藏是整部剧）。
   ///
-  /// `isLiked` **没有初值来源**（c03/c05 都不吐点赞态）→ 置 `null`（未知，图标回未选中）；
-  /// `likeCount` 置 `null` → 视图回落到 c03 详情里**该集**的 `EpisodeItem.likeCount`。
+  /// ⚠️ 只清 `*Override`（写接口的返回值），**不清详情初值** ——
+  /// `isLiked` / `likeCount` 是跟随 `currentEpisode` 的 getter，
+  /// 清掉覆盖值后会自动回落到**新那一集**的详情值。
   void _resetEpisodeInteraction() {
-    state.isLiked.value = null;
-    state.likeCount.value = null;
+    state.isLikedOverride.value = null;
+    state.likeCountOverride.value = null;
   }
 
   Future<void> _loadEpisodes() async {
@@ -885,8 +888,10 @@ class PlayPlayerLogic extends GetxController {
       state.episodePriceCoin.value = detail.episodePriceCoin;
       // ⚠️ 集数一律以数组长度为准（`totalEpisodes` 可能更大，绝不补空位）
       state.episodes.assignAll(detail.episodes);
-      // 收藏态初值：c03 详情给的**三态** `isFavorite`（null = 未登录/未知）
-      state.isFavorite.value = detail.isFavorite;
+      // 收藏是**剧维度**的初值：三态 `isFavorite`（null = 未登录/未知）+ 整剧收藏数
+      // （`favoriteCount` **恒为整数、无 null** —— 详情页动作前也要显示数字，只能来自这里）
+      state.dramaIsFavorite.value = detail.isFavorite;
+      state.dramaFavoriteCount.value = detail.favoriteCount;
     } catch (e) {
       state.episodesError.value = describeError(e);
     } finally {
