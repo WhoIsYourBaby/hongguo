@@ -134,10 +134,16 @@ class VideoPlayerFeedPlayer implements FeedPlayer {
     }
     final size = value.size;
     if (size.width <= 0 || size.height <= 0) return const SizedBox.shrink();
-    // 竖屏沉浸式：**铺满并裁剪**（`object-fit: cover` 的等价物），不是 contain。
+    // 竖屏沉浸式：**等比缩放，画面完整可见**（`object-fit: contain` 的等价物）——
+    // 不裁切、不拉伸。比例与页面不一致时上下留黑边，stage 底色就是 `YemeiColors.ink`，
+    // 黑边与背景同色，不额外画框。
+    //
+    // ⚠️ 产品口径：**完整显示优先于铺满**。9:16 片源在长屏手机上按 `cover` 铺满会
+    //    左右各裁约 6%，贴边的字幕/关键信息会被切掉。这是相对视觉稿
+    //    `design/od/feed_home.html` 的 `.media { object-fit:cover }` 的**已知偏差**，
+    //    取舍清单记在 `feed_view.dart` 的类注释里。改回铺满前先确认口径。
     return FittedBox(
-      fit: BoxFit.cover,
-      clipBehavior: Clip.hardEdge,
+      fit: BoxFit.contain,
       child: SizedBox(
         width: size.width,
         height: size.height,
