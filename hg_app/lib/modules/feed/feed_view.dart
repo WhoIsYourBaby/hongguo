@@ -706,18 +706,25 @@ class _FeedStage extends StatelessWidget {
               onRecharge: onPaywallRecharge,
             ),
           )
+        // ⚠️ 纯展示的徽标/提示必须 `IgnorePointer`：它们正压在画面中心，
+        //    `RenderParagraph.hitTestSelf` 为 true（文字会吃掉点击），
+        //    不忽略指针就会出现「点画面没反应」——尤其是播完后那句
+        //    「已看完，上滑可换下一部」，正好挡住"点画面重播"。
+        //    错误卡与付费卡**不包**：里面有「重试该条 / 金币解锁」按钮。
         else if (isCurrent && buffering)
-          const Center(child: _StageBadge(label: '缓冲中…', spinner: true))
+          const IgnorePointer(
+            child: Center(child: _StageBadge(label: '缓冲中…', spinner: true)),
+          )
         else if (isCurrent && stageBadge.isNotEmpty)
-          Center(child: _StageBadge(label: stageBadge)),
+          IgnorePointer(child: Center(child: _StageBadge(label: stageBadge))),
 
-        // ⑤ 上滑提示（仅首条、未被消耗）
+        // ⑤ 上滑提示（仅首条、未被消耗）—— 同样是纯提示，不吃点击
         if (showSwipeHint)
           const Positioned(
             left: 0,
             right: 0,
             bottom: YemeiSpacing.cozy,
-            child: _SwipeHint(),
+            child: IgnorePointer(child: _SwipeHint()),
           ),
 
         // ⑥ 信息区（稿子 `bottom: tabbar(64)+36` → body 内 36，收敛到刻度 32）
@@ -1143,7 +1150,7 @@ class _ItemErrorCard extends StatelessWidget {
   }
 }
 
-/// 信息区（`.feed-info`）：眉标 / 标题 / 简介 / 标签 / 续播提示 / 两个动作。
+/// 信息区（`.feed-info`）：眉标 / 标题 / 简介 / 标签 / 免费集数提示 / 两个动作。
 class _FeedInfo extends StatelessWidget {
   const _FeedInfo({
     required this.item,
@@ -1165,28 +1172,17 @@ class _FeedInfo extends StatelessWidget {
   final VoidCallback onToggleDesc;
   final VoidCallback onDetail;
 
-  /// 「第 N 集 / 共 M 集」：集号优先取当前凭证（续播/剧内连播后它会变），否则按第 1 集。
+  /// 「第 N 集 / 共 M 集」：集号优先取当前凭证（剧内连播后它会变），否则按第 1 集。
   String get _episodeLabel {
     final ep = epNo ?? credential?.epNo ?? 1;
     final total = item.totalEpisodes;
     return total > 0 ? '第 $ep 集 / 共 $total 集' : '第 $ep 集';
   }
 
-  /// 续播提示。⚠️ c04 只给 `resumeEpisodeId`（集 **id**）与毫秒进度，
-  /// **不给集号、也不给该集时长**；所以百分比要等这一集的凭证回来
-  /// （凭证里有 `epNo` / `durationMs`）才算得出来 —— 没回来时给中性文案，**不编造数字**。
-  String get _resumeLabel {
-    if (!item.hasResume) return '前 ${item.freeEpisodeCount} 集免费';
-    final ms = item.resumeProgressMs ?? 0;
-    final current = credential;
-    if (current != null &&
-        current.episodeId == item.resumeEpisodeId &&
-        current.durationMs > 0) {
-      final percent = ((ms / current.durationMs) * 100).clamp(0, 100).round();
-      return '上次看到第 ${current.epNo} 集，从 $percent% 继续';
-    }
-    return '继续上次观看';
-  }
+  /// 信息区那行小字。⚠️ **推荐流不消费观看记录**（产品口径，2026-10）：续播只能由
+  /// 剧详情「继续观看」/ 观看历史显式触发，所以这里**不再显示「上次看到第 N 集，从 X% 继续」**
+  /// —— 推荐流一律从第 1 集 0 秒起播，提示改为按契约给的免费集数（真数据，不编造）。
+  String get _freeEpisodesLabel => '前 ${item.freeEpisodeCount} 集免费';
 
   @override
   Widget build(BuildContext context) {
@@ -1255,7 +1251,7 @@ class _FeedInfo extends StatelessWidget {
           ),
           const SizedBox(height: YemeiSpacing.xs),
           Text(
-            _resumeLabel,
+            _freeEpisodesLabel,
             style: const TextStyle(
               color: YemeiColors.muted,
               fontSize: YemeiTypography.captionSize,

@@ -80,7 +80,7 @@ page_structure:
   - id: "info_panel"
     purpose: "剧信息与上下文"
     visibility: "控制层显示时，或常驻（依设计系统）"
-    required_content: ["剧名", "简介摘要（可展开）", "当前集号 / 总集数", "连载状态", "续播提示（有 resumeEpisodeId 时）", "进入剧详情的入口（可选）"]
+    required_content: ["剧名", "简介摘要（可展开）", "当前集号 / 总集数", "连载状态", "免费集数提示（`freeEpisodeCount`；**不显示续播提示**——本页不消费观看记录）", "进入剧详情的入口（可选）"]
     required_actions: ["展开简介", "进入剧详情（可选）"]
   - id: "side_actions"
     purpose: "轻互动"
@@ -114,7 +114,11 @@ states:
     required_behavior: ["展示占位（封面或品牌页），不白屏", "先请求 feed 第一页，再对第 1 条取凭证"]
   - id: "ready_playing"
     trigger: "第 1 条凭证返回且 canPlay 为 true"
-    required_behavior: ["从 resumeEpisodeId 对应的集起播（无记录则第 1 集）", "从 resumeProgressMs 继续（有记录时）", "播放器自动请求播放列表与密钥"]
+    required_behavior:
+      - "从 `firstEpisodeId`（第 1 集）起播；该字段缺失时才降级问一次 c03 详情"
+      - "**一律从 0 秒起播**：本页**不消费观看记录**（`resumeEpisodeId` / `resumeProgressMs` 只解析、不使用）"
+      - "续播必须由用户**显式确认**：只有剧详情「继续观看」与观看历史列表才会携带起播位（见各自规格）"
+      - "播放器自动请求播放列表与密钥"
   - id: "prefetching"
     trigger: "首条开始播放后"
     required_behavior:
@@ -214,7 +218,8 @@ navigation:
     return_value: "登录后回到原位并完成动作"
 
 acceptance_criteria:
-  - "冷启动进入即播放第一条（有观看记录时从该剧的 resumeEpisodeId 与 resumeProgressMs 起播）"
+  - "冷启动进入即播放第一条，且**从该剧第 1 集 0 秒起播**（有观看记录也不续播 —— 本页不消费 play_history）"
+  - "播完/停在片尾后点击画面 = 从 0 重播（不是原地 `play()` 卡在结尾）"
   - "预取窗口恰为「当前 + 后 2 条」；预取失败不影响当前播放且不弹错"
   - "剧内自动连播不换剧；换剧只由上滑手势触发"
   - "付费墙出现时不换剧，解锁后在当前条目继续播放"

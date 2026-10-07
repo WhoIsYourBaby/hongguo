@@ -376,16 +376,20 @@ class FeedLogic extends GetxController {
     }
   }
 
-  /// 解析「该从哪一集起播」。**三级，顺序不能变**：
+  /// 解析「该从哪一集起播」。**两级，顺序不能变**：
   ///
-  /// 1. `resumeEpisodeId` —— 看过就从那一集继续（规格 `ready_playing` 的第一条）
-  /// 2. `firstEpisodeId` —— 服务端在 c04 条目里直接给的首集（`c04-feed.md` §5.9）；
+  /// 1. `firstEpisodeId` —— 服务端在 c04 条目里直接给的首集（`c04-feed.md` §5.9）；
   ///    **命中就不再打 c03 详情**，这是消除首页 N+1 的关键一步
-  /// 3. 兜底：`firstEpisodeId` 为 `null`（该剧当前没有 `ONLINE` 的集，或老版本服务端）
+  /// 2. 兜底：`firstEpisodeId` 为 `null`（该剧当前没有 `ONLINE` 的集，或老版本服务端）
   ///    → 才去问一次 c03 详情。**这条降级路径必须留着**（字段可空）
+  ///
+  /// ⚠️ **不再读 `resumeEpisodeId`**（产品口径，2026-10）：推荐流不消费观看记录 ——
+  /// 续播必须由用户显式确认（剧详情「继续观看」/ 观看历史列表）。
+  /// 旧实现是 `resumeEpisodeId ?? firstEpisodeId`，配合那份**永不刷新**的条目快照，
+  /// 就会「重选某一集时直接落到片尾」。
   Future<int?> _resolveEpisodeId(FeedItem item) async {
-    final preferred = item.preferredEpisodeId; // resumeEpisodeId ?? firstEpisodeId
-    if (preferred != null) return preferred;
+    final first = item.startEpisodeId;
+    if (first != null) return first;
     return _loadDramaMeta(item.id);
   }
 
@@ -453,10 +457,11 @@ class FeedLogic extends GetxController {
     state.paywall.value = null;
     _playingDramaId = dramaId;
     final player = _player ??= _createPlayer();
-    await player.load(
-      Uri.parse(playUrl),
-      startAt: _startOffsetFor(dramaId, credential),
-    );
+    // ⚠️ **一律从 0 起播**：推荐流不消费观看记录（产品口径，2026-10）。
+    //    续播只能由剧详情「继续观看」/ 观看历史列表触发（它们把起播位传给播放页）。
+    //    旧实现在这里传 `_startOffsetFor(...)`，于是「条目里那份永不刷新的续播位」
+    //    会被套用到每一次起播上 —— 位置已停在片尾时，重播就变成"一打开就到结尾"。
+    await player.load(Uri.parse(playUrl));
     // ⚠️ 冷启动就落在别的 Tab 时（`ShellLogic` 会恢复「上次所在 Tab」），本页从一开始就不可见：
     //    只把凭证交给播放器**加载**（位置/画面就位），**不自动出声** ——
     //    否则用户还没打开推荐流，声音先响了。切回本 Tab 时由 `onPageShown()` 接着播。
@@ -471,17 +476,6 @@ class FeedLogic extends GetxController {
     state.playing.value = true;
     state.paused.value = false;
     state.stageBadge.value = '';
-  }
-
-  /// 「接着上次看」
-  /// —— 只有**正好续播同一集**时才生效；剧内连播换集、换剧都从头开始。
-  Duration _startOffsetFor(int dramaId, EpisodeCredential credential) {
-    final item = _itemOf(dramaId);
-    if (item == null || item.resumeEpisodeId != credential.episodeId) {
-      return Duration.zero;
-    }
-    final ms = item.resumeProgressMs ?? 0;
-    return ms > 0 ? Duration(milliseconds: ms) : Duration.zero;
   }
 
   FeedPlayer _createPlayer() {
@@ -509,7 +503,19 @@ class FeedLogic extends GetxController {
       await _ensureCredential(dramaId, playNow: true);
       return;
     }
-    await _player?.play();
+    // ⚠️ 已经播完（或位置停在片尾）时点画面 = **重播**，不是"继续播"：
+    //    播放器停在结尾时 `play()` 只会原地不动（当前位置没有任何可播的帧），
+    //    表现为"点了没反应/还是结尾"。与播放页 `replayCurrent()` 同口径：
+    //    重新取一次凭证再从 0 起播（顺便覆盖凭证刚过期的情况）。
+    final value = _player!.playback.value;
+    final atEnd =
+        value.isCompleted ||
+        (value.duration > Duration.zero && value.position >= value.duration);
+    if (atEnd) {
+      await _ensureCredential(dramaId, playNow: true);
+      return;
+    }
+    await _player!.play();
     state.playing.value = true;
     state.paused.value = false;
     state.stageBadge.value = '';

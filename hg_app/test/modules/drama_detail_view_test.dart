@@ -29,10 +29,14 @@ void main() {
 
   /// 走真实路由模式（`/drama/:id`），这样 `Get.parameters['id']` 有值 ——
   /// 与 Lead 注册路由后的运行路径一致。
+  ///
+  /// [withPlay] 为真时登记 `/play/:dramaId/:episodeId` 占位页 —— 只有要断言
+  /// 「跳播放页带了什么参数」的用例才需要（`openEpisode` 开头有路由登记守卫）。
   Future<void> pumpDetail(
     WidgetTester tester,
     FakeContentApi api, {
     String path = '/drama/4485',
+    bool withPlay = false,
   }) async {
     usePhoneSurface(tester);
     Get.put<ContentApi>(api);
@@ -44,6 +48,11 @@ void main() {
             name: '/login',
             page: () => const Scaffold(body: Text('登录页占位')),
           ),
+          if (withPlay)
+            GetPage(
+              name: '/play/:dramaId/:episodeId',
+              page: () => const Scaffold(body: Text('播放页占位')),
+            ),
         ],
         initialRoute: path,
       ),
@@ -139,6 +148,61 @@ void main() {
     expect(find.text('继续观看 · 第 2 集'), findsOneWidget);
     expect(find.textContaining('06:12'), findsOneWidget);
     expect(find.text('开始观看'), findsNothing);
+  });
+
+  testWidgets('⚠️ 只有主按钮携带续播位；宫格点集（含续播那一集）一律从 0 起播', (tester) async {
+    final api = FakeContentApi(
+      onDetail: (_) async => ok(
+        detailFixture(
+          isFavorite: false,
+          resumeEpisodeId: 7280,
+          resumeProgressMs: 372000, // 06:12
+          episodes: [
+            epFixture(id: 7279, epNo: 1, isFree: true, canPlay: true),
+            epFixture(id: 7280, epNo: 2),
+          ],
+        ),
+      ),
+    );
+    await pumpDetail(tester, api, withPlay: true);
+
+    // ① 主按钮「继续观看 · 第 2 集」= 用户显式确认续播 → 带 resumeProgressMs
+    await tester.tap(find.byKey(const Key('detail-main-cta')));
+    await tester.pumpAndSettle();
+    expect(find.text('播放页占位'), findsOneWidget);
+    var args = Get.arguments;
+    expect(args is Map, isTrue);
+    expect((args as Map)['episodeId'], 7280);
+    expect(args['resumeProgressMs'], 372000);
+
+    Get.back();
+    await tester.pumpAndSettle();
+
+    // ② 宫格点第 1 集 = 显式选集 → **不带**续播位（播放页读不到就从 0 起播）
+    await tester.ensureVisible(find.byKey(const Key('detail-ep-1')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('detail-ep-1')));
+    await tester.pumpAndSettle();
+    expect(find.text('播放页占位'), findsOneWidget);
+    args = Get.arguments as Map;
+    expect(args['episodeId'], 7279);
+    expect(
+      args.containsKey('resumeProgressMs'),
+      isFalse,
+      reason: '点集是重看，不是续播 —— 不能把续播位塞给播放页',
+    );
+
+    Get.back();
+    await tester.pumpAndSettle();
+
+    // ③ 点**续播那一集**（第 2 集）同样从 0 开始
+    await tester.ensureVisible(find.byKey(const Key('detail-ep-2')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('detail-ep-2')));
+    await tester.pumpAndSettle();
+    args = Get.arguments as Map;
+    expect(args['episodeId'], 7280);
+    expect(args.containsKey('resumeProgressMs'), isFalse);
   });
 
   testWidgets('20601：展示不存在提示，且不渲染任何剧数据', (tester) async {

@@ -40,9 +40,10 @@ user_goal:
 
 entry_and_context:
   entry_points:
-    - "剧详情页点击某集（携带 dramaId、episodeId）"
-    - "推荐流直接起播（若 D1 采用沉浸式）"
-    - "观看历史条目（携带 resumeProgressMs）"
+    - "剧详情页点击某集（携带 dramaId、episodeId，**不带起播位 → 从 0 开始**）"
+    - "剧详情页主按钮「继续观看 第 N 集」（**显式续播**：额外携带 resumeProgressMs）"
+    - "推荐流直接起播（若 D1 采用沉浸式；**不消费观看记录**，一律第 1 集 0 秒）"
+    - "观看历史条目（**显式续播**：携带 startPositionMs = progressMs）"
     - "收藏列表 / 搜索结果的剧卡片"
   route_arguments:
     - name: "episodeId"
@@ -50,7 +51,7 @@ entry_and_context:
     - name: "dramaId"
       meaning: "所属剧 ID；用于收藏（剧维度）与进度上报"
     - name: "startPositionMs"
-      meaning: "起始播放位置，来自续播记录；缺省从 0 开始"
+      meaning: "起始播放位置；**只有「继续观看」与观看历史两个显式续播入口才携带**，缺省从 0 开始（本页**不自己查**观看记录）"
   prerequisites:
     - "无（匿名可播免费集）；登录后才可上报进度、点赞、收藏、评论"
     - "集必须已上线且已过审，否则 20801；切片必须 READY，否则 20802"

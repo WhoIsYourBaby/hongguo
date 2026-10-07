@@ -146,7 +146,7 @@ interactions:
 navigation:
   - action: "点击条目继续观看"
     destination: "播放页"
-    arguments: ["dramaId", "episodeId", "startPositionMs = progressMs"]
+    arguments: ["dramaId", "episodeId", "startPositionMs = progressMs（**本页与剧详情主按钮是仅有的两个「显式续播」入口**）"]
     return_value: "返回后本页应刷新该条的进度（或重新拉第一页）"
   - action: "未登录"
     destination: "登录页"

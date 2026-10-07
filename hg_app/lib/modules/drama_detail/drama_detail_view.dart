@@ -159,6 +159,8 @@ class _DramaDetailViewState extends State<DramaDetailView> {
             _EpisodeGridBlock(
               episodes: state.episodes,
               resumeEpisodeId: detail.resumeEpisodeId,
+              // ⚠️ **不传 `resume: true`**：宫格点集一律从 0 起播（显式选集 = 重看）。
+              //    「继续观看」的续播入口只在主按钮（`openPrimary`）与观看历史列表上。
               onTap: _logic.openEpisode,
             )
           else

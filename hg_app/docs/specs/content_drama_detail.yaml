@@ -150,11 +150,11 @@ states:
 interactions:
   - trigger: "点击主按钮"
     preconditions: ["episodes 非空"]
-    behavior: "有续播记录则播放 resumeEpisodeId，否则播放第 1 集（episodes 升序首项）"
+    behavior: "有续播记录则播放 resumeEpisodeId**并从 resumeProgressMs 继续**（这是「用户显式确认继续播放」的入口，唯一会消费观看记录的地方之一）；无记录则播放第 1 集（episodes 升序首项）且从 0 开始"
     feedback: "进入播放页"
   - trigger: "点击某集"
     preconditions: ["该集在 episodes 数组内"]
-    behavior: "进入播放页并请求该集播放凭证；canPlay 为 false 时由付费墙承接"
+    behavior: "进入播放页并请求该集播放凭证，**一律从 0 起播**（显式选集 = 重看，包括点到的正好是续播那一集）；canPlay 为 false 时由付费墙承接"
     feedback: "页面跳转；加锁集不在此页弹付费墙"
   - trigger: "点击收藏/取消收藏"
     preconditions: ["已登录"]
@@ -172,7 +172,7 @@ interactions:
 navigation:
   - action: "进入播放"
     destination: "播放页"
-    arguments: ["dramaId", "episodeId", "resumeProgressMs（若有）"]
+    arguments: ["dramaId", "episodeId", "**仅主按钮**额外携带 resumeProgressMs"]
     return_value: "返回后刷新续播位置与收藏态"
   - action: "未登录点击收藏"
     destination: "登录页"
@@ -184,6 +184,7 @@ acceptance_criteria:
   - "每集的锁状态与接口 canPlay 完全一致（服务端 true 的集不显示锁）"
   - "未登录时收藏不显示为已收藏；点击后跳登录并能续做收藏"
   - "有观看记录时主按钮显示「继续观看 第 N 集」且 N 来自 resumeEpisodeId 对应的 epNo"
+  - "只有主按钮会把 resumeProgressMs 传给播放页；宫格点任意一集（含点到的正好是续播那一集）都从 0 起播"
   - "剧不存在/已下架时展示 20601 的提示且不渲染任何剧数据"
   - "本页任何位置都不出现评论区入口"
   - "本页不发起任何播放地址请求（播放地址只在播放页获取）"

@@ -197,26 +197,44 @@ class DramaDetailLogic extends GetxController {
     return false;
   }
 
-  /// 主按钮：有续播记录 → 播该集；否则 → 播 `episodes` 的**首项**（服务端已升序）。
+  /// 主按钮：有续播记录 → 播该集**并携带起播位**；否则 → 播 `episodes` 的**首项**
+  /// （服务端已升序）且从 0 开始。
+  ///
+  /// ⚠️ 这颗按钮是**「用户显式确认继续播放」的唯一入口之一**（另一个是观看历史列表）。
+  /// 产品口径（2026-10）：续播必须由用户手动确认 —— 推荐流、以及本页的**剧集宫格**
+  /// 都不得自动消费观看记录。
   void openPrimary() {
     if (!state.hasEpisodes) return;
-    openEpisode(state.resumeEpisode ?? state.episodes.first);
+    final resume = state.resumeEpisode;
+    if (resume == null) {
+      openEpisode(state.episodes.first);
+      return;
+    }
+    openEpisode(resume, resume: true);
   }
 
   /// 某一集：进入播放页（**本页不请求播放地址，也不弹付费墙**）。
   ///
   /// `canPlay == false` 的加锁集**也先进入播放页**，由付费墙承接（规格 assumptions）。
-  Future<void> openEpisode(EpisodeItem episode) async {
+  ///
+  /// [resume] 为真才把续播位传给播放页；**默认 false = 从 0 开始**
+  /// （宫格点任意一集都属于"显式选集"，包括点到的正好是续播那一集 —— 那是重看，
+  /// 不是"继续看"，与播放页内 `switchToEpisode` 的口径一致）。
+  Future<void> openEpisode(EpisodeItem episode, {bool resume = false}) async {
     if (!routeRegistered(playRoute)) {
       Get.snackbar('提示', '播放页（B2 批次）尚未接入');
       return;
     }
+    final resumeProgressMs = state.resumeProgressMs;
     await Get.toNamed(
       '$playRoute/$dramaId/${episode.id}',
       arguments: {
         'dramaId': dramaId,
         'episodeId': episode.id,
-        'resumeProgressMs': state.resumeProgressMs,
+        // ⚠️ 缺省**不带** `resumeProgressMs` —— 播放页读不到就从 0 起播。
+        //    绝不无条件带上：那会让"点第 5 集"也 seek 到第 1 集的续播位。
+        if (resume && resumeProgressMs != null)
+          'resumeProgressMs': resumeProgressMs,
       },
     );
     // ⚠️ **返回后必须重拉详情** —— 规格明文要求（`content_drama_detail.yaml:164` 与

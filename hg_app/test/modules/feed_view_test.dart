@@ -1174,18 +1174,17 @@ void main() {
     expect(play.reportCalls, hasLength(1));
   });
 
-  testWidgets('续播：resumeEpisodeId 优先于 firstEpisodeId（且不打 c03 详情）', (tester) async {
+  testWidgets('⚠️ 推荐流**不消费观看记录**：有续播位也从第 1 集 0 秒起播', (tester) async {
     final feed = _FakeFeedApi(
       (_, _) async => _ok(
         _page([
           _item(
             id: 4485,
             title: '你好少年',
-            resumeEpisodeId: 7279,
+            // 服务端给了续播位（第 2 集 + 20s 进度），但产品口径要求推荐流忽略它
+            resumeEpisodeId: 7280,
             resumeProgressMs: 20000,
-            // ⚠️ 两者同时存在时，**续播位必须赢**（规格 `ready_playing`：
-            //    「从 resumeEpisodeId 起播，无记录则第 1 集」）
-            firstEpisodeId: 1111,
+            firstEpisodeId: 7279,
           ),
         ]),
       ),
@@ -1202,15 +1201,60 @@ void main() {
       content: content,
     );
 
-    // 用的是续播集 7279，不是首集 1111；且**一次详情都没打**
+    // 起播集是**首集**（不是续播集 7280），位置是 **0**（不是 20s）；也没打 c03
     expect(play.credentialCalls, <int>[7279]);
     expect(content.detailCalls, isEmpty);
-    expect(player.startAt.first, const Duration(milliseconds: 20000));
-    // 凭证回来后能算出百分比（resumeProgressMs / durationMs）
-    expect(find.text('上次看到第 1 集，从 50% 继续'), findsOneWidget);
+    expect(player.startAt.single, Duration.zero);
+    // 文案也不再是「上次看到第 N 集…」（那是消费观看记录才会显示的东西）
+    expect(find.text('前 1 集免费'), findsOneWidget);
+    expect(find.textContaining('上次看到'), findsNothing);
   });
 
-  test('FeedItem.fromJson 解析 firstEpisodeId，且 preferredEpisodeId 续播优先', () {
+  testWidgets('播完后再点画面 = 从 0 重播（不是原地 play() 卡在结尾）', (tester) async {
+    final feed = _FakeFeedApi(
+      (_, _) async => _ok(
+        _page([_item(id: 1, title: '剧一', firstEpisodeId: 101)]),
+      ),
+    );
+    final play = _FakePlayApi(
+      // 只有一集：播完就是「已看完」
+      (id) async => _ok(_credential(episodeId: id, nextEpisodeId: null)),
+    );
+    final content = _FakeContentApi({
+      1: _detail(
+        id: 1,
+        title: '剧一',
+        episodes: const [
+          EpisodeItem(id: 101, epNo: 1, isFree: true, canPlay: true),
+        ],
+      ),
+    });
+
+    final player = await pumpFeed(
+      tester,
+      feed: feed,
+      play: play,
+      content: content,
+    );
+    final logic = Get.find<FeedLogic>();
+    final loadsBefore = player.loads.length;
+
+    player.finishEpisode();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 20));
+    expect(logic.state.playing.value, isFalse);
+    expect(player.loads, hasLength(loadsBefore)); // 没有下一集，不自动换
+
+    // 点画面 → 重新 load（seek 回 0 的等价动作），而不是对停在结尾的播放器 play()
+    await tester.tap(find.byKey(const Key('feed-stage-toggle')).first);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 20));
+
+    expect(player.loads, hasLength(loadsBefore + 1));
+    expect(logic.state.playing.value, isTrue);
+  });
+
+  test('FeedItem.fromJson 解析 firstEpisodeId；startEpisodeId 只认首集、不认续播位', () {
     final wire = FeedItem.fromJson(<String, dynamic>{
       'id': 4485,
       'title': '你好少年',
@@ -1225,7 +1269,7 @@ void main() {
       'reason': '热门',
     });
     expect(wire.firstEpisodeId, 7279);
-    expect(wire.preferredEpisodeId, 7279);
+    expect(wire.startEpisodeId, 7279);
 
     // 字段缺失（老版本服务端）→ null，走兜底
     final missing = FeedItem.fromJson(<String, dynamic>{
@@ -1233,15 +1277,17 @@ void main() {
       'title': '老服务端',
     });
     expect(missing.firstEpisodeId, isNull);
-    expect(missing.preferredEpisodeId, isNull);
+    expect(missing.startEpisodeId, isNull);
 
-    // 续播位优先于首集
+    // ⚠️ 续播位**不再参与**起播集选择（产品口径：推荐流不消费观看记录）
     final both = FeedItem.fromJson(<String, dynamic>{
       'id': 1,
       'title': '都给了',
       'resumeEpisodeId': 5,
+      'resumeProgressMs': 20000,
       'firstEpisodeId': 9,
     });
-    expect(both.preferredEpisodeId, 5);
+    expect(both.resumeEpisodeId, 5, reason: '字段照样解析（契约不变）');
+    expect(both.startEpisodeId, 9, reason: '但起播集只认 firstEpisodeId');
   });
 }

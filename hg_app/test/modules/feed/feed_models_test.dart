@@ -120,12 +120,12 @@ void main() {
       expect(item.freeEpisodeCount, 1);
       expect(item.isFinished, isTrue);
       expect(item.description, '简介');
-      expect(item.hasResume, isTrue);
+      expect(item.resumeEpisodeId, 7280, reason: '续播字段照样解析（契约不变）');
       expect(item.resumeProgressMs, 1000);
       expect(item.firstEpisodeId, 7279);
       expect(item.reason, '热门');
-      // 续播优先关系不能变
-      expect(item.preferredEpisodeId, 7280);
+      // ⚠️ 起播集只认 firstEpisodeId —— 推荐流不消费观看记录（产品口径，2026-10）
+      expect(item.startEpisodeId, 7279);
     });
   });
 }

@@ -58,9 +58,12 @@ class FeedItem {
   final String? description;
 
   /// 看过 → 续播集 id；没看过 → `null`。
+  ///
+  /// ⚠️ **推荐流不再消费它**（只解析、不使用）：续播必须由用户显式确认
+  /// —— 剧详情「继续观看」/ 观看历史列表才用它。见 [startEpisodeId] 的注释。
   final int? resumeEpisodeId;
 
-  /// 看过 → 该集进度毫秒；没看过 → `null`。
+  /// 看过 → 该集进度毫秒；没看过 → `null`。**同上：本页不使用**。
   final int? resumeProgressMs;
 
   /// 首集 id —— 「**无观看记录时从第 1 集起播**」用（服务端 §5.9）。
@@ -102,14 +105,14 @@ class FeedItem {
   /// 是否已完结（`连载中` / `已完结` 文案判据）。
   bool get isFinished => finishStatus == 'FINISHED';
 
-  /// 是否有续播位置（决定信息区显示「上次看到第 N 集」还是「前 N 集免费」）。
-  bool get hasResume => resumeEpisodeId != null;
-
-  /// 起播集 id 的**首选**来源：续播位优先，其次首集。
+  /// 起播集 id：**只认 `firstEpisodeId`（第 1 集）**。
   ///
-  /// ⚠️ 续播优先关系不能变（`feed_home.yaml` 的 `ready_playing`：
-  /// 「从 resumeEpisodeId 对应的集起播，**无记录则第 1 集**」）。
-  int? get preferredEpisodeId => resumeEpisodeId ?? firstEpisodeId;
+  /// ⚠️ **推荐流不消费 `resumeEpisodeId` / `resumeProgressMs`**（产品口径，2026-10）：
+  /// 续播必须由用户显式确认 —— 只有剧详情的「继续观看」与观看历史列表才带起播位。
+  /// 原先这里写的是 `resumeEpisodeId ?? firstEpisodeId`，会让"拉列表那一刻的旧续播位"
+  /// 决定推荐流从哪一集、哪一秒开始（旧值停在片尾时表现为"一打开就到结尾"）。
+  /// 结构体仍解析续播字段（c04 契约不变），只是本页不再使用。
+  int? get startEpisodeId => firstEpisodeId;
 
   factory FeedItem.fromJson(Map<String, dynamic> json) {
     return FeedItem(
