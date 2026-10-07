@@ -96,7 +96,9 @@ class _PlayPlayerViewState extends State<PlayPlayerView>
 
   @override
   Widget build(BuildContext context) {
-    // 黑底：竖屏沉浸；画面用引擎返回的 surface 居中铺满
+    // 黑底：竖屏沉浸；画面的缩放策略由引擎的 `buildSurface` 负责（`contain` 完整显示），
+    // 这里只提供黑底与居中 —— `VideoPlayer` 内部是 `Texture`，**自身没有宽高比**，
+    // 直接裸放会被拉满整屏（详见 `video_playback_engine.dart` 的注释）。
     return Scaffold(
       backgroundColor: YemeiColors.ink,
       body: Obx(() {

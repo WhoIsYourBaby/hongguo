@@ -108,7 +108,22 @@ class VideoPlaybackEngine extends ChangeNotifier implements PlaybackEngine {
     if (controller == null || !controller.value.isInitialized) {
       return const SizedBox.shrink();
     }
-    return VideoPlayer(controller);
+    final size = controller.value.size;
+    if (size.width <= 0 || size.height <= 0) return const SizedBox.shrink();
+    // ⚠️ **必须由这里给出缩放策略**：`VideoPlayer` 内部是 `Texture`（`sizedByParent`，
+    //    尺寸直接取 `constraints.biggest`）——**没有自己的宽高比**。以前它被裸放在
+    //    `Center` 里，于是被拉满整屏（等价 `BoxFit.fill`），9:16 片源在长屏手机上
+    //    会被横向压扁。这里补上与推荐流同口径的 `contain`：
+    //    等比缩放、画面完整可见，比例不符时上下留黑边（底色是 `YemeiColors.ink`）。
+    //    产品口径与偏差记录见 `modules/feed/feed_player.dart` 的 `surface()`。
+    return FittedBox(
+      fit: BoxFit.contain,
+      child: SizedBox(
+        width: size.width,
+        height: size.height,
+        child: VideoPlayer(controller),
+      ),
+    );
   }
 
   // ────────────────────────── 内部 ──────────────────────────
