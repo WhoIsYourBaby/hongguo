@@ -129,6 +129,25 @@ export interface FeedItemVo {
  * ⚠️ `loggedIn` 是**必须的**：未登录要输出 `null` 而不是 `false`
  *    （`null` = 不知道/没登录，`false` = 确定没收藏/没点赞，客户端据此区分渲染）。
  */
+/**
+ * 显示用的三个计数 —— 由 {@link FeedService.loadDisplayCounts} 按页**每请求现查**。
+ *
+ * ⚠️ **为什么不能像候选池那样烤一次用 5 分钟**：池里的计数是快照，而
+ * `isFavorite` / `isLiked` 是每请求现查的 —— 两者混用会出现**自相矛盾的显示**。
+ * 实测（2026-10-07）：用户点赞后，`isLiked` 立刻是 `true`，而 `likeCount` 仍是池里的旧值
+ * （`0`），**要等池过期（最长 5 分钟）才对上**。一个实时一个滞后，比两个都滞后更糟 ——
+ * 用户看到的是「已点赞 · 0 赞」。
+ *
+ * 代价：**每次请求 2 条按主键的批量查询**（匿名也要，因为计数是公开的、与登录态无关）。
+ * 两条都按 `in` 批量查主键，不是 N+1。
+ */
+interface FeedDisplayCounts {
+  /** 剧 id → 整剧收藏数（`drama.favorite_count`） */
+  dramaFavorites: Map<number, number>;
+  /** 集 id（即各条的 `firstEpisodeId`）→ 该集的点赞数 / 评论数 */
+  episodeCounts: Map<number, { likeCount: number; commentCount: number }>;
+}
+
 interface FeedViewerState {
   loggedIn: boolean;
   /** 本页里当前用户已收藏的**剧** id（剧维度） */
@@ -240,6 +259,8 @@ export class FeedService implements OnModuleInit, OnModuleDestroy {
 
     // 「看人而变」的互动状态按页查（见 `loadViewerState` 的说明）
     const viewer = await this.loadViewerState(user, page.items);
+    // 显示用的三个计数 —— **每请求现查、不从池取**（见 `loadDisplayCounts` 的说明）
+    const counts = await this.loadDisplayCounts(page.items);
 
     const list = page.items.map((drama, index) =>
       this.toItemVo(
@@ -247,6 +268,7 @@ export class FeedService implements OnModuleInit, OnModuleDestroy {
         watchByDrama.get(drama.id) ?? null,
         index >= page.fromPoolCount,
         viewer,
+        counts,
       ),
     );
 
@@ -321,10 +343,7 @@ export class FeedService implements OnModuleInit, OnModuleDestroy {
           where: { shelfStatus: ShelfStatus.ONLINE },
           orderBy: { epNo: 'asc' },
           take: 1,
-          // ⚠️ 多取 `likeCount` / `commentCount` **不增加查询** —— 首页 rail 要显示
-          //    「点赞（集）与计数」「评论入口与计数」（`feed_home.yaml:88`），
-          //    让客户端为此再打一次 c03 详情就把 `firstEpisodeId` 换来的零额外查询吃掉了。
-          select: { id: true, likeCount: true, commentCount: true },
+          select: { id: true },
         },
       },
     });
@@ -344,9 +363,6 @@ export class FeedService implements OnModuleInit, OnModuleDestroy {
       sort: row.sort,
       publishedAt: row.publishedAt,
       firstEpisodeId: row.episodes[0]?.id ?? null,
-      // 首集的点赞/评论数 —— 同一次嵌套 select 多取的两列，查询数不变
-      firstEpisodeLikeCount: row.episodes[0]?.likeCount ?? 0,
-      firstEpisodeCommentCount: row.episodes[0]?.commentCount ?? 0,
       // 简介与其它标量列同一批读出；库内空串按契约统一给 null（§8.1 空值一律 null）
       description: row.description || null,
     }));
@@ -390,6 +406,7 @@ export class FeedService implements OnModuleInit, OnModuleDestroy {
     watch: FeedWatchState | null,
     filler: boolean,
     viewer: FeedViewerState,
+    counts: FeedDisplayCounts,
   ): FeedItemVo {
     return {
       id: drama.id,
@@ -408,11 +425,14 @@ export class FeedService implements OnModuleInit, OnModuleDestroy {
       firstEpisodeId: drama.firstEpisodeId,
       // 简介同样来自池（同一个 SELECT 多取的一列），响应阶段零查询
       description: drama.description,
-      // 整剧收藏数也来自池（`drama.favorite_count`，与 `playCount` 同批读出）
-      favoriteCount: drama.favoriteCount,
-      // 首集的点赞/评论数 —— 池的嵌套 select 多取的两列
-      likeCount: drama.firstEpisodeLikeCount,
-      commentCount: drama.firstEpisodeCommentCount,
+      // ⚠️ **三个计数一律取「每请求现查」的结果，绝不取池里的值** ——
+      //    池有 5 分钟 TTL，而 `isFavorite`/`isLiked` 是每请求现查的；
+      //    计数若来自池就会「态是 true、计数还是旧的」自相矛盾（见 `loadDisplayCounts`）。
+      //    池里的 `favoriteCount` 只用于**打分**（收藏率），不再用于显示。
+      favoriteCount: counts.dramaFavorites.get(drama.id) ?? 0,
+      likeCount: counts.episodeCounts.get(drama.firstEpisodeId ?? -1)?.likeCount ?? 0,
+      commentCount:
+          counts.episodeCounts.get(drama.firstEpisodeId ?? -1)?.commentCount ?? 0,
       // ⚠️ 这两个**看人而变**，只能取按页批查的结果；**未登录是 `null`（不是 `false`）** ——
       //    客户端据此区分「没登录」与「没收藏 / 没点赞」，不得当 false 渲染。
       isFavorite: viewer.loggedIn ? viewer.favorites.has(drama.id) : null,
@@ -476,6 +496,62 @@ export class FeedService implements OnModuleInit, OnModuleDestroy {
       loggedIn: true,
       favorites: new Set(favoriteRows.map((row) => row.dramaId)),
       likedEpisodeIds: new Set(likeRows.map((row) => row.episodeId)),
+    };
+  }
+
+  /**
+   * 显示用的三个计数：整剧收藏数 + 首集的点赞数 / 评论数。
+   *
+   * ## 为什么**必须每请求现查**，不能从候选池取
+   *
+   * 池有 **5 分钟 TTL**（`feed-score.ts` 的 `FEED_POOL_TTL_MS`），而
+   * `isFavorite` / `isLiked` 是**每请求现查**的。两者混用会出现**自相矛盾的显示**：
+   *
+   * 实测（2026-10-07，App 侧同学发现并做了「干等 330 秒让池过期」的决定性实验）：
+   * 用户点赞后，`isLiked` 立刻变成 `true`，而 `likeCount` 仍是池里的快照值 `0` ——
+   * 界面显示「**已点赞 · 0 赞**」，**要等池过期（最长 5 分钟）才对上**。
+   * 一个实时、一个滞后，比两个都滞后更糟：用户会认为计数坏了。
+   *
+   * ⚠️ 池里的 `favoriteCount` **仍然保留**（它是打分输入：收藏率 = 收藏/播放），
+   *    但**不再用于显示**。两个用途分开，互不影响。
+   *
+   * ## 代价
+   *
+   * **每次请求 2 条按主键的批量查询**（⚠️ 匿名也要 —— 计数是公开的、与登录态无关）。
+   * 两条都按 `in` 批量查主键列，不是 N+1。
+   */
+  private async loadDisplayCounts(items: ScoredDrama[]): Promise<FeedDisplayCounts> {
+    if (items.length === 0) {
+      return { dramaFavorites: new Map(), episodeCounts: new Map() };
+    }
+    // 去重：池里有 filler，同一部剧可能重复出现
+    const dramaIds = [...new Set(items.map((it) => it.id))];
+    const episodeIds = [
+      ...new Set(
+        items
+          .map((it) => it.firstEpisodeId)
+          .filter((id): id is number => id !== null),
+      ),
+    ];
+
+    const [dramas, episodes] = await Promise.all([
+      this.prisma.drama.findMany({
+        where: { id: { in: dramaIds } },
+        select: { id: true, favoriteCount: true },
+      }),
+      episodeIds.length === 0
+        ? Promise.resolve<{ id: number; likeCount: number; commentCount: number }[]>([])
+        : this.prisma.dramaEpisode.findMany({
+            where: { id: { in: episodeIds } },
+            select: { id: true, likeCount: true, commentCount: true },
+          }),
+    ]);
+
+    return {
+      dramaFavorites: new Map(dramas.map((d) => [d.id, d.favoriteCount])),
+      episodeCounts: new Map(
+        episodes.map((e) => [e.id, { likeCount: e.likeCount, commentCount: e.commentCount }]),
+      ),
     };
   }
 }

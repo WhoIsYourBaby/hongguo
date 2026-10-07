@@ -58,6 +58,21 @@ const ITEM_KEYS = [
   'totalEpisodes',
 ];
 
+/**
+ * 只数「**候选池构建**」对 `drama.findMany` 的调用次数。
+ *
+ * ⚠️ 同一条 `drama.findMany` 现在有**两个调用方**：池构建（select 带 `episodes`）
+ * 与**每请求的计数现查**（select 只有 `{ id, favoriteCount }`）。
+ * 老断言 `toHaveBeenCalledTimes(1)` 的本意是「池只构建一次」，
+ * 直接数总次数会把计数现查也算进去 —— 所以按 select 形状过滤。
+ */
+function poolCalls(mock: { mock: { calls: unknown[][] } }): number {
+  return mock.mock.calls.filter((c) => {
+    const sel = (c[0] as { select?: Record<string, unknown> } | undefined)?.select;
+    return !!sel && 'episodes' in sel;
+  }).length;
+}
+
 function dramaRow(overrides: Partial<DramaRow> = {}): DramaRow {
   return {
     id: 1,
@@ -86,14 +101,35 @@ function makeService(
   history: HistoryRow[] = [],
   sign: (key: string) => string = fakeSigner,
 ) {
+  // ⚠️ `drama.findMany` 现在有**两个调用方**，靠 `select` 形状区分：
+  //   · 候选池构建 → select 里带 `category` + `episodes`（要整行）
+  //   · 计数现查（每请求）→ select 只有 `{ id, favoriteCount }`
+  // 用一个函数按形状返回不同结果，而不是让计数复用池的缓存值 ——
+  // 后者恰好就是我们要防的那个 bug（显示计数取池快照 → 与实时态自相矛盾）。
   const dramaFindMany = vi.fn(
-    async (_args: { where?: unknown; select?: Record<string, unknown> }) => rows,
+    async (args: { where?: unknown; select?: Record<string, unknown> }) => {
+      if (args?.select && 'episodes' in args.select) return rows;
+      return rows.map((r) => ({ id: r.id, favoriteCount: r.favoriteCount }));
+    },
   );
   const historyFindMany = vi.fn(
     async (_args: { where?: unknown; select?: unknown }) => history,
   );
+  // 首集的点赞/评论数 —— 每请求现查（不是池快照）
+  const episodeFindMany = vi.fn(async (args: { where?: { id?: { in?: number[] } } }) => {
+    const wanted = new Set(args?.where?.id?.in ?? []);
+    return rows
+      .flatMap((r) => r.episodes)
+      .filter((ep) => wanted.size === 0 || wanted.has(ep.id))
+      .map((ep) => ({
+        id: ep.id,
+        likeCount: ep.likeCount,
+        commentCount: ep.commentCount,
+      }));
+  });
   const prisma = {
     drama: { findMany: dramaFindMany },
+    dramaEpisode: { findMany: episodeFindMany },
     playHistory: { findMany: historyFindMany },
     // 「看人而变」的互动状态按页批查（未登录时**不该被调到**，有用例守着）
     userFavorite: { findMany: vi.fn(async () => []) },
@@ -105,6 +141,7 @@ function makeService(
     service: new FeedService(prisma, cos),
     dramaFindMany,
     historyFindMany,
+    episodeFindMany,
     // 供「匿名不查互动状态表」那类用例断言调用次数
     prisma,
   };
@@ -119,7 +156,7 @@ describe('候选池构建（可见性口径与启动预构建）', () => {
     const { service, dramaFindMany } = makeService([dramaRow()]);
     await service.getFeed(ANONYMOUS, query(10));
 
-    expect(dramaFindMany).toHaveBeenCalledTimes(1);
+    expect(poolCalls(dramaFindMany)).toBe(1);
     expect(dramaFindMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { auditStatus: 'APPROVED', shelfStatus: 'ONLINE' },
@@ -156,10 +193,35 @@ describe('候选池构建（可见性口径与启动预构建）', () => {
       where: { shelfStatus: 'ONLINE' },
       orderBy: { epNo: 'asc' },
       take: 1,
-      // 首页 rail 要显示「点赞（集）与计数」「评论入口与计数」（`feed_home.yaml:88`）——
-      // **同一次嵌套 select 多取两列**，查询数不变
-      select: { id: true, likeCount: true, commentCount: true },
+      // ⚠️ 池里**只取首集 id**，不取它的计数 ——
+      //    计数必须**每请求现查**（见下面那条回归用例）：
+      //    池有 5 分钟 TTL，而 `isLiked` 是实时的，混用会出现「已点赞 · 0 赞」的自相矛盾。
+      select: { id: true },
     });
+  });
+
+  it('⚠️ 显示计数**每请求现查**，不吃候选池的 5 分钟快照（本用例锁死这个 bug）', async () => {
+    // 背景：池有 `FEED_POOL_TTL_MS = 5min`，若计数从池取，
+    // 用户点赞/收藏后会出现「态是 true、计数还是旧值」——界面显示「已点赞 · 0 赞」。
+    // 实测复现过（App 侧同学用「干等 330 秒让池过期」证明了是池快照滞后）。
+    const rows = [dramaRow({ id: 1, favoriteCount: 0 })];
+    const { service, prisma } = makeService(rows);
+
+    const first = await service.getFeed(ANONYMOUS, query(10));
+    expect(first.list[0]!.favoriteCount).toBe(0);
+
+    // 模拟「别人收藏了 / 计数变了」：改掉 mock 里的行（**池不会重建**，仍在 TTL 内）
+    rows[0]!.favoriteCount = 7;
+    rows[0]!.episodes[0]!.likeCount = 9;
+
+    const second = await service.getFeed(ANONYMOUS, query(10));
+
+    // 池内的 `favoriteCount` 仍是 0（它只用于打分），但**显示值必须是最新的**
+    expect(second.list[0]!.favoriteCount).toBe(7);
+    expect(second.list[0]!.likeCount).toBe(9);
+    // 每请求各查一次（按主键批量）
+    expect(prisma.drama.findMany).toHaveBeenCalled();
+    expect(prisma.dramaEpisode.findMany).toHaveBeenCalledTimes(2);
   });
 
   it('⚠️ 未登录**不查**互动状态表（`user_favorite` / `user_like`）', async () => {
@@ -182,7 +244,7 @@ describe('候选池构建（可见性口径与启动预构建）', () => {
     await service.getFeed(ANONYMOUS, query(10));
 
     // 只构建一次池 → 只查一次库（首集的嵌套 select 就在这一次里）
-    expect(dramaFindMany).toHaveBeenCalledTimes(1);
+    expect(poolCalls(dramaFindMany)).toBe(1);
   });
 
   it('响应里的 firstEpisodeId 取自池内已算好的值；没有 ONLINE 的集时为 null', async () => {
@@ -198,7 +260,7 @@ describe('候选池构建（可见性口径与启动预构建）', () => {
     expect(withEpisode?.firstEpisodeId).toBe(7279);
     expect(withoutEpisode?.firstEpisodeId).toBeNull();
     // 拿 firstEpisodeId 没有再查任何库
-    expect(dramaFindMany).toHaveBeenCalledTimes(1);
+    expect(poolCalls(dramaFindMany)).toBe(1);
   });
 
   it('简介：池构建时与其它标量列同批读出（同一个 SELECT 多一列，查询数不变）', async () => {
@@ -218,7 +280,7 @@ describe('候选池构建（可见性口径与启动预构建）', () => {
     expect(list.find((item) => item.id === 3)?.description).toBeNull();
 
     // 简介没有额外查询：仍是池构建那一次
-    expect(dramaFindMany).toHaveBeenCalledTimes(1);
+    expect(poolCalls(dramaFindMany)).toBe(1);
     const args = dramaFindMany.mock.calls[0]![0] as {
       select: Record<string, unknown>;
     };
@@ -229,11 +291,11 @@ describe('候选池构建（可见性口径与启动预构建）', () => {
     const { service, dramaFindMany } = makeService([dramaRow()]);
 
     await service.onModuleInit();
-    expect(dramaFindMany).toHaveBeenCalledTimes(1);
+    expect(poolCalls(dramaFindMany)).toBe(1);
 
     // TTL 内再请求不再查库
     await service.getFeed(ANONYMOUS, query(10));
-    expect(dramaFindMany).toHaveBeenCalledTimes(1);
+    expect(poolCalls(dramaFindMany)).toBe(1);
 
     service.onModuleDestroy();
   });
@@ -242,9 +304,13 @@ describe('候选池构建（可见性口径与启动预构建）', () => {
     const dramaFindMany = vi
       .fn()
       .mockRejectedValueOnce(new Error('db down'))
-      .mockResolvedValueOnce([dramaRow({ id: 42 })]);
+      // ⚠️ 用**非 Once** 的成功值：同一个 `drama.findMany` 现在还会被
+      //    「计数现查」调用（每次请求一次），只给一个 `Once` 会让它拿到 undefined
+      .mockResolvedValue([dramaRow({ id: 42 })]);
     const prisma = {
       drama: { findMany: dramaFindMany },
+      // 计数现查要用（首集的点赞/评论数）—— 本用例只关心池的重试，这里给空即可
+      dramaEpisode: { findMany: vi.fn(async () => []) },
       playHistory: { findMany: vi.fn(async () => []) },
       userFavorite: { findMany: vi.fn(async () => []) },
       userLike: { findMany: vi.fn(async () => []) },
@@ -268,7 +334,7 @@ describe('候选池构建（可见性口径与启动预构建）', () => {
 
     expect(first).toEqual({ list: [], nextCursor: null, hasMore: false });
     expect(second).toEqual({ list: [], nextCursor: null, hasMore: false });
-    expect(dramaFindMany).toHaveBeenCalledTimes(1);
+    expect(poolCalls(dramaFindMany)).toBe(1);
   });
 
   it('候选池 5 分钟后刷新（c04-feed.md:190）', async () => {
@@ -277,11 +343,11 @@ describe('候选池构建（可见性口径与启动预构建）', () => {
       const { service, dramaFindMany } = makeService([dramaRow()]);
 
       await service.getFeed(ANONYMOUS, query(10));
-      expect(dramaFindMany).toHaveBeenCalledTimes(1);
+      expect(poolCalls(dramaFindMany)).toBe(1);
 
       vi.setSystemTime(Date.now() + FEED_POOL_TTL_MS + 1_000);
       await service.getFeed(ANONYMOUS, query(10));
-      expect(dramaFindMany).toHaveBeenCalledTimes(2);
+      expect(poolCalls(dramaFindMany)).toBe(2);
     } finally {
       vi.useRealTimers();
     }
