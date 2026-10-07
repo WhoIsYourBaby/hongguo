@@ -52,7 +52,7 @@
 //     "episodes": [{
 //       "id": 1, "epNo": 1, "title": "第1集", "durationMs": 95000,
 //       "isFree": true, "likeCount": 120, "commentCount": 8,
-//       "isLiked": true,                        // ← 当前用户赞没赞，未登录为 null（见 5.3）
+//       "isLiked": true,                        // ← 当前用户赞没赞，未登录为 null（见下方说明块）
 //       "canPlay": true                         // ← 服务端判定，见 5.1
 //     }, {
 //       "id": 3, "epNo": 3, "durationMs": 88000,
@@ -355,7 +355,7 @@ const dramas = await prisma.drama.findMany({
 - [ ] `resumeEpisodeId` 与 `play_history` 中的记录一致
 - [ ] `episodes[].isLiked`：未登录为 **`null`**（不是 `false`，且**不查** `user_like` 表）；
       登录后赞过某集 → 该集 `true`、其余 `false`；取消赞后再查 → 变回 `false`
-      （验证它是**点赞动作的初值来源**，见 §三 的 `likeCount` vs `isLiked`）
+      （验证它是**点赞动作的初值来源**，见 §二 的 `likeCount` vs `isLiked` 说明块）
 
 ## 八、待确认
 
