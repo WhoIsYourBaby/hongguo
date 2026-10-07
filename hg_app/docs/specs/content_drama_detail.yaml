@@ -68,11 +68,23 @@ data_model:
     - name: "playCount"
     - name: "isFavorite"
       note: "未登录为 null；已登录为 true/false"
+    - name: "favoriteCount"
+      note: >
+        整剧收藏总数（恒为整数、**无 null**）。⚠️ 与 `isFavorite` 是两个字段、不要合并：
+        它是所有人可见的社会证明，`isFavorite` 是当前用户的私有状态。
+        ⚠️ **详情页在收藏动作发生之前也要显示这个数字**，而 c06 的收藏接口只在动作之后
+        才回 `favoriteCount` —— 所以**初始值只能来自这里**。
+        未拿到详情时**不显示数字**，不要 `?? 0`（会把「没登录」显示成「0 人收藏」）。
     - name: "creatorName"
     - name: "resumeEpisodeId / resumeProgressMs"
       note: "续播位置；无观看记录时为 null"
     - name: "episodes[]"
-      note: "元素含 id, epNo, title, durationMs, isFree, likeCount, commentCount, canPlay"
+      note: >
+        元素含 id, epNo, title, durationMs, isFree, likeCount, commentCount,
+        **isLiked**, canPlay。
+        ⚠️ `isLiked` 是**当前用户是否赞过这一集**（集维度），**未登录为 null**（不是 false），
+        与 `isFavorite` 同口径、不得当 false 渲染。
+        它与 `likeCount` 一起构成**点赞态的初值来源**（c06 的点赞接口只在动作之后才回 `liked`）。
   mutations:
     - "GET /api/user/content/dramas/:id"
     - "POST /api/user/interaction/favorites，请求 {dramaId}，响应 {favorited, favoriteCount}"
@@ -176,6 +188,13 @@ acceptance_criteria:
   - "本页任何位置都不出现评论区入口"
   - "本页不发起任何播放地址请求（播放地址只在播放页获取）"
   - "收藏成功后展示的收藏数与接口返回的 favoriteCount 一致"
+  - >
+    **收藏动作发生之前**（刚进页面 / 下拉刷新后）就展示 `favoriteCount` 的数字 ——
+    初始值来自 c03 详情的 `DramaDetail.favoriteCount`，不是等 c06 的收藏接口
+    （那个只在动作之后才回）。拿不到详情时**不显示数字、也不显示 `0`**。
+  - >
+    **点赞动作发生之前**，剧集列表里已赞过的集在 c03 详情的 `episodes[].isLiked` 里是
+    `true`（未登录为 `null`，不是 `false`）；播放页据此在**首帧**就能把心形显示为已点赞。
 
 assumptions:
   - "简介默认折叠 3 行，可展开"

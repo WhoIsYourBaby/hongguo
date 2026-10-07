@@ -77,7 +77,17 @@ data_model:
       note: "下一集（已上线已过审的最近一集），null 表示已看完；**它不代表可播**"
     - name: "paywall"
       note: "canPlay 为 false 时的付费墙数据，由 play_paywall_sheet 承接"
-    - name: "点赞态 likeCount、收藏态 favoriteCount、评论数 commentCount"
+    - name: "点赞态 / 收藏态 / 评论数"
+      note: >
+        ⚠️ **这三个都不在凭证响应里**（`EpisodeCredential` 没有这些字段）。
+        它们的**初值只能来自 c03 剧详情**：点赞态与该集点赞数来自
+        `episodes[].isLiked` / `episodes[].likeCount`，收藏态与整剧收藏数来自
+        `DramaDetail.isFavorite` / `DramaDetail.favoriteCount`，评论数来自
+        `episodes[].commentCount`。原因：c06 的写接口**只在动作之后**才回状态/计数，
+        不消费详情初值的话，用户进页面看到的永远是「未点赞 / 未收藏 / 无数字」。
+        **动作之后**一律以 c06 写接口的响应为准（`POST/DELETE likes`、`favorites`）。
+        未登录时 `isLiked`/`isFavorite` 是 `null`（不是 `false`）→ 按未选中渲染，
+        但**不得据此判定「没赞过」**，更不能据此发取消请求。
   mutations:
     - "GET /api/user/play/episodes/:id（获取凭证，可选登录）"
     - "POST /api/user/play/history（进度上报，需登录，5 秒节流）"
