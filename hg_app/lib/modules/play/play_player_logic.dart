@@ -988,10 +988,10 @@ class PlayPlayerLogic extends GetxController {
   void _readRouteArguments() {
     dramaId = _readPositiveInt(const ['dramaId', 'id']);
     episodeId = _readPositiveInt(const ['episodeId', 'id']);
-    startPositionMs = _readNonNegativeInt(const [
-      'startPositionMs',
-      'resumeProgressMs',
-    ]);
+    // ⚠️ 起播位置**只认这一个 key**（`play_player.yaml` 的 `route_arguments`）：
+    //    剧详情主按钮与观看历史列表都传 `startPositionMs` —— 正是「用户显式确认续播」
+    //    的唯二入口。本页**不自己查**观看记录，也不接受别的别名。
+    startPositionMs = _readNonNegativeInt(const ['startPositionMs']);
   }
 
   int _readPositiveInt(List<String> keys) {

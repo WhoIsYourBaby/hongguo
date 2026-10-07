@@ -6,8 +6,10 @@
 // （生成物 `*.g.dart` 一旦落到 `lib/modules/feed/` 之外就没人维护；`lib/core` 也不是本页写域）。
 // 所以这里手写解析，逐字段对照 `hg_server/docs/c04-feed.md:22-32` 的响应契约。
 //
-// ⚠️ **c04 返回的是「剧」不是「集」**（`c04-feed.md:71-80`）：剧内连播由客户端自己做，
-// `resumeEpisodeId` / `resumeProgressMs` 就是为「接着上次那集继续」准备的。
+// ⚠️ **c04 返回的是「剧」不是「集」**（`c04-feed.md:71-80`）：剧内连播由客户端自己做。
+// c04 仍会下发 `resumeEpisodeId` / `resumeProgressMs`（契约不变，照旧解析），但
+// **推荐流不消费观看记录** —— 起播集只认 `firstEpisodeId`、位置恒为 0，续播只能由
+// 剧详情「继续观看」/ 观看历史显式触发（见 [FeedItem.startEpisodeId] 的注释）。
 
 /// `GET /api/user/feed` 的 `list[]` 元素。
 ///
@@ -66,12 +68,15 @@ class FeedItem {
   /// 看过 → 该集进度毫秒；没看过 → `null`。**同上：本页不使用**。
   final int? resumeProgressMs;
 
-  /// 首集 id —— 「**无观看记录时从第 1 集起播**」用（服务端 §5.9）。
+  /// 首集 id —— **本页起播集的唯一来源**（服务端 §5.9）。
   ///
   /// ⚠️ **有它就不用再打 c03 详情**：`firstEpisodeId` 与
   /// `GET /content/dramas/:id` 的 `episodes[0].id` 是**同一个集**
   /// （服务端两处口径逐字一致），所以推荐流可以只调 `c05` 凭证。
   /// 这正是消除首页 N+1 的关键字段。
+  ///
+  /// ⚠️ 与观看记录无关：即使服务端给了 `resumeEpisodeId`，本页也只从这里起播
+  /// （见 [startEpisodeId]）。
   ///
   /// `null` = 服务端说该剧**当前没有 `ONLINE` 的集**（增量集还没上架）或老版本服务端
   /// —— 此时才降级去问 c03 详情。

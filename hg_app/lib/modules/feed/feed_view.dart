@@ -1199,62 +1199,75 @@ class _FeedInfo extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
-          Text(
-            '夜魅独播 · $_episodeLabel',
-            style: YemeiTypography.monoOf(
-              fontSize: YemeiTypography.labelSize,
-              color: YemeiColors.silver,
-              letterSpacing: 1,
-            ),
-          ),
-          const SizedBox(height: YemeiSpacing.xs),
-          Text(
-            item.title,
-            maxLines: 3,
-            overflow: TextOverflow.ellipsis,
-            // 稿子 24px → 收敛到排版刻度的 22（sectionTitleSize）
-            style: const TextStyle(
-              color: YemeiColors.text,
-              fontSize: YemeiTypography.sectionTitleSize,
-              height: 1.22,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-          // 简介来自 c03 详情（c04 不带）；**拿不到就整块不显示**，不编造文案
-          if (hasDesc) ...[
-            const SizedBox(height: YemeiSpacing.xs),
-            Text(
-              desc,
-              key: const Key('feed-synopsis'),
-              maxLines: expanded ? null : 2,
-              overflow: expanded ? null : TextOverflow.ellipsis,
-              style: const TextStyle(
-                color: YemeiColors.silver,
-                fontSize: YemeiTypography.captionSize,
-                height: 1.62,
-              ),
-            ),
-          ],
-          const SizedBox(height: YemeiSpacing.xs),
-          Wrap(
-            spacing: YemeiSpacing.xs,
-            runSpacing: YemeiSpacing.xs,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              if (summary != null && summary.isNotEmpty) _Tag(label: summary),
-              for (final tag in tags) _Tag(label: tag),
-              _StatusPill(
-                label: item.isFinished ? '已完结' : '连载中',
-                muted: item.isFinished,
-              ),
-            ],
-          ),
-          const SizedBox(height: YemeiSpacing.xs),
-          Text(
-            _freeEpisodesLabel,
-            style: const TextStyle(
-              color: YemeiColors.muted,
-              fontSize: YemeiTypography.captionSize,
+          // ⚠️ 信息区**纯展示的文字全部 IgnorePointer**：`RenderParagraph.hitTestSelf`
+          //    为 true，文字会吃掉点击 —— 而画面点击层（② 的 `feed-stage-toggle`）在 Stack 里
+          //    位于信息区**下面**，不忽略指针就会出现「点标题/简介那一带想暂停，点了没反应」
+          //    （只有屏幕正中恰好没文字的地方才有效）。两个文字按钮保持可点，故只包文字部分。
+          IgnorePointer(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  '夜魅独播 · $_episodeLabel',
+                  style: YemeiTypography.monoOf(
+                    fontSize: YemeiTypography.labelSize,
+                    color: YemeiColors.silver,
+                    letterSpacing: 1,
+                  ),
+                ),
+                const SizedBox(height: YemeiSpacing.xs),
+                Text(
+                  item.title,
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                  // 稿子 24px → 收敛到排版刻度的 22（sectionTitleSize）
+                  style: const TextStyle(
+                    color: YemeiColors.text,
+                    fontSize: YemeiTypography.sectionTitleSize,
+                    height: 1.22,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                // 简介来自 c03 详情（c04 不带）；**拿不到就整块不显示**，不编造文案
+                if (hasDesc) ...[
+                  const SizedBox(height: YemeiSpacing.xs),
+                  Text(
+                    desc,
+                    key: const Key('feed-synopsis'),
+                    maxLines: expanded ? null : 2,
+                    overflow: expanded ? null : TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: YemeiColors.silver,
+                      fontSize: YemeiTypography.captionSize,
+                      height: 1.62,
+                    ),
+                  ),
+                ],
+                const SizedBox(height: YemeiSpacing.xs),
+                Wrap(
+                  spacing: YemeiSpacing.xs,
+                  runSpacing: YemeiSpacing.xs,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    if (summary != null && summary.isNotEmpty)
+                      _Tag(label: summary),
+                    for (final tag in tags) _Tag(label: tag),
+                    _StatusPill(
+                      label: item.isFinished ? '已完结' : '连载中',
+                      muted: item.isFinished,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: YemeiSpacing.xs),
+                Text(
+                  _freeEpisodesLabel,
+                  style: const TextStyle(
+                    color: YemeiColors.muted,
+                    fontSize: YemeiTypography.captionSize,
+                  ),
+                ),
+              ],
             ),
           ),
           const SizedBox(height: YemeiSpacing.snug),
@@ -1364,10 +1377,9 @@ class _GhostButton extends StatelessWidget {
 
 /// 右侧互动栏（`.rail`）：点赞 / 收藏 / 评论 / 选集 / 更多。
 ///
-/// ⚠️ **不显示计数**：c04 的条目契约里没有 `likeCount` / `commentCount` / `playCount`
-/// （只有 id/title/cover/categoryName/totalEpisodes/freeEpisodeCount/finishStatus/
-/// resumeEpisodeId/resumeProgressMs/reason）。稿子上有数字位，但**没有真实数据源就宁可不显示** ——
-/// 不写死 0、也不造假（与后端「池空就返回空列表」同一条原则）。见交付报告。
+/// 计数来自 c04 条目（§九 的 `likeCount` / `commentCount`），写接口返回后再用服务端值覆盖；
+/// **收藏按稿子只给文字、不显示计数**（剧维度）；拿不到计数的场景**不写死 0、也不造假**
+/// （与后端「池空就返回空列表」同一条原则）。
 class _FeedRail extends StatelessWidget {
   const _FeedRail({
     required this.likeCount,

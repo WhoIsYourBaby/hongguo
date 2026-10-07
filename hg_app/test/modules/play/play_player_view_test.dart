@@ -12,6 +12,8 @@
 //   ⑤ 凭证过期 → 销毁重建 controller 并 seek 回原进度续播；
 //   ⑥ seek 触发的重新拉播放列表被闸门拦下 → **付费墙**，不是崩溃/黑屏；
 //   ⑦ 20801 / 20802 的两种语义不同的错误态。
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
@@ -35,6 +37,9 @@ void main() {
   /// 通过**真实的路由模式** `/play/:dramaId/:episodeId` 起页面。
   ///
   /// 这同时也验证了「播放页必须登记成参数模式」：裸 `/play` 会匹配不上。
+  ///
+  /// [arguments] 非空时改成「先落占位页，再 `Get.toNamed(..., arguments:)`」——
+  /// `MaterialApp.initialRoute` 没法携带 arguments，而「显式续播才 seek」那条链路必须验参数。
   Future<PlayPlayerLogic> pumpPlayer(
     WidgetTester tester, {
     required FakePlayApi playApi,
@@ -42,6 +47,7 @@ void main() {
     required FakePlaybackEngine engine,
     bool loggedIn = false,
     String initialRoute = '/play/4485/7279',
+    Map<String, dynamic>? arguments,
   }) async {
     usePhoneSurface(tester);
     final logic = PlayPlayerLogic(
@@ -52,8 +58,9 @@ void main() {
     );
     await tester.pumpWidget(
       GetMaterialApp(
-        initialRoute: initialRoute,
+        initialRoute: arguments == null ? initialRoute : '/boot',
         getPages: [
+          GetPage(name: '/boot', page: () => const Scaffold(body: Text('boot'))),
           GetPage(
             name: '/play/:dramaId/:episodeId',
             page: () => const PlayPlayerView(),
@@ -64,6 +71,11 @@ void main() {
         ],
       ),
     );
+    if (arguments != null) {
+      unawaited(Get.toNamed<dynamic>('/play/4485/7279', arguments: arguments));
+      await tester.pumpAndSettle();
+      return logic;
+    }
     // boot() 是异步的（凭证 + 剧集列表），多 pump 两轮让微任务跑完
     await tester.pump();
     await tester.pump();
@@ -82,6 +94,33 @@ void main() {
     expect(find.text('你好少年'), findsOneWidget);
     expect(find.text('第 1 集'), findsOneWidget);
     expect(find.byKey(const Key('play-paywall')), findsNothing);
+  });
+
+  testWidgets('⚠️ 缺省不带 startPositionMs → **从 0 起播**（不 seek）', (tester) async {
+    final engine = FakePlaybackEngine();
+    final api = FakePlayApi();
+
+    await pumpPlayer(tester, playApi: api, engine: engine);
+
+    // 播放页**不自己查**观看记录：没有参数就没有起播位（剧详情宫格点集、推荐流都走这条）
+    expect(engine.seekCalls, isEmpty);
+  });
+
+  testWidgets('⚠️ 带 startPositionMs（= 主按钮「继续观看」/ 观看历史）→ seek 到该位置', (tester) async {
+    final engine = FakePlaybackEngine();
+    final api = FakePlayApi();
+
+    await pumpPlayer(
+      tester,
+      playApi: api,
+      engine: engine,
+      // 与 `drama_detail_logic.openEpisode(resume: true)` / `play_history_logic.openItem`
+      // 传的是同一个 key
+      arguments: const <String, dynamic>{'startPositionMs': 20000},
+    );
+
+    expect(engine.seekCalls, <Duration>[const Duration(seconds: 20)]);
+    expect(engine.loadedUrls, ['http://api.test/playlist/7279?token=t']);
   });
 
   testWidgets('⚠️ 付费集：渲染付费墙面板、**不初始化播放器**、不弹错误 toast', (tester) async {

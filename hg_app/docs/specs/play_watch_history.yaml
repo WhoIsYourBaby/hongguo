@@ -95,7 +95,7 @@ states:
     required_behavior:
       - "按服务端顺序渲染（预期为最近观看优先，见 open_questions）"
       - "每条展示「第 N 集」与进度百分比"
-      - "progressMs/durationMs > 0.9 时标记为「已看完」，此时续播应从第一集或最后一集由产品定（见 open_questions）"
+      - "progressMs/durationMs > 0.9 时标记为「已看完」；点击仍按显式续播处理（恒传 `startPositionMs = progressMs`），播放页对 `起始位置 >= 时长` 会夹回 0 = **重播该集**（是否应改为下一集见 open_questions）"
   - id: "loading_more"
     trigger: "滚动到底且 hasMore 为 true"
     required_behavior: ["携带 nextCursor 请求下一页并追加", "同一时刻只允许一个翻页请求"]
@@ -171,6 +171,6 @@ assumptions:
 
 open_questions:
   - "文档未明确排序字段，需确认是否按 updatedAt 倒序"
-  - "「已看完」的条目点击后应从头重看还是进入下一部/下一集（产品决策）"
+  - "「已看完」的条目点击后应从头重看还是进入下一部/下一集（产品决策；**当前实现 = 重播该集**，见 `states` 第 3 条）"
   - "D3 未定：本页是否属首版范围"
   - "是否需要「仅显示未看完」的筛选（接口不支持）"

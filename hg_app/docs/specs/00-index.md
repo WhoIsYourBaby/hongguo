@@ -27,12 +27,12 @@
 
 | page_id | 页面 | 对应页面地图 | 状态数 | 验收条数 | 备注 |
 |---|---|---|---|---|---|
-| [feed_home](feed_home.yaml) | 推荐流（沉浸式首页） | B1 | 15 | 12 | **D1 已定：全屏沉浸**；预取「当前 + 后 2 条」；`hasMore:false` **不做循环推荐**；D15 不做埋点 |
-| [app_splash](app_splash.yaml) | 启动页 | A1 | 8 | 8 | **D6 已定：本地静态图**，不请求 banner；无 token 不发请求；`20003` 静默转匿名（D4） |
+| [feed_home](feed_home.yaml) | 推荐流（沉浸式首页） | B1 | 16 | 15 | **D1 已定：全屏沉浸**；预取「当前 + 后 2 条」；`hasMore:false` **不做循环推荐**；D15 不做埋点 |
+| [app_splash](app_splash.yaml) | 启动页 | A1 | 7 | 8 | **D6 已定：本地静态图**，不请求 banner；无 token 不发请求；`20003` 静默转匿名（D4） |
 | [user_login](user_login.yaml) | 登录 | A2 | 7 | 8 | 无刷新 token；`20002` 不区分用户不存在/密码错 |
 | [user_register](user_register.yaml) | 注册 | A3 | 7 | 7 | 邀请码填错**拒绝注册**（20007）；注册即登录态 |
 | [user_profile_home](user_profile_home.yaml) | 个人中心 | E1 | 8 | 7 | 匿名可进；头像用预设；`isVip` 只信服务端 |
-| [content_drama_detail](content_drama_detail.yaml) | 剧详情 | B5 | 7 | 8 | **无评论区**；选集用 `episodes` 数组；`totalEpisodes` 仅供参考 |
+| [content_drama_detail](content_drama_detail.yaml) | 剧详情 | B5 | 7 | 11 | **无评论区**；选集用 `episodes` 数组；`totalEpisodes` 仅供参考 |
 | [play_episode_picker](play_episode_picker.yaml) | 选集面板 | C2 | 6 | 6 | 集号可能不连续；锁标记只信 `canPlay` |
 | [play_player](play_player.yaml) | 播放页 | C1 | 14 | 14 | 播放列表不可缓存；凭证过期自动重签；已看完判定在客户端；**D7 配套：撞墙前轻提示** |
 | [play_paywall_sheet](play_paywall_sheet.yaml) | 付费墙面板（含解锁确认） | C3 + C4 | 12 | 8 | 付费墙是 `code:0` 的业务状态；**D7 已定：主推会员、不做批量解锁** |
@@ -49,16 +49,19 @@
 | [interaction_favorites](interaction_favorites.yaml) | 我的收藏 | E2 | 9 | 7 | 剧维度；下架剧不展示但**不得本地删记录** |
 | [play_watch_history](play_watch_history.yaml) | 观看历史 | E3 | 10 | 9 | 每剧一条；游标不透明；点击条目要带 `startPositionMs` |
 
-**合计：212 个页面状态 · 186 条验收标准 · 89 个待确认项（其中首版 22 份规格）。**
+**合计：214 个页面状态 · 191 条验收标准 · 89 个待确认项（其中首版 22 份规格）。**
+
+> 计数口径：`states:` / `acceptance_criteria:` / `open_questions:` 下的**列表项个数**。
+> 改规格时记得同步这两处数字（本轮核对发现此前已漂：`feed_home`、`app_splash`、`content_drama_detail` 等 5 行）。
 
 ### 互动与账号收尾（7）
 
 | page_id | 页面 | 对应页面地图 | 状态数 | 验收条数 | 备注 |
 |---|---|---|---|---|---|
 | [interaction_comment_sheet](interaction_comment_sheet.yaml) | 评论面板 | I1 | 16 | 10 | **只做一级评论**；REPLACE 词由服务端替换；20908 关闭态 |
-| [interaction_report_dialog](interaction_report_dialog.yaml) | 举报弹窗 | I2 | 9 | 7 | 三类目标；重复举报 20903 **视为已受理**而非报错 |
+| [interaction_report_dialog](interaction_report_dialog.yaml) | 举报弹窗 | I2 | 8 | 7 | 三类目标；重复举报 20903 **视为已受理**而非报错 |
 | [account_feedback](account_feedback.yaml) | 意见反馈 | A5 | 12 | 9 | ≤3 图/≤5MB；`sts` 直传 COS；**上传中禁止提交** |
-| [account_settings](account_settings.yaml) | 设置 | A4 | 4 | 6 | 登出**只清本地**；清缓存不得清凭证；不出现注销/头像/找回密码 |
+| [account_settings](account_settings.yaml) | 设置 | A4 | 5 | 6 | 登出**只清本地**；清缓存不得清凭证；不出现注销/头像/找回密码 |
 | [user_invite](user_invite.yaml) | 邀请好友 | E6 | 7 | 6 | **D3：不进首版**（延后）；只展示邀请码，无战绩与奖励接口 |
 | [trade_coin_wallet](trade_coin_wallet.yaml) | 金币钱包 | E4 | 8 | 8 | 流水四种类型；未知类型展示原文；不出现提现/转赠 |
 | [trade_order_list](trade_order_list.yaml) | 我的订单 | E5 | 12 | 8 | 仅 CREATED 可继续支付；金额分转元；不出现退款/取消订单 |

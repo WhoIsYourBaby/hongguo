@@ -166,14 +166,15 @@ void main() {
     );
     await pumpDetail(tester, api, withPlay: true);
 
-    // ① 主按钮「继续观看 · 第 2 集」= 用户显式确认续播 → 带 resumeProgressMs
+    // ① 主按钮「继续观看 · 第 2 集」= 用户显式确认续播 → 带 startPositionMs
+    //    （路由参数名统一用播放页口径；c03 那份数据仍叫 resumeProgressMs）
     await tester.tap(find.byKey(const Key('detail-main-cta')));
     await tester.pumpAndSettle();
     expect(find.text('播放页占位'), findsOneWidget);
     var args = Get.arguments;
     expect(args is Map, isTrue);
     expect((args as Map)['episodeId'], 7280);
-    expect(args['resumeProgressMs'], 372000);
+    expect(args['startPositionMs'], 372000);
 
     Get.back();
     await tester.pumpAndSettle();
@@ -187,7 +188,7 @@ void main() {
     args = Get.arguments as Map;
     expect(args['episodeId'], 7279);
     expect(
-      args.containsKey('resumeProgressMs'),
+      args.containsKey('startPositionMs'),
       isFalse,
       reason: '点集是重看，不是续播 —— 不能把续播位塞给播放页',
     );
@@ -202,7 +203,7 @@ void main() {
     await tester.pumpAndSettle();
     args = Get.arguments as Map;
     expect(args['episodeId'], 7280);
-    expect(args.containsKey('resumeProgressMs'), isFalse);
+    expect(args.containsKey('startPositionMs'), isFalse);
   });
 
   testWidgets('20601：展示不存在提示，且不渲染任何剧数据', (tester) async {

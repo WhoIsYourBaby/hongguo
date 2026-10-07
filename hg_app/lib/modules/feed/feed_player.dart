@@ -46,7 +46,11 @@ abstract class FeedPlayer {
   /// 播放状态流（`ValueListenable` 便于 view 用 `ValueListenableBuilder` 局部刷新）。
   ValueListenable<FeedPlayback> get playback;
 
-  /// 加载并起播。`startAt` 用于「从上次的进度继续」。
+  /// 加载并起播。`startAt` = 起播位置，**默认 0**。
+  ///
+  /// ⚠️ 推荐流**不消费观看记录**，唯一调用方 `FeedLogic._startPlayback` 一律不传
+  /// （实测值恒为 `Duration.zero`）。保留这个可选参数有两个理由：真实实现要能表达
+  /// 「从中间起播」的能力，且 widget 测试注入的假播放器据此断言「起播位置必须是 0」。
   Future<void> load(Uri url, {Duration startAt = Duration.zero});
 
   Future<void> play();

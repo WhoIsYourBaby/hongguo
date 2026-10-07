@@ -86,11 +86,13 @@ class FeedLogic extends GetxController {
   /// 每部剧的凭证请求序号（同一条剧的迟到响应丢弃）。
   final Map<int, int> _credentialSeq = <int, int>{};
 
-  /// dramaId → 首集 id。
+  /// dramaId → 首集 id（**c03 兜底**）。
   ///
-  /// c04 **只给续播集**，从不给首集 id；无观看记录时按规格「无记录则第 1 集」，
-  /// 用 c03 详情（只含 ONLINE 的集）取。取到了才缓存 —— **失败不缓存**，
-  /// 下次重试还能再问一次。
+  /// ⚠️ 起播集的**首选来源是条目自带的 `firstEpisodeId`**（c04 §5.9，命中就零额外请求）；
+  /// 只有它缺失时（老服务端 / 该剧当前没有 `ONLINE` 的集）才用 c03 详情取 —— 这里缓存的就是
+  /// 那次兜底的结果，**失败不缓存**，下次重试还能再问一次。
+  ///
+  /// ⚠️ 与观看记录无关：续播位（`resumeEpisodeId`）**不参与**起播集选择（见 `_resolveEpisodeId`）。
   final Map<int, int?> _firstEpisode = <int, int?>{};
 
   /// 已经成功取过 c03 详情的剧（失败不进这里，允许重试）。
@@ -277,10 +279,21 @@ class FeedLogic extends GetxController {
   }
 
   /// 单条重试。
+  ///
+  /// ⚠️ 与重播同根：**钉住当前集**，别让重取凭证退回 `firstEpisodeId`
+  /// （否则「剧内连播到第 N 集时下一次取凭证失败 → 点重试」会跳回第 1 集）。
+  /// 已知残留：连播失败时 runtime 里记的是**上一集**（失败的那一集 id 没被留下），
+  /// 所以这种情形下重试等于重播上一集，而不是重试失败的那一集 —— 要彻底修需要
+  /// 在 runtime 里额外记「本次尝试的集」，属另一件事。
   Future<void> retryItem() async {
     final dramaId = _currentDramaId;
     if (dramaId == null) return;
-    await _ensureCredential(dramaId, playNow: true, force: true);
+    await _ensureCredential(
+      dramaId,
+      playNow: true,
+      force: true,
+      episodeIdOverride: state.runtime[dramaId]?.episodeId,
+    );
   }
 
   // ══════════════════════════ ② 条目与凭证 ══════════════════════════
@@ -503,16 +516,26 @@ class FeedLogic extends GetxController {
       await _ensureCredential(dramaId, playNow: true);
       return;
     }
-    // ⚠️ 已经播完（或位置停在片尾）时点画面 = **重播**，不是"继续播"：
+    // ⚠️ 已经播完（或位置停在片尾）时点画面 = **重播当前集**，不是"继续播"：
     //    播放器停在结尾时 `play()` 只会原地不动（当前位置没有任何可播的帧），
-    //    表现为"点了没反应/还是结尾"。与播放页 `replayCurrent()` 同口径：
-    //    重新取一次凭证再从 0 起播（顺便覆盖凭证刚过期的情况）。
+    //    表现为"点了没反应/还是结尾"。与播放页 `replayCurrent()`（`_restartCurrent` →
+    //    用 `state.credential.value` = **当前集**）同口径。
+    //
+    // ⚠️ **必须把当前集 id 钉住传下去**：`_ensureCredential` 的重取分支会走
+    //    `_resolveEpisodeId`（= `firstEpisodeId`），不传 override 就会出现
+    //    「第 2 集播完点一下，重新从第 1 集开始」——凭证过期（TTL 2h）或上一次取凭证
+    //    失败后（runtime 的 credential 被清掉）都会走到那条分支。
     final value = _player!.playback.value;
+    if (value.error != null) return; // 播放器出错：由错误卡的「重试该条」承接，别谎报在播
     final atEnd =
         value.isCompleted ||
         (value.duration > Duration.zero && value.position >= value.duration);
     if (atEnd) {
-      await _ensureCredential(dramaId, playNow: true);
+      await _ensureCredential(
+        dramaId,
+        playNow: true,
+        episodeIdOverride: state.runtime[dramaId]?.episodeId,
+      );
       return;
     }
     await _player!.play();
@@ -559,18 +582,27 @@ class FeedLogic extends GetxController {
     }
   }
 
-  /// B3 接线点：解锁成功后**在本条继续播放**（不换剧）。
+  /// 解锁成功后 / 从交易页返回后**在本条继续播放**（不换剧、**不换集**）。
   ///
-  /// 本期没有解锁接口（c07 在 B3），所以这里只提供「重取当前集凭证并起播」的动作；
-  /// 付费面板的「开通会员 / 金币解锁」按钮在 B3 里调它，即完成规格
-  /// `paywall` 的「解锁后在当前条目继续播放」。
+  /// ⚠️ 必须钉住**当前集**：`force: true` 一定会走重取分支，不传 `episodeIdOverride`
+  /// 就会退回 `_resolveEpisodeId` = `firstEpisodeId`，第 N 集撞墙的用户解锁后会落到第 1 集，
+  /// 与规格「解锁后在**当前条目**继续播放」不符。
   Future<void> continueCurrentEpisode() async {
     final dramaId = _currentDramaId;
     if (dramaId == null) return;
-    await _ensureCredential(dramaId, playNow: true, force: true);
+    await _ensureCredential(
+      dramaId,
+      playNow: true,
+      force: true,
+      episodeIdOverride: state.runtime[dramaId]?.episodeId,
+    );
   }
 
   /// 关掉付费面板：**停在这一条**（不换剧、不自动播）。
+  ///
+  /// ⚠️ 目前**没有调用方**：完整付费面板（含关闭入口）是 B3 的
+  /// `play_paywall_sheet` 交付物，feed 这张只是如实说明卡（三个动作按钮）。
+  /// 留在 API 上供 B3 接线，别当死代码删掉。
   void dismissPaywall() {
     state.paywall.value = null;
     state.paused.value = true;
@@ -774,6 +806,9 @@ class FeedLogic extends GetxController {
   // ══════════════════════════ ③d 付费墙（c07 解锁）══════════════════════════
 
   /// 当前条目是否卡在付费墙（有 `canPlay:false` 的凭证）。
+  ///
+  /// ⚠️ 目前**没有调用方**（view 直接读 `state.paywall`）：留给 B3 的
+  /// `play_paywall_sheet` 接线用，别当死代码删掉。
   bool get paywallBlocking => state.paywall.value != null;
 
   /// 金币解锁**当前集**：走与播放页同一套 `PlayPaywallLogic`，
@@ -835,6 +870,10 @@ class FeedLogic extends GetxController {
 
   /// 上报观看进度。**未登录不上报**（接口需登录）—— 规格 `guest` 的「进度上报触发登录」
   /// 落在显式互动（点赞/收藏/评论）上，静默的后台上报不该把正在看免费集的用户弹去登录页。
+  ///
+  /// ⚠️ 位置为 0 的**非强制**上报直接丢弃（与播放页 `_reportProgress` 同口径）：
+  /// 起播/重播那一刻位置就是 0，服务端是 `upsert` **无条件覆盖**，放过去会把上一集
+  /// 看到 90%+ 的进度抹成 0（连带让服务端「已看完强降权」失效）。
   Future<void> _reportProgress({bool force = false}) async {
     final session = _session;
     final play = _play;
@@ -847,6 +886,8 @@ class FeedLogic extends GetxController {
     if (episodeId == null || value == null) return;
     final durationMs = value.duration.inMilliseconds;
     if (durationMs <= 0) return; // 服务端要求 durationMs > 0
+    final progressMs = value.position.inMilliseconds;
+    if (!force && progressMs <= 0) return;
 
     final now = DateTime.now();
     final last = _lastReportAt[dramaId];
@@ -858,7 +899,7 @@ class FeedLogic extends GetxController {
         ReportProgressRequest(
           dramaId: dramaId,
           episodeId: episodeId,
-          progressMs: value.position.inMilliseconds,
+          progressMs: progressMs,
           durationMs: durationMs,
         ),
       );

@@ -184,7 +184,9 @@
 **1) 免费看 → 撞墙 → 付费**
 
 ```
-推荐流(B1) → 进播放页(C1)，从 resumeEpisodeId 起播（无记录则第 1 集）
+推荐流(B1) → 进播放页(C1)，从该剧第 1 集（firstEpisodeId）**0 秒**起播
+  ⚠️ 推荐流**不消费观看记录**（2026-10 产品口径）：续播只由剧详情「继续观看」/观看历史触发 ——
+     以 docs/specs/feed_home.yaml 的 states.ready_playing 为准
   → 免费集：canPlay:true，正常播放
   → 付费集：凭证返回 canPlay:false + paywall（code 仍为 0）
       → 付费墙(C3)：金币解锁 / 开通 VIP

@@ -83,12 +83,16 @@ EpisodeCredential _credential({
   int? nextEpisodeId,
   Paywall? paywall,
   int durationMs = 30000,
+  bool expired = false,
 }) => EpisodeCredential(
   episodeId: episodeId,
   epNo: epNo,
   durationMs: durationMs,
   playUrl: canPlay ? (playUrl ?? 'https://media.test/ep$episodeId/index.m3u8') : null,
-  expiresAt: DateTime.now().add(const Duration(hours: 2)),
+  // `expired: true` 用来跑「凭证已过期 → 起播前必须重取」这条分支（TTL 在 c05 是 2h）
+  expiresAt: DateTime.now().add(
+    expired ? const Duration(hours: -1) : const Duration(hours: 2),
+  ),
   canPlay: canPlay,
   nextEpisodeId: nextEpisodeId,
   paywall: paywall,
@@ -625,7 +629,7 @@ void main() {
     expect(find.text('剧集详情'), findsOneWidget);
   });
 
-  testWidgets('firstEpisodeId 与续播位都为 null、详情也没有 ONLINE 集 → 20802「视频处理中」', (tester) async {
+  testWidgets('firstEpisodeId 缺失、详情也没有 ONLINE 集 → 20802「视频处理中」', (tester) async {
     final feed = _FakeFeedApi(
       (_, _) async => _ok(_page([_item(id: 9, title: '还没有可播的集')])),
     );
@@ -835,6 +839,17 @@ void main() {
     expect(find.text('视频处理中，请稍后再试'), findsOneWidget);
     expect(find.text('重试该条'), findsOneWidget);
     expect(find.text('也可以上滑跳过'), findsOneWidget);
+
+    // ⚠️ 错误卡的按钮**必须真的可点**（防止 IgnorePointer 包过头把卡片也吞掉）：
+    //    点一次「重试该条」= 再取一次该条凭证
+    final retryCallsBefore = play.credentialCalls.where((id) => id == 21).length;
+    await tester.tap(find.text('重试该条'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 20));
+    expect(
+      play.credentialCalls.where((id) => id == 21).length,
+      greaterThan(retryCallsBefore),
+    );
   });
 
   testWidgets('付费墙：canPlay:false → 不换剧、不起播，如实展示价格与余额', (tester) async {
@@ -926,6 +941,8 @@ void main() {
     // 仍停在这一条，没有换剧
     expect(find.text('你好少年'), findsOneWidget);
     expect(find.text('夜魅独播 · 第 2 集 / 共 2 集'), findsOneWidget);
+    // 全链路（首播 + 连播）起播位置恒为 0 —— 推荐流不消费观看记录
+    expect(player.startAt, everyElement(Duration.zero));
   });
 
   testWidgets('剧集播完且无下一集：提示「上滑可换下一部」，不自动换剧', (tester) async {
@@ -1245,13 +1262,118 @@ void main() {
     expect(logic.state.playing.value, isFalse);
     expect(player.loads, hasLength(loadsBefore)); // 没有下一集，不自动换
 
-    // 点画面 → 重新 load（seek 回 0 的等价动作），而不是对停在结尾的播放器 play()
+    // 点画面 → 重新 load（= 从 0 重播），而不是对停在结尾的播放器 play()
     await tester.tap(find.byKey(const Key('feed-stage-toggle')).first);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 20));
 
     expect(player.loads, hasLength(loadsBefore + 1));
+    // 重播的仍是**这一集**，且起播位置是 0
+    expect(player.loads.last.path, contains('/ep101/'));
+    expect(player.startAt.last, Duration.zero);
     expect(logic.state.playing.value, isTrue);
+  });
+
+  testWidgets('⚠️ 片尾点画面重播的是**当前集**（凭证过期时也不能退回第 1 集）', (tester) async {
+    final feed = _FakeFeedApi(
+      (_, _) async => _ok(
+        _page([_item(id: 1, title: '剧一', firstEpisodeId: 101)]),
+      ),
+    );
+    final play = _FakePlayApi(
+      // 两集连播，且**两个凭证都已过期** → 重播必然走「重取凭证」分支
+      (id) async => _ok(
+        _credential(
+          episodeId: id,
+          epNo: id == 101 ? 1 : 2,
+          nextEpisodeId: id == 101 ? 102 : null,
+          expired: true,
+        ),
+      ),
+    );
+    final content = _FakeContentApi({
+      1: _detail(
+        id: 1,
+        title: '剧一',
+        episodes: const [
+          EpisodeItem(id: 101, epNo: 1, isFree: true, canPlay: true),
+          EpisodeItem(id: 102, epNo: 2, isFree: true, canPlay: true),
+        ],
+      ),
+    });
+
+    final player = await pumpFeed(
+      tester,
+      feed: feed,
+      play: play,
+      content: content,
+    );
+    final logic = Get.find<FeedLogic>();
+
+    // 第 1 集播完 → 连播第 2 集
+    player.finishEpisode();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 20));
+    expect(player.loads.last.path, contains('/ep102/'));
+    expect(logic.state.playing.value, isTrue);
+
+    // 第 2 集播完（已看完）→ 点画面重播
+    player.finishEpisode();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 20));
+    expect(logic.state.playing.value, isFalse);
+
+    await tester.tap(find.byKey(const Key('feed-stage-toggle')).first);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 20));
+
+    // ⚠️ 回归守卫：重播必须还是**第 2 集**（曾经会因重取凭证而退回 firstEpisodeId=第 1 集）
+    expect(
+      player.loads.last.path,
+      contains('/ep102/'),
+      reason: '重播当前集，不得退回第 1 集',
+    );
+    expect(play.credentialCalls.last, 102, reason: '重取的是当前集的凭证');
+    expect(logic.state.playing.value, isTrue);
+  });
+
+  testWidgets('⚠️ 信息区的文字不吃点击：点标题/简介那一带也能暂停、再点继续', (tester) async {
+    final feed = _FakeFeedApi(
+      (_, _) async => _ok(
+        _page([
+          _item(
+            id: 1,
+            title: '剧一',
+            firstEpisodeId: 101,
+            description: '简介文字也在信息区里',
+          ),
+        ]),
+      ),
+    );
+    final play = _FakePlayApi((id) async => _ok(_credential(episodeId: id)));
+    final content = _FakeContentApi({
+      1: _detail(
+        id: 1,
+        title: '剧一',
+        episodes: const [
+          EpisodeItem(id: 101, epNo: 1, isFree: true, canPlay: true),
+        ],
+      ),
+    });
+
+    await pumpFeed(tester, feed: feed, play: play, content: content);
+    final logic = Get.find<FeedLogic>();
+    expect(logic.state.playing.value, isTrue);
+
+    // ⚠️ 回归守卫：`RenderParagraph.hitTestSelf` 为 true，信息区文字不包 IgnorePointer
+    //    就会把「点画面」的手势吃掉（屏幕下三分之一整片点了没反应）。
+    await tester.tap(find.text('剧一'));
+    await tester.pump();
+    expect(logic.state.playing.value, isFalse, reason: '点标题那一带也应落到画面点击层');
+
+    await tester.tap(find.byKey(const Key('feed-synopsis')));
+    await tester.pump();
+    expect(logic.state.playing.value, isTrue, reason: '点简介那一带同样应能继续播放');
   });
 
   test('FeedItem.fromJson 解析 firstEpisodeId；startEpisodeId 只认首集、不认续播位', () {

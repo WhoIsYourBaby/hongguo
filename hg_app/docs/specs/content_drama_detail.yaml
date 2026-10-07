@@ -172,7 +172,7 @@ interactions:
 navigation:
   - action: "进入播放"
     destination: "播放页"
-    arguments: ["dramaId", "episodeId", "**仅主按钮**额外携带 resumeProgressMs"]
+    arguments: ["dramaId", "episodeId", "**仅主按钮**额外携带 startPositionMs（= c03 的 resumeProgressMs）"]
     return_value: "返回后刷新续播位置与收藏态"
   - action: "未登录点击收藏"
     destination: "登录页"
@@ -184,7 +184,7 @@ acceptance_criteria:
   - "每集的锁状态与接口 canPlay 完全一致（服务端 true 的集不显示锁）"
   - "未登录时收藏不显示为已收藏；点击后跳登录并能续做收藏"
   - "有观看记录时主按钮显示「继续观看 第 N 集」且 N 来自 resumeEpisodeId 对应的 epNo"
-  - "只有主按钮会把 resumeProgressMs 传给播放页；宫格点任意一集（含点到的正好是续播那一集）都从 0 起播"
+  - "只有主按钮会把起播位传给播放页（参数名 `startPositionMs`，值取自 c03 的 `resumeProgressMs`）；宫格点任意一集（含点到的正好是续播那一集）都从 0 起播"
   - "剧不存在/已下架时展示 20601 的提示且不渲染任何剧数据"
   - "本页任何位置都不出现评论区入口"
   - "本页不发起任何播放地址请求（播放地址只在播放页获取）"

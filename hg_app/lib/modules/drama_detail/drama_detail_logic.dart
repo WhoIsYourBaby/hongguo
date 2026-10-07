@@ -231,10 +231,12 @@ class DramaDetailLogic extends GetxController {
       arguments: {
         'dramaId': dramaId,
         'episodeId': episode.id,
-        // ⚠️ 缺省**不带** `resumeProgressMs` —— 播放页读不到就从 0 起播。
+        // ⚠️ 参数名统一用播放页规格里的 `startPositionMs`（c03 那边叫 `resumeProgressMs`，
+        //    只是同一份数据的两个名字，别再把 c03 的字段名当路由参数传）。
+        //    缺省**不带**这个 key —— 播放页读不到就从 0 起播。
         //    绝不无条件带上：那会让"点第 5 集"也 seek 到第 1 集的续播位。
         if (resume && resumeProgressMs != null)
-          'resumeProgressMs': resumeProgressMs,
+          'startPositionMs': resumeProgressMs,
       },
     );
     // ⚠️ **返回后必须重拉详情** —— 规格明文要求（`content_drama_detail.yaml:164` 与

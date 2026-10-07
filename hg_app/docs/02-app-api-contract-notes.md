@@ -122,8 +122,10 @@ c06/c07 接口表**没有鉴权列**，按 s00 默认口径（未标 P/O 即需�
   榜单是否分品类、列表默认排序也待确认（`c03-content.md:218-221`）。
 
 ### c04-feed
-- `GET /feed?cursor=&limit=` → `{list:[{id,title,cover,categoryName,totalEpisodes,freeEpisodeCount,finishStatus,resumeEpisodeId,resumeProgressMs,reason}],nextCursor,hasMore}`。
-- **返回「剧」不是「集」**；剧内连播由客户端做，`resumeEpisodeId` 是服务端给的续播集。
+- `GET /feed?cursor=&limit=` → `{list:[{id,title,cover,categoryName,totalEpisodes,freeEpisodeCount,finishStatus,description,firstEpisodeId,resumeEpisodeId,resumeProgressMs,reason,favoriteCount,likeCount,commentCount,isFavorite,isLiked}],nextCursor,hasMore}`。
+- **返回「剧」不是「集」**；剧内连播由客户端做。
+- ⚠️ **起播集是 `firstEpisodeId`**（缺失才降级 c03 详情）；`resumeEpisodeId`/`resumeProgressMs` 是服务端的续播位，
+  **推荐流不消费**（2026-10 产品口径，续播只由剧详情「继续观看」/观看历史触发）—— 见 `docs/specs/feed_home.yaml` 的 `states.ready_playing`。
 - **不含播放地址**：文档建议对「当前可视 + 后 2 条」并发预取 `c05` 凭证（不是 20 条）。
 - 已看过的剧**降权不排除**（`progress/duration > 0.9` 强降权）；未登录走无个性化排序。
 - `hasMore:false` 时 App 显示「没有更多了」——**文档明确不做循环推荐**。

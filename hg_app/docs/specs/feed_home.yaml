@@ -54,8 +54,8 @@ data_model:
       validation: "默认按文档示例取 10；上限 100（以契约为准，见 open_questions）"
   displayed_data:
     - name: "剧条目"
-      fields: ["id", "title", "cover", "categoryName", "totalEpisodes", "freeEpisodeCount", "finishStatus", "resumeEpisodeId", "resumeProgressMs", "reason"]
-      note: "不含播放地址，不含单集定价"
+      fields: ["id", "title", "cover", "categoryName", "totalEpisodes", "freeEpisodeCount", "finishStatus", "description", "firstEpisodeId", "resumeEpisodeId", "resumeProgressMs", "reason", "favoriteCount", "likeCount", "commentCount", "isFavorite", "isLiked"]
+      note: "**起播集取 `firstEpisodeId`**（缺失时才降级 c03 详情）；`resumeEpisodeId` / `resumeProgressMs` 只解析、**本页不使用**（见 `states.ready_playing`）；`favoriteCount`/`likeCount`/`commentCount`/`isFavorite`/`isLiked` 是 side_actions 的初值（c04 §九）；不含播放地址，不含单集定价"
     - name: "分页游标"
       fields: ["nextCursor", "hasMore"]
     - name: "播放凭证（逐条预取）"
@@ -136,7 +136,7 @@ states:
     required_behavior:
       - "nextEpisodeId 非 null：自动取下一集凭证并播放，**不换剧**"
       - "下一集需要付费：进入 paywall 态"
-      - "nextEpisodeId 为 null：视为该剧看完，提示后可上滑换剧（不自动换）"
+      - "nextEpisodeId 为 null：视为该剧看完，提示后可上滑换剧（不自动换）；**点击画面 = 从 0 重播当前集**"
   - id: "swiping"
     trigger: "上滑手势"
     required_behavior: ["切换到下一条剧", "新条目用已预取的凭证起播（未预取到则先 loading）", "旧条目停止播放并上报一次进度"]
@@ -184,8 +184,8 @@ interactions:
   #    也是「点一下暂停」，故按「暂停/播放」定案；信息区/互动栏按稿子**常驻**。
   - trigger: "点击画面"
     preconditions: []
-    behavior: "暂停 / 播放当前剧集（不切剧、不改进度）"
-    feedback: "播放状态切换 + 播放/暂停图标"
+    behavior: "暂停 / 播放当前剧集（不切剧、不改起播位置）；**例外：已播完或播放器停在片尾时改为从 0 重播当前集**（不换成第 1 集、也不换剧）"
+    feedback: "播放状态切换 + 播放/暂停图标；重播时画面回到开头"
   - trigger: "点赞 / 收藏"
     preconditions: ["已登录"]
     behavior: "集维度点赞、剧维度收藏；用响应计数更新 UI"
@@ -239,6 +239,7 @@ assumptions:
   - "预取的凭证在离开窗口后释放，不长期缓存"
   - "第一个条目的封面在视频就绪前作为占位"
   - "视频按 `contain` **完整显示**（不裁切、不拉伸，比例不符时上下留黑边）：视觉稿 `.media` 的 `object-fit:cover`（铺满 + 裁剪）按产品口径改为完整显示——9:16 片源 cover 会左右各裁约 6%，贴边字幕可能被切掉"
+  - "信息区**不显示续播提示**：视觉稿 `design/od/feed_home.html` 的 `.meta[data-el=resume]` 仍按 `it.resume` 渲染「上次看到第 N 集，从 X% 继续」，与「本页不消费观看记录」冲突 —— **以本规格为准**，实现只显示「前 N 集免费」"
 
 open_questions:
   - "D15 已定：首版不做埋点，因此本页不出现任何曝光上报请求"
