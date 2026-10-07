@@ -175,8 +175,12 @@ void main() {
       //    它还是**旧集**，重置就是靠这个差异触发的。
       await logic.switchToEpisode(7280);
 
-      expect(logic.state.isLiked, isNull, reason: '点赞态属于上一集');
-      expect(logic.state.likeCount, isNull);
+      // 覆盖值被清掉 → 回落到**详情**（不是残留上一集的 true / 12）。
+      // ⚠️ 夹具里 `epFixture` 的 `isLiked` 默认 `null`、`likeCount` 默认 `0`，
+      //    所以这里断言的是「**已回落到详情**」，而不是「变成 null」——
+      //    「换集后跟着新那一集的详情值」另有一条更明确的用例（`buildWithDetail`）。
+      expect(logic.state.isLiked, isNull, reason: '上一集的点赞态不能带过来');
+      expect(logic.state.likeCount, 0, reason: '回落到详情的计数，不是上一集的 12');
       expect(logic.state.isFavorite, isTrue, reason: '收藏是剧维度，不随换集清空');
     });
 
@@ -452,6 +456,233 @@ void main() {
 
       expect(logic.state.isLiked, isFalse, reason: '新那一集没赞过 → false（不是 null）');
       expect(logic.state.likeCount, 7, reason: '计数也跟着换成新那一集的');
+    });
+  });
+
+  // ══════════════════════════════════════════════════════════════════════════
+  // 视图层断言 —— 上面那些逻辑断言「改坏了也不会红」的招牌行为，在这里锁死
+  // ══════════════════════════════════════════════════════════════════════════
+  group('rail 的点赞/收藏/评论（widget）', () {
+    testWidgets('⚠️ c03 详情说「已点赞」→ **首帧就是实心心形 + 该集计数**（本批的核心修复）', (
+      tester,
+    ) async {
+      await pumpPlayer(
+        tester,
+        interactionApi: FakeInteractionApi(),
+        engine: FakePlaybackEngine(),
+        contentApi: FakeContentApi(
+          onDetail: (_) async => ok(
+            detailFixture(
+              episodes: [
+                epFixture(
+                  id: 7279,
+                  epNo: 1,
+                  isFree: true,
+                  canPlay: true,
+                  isLiked: true,
+                  likeCount: 1200,
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // ⚠️ 这两条是本次修复的**用户可见**结果 —— 只喂 `isLiked: null` 的逻辑用例锁不住它。
+      expect(find.byIcon(Icons.favorite), findsOneWidget, reason: '不再是首帧空心');
+      expect(find.byIcon(Icons.favorite_border), findsNothing);
+      expect(find.text('1200'), findsOneWidget, reason: '动作前用详情里该集的计数');
+    });
+
+    testWidgets('⚠️ 详情拿不到（未知）→ rail **不显示数字**，也不假装「0 赞」', (tester) async {
+      await pumpPlayer(
+        tester,
+        interactionApi: FakeInteractionApi(),
+        engine: FakePlaybackEngine(),
+        // 详情失败 → `episodes` 为空 → `currentEpisode` 为 null → 计数「未知」
+        contentApi: FakeContentApi(
+          onDetail: (_) async => throw BizException(code: 90002, message: '炸'),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // ⚠️ 注意区分：**已知的 0**（详情里 `likeCount: 0`）是要显示的；
+      //    这里测的是**未知**（拿不到详情），此时不显示数字、不显示「0」。
+      //    用 `descendant` 限定到 rail 的点赞按钮上，避免误判页面里其它 `0`
+      //    （剧集角标、评论数等）。
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('play-rail-like')),
+          matching: find.text('0'),
+        ),
+        findsNothing,
+        reason: '未知就是未知，不要渲染成 0',
+      );
+      expect(find.byIcon(Icons.favorite_border), findsOneWidget);
+    });
+
+    testWidgets('⚠️ 收藏数动作前就来自详情（c03 的 favoriteCount），不是等 c06', (tester) async {
+      await pumpPlayer(
+        tester,
+        interactionApi: FakeInteractionApi(),
+        engine: FakePlaybackEngine(),
+        contentApi: FakeContentApi(
+          onDetail: (_) async => ok(detailFixture(favoriteCount: 34000)),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('3.4万'), findsOneWidget, reason: '本页稿的折万口径（play_format）');
+    });
+
+    testWidgets('⚠️ 评论按钮把该集的 `epNo` 与 `commentCount` **传进面板**（头部要显示条数）', (
+      tester,
+    ) async {
+      await pumpPlayer(
+        tester,
+        interactionApi: FakeInteractionApi(
+          onComments: (episodeId, cursor, limit) async =>
+              ok(const CursorData<CommentItem>(list: [], hasMore: false)),
+        ),
+        engine: FakePlaybackEngine(),
+        contentApi: FakeContentApi(
+          onDetail: (_) async => ok(
+            detailFixture(
+              episodes: [
+                epFixture(
+                  id: 7279,
+                  epNo: 1,
+                  isFree: true,
+                  canPlay: true,
+                  commentCount: 8,
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      // ⚠️ 「第 N 集」在页面上不止一处（播放器自己也有一块），所以先数一遍基线，
+      //    再断言面板打开后**多了一块** —— 直接 `findsOneWidget` 会误判。
+      final chipBefore = find.text('第 1 集').evaluate().length;
+
+      await tester.tap(find.byKey(const Key('play-rail-comment')));
+      await tester.pumpAndSettle();
+
+      // 面板头部据上游给的值渲染「共 N 条」与「第 N 集」——
+      // 传 `null` 时这两块都不会出现（我上一版就是错的）。
+      expect(find.text('8 条'), findsOneWidget, reason: 'commentCount 必须传进面板');
+      expect(
+        find.text('第 1 集').evaluate().length,
+        chipBefore + 1,
+        reason: 'epNo 必须传进面板（面板头部的 chip）',
+      );
+    });
+  });
+
+  group('竞态与登录返回', () {
+    test('⚠️ 迟到响应不污染下一集：在 A 集点赞后立刻切到 B，A 的响应要丢弃', () async {
+      final api = FakeInteractionApi(
+        onLike: (episodeId) async {
+          // 模拟慢网：响应在换集之后才落地
+          await Future<void>.delayed(const Duration(milliseconds: 40));
+          return ok(const LikeState(liked: true, likeCount: 8912));
+        },
+      );
+      final logic = PlayPlayerLogic(
+        api: FakePlayApi(
+          onCredential: (id) async => ok(credentialFixture(episodeId: id, epNo: id == 7280 ? 2 : 1)),
+        ),
+        contentApi: FakeContentApi(
+          onDetail: (_) async => ok(
+            detailFixture(
+              episodes: [
+                epFixture(id: 7279, epNo: 1, isFree: true, canPlay: true, likeCount: 12),
+                epFixture(id: 7280, epNo: 2, likeCount: 3),
+              ],
+            ),
+          ),
+        ),
+        interactionApi: api,
+        engine: FakePlaybackEngine(),
+        isLoggedIn: () => true,
+      );
+      logic.dramaId = 4485;
+      logic.episodeId = 7279;
+      await logic.boot();
+      await Future<void>.delayed(Duration.zero);
+
+      // 点赞 A（不 await），紧接着切到 B
+      final pending = logic.tapLike();
+      await logic.switchToEpisode(7280);
+      await pending;
+      await Future<void>.delayed(Duration.zero);
+
+      expect(logic.state.isLiked, isNot(true), reason: 'A 的「已点赞」不能带到 B');
+      expect(logic.state.likeCount, isNot(8912), reason: 'B 不能显示 A 的计数');
+      expect(logic.state.likeCount, 3, reason: '应回落到 B 详情的计数');
+    });
+
+    testWidgets('⚠️ 登录回来要重拉详情（匿名详情里 isLiked/isFavorite 都是 null）', (tester) async {
+      var loggedIn = false; // 登录动作会把这里翻成 true
+      var detailCalls = 0;
+      usePhoneSurface(tester);
+      final logic = PlayPlayerLogic(
+        api: FakePlayApi(),
+        contentApi: FakeContentApi(
+          onDetail: (_) async {
+            detailCalls++;
+            return ok(
+              detailFixture(
+                episodes: [
+                  epFixture(id: 7279, epNo: 1, isFree: true, canPlay: true),
+                ],
+              ),
+            );
+          },
+        ),
+        interactionApi: FakeInteractionApi(),
+        engine: FakePlaybackEngine(),
+        isLoggedIn: () => loggedIn,
+      );
+      await tester.pumpWidget(
+        GetMaterialApp(
+          initialRoute: '/play/4485/7279',
+          getPages: [
+            GetPage(
+              name: '/play/:dramaId/:episodeId',
+              page: () => const PlayPlayerView(),
+              binding: BindingsBuilder(() => Get.put<PlayPlayerLogic>(logic)),
+            ),
+            GetPage(
+              name: '/login',
+              page: () => const Scaffold(body: Text('login')),
+            ),
+          ],
+        ),
+      );
+      await tester.pumpAndSettle();
+      final afterBoot = detailCalls;
+      expect(afterBoot, greaterThan(0), reason: '进页面就该拉过一次详情');
+
+      // `goLogin` 会 `await Get.toNamed('/login')` —— 在路由被 pop 之前不返回，
+      // 所以这里不 await，先让它把登录页推上去。
+      final pending = logic.goLogin();
+      await tester.pumpAndSettle();
+      loggedIn = true; // 用户登录成功
+      Get.back(); // 从登录页返回
+      await tester.pumpAndSettle();
+      await pending;
+      await tester.pumpAndSettle();
+
+      // 登录态变了 → 匿名时拿到的 `isLiked`/`isFavorite` 全是 null，必须重新取，
+      // 否则用户登录后看到的仍是「未点赞 / 未收藏」（正是本批要根治的症状）。
+      expect(
+        detailCalls,
+        greaterThan(afterBoot),
+        reason: '登录回来必须重拉详情',
+      );
     });
   });
 }

@@ -1134,6 +1134,7 @@ const _outlineButtonStyle = ButtonStyle(
   ),
 );
 
+/// ⚠️ **全仓有五份计数格式化，各自对齐自己的 OD 稿 —— 故意不同，别去合并**
 /// 播放量 / 收藏数格式化（稿子 `formatPlays`：≥1 亿 → x.x 亿；≥1 万 → 整数万）。
 String formatPlayCount(int count) {
   if (count >= 100000000) {

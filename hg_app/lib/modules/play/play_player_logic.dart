@@ -102,6 +102,11 @@ class PlayPlayerLogic extends GetxController {
   /// 请求序号：只允许最新一次请求写回（防迟到响应）。
   int _seq = 0;
 
+  /// 剧集列表的请求序号 —— 与 [_seq] **分开**：`_loadEpisodes` 可能被并发调用
+  /// （`boot()` 的并行取数 + `openPicker()` 的补拉），而它承载互动初值，
+  /// 旧响应后落地会让点赞/收藏初值回退。用独立计数器才不会与凭证的守卫互相干扰。
+  int _episodesSeq = 0;
+
   Timer? _ticker;
   int _ticks = 0;
   bool _refreshing = false;
@@ -161,6 +166,12 @@ class PlayPlayerLogic extends GetxController {
     state.loading.value = true;
     state.networkError.value = null;
 
+    // 剧集列表与播放**并行**取 —— `_loadEpisodes` 只依赖 `dramaId`（`onInit` 已就绪），
+    // 不依赖凭证。串行会白白多等一个 RTT，而那段时间里 rail 的点赞/收藏态是「未知」
+    // （详情还没到 → 显示成未选中），正是本批要根治的那类「显示与事实不符」。
+    // 失败只影响选集面板与互动初值，不阻断播放。
+    unawaited(_loadEpisodes());
+
     try {
       final credential = (await api.episodeCredential(episodeId)).unwrap();
       if (seq != _seq) return; // 迟到响应：丢弃
@@ -187,17 +198,10 @@ class PlayPlayerLogic extends GetxController {
     } finally {
       if (seq == _seq) state.loading.value = false;
     }
-
-    // 剧集列表（选集面板用）与播放解耦：失败只影响面板，不阻断播放。
-    unawaited(_loadEpisodes());
   }
 
   /// 切换集：**重新取凭证**，不是本地放行（`play_episode_picker` 硬线）。
   Future<void> switchToEpisode(int nextEpisodeId) async {
-    if (nextEpisodeId > 0 && nextEpisodeId != episodeId) {
-      // ⚠️ 点赞态/点赞数属于**上一集** → 必须清掉（收藏是剧维度，保留）
-      _resetEpisodeInteraction();
-    }
     if (nextEpisodeId <= 0 || nextEpisodeId == episodeId) {
       // 点击当前集：视为重新开始播放（规格 `interactions` 允许两种实现，取"重播"）
       await _restartCurrent();
@@ -206,6 +210,12 @@ class PlayPlayerLogic extends GetxController {
     await _reportProgress(force: true);
     _stopTicker();
     _resetPerEpisode();
+    // ⚠️ 必须紧挨着 `_resetPerEpisode()`、中间**不能有 await** ——
+    //    上面那句 `_reportProgress` 是真网络往返（登录态），会跨帧；
+    //    若在那之前就清掉覆盖值，中间这几帧会回落到**旧集换集前**的详情值
+    //    （刚点过赞的心形会先变空心、计数先少 1），属于可见的闪回。
+    //    放在这里之后：那几帧仍显示旧集的**最新**状态，随后整体进入新集的初值。
+    _resetEpisodeInteraction();
     episodeId = nextEpisodeId;
     startPositionMs = 0;
     await boot();
@@ -474,11 +484,19 @@ class PlayPlayerLogic extends GetxController {
       return;
     }
     final unliking = state.isLiked == true;
+    // ⚠️ 记住这次请求归属的**集**：换集会重置 `state` 的覆盖值，但**在途响应**
+    //    仍会在若干帧后落地。不判集的话，用户「在 A 集点赞 → 立刻切到 B」时，
+    //    A 的 `liked` / `likeCount` 会被写进 B 的状态 —— B 上显示成「已点赞」，
+    //    计数还是 A 的（例如 B 只有 3 个赞却显示 8912），正是本批要根治的那类错。
+    final target = episodeId;
     state.likeSubmitting.value = true;
     try {
       final result = unliking
-          ? (await api.unlike(episodeId)).unwrap()
-          : (await api.like({'episodeId': episodeId})).unwrap();
+          ? (await api.unlike(target)).unwrap()
+          : (await api.like({'episodeId': target})).unwrap();
+      // 迟到响应：已经换集了 → 丢弃，不要污染当前集。
+      // （服务端那边是幂等的、计数也没错，错的只是本地显示。）
+      if (episodeId != target) return;
       state.isLikedOverride.value = result.liked;
       state.likeCountOverride.value = result.likeCount; // 服务端计数（变更后）
     } on BizException catch (e) {
@@ -552,6 +570,10 @@ class PlayPlayerLogic extends GetxController {
       episodeId: episodeId,
       episodeNo: episode?.epNo,
       commentCount: episode?.commentCount,
+      // ⚠️ 发出一条评论后**重拉详情**，否则 rail 上的评论数是旧的
+      //    （面板内自己 +1 了，但面板外读的是详情里的 `commentCount`）。
+      //    只在**真发过**时重拉 —— 不像「关闭面板就重拉」那样每次白跑一个请求。
+      onCommentPosted: () => unawaited(_loadEpisodes()),
     );
   }
 
@@ -581,15 +603,21 @@ class PlayPlayerLogic extends GetxController {
   void closeLoginDialog() => state.loginDialogVisible.value = false;
 
   /// 「去登录」：带 redirect 回本页与 intent（规格 `guest` 态）。
-  void goLogin() {
+  Future<void> goLogin() async {
     state.loginDialogVisible.value = false;
-    Get.toNamed(
+    await Get.toNamed(
       '/login',
       arguments: {
         'redirect': playPath(dramaId, episodeId),
         'intent': _pendingIntent ?? 'play',
       },
     );
+    // ⚠️ 登录回来**必须重拉剧集列表** —— 登录前拿到的是匿名详情，
+    //    `episodes[].isLiked` 与 `DramaDetail.isFavorite` 都是 `null`。
+    //    不重拉的话，用户登录后看到的仍是「未点赞 / 未收藏」，
+    //    正好复现本批要根治的那个症状（明明赞过却显示未赞）。
+    //    这与剧详情页 `toggleFavorite` 登录回来后 `load(refreshing: true)` 是同一口径。
+    if (_isLoggedIn()) unawaited(_loadEpisodes());
   }
 
   String? _pendingIntent;
@@ -879,10 +907,16 @@ class PlayPlayerLogic extends GetxController {
   Future<void> _loadEpisodes() async {
     final api = _contentApi;
     if (api == null || dramaId <= 0) return;
+    // ⚠️ 防迟到：本方法可能被并发调用（`boot()` 的并行取数 + `openPicker()` 的补拉），
+    //    而它现在**承载互动初值**（`dramaIsFavorite` / `dramasFavoriteCount` /
+    //    `episodes[].isLiked`）—— 让旧响应后落地会把初值回退成旧的，
+    //    从「面板闪一下」升级成「点赞/收藏态回退」。用独立计数器，不与 `boot()` 的 `_seq` 混。
+    final seq = ++_episodesSeq;
     state.episodesLoading.value = true;
     state.episodesError.value = null;
     try {
       final detail = (await api.dramaDetail(dramaId)).unwrap();
+      if (seq != _episodesSeq) return; // 迟到响应：丢弃
       state.dramaTitle.value = detail.title;
       state.freeEpisodeCount.value = detail.freeEpisodeCount;
       state.episodePriceCoin.value = detail.episodePriceCoin;
@@ -893,9 +927,10 @@ class PlayPlayerLogic extends GetxController {
       state.dramaIsFavorite.value = detail.isFavorite;
       state.dramaFavoriteCount.value = detail.favoriteCount;
     } catch (e) {
+      if (seq != _episodesSeq) return;
       state.episodesError.value = describeError(e);
     } finally {
-      state.episodesLoading.value = false;
+      if (seq == _episodesSeq) state.episodesLoading.value = false;
     }
   }
 

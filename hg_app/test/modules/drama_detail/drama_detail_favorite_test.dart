@@ -11,6 +11,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
 import 'package:hg_app/core/network/api_exception.dart';
+import 'package:hg_app/core/network/models/content_models.dart';
 import 'package:hg_app/core/network/models/interaction_models.dart';
 import 'package:hg_app/modules/drama_detail/drama_detail_logic.dart';
 import 'package:hg_app/modules/drama_detail/drama_detail_view.dart';
@@ -176,11 +177,67 @@ void main() {
       final logic = await buildLoadedLogic(api, isFavorite: false);
       await logic.toggleFavorite();
       expect(logic.state.isFavorite, isTrue);
+      expect(logic.state.favoriteCountOverride.value, 9);
 
       await logic.load(refreshing: true);
 
       expect(logic.state.favoriteOverride.value, isNull);
+      // ⚠️ **计数也要一起清** —— 只清 bool 会留下上一代的值，
+      //    于是 `isFavorite` 是新的、`favoriteCount` 还是旧数字（刷新后不同源）。
+      expect(logic.state.favoriteCountOverride.value, isNull);
       expect(logic.state.isFavorite, isFalse, reason: '回到详情给的三态');
+      expect(logic.state.favoriteCount, 320, reason: '回到详情给的计数（夹具默认 320）');
+    });
+
+    testWidgets('⚠️ 从播放页返回后重拉详情（规格：返回后刷新续播位置与**收藏态**）', (tester) async {
+      var detailCalls = 0;
+      usePhoneSurface(tester);
+      final logic = DramaDetailLogic(
+        FakeContentApi(
+          onDetail: (_) async {
+            detailCalls++;
+            return ok(detailFixture(isFavorite: false));
+          },
+        ),
+        interactionApi: FakeInteractionApi(),
+        isLoggedIn: () => true,
+      );
+      // ⚠️ 必须**登记 `/play` 路由**：`openEpisode` 开头有 `routeRegistered(playRoute)`
+      //    守卫，未登记时只弹提示、**不会跳转也不会重拉**（守卫本身是对的，见 B2 兜底约定）。
+      await tester.pumpWidget(
+        GetMaterialApp(
+          getPages: [
+            GetPage(
+              name: '/drama/:id',
+              page: () => const DramaDetailView(),
+              binding: BindingsBuilder(() => Get.put<DramaDetailLogic>(logic)),
+            ),
+            GetPage(
+              name: '/play/:dramaId/:episodeId',
+              page: () => const Scaffold(body: Text('播放页占位')),
+            ),
+          ],
+          initialRoute: '/drama/4485',
+        ),
+      );
+      await tester.pumpAndSettle();
+      final afterLoad = detailCalls;
+      expect(afterLoad, greaterThan(0), reason: '进页面就该拉过一次详情');
+
+      // 播放页里也能收藏（剧维度、同一份记录）—— 不重拉就会「收藏了，退回详情仍显示未收藏」。
+      final pending = logic.openEpisode(const EpisodeItem(id: 7279, epNo: 1));
+      await tester.pumpAndSettle();
+      expect(find.text('播放页占位'), findsOneWidget, reason: '先确认真跳过去了');
+
+      Get.back(); // 从播放页返回
+      await tester.pumpAndSettle();
+      await pending;
+
+      expect(
+        detailCalls,
+        greaterThan(afterLoad),
+        reason: '返回后必须重拉，否则收藏态与续播位置都是旧的',
+      );
     });
   });
 

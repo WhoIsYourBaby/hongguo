@@ -87,8 +87,11 @@ class DramaDetailLogic extends GetxController {
       state.detail.value = detail;
       state.notFound.value = false;
       state.error.value = null;
-      // 新详情到手 → 丢掉本地收藏覆盖（以服务端的三态为准）
+      // 新详情到手 → 丢掉本地收藏**覆盖**（以服务端的三态与计数为准）。
+      // ⚠️ 两个都要清：只清 `favoriteOverride` 会留下上一代的 `favoriteCountOverride`，
+      //    于是 `isFavorite` 是新的、`favoriteCount` 还是旧数字（刷新后不同源）。
       state.favoriteOverride.value = null;
+      state.favoriteCountOverride.value = null;
     } on BizException catch (e) {
       if (seq != _seq) return;
       if (e.code == ErrorCode.dramaUnavailable) {
@@ -203,12 +206,12 @@ class DramaDetailLogic extends GetxController {
   /// 某一集：进入播放页（**本页不请求播放地址，也不弹付费墙**）。
   ///
   /// `canPlay == false` 的加锁集**也先进入播放页**，由付费墙承接（规格 assumptions）。
-  void openEpisode(EpisodeItem episode) {
+  Future<void> openEpisode(EpisodeItem episode) async {
     if (!routeRegistered(playRoute)) {
       Get.snackbar('提示', '播放页（B2 批次）尚未接入');
       return;
     }
-    Get.toNamed(
+    await Get.toNamed(
       '$playRoute/$dramaId/${episode.id}',
       arguments: {
         'dramaId': dramaId,
@@ -216,6 +219,12 @@ class DramaDetailLogic extends GetxController {
         'resumeProgressMs': state.resumeProgressMs,
       },
     );
+    // ⚠️ **返回后必须重拉详情** —— 规格明文要求（`content_drama_detail.yaml:164` 与
+    //    `play_player.yaml:223` 都写「返回后上一页应刷新续播位置与**收藏态**」）。
+    //    播放页里也能收藏（剧维度、同一份记录），不重拉就会「在播放器里收藏了，
+    //    退回详情页仍显示未收藏 + 旧数字」，且续播位置也是旧的。
+    //    同款写法见本文件 `toggleFavorite` 的登录返回、以及收藏列表的 `_needsReloadAfterReturn`。
+    if (_isLoggedIn()) await load(refreshing: true);
   }
 
   int _readDramaId() {

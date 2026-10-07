@@ -1,7 +1,11 @@
 /// 播放/历史页共用的展示格式化。
 ///
-/// ⚠️ 全部是**纯函数**（可单测、无副作用）。与 B1 的剧详情页同口径：
-/// 数字用 `万` 折、时长用 `mm:ss`，金额一律**分 → 元**。
+/// ⚠️ 全部是**纯函数**（可单测、无副作用）。时长用 `mm:ss`，金额一律**分 → 元**。
+///
+/// ⚠️ **计数格式化全仓有五份，各自对齐自己的 OD 稿，是有意为之、不要合并**：
+/// 本文件的 `formatCount`、`theater_view.formatPlayCount`、`ranking_view._formatCount`、
+/// `search_view._formatPlays`、`drama_detail_view._formatCount`。
+/// 合并必然让至少两页违背自己的稿子（视觉稿是视觉的事实来源）。
 library;
 
 /// 毫秒 → `mm:ss`（超过 1 小时给 `h:mm:ss`）。
@@ -17,7 +21,13 @@ String formatClock(int milliseconds) {
   return '$mm:$ss';
 }
 
-/// 计数折「万」（与 B1 剧详情页的 `_formatPlayCount` 同口径）。
+/// 计数折「万」——**本模块专用**。
+///
+/// ⚠️ 依据本页稿 `design/od/play_player.html:633` 的 `fmtCount`：**只有「万」、没有「亿」**
+/// （1 亿会显示成 `10000万` —— 那是稿子的行为，不是 bug）。
+/// **不要**与剧详情页的 `_formatCount` 合并：那份有「亿」分支，去尾零规则也不同。
+/// （原注释写「与 B1 剧详情页的 `_formatPlayCount` 同口径」是错的 ——
+/// 那个函数名早已不存在，且两页口径并不同。）
 String formatCount(int count) {
   if (count < 0) return '0';
   if (count >= 10000) {

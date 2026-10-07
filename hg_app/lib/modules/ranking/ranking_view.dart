@@ -774,6 +774,7 @@ const _rankOutlineButtonStyle = ButtonStyle(
   ),
 );
 
+/// ⚠️ **全仓有五份计数格式化，各自对齐自己的 OD 稿 —— 故意不同，别去合并**
 /// 播放量格式化（稿子 `formatPlays`）。
 String _formatCount(int count) {
   if (count >= 100000000) {

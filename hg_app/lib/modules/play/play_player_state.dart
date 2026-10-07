@@ -88,7 +88,11 @@ class PlayPlayerState {
   final dramaIsFavorite = RxnBool();
   final dramaFavoriteCount = RxnInt();
 
-  /// 本集是否已点赞。`null` = 未登录/未知（**不得当 `false` 渲染成「未点赞」**）。
+  /// 本集是否已点赞。`null` = 未登录/未知。
+  ///
+  /// ⚠️ **不得据 `null` 判定「没点赞」，更不得据它发取消请求** —— 视图只有「选中/未选中」
+  /// 两种视觉，所以 `null` 会渲染成未选中；这是允许的降级（与 `isFavorite` 同口径），
+  /// **不代表**界面能区分三态。真正的判定在 logic 里：`isLiked == true` 才发 DELETE。
   bool? get isLiked => isLikedOverride.value ?? currentEpisode?.isLiked;
 
   /// 点赞数。

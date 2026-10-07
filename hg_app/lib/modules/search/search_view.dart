@@ -1079,6 +1079,7 @@ class _HintLine extends StatelessWidget {
   }
 }
 
+/// ⚠️ **全仓有五份计数格式化，各自对齐自己的 OD 稿 —— 故意不同，别去合并**
 /// 播放量：≥1 万 折算「万」（稿子 `fmtPlays`）。
 String _formatPlays(int count) {
   if (count >= 10000) {

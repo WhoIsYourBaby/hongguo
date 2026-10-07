@@ -66,11 +66,18 @@ class CommentSheetLogic extends GetxController {
     int? initialCommentCount,
     bool Function()? isLoggedIn,
     UserBrief? Function()? currentUser,
+    this.onCommentPosted,
   }) : _api = api,
        _isLoggedIn = isLoggedIn ?? _defaultIsLoggedIn,
        _currentUser = currentUser ?? _defaultCurrentUser {
     state.totalCount.value = initialCommentCount;
   }
+
+  /// 发评论**成功**时回调一次。
+  ///
+  /// 用途：面板内的 `totalCount` 会自己 +1，但**面板外**（播放页 rail 上的评论数）
+  /// 读的是剧集详情里的 `commentCount` —— 只有调用方知道该不该重拉，所以给它一个信号。
+  final void Function()? onCommentPosted;
 
   final InteractionApi? _api;
   final bool Function() _isLoggedIn;
@@ -241,6 +248,9 @@ class CommentSheetLogic extends GetxController {
       );
       final total = state.totalCount.value;
       if (total != null) state.totalCount.value = total + 1;
+      // 面板内的计数已经 +1；再通知调用方一次，好让**面板外**的评论数也跟上
+      // （播放页 rail 上读的是剧集详情里的 `commentCount`）。
+      onCommentPosted?.call();
       draft.value = '';
       return CommentSendOutcome.success;
     } on BizException catch (e) {

@@ -27,6 +27,7 @@ class CommentSheetView extends StatefulWidget {
     this.episodeNo,
     this.commentCount,
     this.logic,
+    this.onCommentPosted,
   });
 
   final int episodeId;
@@ -36,6 +37,10 @@ class CommentSheetView extends StatefulWidget {
 
   /// 上游已知的评论数（**只在给过值时才展示/递增**，不凭空编）。
   final int? commentCount;
+
+  /// 发评论成功时回调一次 —— 让**面板外**（调用方页面上）的评论数也能跟上。
+  /// 只在自建 logic 时透传；注入了 `logic` 的话由注入方自己接。
+  final VoidCallback? onCommentPosted;
 
   /// 测试注入用；为空时自建（`docs/05` 的分层：logic 自己装配 api）。
   final CommentSheetLogic? logic;
@@ -68,6 +73,7 @@ class _CommentSheetViewState extends State<CommentSheetView> {
           episodeId: widget.episodeId,
           episodeNo: widget.episodeNo,
           initialCommentCount: widget.commentCount,
+          onCommentPosted: widget.onCommentPosted,
         ),
       );
       _ownsLogic = true;
@@ -672,15 +678,17 @@ class _Notice extends StatelessWidget {
 
 /// 从播放页唤起评论面板。
 ///
-/// ⚠️ **接入点**：播放页的评论按钮（`play-rail-comment`）目前调的是它自己的
-/// `tapComment` 占位实现；把它换成
-/// `showCommentSheet(episodeId: ..., episodeNo: ..., commentCount: ...)` 即可 ——
-/// 那一步在 `lib/modules/play/**`，属于 B2 的写域（本批次只交付这个入口）。
+/// 接入点：`showCommentSheet(episodeId:, episodeNo:, commentCount:, onCommentPosted:)`
+/// —— 由 `lib/modules/play/play_player_logic.dart` 的 `tapComment()` 调用。
+///
+/// ⚠️ `onCommentPosted` 不是「关闭面板」也不是「面板内计数变了」，而是
+/// **成功发出一条评论** —— 调用方据此重拉详情，好让**面板外**的评论数也跟上。
 Future<void> showCommentSheet({
   required int episodeId,
   int? episodeNo,
   int? commentCount,
   CommentSheetLogic? logic,
+  VoidCallback? onCommentPosted,
 }) {
   return Get.bottomSheet<void>(
     CommentSheetView(
@@ -688,6 +696,7 @@ Future<void> showCommentSheet({
       episodeNo: episodeNo,
       commentCount: commentCount,
       logic: logic,
+      onCommentPosted: onCommentPosted,
     ),
     isScrollControlled: true,
     backgroundColor: Colors.transparent,

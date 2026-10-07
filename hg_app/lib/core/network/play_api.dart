@@ -24,7 +24,12 @@ abstract class PlayApi {
   ///
   /// ⚠️ **付费墙返回 `code:0`**，不是错误码：拿到 `canPlay:false` + `paywall{}` 时
   /// 要渲染付费面板，**绝不弹错误 toast**。
-  /// ⚠️ 未登录时 `paywall.coinBalance` 为 `0`，`isFavorite` 之类字段同理。
+  /// ⚠️ 未登录时 `paywall.coinBalance` 为 `0`。
+  ///
+  /// ⚠️ **点赞态 / 收藏态不在本响应里**（`EpisodeCredential` 没有这两个字段，服务端
+  /// `PlayCredentialVo` 也没有）。它们的**初值只能来自 c03 剧详情的
+  /// `episodes[].isLiked` 与 `DramaDetail.favoriteCount`** —— 别来这里找。
+  /// （原注释写「`isFavorite` 之类字段同理」，那个字段从来不存在。）
   @GET('/api/user/play/episodes/{id}')
   Future<ApiEnvelope<EpisodeCredential>> episodeCredential(@Path('id') int id);
 
