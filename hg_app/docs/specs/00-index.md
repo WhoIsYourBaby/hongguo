@@ -49,7 +49,7 @@
 | [interaction_favorites](interaction_favorites.yaml) | 我的收藏 | E2 | 9 | 7 | 剧维度；下架剧不展示但**不得本地删记录** |
 | [play_watch_history](play_watch_history.yaml) | 观看历史 | E3 | 10 | 9 | 每剧一条；游标不透明；点击条目要带 `startPositionMs` |
 
-**合计：214 个页面状态 · 191 条验收标准 · 89 个待确认项（其中首版 22 份规格）。**
+**合计：214 个页面状态 · 191 条验收标准 · 88 个待确认项（其中首版 22 份规格）。**
 
 > 计数口径：`states:` / `acceptance_criteria:` / `open_questions:` 下的**列表项个数**。
 > 改规格时记得同步这两处数字（本轮核对发现此前已漂：`feed_home`、`app_splash`、`content_drama_detail` 等 5 行）。
@@ -104,7 +104,8 @@
 
 | 缺口 | 影响哪些规格 |
 |---|---|
-| `rankings` / `tags` / `categories` 响应字段与 `sort` 取值未定义 | 剧场、榜单 |
+| `rankings` / `categories` 响应字段与 `sort` 取值未定义 | 榜单、剧场（`sort` 仍保留在接口层，只是无 UI 入口） |
+| `tags` 响应字段未定义 | **无**（2026-10 剧场页移除标签筛选后已无页面使用；`ContentApi.tags()` 与 `tagId` 入参仍留在 core 契约里） |
 | `orders` / `coin-ledger` 响应字段与分页参数未定义 | 我的订单、金币钱包 |
 | `search/history` 响应字段未定义 | 搜索 |
 | `account/feedback` 响应字段未逐字段定义 | 意见反馈 |

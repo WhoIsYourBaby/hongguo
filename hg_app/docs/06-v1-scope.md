@@ -15,7 +15,7 @@
 | **启动** | 启动页 | [app_splash](specs/app_splash.yaml) | 无（本地静态图 + 静默校验资料） | 🟡 仅 c02 缺失 |
 | **推荐 Tab** | 沉浸式推荐流 | [feed_home](specs/feed_home.yaml) | c04 + c05（预取凭证） | ❌ 未实现 |
 | | 搜索（顶栏入口） | [content_search](specs/content_search.yaml) | c08 | ❌ 未实现 |
-| **剧场 Tab** | 剧库（分类/标签/排序） | [content_drama_list](specs/content_drama_list.yaml) | c03 | ❌ 未实现 |
+| **剧场 Tab** | 剧库（分类筛选；标签/排序 UI 已按 2026-10 产品口径移除） | [content_drama_list](specs/content_drama_list.yaml) | c03 | ❌ 未实现 |
 | | 剧详情 | [content_drama_detail](specs/content_drama_detail.yaml) | c03 + c06（收藏） | ❌ 未实现 |
 | **榜单 Tab** | 榜单（热播/飙升/新剧/完结） | [content_ranking](specs/content_ranking.yaml) | c03 | ❌ 未实现 |
 | **我的 Tab** | 登录 / 注册 | [user_login](specs/user_login.yaml) · [user_register](specs/user_register.yaml) | c01 | ✅ 已实现 |

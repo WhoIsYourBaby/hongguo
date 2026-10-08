@@ -14,16 +14,25 @@ import 'theater_logic.dart';
 /// `design/od/content_drama_list.html`，数据接真实 c03（`ContentApi`）。
 ///
 /// ## 结构（从上到下）
-/// 顶栏（标题 + 搜索入口）→ 分类横向筛选（含「全部」）→ 标签 + 排序 + 生效条件回显
+/// 顶栏（标题 + 搜索入口）→ 分类横向筛选（含「全部」）
 /// → 双列剧卡片栅格（内部滚动 + 下拉刷新 + 上滑加载更多）→ 空 / 错误态。
 ///
-/// ## ⚠️ 两处与规格 `page_structure` 不一致（已上报，未自行取舍）
+/// ## ⚠️ 三处与规格 `page_structure` 不一致（已上报，未自行取舍）
 /// 1. **没有「返回」**：`TheaterView` 是 shell 的 **Tab 子视图**（`IndexedStack` 直接引用，
 ///    不是路由），规格 `scope.route` 也写的是「底部 Tab『剧场』」；底部 Tab 由 shell 提供
 ///    （`lib/modules/shell/`，非本任务写域），Tab 页再画一个返回键没有语义。
 ///    稿子里的「返回」和底部 Tab 栏都是 OD 整机预览的一部分。
 /// 2. **搜索入口**：稿子顶栏有搜索按钮，但 `/search` 属 B4 批次，`AppRoutes` 里仍是注释
 ///    → 按钮保留，点击走路由守卫提示（不跳 `/notfound`）。
+/// 3. **`.filter-bar` 整块移除**（产品口径，2026-10）：稿子那一栏的**标签行**、**排序切换**、
+///    **生效条件回显**、**清除筛选**与**分类加载失败重试行**都不再渲染 —— 页面上只剩
+///    **分类**一个筛选 UI（空态里那颗「清除筛选」是另一处，仍在）。
+///    ⚠️ **接口与 logic 能力都保留**：`selectSort()` / `sort`（请求里的 `dramas?sort=`）、
+///    `loadFilters()` / `clearFilters()` / `hasActiveFilter` / `filtersError` 一个没删，
+///    只是当前**没有 UI 入口**（排序缺省 = 不传 `sort`；`open_questions` 里留了回头路）。
+///    分类加载失败后页面内不再有重试入口，但**下拉刷新会顺带重试**（`refreshList()` 在
+///    `filtersError != null || categories.isEmpty` 时会重跑 `loadFilters`）。
+///    规格 `content_drama_list.yaml` 已同步。
 ///
 /// ## ⚠️ 骨架屏是**静态**的（无 shimmer 扫光动画）
 /// 稿子 `.sk-cover/.sk-line` 带 `animation:sk-sweep infinite`。这里刻意不做：
@@ -68,11 +77,8 @@ class _TheaterViewState extends State<TheaterView> {
         // 所以这里先把本页依赖的状态快照成纯值/纯列表，再交给子 widget —— 顺带让
         // 子 widget 完全不依赖 Rx（更好测）。
         final categories = state.categories.toList();
-        final tags = state.tags.toList();
         final items = state.items.toList();
         final selectedCategoryId = state.selectedCategoryId.value;
-        final selectedTagId = state.selectedTagId.value;
-        final sort = state.sort.value;
         return Column(
           children: [
             _TheaterAppBar(onSearch: _openSearch),
@@ -81,21 +87,6 @@ class _TheaterViewState extends State<TheaterView> {
               categories: categories,
               selectedCategoryId: selectedCategoryId,
               onSelect: _logic.selectCategory,
-            ),
-            _FilterBar(
-              tagsLoading: state.filtersLoading.value,
-              tags: tags,
-              selectedTagId: selectedTagId,
-              sort: sort,
-              categoryLabel: state.categoryLabel,
-              tagLabel: state.tagLabel,
-              sortLabel: state.sortLabel,
-              hasActiveFilter: state.hasActiveFilter,
-              filtersError: state.filtersError.value,
-              onSelectTag: _logic.selectTag,
-              onSelectSort: _logic.selectSort,
-              onClearFilters: _logic.clearFilters,
-              onRetryFilters: _logic.loadFilters,
             ),
             Expanded(
               child: _GridArea(
@@ -243,210 +234,24 @@ class _CategoryBar extends StatelessWidget {
   }
 }
 
-/// 标签 + 排序 + 当前生效条件回显（稿子 `.filter-bar`）。
-class _FilterBar extends StatelessWidget {
-  const _FilterBar({
-    required this.tagsLoading,
-    required this.tags,
-    required this.selectedTagId,
-    required this.sort,
-    required this.categoryLabel,
-    required this.tagLabel,
-    required this.sortLabel,
-    required this.hasActiveFilter,
-    required this.filtersError,
-    required this.onSelectTag,
-    required this.onSelectSort,
-    required this.onClearFilters,
-    required this.onRetryFilters,
-  });
-
-  final bool tagsLoading;
-  final List<TagItem> tags;
-  final int? selectedTagId;
-  final String sort;
-  final String categoryLabel;
-  final String tagLabel;
-  final String sortLabel;
-  final bool hasActiveFilter;
-  final String? filtersError;
-  final void Function(int? tagId) onSelectTag;
-  final void Function(String sort) onSelectSort;
-  final VoidCallback onClearFilters;
-  final VoidCallback onRetryFilters;
-
-  static const _sorts = <(String, String)>[
-    (DramaSort.defaultSort, '默认'),
-    (DramaSort.hot, '最热'),
-    (DramaSort.newest, '最新'),
-  ];
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      decoration: const BoxDecoration(
-        border: Border(bottom: BorderSide(color: YemeiColors.line)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // ── 标签（单选，含「全部标签」）──
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.fromLTRB(
-              YemeiSpacing.md,
-              YemeiSpacing.roomy,
-              YemeiSpacing.md,
-              YemeiSpacing.hair,
-            ),
-            child: Row(
-              children: tagsLoading && tags.isEmpty
-                  ? List.generate(
-                      3,
-                      (_) => const Padding(
-                        padding: EdgeInsets.only(right: YemeiSpacing.xs),
-                        child: _ChipSkeleton(),
-                      ),
-                    )
-                  : [
-                      _Chip(
-                        label: '全部标签',
-                        selected: selectedTagId == null,
-                        tone: _ChipTone.tag,
-                        onTap: () => onSelectTag(null),
-                      ),
-                      for (final tag in tags)
-                        _Chip(
-                          label: tag.name,
-                          selected: selectedTagId == tag.id,
-                          tone: _ChipTone.tag,
-                          onTap: () => onSelectTag(
-                            selectedTagId == tag.id ? null : tag.id,
-                          ),
-                        ),
-                    ],
-            ),
-          ),
-          // ── 排序 ──
-          Padding(
-            padding: const EdgeInsets.fromLTRB(
-              YemeiSpacing.md,
-              YemeiSpacing.xs,
-              YemeiSpacing.md,
-              0,
-            ),
-            child: Row(
-              children: [
-                const Text(
-                  '排序',
-                  style: TextStyle(
-                    color: YemeiColors.muted,
-                    fontSize: 12,
-                    letterSpacing: 12 * 0.08,
-                  ),
-                ),
-                const SizedBox(width: YemeiSpacing.xs),
-                for (final (value, label) in _sorts)
-                  Padding(
-                    padding: const EdgeInsets.only(right: YemeiSpacing.snug),
-                    child: _SortButton(
-                      label: label,
-                      selected: sort == value,
-                      onTap: () => onSelectSort(value),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-          // ── 当前生效条件回显 + 清除筛选 ──
-          Padding(
-            padding: const EdgeInsets.fromLTRB(
-              YemeiSpacing.md,
-              0,
-              YemeiSpacing.md,
-              YemeiSpacing.xs,
-            ),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    '当前：$categoryLabel · $tagLabel · $sortLabel',
-                    style: const TextStyle(
-                      color: YemeiColors.muted,
-                      fontSize: 12,
-                      height: 1.5,
-                    ),
-                  ),
-                ),
-                TextButton(
-                  key: const Key('theater-clear-filter'),
-                  onPressed: hasActiveFilter ? onClearFilters : null,
-                  style: TextButton.styleFrom(
-                    minimumSize: const Size(0, 44),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: YemeiSpacing.xs,
-                    ),
-                    foregroundColor: YemeiColors.silver,
-                    disabledForegroundColor: YemeiColors.muted,
-                    textStyle: const TextStyle(fontSize: 12),
-                  ),
-                  child: const Text('清除筛选'),
-                ),
-              ],
-            ),
-          ),
-          // 公开接口失败时的降级：不阻断列表，但要给重试入口（稿子没有这一行，属兜底）
-          if (filtersError != null)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(
-                YemeiSpacing.md,
-                0,
-                YemeiSpacing.md,
-                YemeiSpacing.xs,
-              ),
-              child: InkWell(
-                onTap: onRetryFilters,
-                child: Text(
-                  '分类/标签加载失败：$filtersError（点击重试）',
-                  style: const TextStyle(
-                    color: YemeiColors.muted,
-                    fontSize: 12,
-                  ),
-                ),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-}
-
-enum _ChipTone { category, tag }
-
 /// 胶囊筛选片（稿子 `.chip`；剧场页把触摸目标抬到 44）。
+///
+/// ⚠️ 只剩**分类**一种用途了（标签那一行已移除），所以不再有 `tone` 参数与双配色分支。
 class _Chip extends StatelessWidget {
   const _Chip({
     required this.label,
     required this.selected,
     required this.onTap,
-    this.tone = _ChipTone.category,
   });
 
   final String label;
   final bool selected;
   final VoidCallback onTap;
-  final _ChipTone tone;
 
   @override
   Widget build(BuildContext context) {
-    final background = selected
-        ? (tone == _ChipTone.category
-              ? YemeiColors.accentSoft
-              : YemeiColors.quiet)
-        : Colors.transparent;
-    final borderColor = selected
-        ? (tone == _ChipTone.category ? YemeiColors.accent : YemeiColors.silver)
-        : YemeiColors.line;
+    final background = selected ? YemeiColors.accentSoft : Colors.transparent;
+    final borderColor = selected ? YemeiColors.accent : YemeiColors.line;
     return Padding(
       padding: const EdgeInsets.only(right: YemeiSpacing.xs),
       child: InkWell(
@@ -486,46 +291,6 @@ class _ChipSkeleton extends StatelessWidget {
       decoration: const BoxDecoration(
         color: YemeiColors.quiet,
         borderRadius: YemeiRadius.circle,
-      ),
-    );
-  }
-}
-
-/// 排序按钮（稿子 `.sort-btn`：min-height 44、圆角 10、12.5px）。
-class _SortButton extends StatelessWidget {
-  const _SortButton({
-    required this.label,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: YemeiRadius.all(YemeiRadius.thumbnail),
-      child: Container(
-        constraints: const BoxConstraints(minHeight: 32),
-        padding: const EdgeInsets.symmetric(horizontal: YemeiSpacing.compact),
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: selected ? YemeiColors.accentSoft : Colors.transparent,
-          borderRadius: YemeiRadius.all(YemeiRadius.thumbnail),
-          border: Border.all(
-            color: selected ? YemeiColors.accent : YemeiColors.line,
-          ),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            color: selected ? YemeiColors.text : YemeiColors.muted,
-            fontSize: 12.5,
-          ),
-        ),
       ),
     );
   }
@@ -1053,7 +818,7 @@ class _EmptyState extends StatelessWidget {
           ),
           const SizedBox(height: YemeiSpacing.compact),
           const Text(
-            '换个分类或标签试试；也可以下拉刷新，或清除筛选看全部剧集。',
+            '换个分类试试；也可以下拉刷新，或清除筛选看全部剧集。',
             textAlign: TextAlign.center,
             style: TextStyle(
               color: YemeiColors.muted,

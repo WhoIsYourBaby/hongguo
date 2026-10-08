@@ -13,7 +13,15 @@ import 'theater_state.dart';
 /// 2. **`page` / `pageSize` 以服务端回显为准**（越界会被夹取，客户端不自己推算）。
 /// 3. **翻页只追加、不替换**，且同一时刻只允许一个翻页请求。
 /// 4. **翻页失败保留已加载内容**（只在底部给重试）；**首屏失败才是整页错误态**。
-/// 5. 分类 / 标签接口是**公开**的，未登录也能拿到；`dramas` 是可选登录。
+/// 5. 分类接口是**公开**的，未登录也能拿到；`dramas` 是可选登录。
+///
+/// ⚠️ **标签筛选已移除**（产品口径，2026-10）：本页只保留**分类 + 排序**两个维度，
+/// 因此不再请求 `/content/tags`、也不再携带 `tagId`（`ContentApi.tags()` 与
+/// `dramas(tagId:)` 是服务端契约，保留不动，只是本页不用）。
+///
+/// ⚠️ **排序也一样：UI 入口整块移除，能力保留**（`.filter-bar`，2026-10）——
+/// [`selectSort`] / `state.sort` / `_sortParam`（`dramas?sort=`，缺省不传）都还在，
+/// 只是当前没有 view 调用方（`content_drama_list.yaml` 的 `open_questions` 记着回头路）。
 ///
 /// ## `ContentApi?` 为什么可空
 /// `TheaterView` 是 shell 的 **Tab 子视图**（不是路由，没有 Binding 可挂），
@@ -37,7 +45,7 @@ class TheaterLogic extends GetxController {
     loadInitial();
   }
 
-  /// 首屏：分类 / 标签与第一页**并发**拉取，互不阻塞（筛选条没回来时列表也能出）。
+  /// 首屏：分类与第一页**并发**拉取，互不阻塞（筛选条没回来时列表也能出）。
   Future<void> loadInitial() async {
     if (_api == null) {
       state.filtersLoading.value = false;
@@ -48,20 +56,14 @@ class TheaterLogic extends GetxController {
     await Future.wait([loadFilters(), _loadFirstPage()]);
   }
 
-  /// 分类 + 标签（两个公开接口并发，各自独立失败）。
+  /// 分类（公开接口；失败只降级筛选条，不阻断列表）。
   Future<void> loadFilters() async {
     final api = _api;
     if (api == null) return;
     state.filtersLoading.value = true;
     state.filtersError.value = null;
     try {
-      // 先拿到两个 Future 再分别 await：并发，且不用 `Future.wait` 丢类型。
-      final categoriesFuture = api.categories();
-      final tagsFuture = api.tags();
-      final categories = (await categoriesFuture).unwrap();
-      final tags = (await tagsFuture).unwrap();
-      state.categories.assignAll(categories);
-      state.tags.assignAll(tags);
+      state.categories.assignAll((await api.categories()).unwrap());
     } catch (e) {
       // 筛选条降级，不阻断列表。
       state.filtersError.value = describeError(e);
@@ -77,13 +79,6 @@ class TheaterLogic extends GetxController {
     _resetAndReload();
   }
 
-  /// 切换标签（单选，规格 assumptions）。`null` = 全部标签。
-  void selectTag(int? tagId) {
-    if (state.selectedTagId.value == tagId) return;
-    state.selectedTagId.value = tagId;
-    _resetAndReload();
-  }
-
   /// 切换排序（`default` / `hot` / `newest`）。
   void selectSort(String sort) {
     if (state.sort.value == sort) return;
@@ -91,10 +86,9 @@ class TheaterLogic extends GetxController {
     _resetAndReload();
   }
 
-  /// 清除全部筛选（回到「全部 + 全部标签 + 默认排序」）。
+  /// 清除全部筛选（回到「全部分类 + 默认排序」）。
   void clearFilters() {
     state.selectedCategoryId.value = null;
-    state.selectedTagId.value = null;
     state.sort.value = DramaSort.defaultSort;
     _resetAndReload();
   }
@@ -127,7 +121,6 @@ class TheaterLogic extends GetxController {
     try {
       final paged = (await api.dramas(
         categoryId: state.selectedCategoryId.value,
-        tagId: state.selectedTagId.value,
         sort: _sortParam,
         page: state.page.value + 1,
         pageSize: state.pageSize.value,
@@ -176,7 +169,6 @@ class TheaterLogic extends GetxController {
     try {
       final paged = (await api.dramas(
         categoryId: state.selectedCategoryId.value,
-        tagId: state.selectedTagId.value,
         sort: _sortParam,
         page: 1,
         pageSize: state.pageSize.value,
