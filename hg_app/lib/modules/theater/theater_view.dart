@@ -331,7 +331,7 @@ class _FilterBar extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.fromLTRB(
               YemeiSpacing.md,
-              YemeiSpacing.hair,
+              YemeiSpacing.xs,
               YemeiSpacing.md,
               0,
             ),
@@ -453,7 +453,7 @@ class _Chip extends StatelessWidget {
         onTap: onTap,
         borderRadius: YemeiRadius.circle,
         child: Container(
-          constraints: const BoxConstraints(minHeight: 44),
+          constraints: const BoxConstraints(minHeight: 28),
           padding: const EdgeInsets.symmetric(horizontal: YemeiSpacing.cozy),
           alignment: Alignment.center,
           decoration: BoxDecoration(
@@ -465,7 +465,7 @@ class _Chip extends StatelessWidget {
             label,
             style: TextStyle(
               color: selected ? YemeiColors.text : YemeiColors.muted,
-              fontSize: 13,
+              fontSize: 12,
             ),
           ),
         ),
@@ -509,7 +509,7 @@ class _SortButton extends StatelessWidget {
       onTap: onTap,
       borderRadius: YemeiRadius.all(YemeiRadius.thumbnail),
       child: Container(
-        constraints: const BoxConstraints(minHeight: 44),
+        constraints: const BoxConstraints(minHeight: 32),
         padding: const EdgeInsets.symmetric(horizontal: YemeiSpacing.compact),
         alignment: Alignment.center,
         decoration: BoxDecoration(
@@ -567,7 +567,9 @@ class _GridArea extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         final cardWidth =
-            (constraints.maxWidth - YemeiSpacing.compact * 2 - YemeiSpacing.xs) /
+            (constraints.maxWidth -
+                YemeiSpacing.compact * 2 -
+                YemeiSpacing.xs) /
             2;
         // 卡片高度 = 封面 3:4 + 文案区（标题 2 行 + 状态/集数 + 播放/收藏）
         // 文案区固定 104：标题 2 行(≈37) + 状态/集数(≈20) + 播放/收藏(≈14) + 间距(12)
@@ -677,10 +679,7 @@ class _GridArea extends StatelessWidget {
 
   void _openDetail(int dramaId) {
     if (routeRegistered(dramaDetailRoute)) {
-      Get.toNamed(
-        dramaDetailPath(dramaId),
-        arguments: {'dramaId': dramaId},
-      );
+      Get.toNamed(dramaDetailPath(dramaId), arguments: {'dramaId': dramaId});
       return;
     }
     Get.snackbar('提示', '剧详情页路由尚未注册（等 Lead 注册后即可进入）');
