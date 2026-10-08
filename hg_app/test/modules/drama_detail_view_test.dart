@@ -7,16 +7,25 @@
 //   ④ 有续播记录 → 「继续观看 · 第 N 集」；
 //   ⑤ 20601 → 只报错、不渲染任何剧数据；
 //   ⑥ episodes 为空 → 隐藏主按钮、收藏仍在；
-//   ⑦ 页面不出现评论区入口。
+//   ⑦ 页面不出现评论区入口；
+//   ⑧ 右上角举报入口：未登录先跳登录（不发请求）；已登录弹举报弹窗且目标是**整部剧**。
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
 import 'package:hg_app/core/network/api_exception.dart';
 import 'package:hg_app/core/network/content_api.dart';
+import 'package:hg_app/core/network/dio_client.dart';
+import 'package:hg_app/core/network/interaction_api.dart';
+import 'package:hg_app/core/network/models/auth_models.dart';
 import 'package:hg_app/core/network/models/content_models.dart';
+import 'package:hg_app/core/network/models/interaction_models.dart';
+import 'package:hg_app/core/session/session_controller.dart';
+import 'package:hg_app/core/storage/local_store.dart';
 import 'package:hg_app/modules/drama_detail/drama_detail_view.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'fake_content_api.dart';
+import 'interaction/fake_interaction_api.dart';
 
 void main() {
   tearDown(Get.reset);
@@ -218,6 +227,8 @@ void main() {
     expect(find.text('开始观看'), findsNothing);
     expect(find.byKey(const Key('detail-episode-grid')), findsNothing);
     expect(find.byKey(const Key('detail-favorite')), findsNothing);
+    // 没有可举报的对象 → 右上角不出现举报入口（`onReport == null` 分支）
+    expect(find.byKey(const Key('detail-report')), findsNothing);
   });
 
   testWidgets('episodes 为空：隐藏主按钮，收藏仍可用', (tester) async {
@@ -242,5 +253,72 @@ void main() {
 
     expect(find.textContaining('评论'), findsNothing);
     expect(find.textContaining('Comment'), findsNothing);
+  });
+
+  testWidgets('⚠️ 未登录点右上角举报 → 先跳登录、不发举报请求', (tester) async {
+    final api = FakeContentApi(
+      onDetail: (_) async => ok(detailFixture(isFavorite: null)),
+    );
+    final interaction = FakeInteractionApi();
+    Get.put<InteractionApi>(interaction);
+    await pumpDetail(tester, api);
+
+    expect(find.byKey(const Key('detail-report')), findsOneWidget, reason: '详情就绪后右上角才有举报入口');
+
+    await tester.tap(find.byKey(const Key('detail-report')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('登录页占位'), findsOneWidget);
+    expect(interaction.reportCalls, isEmpty, reason: '未登录不得发举报');
+    final args = Get.arguments;
+    expect(args is Map, isTrue);
+    if (args is Map) {
+      expect(args['redirect'], '/drama/4485', reason: '登录后要回到本页');
+    }
+  });
+
+  testWidgets('⚠️ 已登录点右上角举报 → 目标为**整部剧**（drama + dramaId）', (tester) async {
+    SharedPreferences.setMockInitialValues(<String, Object>{});
+    await LocalStore.init();
+    final session = SessionController(DioClient.create());
+    await session.saveSession(
+      const AuthSession(
+        token: 'unit-test-token',
+        user: UserBrief(id: 1, nickname: '测试用户'),
+      ),
+    );
+    Get.put<SessionController>(session);
+
+    final api = FakeContentApi(
+      onDetail: (_) async => ok(detailFixture(isFavorite: false)),
+    );
+    final interaction = FakeInteractionApi();
+    Get.put<InteractionApi>(interaction);
+    await pumpDetail(tester, api);
+
+    await tester.tap(find.byKey(const Key('detail-report')));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('report-dialog')), findsOneWidget);
+    expect(find.text('举报剧集'), findsOneWidget, reason: '摘要用的是剧维度文案');
+
+    await tester.tap(
+      find.byKey(Key('report-reason-${reportReasonOptions.first}')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('report-submit')));
+    await tester.pumpAndSettle();
+
+    expect(interaction.reportCalls, hasLength(1));
+    expect(
+      interaction.reportCalls.first.targetType,
+      ReportTargetType.drama,
+      reason: '剧详情页报的是整部剧，不能报成某一集',
+    );
+    expect(interaction.reportCalls.first.targetId, 4485);
+
+    // 提交成功的 snackbar 自带 3s 计时器 —— 让它跑完，别留给 teardown
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
   });
 }

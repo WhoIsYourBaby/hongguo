@@ -59,7 +59,7 @@ class AppRoutes {
   /// 我的收藏（`specs/interaction_favorites.yaml`）。**需登录**。
   ///
   /// ⚠️ 注意**评论面板与举报弹窗不是路由** —— 它们是 `Get.bottomSheet` / `Get.dialog`，
-  /// 由播放页与剧详情页直接调 `showCommentSheet(...)` / `showReportDialog(...)` 唤起，
+  /// 分别由播放页调 `showCommentSheet(...)`、由评论行与剧详情调 `showReportDialog(...)` 唤起，
   /// 所以这里**不该**给它们登记路由常量。
   static const favorites = '/favorites';
 }

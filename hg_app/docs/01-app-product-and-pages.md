@@ -137,13 +137,13 @@
 | B2 | 剧场 / 剧库 | 分类 + 标签筛选、排序、页码分页 | `GET /content/categories`、`/tags`、`/dramas` | 可选 |
 | B3 | 榜单 | 热播 / 飙升 / 新剧 / 完结（5 分钟缓存） | `GET /content/rankings` | 公开 |
 | B4 | 搜索 | 搜索框 + 热搜词 + 历史（服务端 ≤20 条）+ 结果（页码分页）；**入口在顶栏，不占 Tab（D2）** | `GET /search`、`/search/hot`、`/search/history` | 可选 / 历史需登录 |
-| B5 | 剧详情 | 封面、简介、分类标签、选集宫格（用 `episodes` 数组渲染）、收藏、继续观看；**无评论区** | `GET /content/dramas/:id`、收藏接口 | 可选 |
+| B5 | 剧详情 | 封面、简介、分类标签、选集宫格（用 `episodes` 数组渲染）、收藏、继续观看、**举报（右上角，剧维度）**；**无评论区** | `GET /content/dramas/:id`、收藏接口、举报接口 | 可选 |
 
 ### C. 播放与付费（核心链路）
 
 | ID | 页面 | 职责 | 主要接口 | 登录 |
 |---|---|---|---|---|
-| C1 | 播放页 | 全屏 HLS；点赞/收藏/评论/选集/举报入口；进度 5 秒节流上报；凭证过期重签 | `GET /play/episodes/:id`、`/playlist/:id`、`/key/:id`、`POST /play/history` | 可选 |
+| C1 | 播放页 | 全屏 HLS；点赞/收藏/评论/选集入口；进度 5 秒节流上报；凭证过期重签（**举报入口在剧详情右上角**，2026-10 口径，见 B5） | `GET /play/episodes/:id`、`/playlist/:id`、`/key/:id`、`POST /play/history` | 可选 |
 | C2 | 选集面板 | 剧集宫格，锁标记来自 `canPlay`（**不是 `isFree`**） | 复用详情/凭证返回 | 可选 |
 | C3 | 付费墙面板 | 金币解锁 / 开通 VIP 两个选项；显示 `priceCoin` 与 `coinBalance`；余额不足引导充值 | 由 c05 `paywall` 字段驱动 | 需登录 |
 | C4 | 解锁确认 | 展示价格与余额，二次确认 | `POST /trade/unlock` | ✅ |

@@ -32,6 +32,14 @@ void main() {
     addTearDown(tester.view.reset);
   }
 
+  /// 面板**限高 66% 屏高**（产品口径 2026-10）→ 靠下的元素（金币卡按钮 / 脚注 /
+  /// 「暂不解锁」）落在视口外，直接 `tap` 会打空（只留一条 warnIfMissed 警告）。
+  /// 所以点之前先把目标滚进可视区。
+  Future<void> scrollPanelTo(WidgetTester tester, Key key) async {
+    await tester.ensureVisible(find.byKey(key));
+    await tester.pumpAndSettle();
+  }
+
   Future<FakePlayApi> pumpPaywall(
     WidgetTester tester, {
     required FakeTradeApi tradeApi,
@@ -100,6 +108,7 @@ void main() {
     expect(find.byKey(const Key('play-paywall-coin-btn')), findsOneWidget);
 
     // 二次确认（规格 unlock_confirm_dialog）
+    await scrollPanelTo(tester, const Key('play-paywall-coin-btn'));
     await tester.tap(find.byKey(const Key('play-paywall-coin-btn')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('play-paywall-confirm')), findsOneWidget);
@@ -125,6 +134,7 @@ void main() {
     );
     await pumpPaywall(tester, tradeApi: trade, playApi: playApi);
 
+    await scrollPanelTo(tester, const Key('play-paywall-coin-btn'));
     await tester.tap(find.byKey(const Key('play-paywall-coin-btn')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('play-paywall-confirm-ok')));
@@ -147,6 +157,7 @@ void main() {
     final trade = FakeTradeApi(onUnlock: (_) => pending.future);
     await pumpPaywall(tester, tradeApi: trade, playApi: playApi);
 
+    await scrollPanelTo(tester, const Key('play-paywall-coin-btn'));
     await tester.tap(find.byKey(const Key('play-paywall-coin-btn')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('play-paywall-confirm-ok')));
@@ -176,6 +187,7 @@ void main() {
     );
     await pumpPaywall(tester, tradeApi: trade, playApi: playApi);
 
+    await scrollPanelTo(tester, const Key('play-paywall-coin-btn'));
     await tester.tap(find.byKey(const Key('play-paywall-coin-btn')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('play-paywall-confirm-ok')));
@@ -200,6 +212,7 @@ void main() {
       loggedIn: false,
     );
 
+    await scrollPanelTo(tester, const Key('play-paywall-coin-btn'));
     await tester.tap(find.byKey(const Key('play-paywall-coin-btn')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('play-paywall-confirm-ok')));
@@ -228,6 +241,7 @@ void main() {
     );
 
     expect(find.text('去充值'), findsWidgets);
+    await scrollPanelTo(tester, const Key('play-paywall-coin-btn'));
     await tester.tap(find.byKey(const Key('play-paywall-coin-btn')));
     await tester.pump();
     // 未登录 → 登录拦截；**不扣费、不弹确认**

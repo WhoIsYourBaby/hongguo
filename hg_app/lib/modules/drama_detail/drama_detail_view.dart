@@ -16,9 +16,10 @@ import 'drama_detail_state.dart';
 /// `design/od/content_drama_detail.html`，数据接真实 c03。
 ///
 /// ## 结构（从上到下）
-/// 返回浮层（滚动后渐变出剧名）→ 封面主视觉（模糊封面底 + 118 海报 + 剧名/分类/标签/
-/// 状态/播放量）→ 剧情简介（3 行折叠可展开）→ 剧集信息（**集数 = episodes 数组长度**）
-/// → 选集宫格（可播/加锁两态 + 续播高亮）→ 底部固定操作栏（收藏 + 主按钮）。
+/// 返回浮层（滚动后渐变出剧名；**右上角是举报本剧入口**）→ 封面主视觉（模糊封面底 + 118 海报 +
+/// 剧名/分类/标签/状态/播放量）→ 剧情简介（3 行折叠可展开）→ 剧集信息
+/// （**集数 = episodes 数组长度**）→ 选集宫格（可播/加锁两态 + 续播高亮）
+/// → 底部固定操作栏（收藏 + 主按钮）。
 ///
 /// ## 契约硬线（照规格，别"顺手简化"）
 /// - **集数用 `episodes` 数组长度**，`totalEpisodes` 只作参考展示，绝不补位；
@@ -37,7 +38,10 @@ import 'drama_detail_state.dart';
 ///
 /// ## 其它
 /// - 播放页属 B2：`/play` 由路由守卫兜底（未登记时给提示，不落 `/notfound`）。
-/// - **本页没有举报入口** —— `content_drama_detail.yaml` 全文「举报」零命中，别加。
+/// - **举报本剧**（右上角，产品口径 2026-10）：目标是**整部剧**（`ReportTargetType.drama`），
+///   未登录先走登录流程，见 `DramaDetailLogic.tapReport`。原推荐流互动栏的
+///   「更多 → 举报本集」已随该栏改版（收藏 / 评论 / 点赞）一并移除 —— 举报只剩本页一个入口，
+///   且**不报单集**。
 class DramaDetailView extends StatefulWidget {
   const DramaDetailView({super.key});
 
@@ -101,6 +105,10 @@ class _DramaDetailViewState extends State<DramaDetailView> {
                 title: detail?.title ?? '',
                 topInset: topInset,
                 onBack: () => Get.back(),
+                // 详情未加载完 / 20601 时没有可举报的对象 → 不长出这颗按钮
+                onReport: detail != null && !state.notFound.value
+                    ? _logic.tapReport
+                    : null,
               ),
             ),
             if (detail != null && !state.notFound.value)
@@ -176,18 +184,26 @@ class _DramaDetailViewState extends State<DramaDetailView> {
 // ═══════════════════════════════════════════════════════════════════════════
 
 /// 返回浮层（稿子 `.float-bar`：本页无底栏，返回键浮在封面主视觉上；滚动后吸顶并出剧名）。
+///
+/// ⚠️ **右上角是举报入口**（产品口径 2026-10）：原推荐流互动栏的「更多 → 举报」已移除，
+/// 举报统一收到本页，目标是**整部剧**（`ReportTargetType.drama`）。
+/// [onReport] 为 null（详情未加载 / 20601）时**不渲染**这颗按钮 —— 没有可举报的对象。
 class _FloatBar extends StatelessWidget {
   const _FloatBar({
     required this.stuck,
     required this.title,
     required this.topInset,
     required this.onBack,
+    required this.onReport,
   });
 
   final bool stuck;
   final String title;
   final double topInset;
   final VoidCallback onBack;
+
+  /// 右上角「举报本剧」；详情不可用（加载中 / 不存在）时为 null。
+  final VoidCallback? onReport;
 
   @override
   Widget build(BuildContext context) {
@@ -248,8 +264,58 @@ class _FloatBar extends StatelessWidget {
                 ),
               ),
             ),
-            const SizedBox(width: 44),
+            // 右端原本是 `SizedBox(width: 44)` 占位（让剧名居中）—— 现在由举报入口占这一格，
+            // 尺寸与左侧返回键相同，标题的居中关系不变。
+            if (onReport == null)
+              const SizedBox(width: 44)
+            else
+              _FloatBarAction(
+                buttonKey: const Key('detail-report'),
+                icon: Icons.flag_outlined,
+                onTap: onReport!,
+              ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 返回浮层右端的圆形图标动作（尺寸/描边与左侧返回键一致）。
+///
+/// 图标按钮**没有可见文字** → 补一个 `Semantics(label:)`，否则读屏用户只听到「按钮」。
+class _FloatBarAction extends StatelessWidget {
+  const _FloatBarAction({
+    required this.buttonKey,
+    required this.icon,
+    required this.onTap,
+  });
+
+  final Key buttonKey;
+  final IconData icon;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      label: '举报',
+      button: true,
+      child: InkWell(
+        key: buttonKey,
+        onTap: onTap,
+        customBorder: const CircleBorder(),
+        child: Container(
+          width: 40,
+          height: 40,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: YemeiColors.ink.withValues(alpha: 0.58),
+            shape: BoxShape.circle,
+            border: Border.all(
+              color: YemeiColors.line.withValues(alpha: 0.76),
+            ),
+          ),
+          child: Icon(icon, size: 22, color: YemeiColors.text),
         ),
       ),
     );

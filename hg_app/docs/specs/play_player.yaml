@@ -4,7 +4,7 @@ document:
   language: zh-CN
   page_id: "play_player"
   source_file: null
-  spec_source: "hg_server/docs/c05-play.md（播放与付费闸门）+ c06-interaction.md（点赞/收藏/评论/举报）"
+  spec_source: "hg_server/docs/c05-play.md（播放与付费闸门）+ c06-interaction.md（点赞/收藏/评论；举报入口不在此页，见 content_drama_detail.yaml）"
 
 scope:
   product: "红果短剧"
@@ -34,7 +34,7 @@ redesign_principle:
 user_goal:
   primary: "流畅看完当前这一集，并自动接着看下一集"
   secondary:
-    - "点赞 / 收藏 / 发评论 / 举报"
+    - "点赞 / 收藏 / 发评论"
     - "切换到任意一集"
     - "撞到付费集时完成解锁或开通会员"
 
@@ -95,7 +95,6 @@ data_model:
     - "POST /api/user/interaction/likes / DELETE /likes/:episodeId（点赞集）"
     - "POST /api/user/interaction/favorites / DELETE /favorites/:dramaId（收藏剧）"
     - "GET /api/user/interaction/comments?episodeId=&cursor=（评论列表）"
-    - "POST /api/user/interaction/reports（举报）"
 
 page_structure:
   - id: "video_surface"
@@ -111,8 +110,11 @@ page_structure:
   - id: "side_actions"
     purpose: "轻互动入口"
     visibility: "控制层显示时，或常驻（依设计系统）"
-    required_content: ["点赞（集）与计数", "收藏（剧）", "评论入口与计数", "选集", "更多（含举报）"]
-    required_actions: ["点赞/取消点赞", "收藏/取消收藏", "打开评论面板", "打开选集面板", "打开举报弹窗"]
+    # 勘误（2026-10，产品口径）：原 5 项（点赞 / 收藏 / 评论 / 选集 / 更多含举报）收敛为 4 项，
+    # **顺序即视觉顺序：收藏 → 评论 → 点赞 → 选集**；「更多」整颗移除（它只挂举报一个动作），
+    # 举报入口现在只在剧详情右上角（剧维度，见 content_drama_detail.yaml）。
+    required_content: ["收藏（剧）", "评论入口与计数", "点赞（集）与计数", "选集"]
+    required_actions: ["收藏/取消收藏", "打开评论面板", "点赞/取消点赞", "打开选集面板"]
   - id: "paywall_overlay"
     purpose: "付费闸门承接"
     visibility: "canPlay == false"
@@ -240,10 +242,6 @@ navigation:
     destination: "选集面板（本页内的浮层）"
     arguments: ["dramaId", "currentEpisodeId"]
     return_value: "选择后切换播放"
-  - action: "举报"
-    destination: "举报弹窗"
-    arguments: ["targetType 为 EPISODE 或 DRAMA"]
-    return_value: "无"
   - action: "付费墙内的充值/登录"
     destination: "金币充值页 / 登录页"
     arguments: []
@@ -270,6 +268,7 @@ assumptions:
   - "进度上报以播放器 tick 计时 5 秒触发，且暂停/退出时补报一次"
   - "自动连播默认开启，倒计时时长由设计系统决定"
   - "视频按 `contain` **完整显示**（不裁切、不拉伸，比例不符时上下留黑边）：与推荐流同口径——`VideoPlayer` 的 `Texture` 自身没有宽高比，不给 fit 会被拉满整屏（`BoxFit.fill`），必须由播放引擎显式指定"
+  - "互动栏只有 收藏 / 评论 / 点赞 / 选集（2026-10 产品口径）：原第 5 颗「更多（举报）」整颗移除 —— **以本规格为准**。举报入口现在只在剧详情右上角，且是**剧维度**（`ReportTargetType.drama`），本页不再报单集"
 
 open_questions:
   - "D1 未定：是否支持上下滑切换「下一部剧」（沉浸式信息流的核心手势）"

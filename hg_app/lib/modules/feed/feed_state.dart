@@ -1,6 +1,5 @@
 import 'package:get/get.dart';
 
-import '../../core/network/models/content_models.dart';
 import '../../core/network/models/play_models.dart';
 import 'feed_models.dart';
 
@@ -145,9 +144,6 @@ class FeedState {
   /// 「已看完，上滑可换下一部」之类的居中徽标文案（空串 = 不显示）。
   final stageBadge = ''.obs;
 
-  /// 上滑提示是否还没被消耗（首条、且用户还没滑动过）。
-  final showSwipeHint = true.obs;
-
   /// 当前条目（越界/空库时为 null）。
   FeedItem? get current {
     final list = items;
@@ -184,23 +180,6 @@ class FeedState {
       interaction[item.id]?.favoriteCount ?? item.favoriteCount;
   bool? isFavoriteOf(FeedItem item) =>
       interaction[item.id]?.isFavorite ?? item.isFavorite;
-
-  // ── 选集面板（feed 条目没有剧集列表 → 打开时懒加载一次 c03 详情并缓存）──
-
-  /// 面板是否打开。
-  final pickerOpen = false.obs;
-
-  /// 面板针对哪部剧（null = 未打开）。
-  final pickerDramaId = RxnInt();
-
-  /// 面板里的剧集（**只放该剧的**，切换剧时整体替换）。
-  final pickerEpisodes = <EpisodeItem>[].obs;
-  final pickerLoading = false.obs;
-  final pickerError = RxnString();
-
-  /// 面板头部要用到的两个 `c03` 字段（与剧集同一次请求拿到）。
-  final pickerFreeEpisodeCount = 0.obs;
-  final pickerEpisodePriceCoin = 0.obs;
 
   /// 首屏整页空态（内容库为空，**不造数据**）。
   bool get isEmptyFeed => items.isEmpty && !loading.value && error.value.isEmpty;

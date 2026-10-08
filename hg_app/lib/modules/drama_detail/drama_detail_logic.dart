@@ -6,7 +6,9 @@ import '../../core/network/content_api.dart';
 import '../../core/network/interaction_api.dart';
 import '../../core/network/dio_client.dart';
 import '../../core/network/models/content_models.dart';
+import '../../core/network/models/interaction_models.dart';
 import '../../core/session/session_controller.dart';
+import '../interaction/report_dialog_view.dart';
 import 'drama_detail_route.dart';
 import 'drama_detail_state.dart';
 
@@ -177,6 +179,29 @@ class DramaDetailLogic extends GetxController {
     }
   }
 
+
+  /// 举报本剧（**剧维度**）—— 入口在本页**右上角**（`_FloatBar`），产品口径 2026-10：
+  /// 原推荐流的「更多 → 举报本集」已移除，举报统一落在本页，且**报的是整部剧**
+  /// （`ReportTargetType.drama` + `dramaId`，不是某一集 —— 本页没有"当前集"的概念）。
+  ///
+  /// 口径依据 `specs/interaction_report_dialog.yaml`：`:24`「举报需登录」→ 未登录**先走
+  /// 登录流程**（与 [toggleFavorite] 同一套：只带 `redirect` 回本页，不弹轻提示 —— 本页
+  /// 两个需要登录的动作口径保持一致）。
+  ///
+  /// ⚠️ `content_drama_detail.yaml` 原来把「举报剧入口」列在 `open_questions` 里
+  /// （位置未定）；现已定案，规格已同步。
+  Future<void> tapReport() async {
+    if (state.detail.value == null) return;
+    if (!_isLoggedIn()) {
+      await Get.toNamed('/login', arguments: {'redirect': dramaDetailPath(dramaId)});
+      return;
+    }
+    await showReportDialog(
+      targetType: ReportTargetType.drama,
+      targetId: dramaId,
+      redirectPath: dramaDetailPath(dramaId),
+    );
+  }
 
   /// 轻提示 —— **提示是 UI 副作用**：没有挂载 UI（纯逻辑单测、页面已卸载）时直接跳过，
   /// 否则 GetX 的 snackbar 队列会抛**异步未捕获异常**，把业务结果一起带崩。

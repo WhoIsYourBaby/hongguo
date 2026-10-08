@@ -7,7 +7,6 @@ import '../../core/network/api_exception.dart';
 import '../../core/network/content_api.dart';
 import '../../core/network/dio_client.dart';
 import '../../core/network/interaction_api.dart';
-import '../../core/network/models/content_models.dart';
 import '../../core/network/models/play_models.dart';
 import '../../core/network/play_api.dart';
 import '../../core/network/trade_api.dart';
@@ -98,16 +97,6 @@ class FeedLogic extends GetxController {
   /// 已经成功取过 c03 详情的剧（失败不进这里，允许重试）。
   final Set<int> _metaLoaded = <int>{};
 
-  /// dramaId → 剧集列表（**只为选集面板服务**，来自上面同一次 c03 详情）。
-  ///
-  /// ⚠️ 这是**按需**的：只有用户真的点开「选集」才可能触发那一次 c03 详情
-  /// （条目自带 `firstEpisodeId` 时平时一次都不打）—— 所以不会变成一屏 N 个请求。
-  final Map<int, List<EpisodeItem>> _episodes = <int, List<EpisodeItem>>{};
-
-  /// dramaId → 选集面板头部要的两个字段（与剧集同一次请求拿到）。
-  final Map<int, ({int freeEpisodeCount, int episodePriceCoin})> _episodeMeta =
-      <int, ({int freeEpisodeCount, int episodePriceCoin})>{};
-
   /// 每条剧上次上报进度的时刻（5 秒节流，按剧分别记）。
   final Map<int, DateTime> _lastReportAt = <int, DateTime>{};
 
@@ -186,7 +175,6 @@ class FeedLogic extends GetxController {
       state.banner.value = '';
       if (restart) {
         state.index.value = 0;
-        state.showSwipeHint.value = true;
         if (page.list.isNotEmpty) {
           await _enterItem(0);
         }
@@ -300,7 +288,6 @@ class FeedLogic extends GetxController {
 
   /// 切到第 [next] 条（view 的 `onPageChanged` 回调）。
   Future<void> onPageChanged(int next) async {
-    state.showSwipeHint.value = false;
     if (next >= state.items.length) {
       // 落到「加载更多 / 到底了」占位页
       await maybeLoadMore();
@@ -429,12 +416,6 @@ class FeedLogic extends GetxController {
       final first = episodes.isEmpty ? null : episodes.first.id;
       _firstEpisode[dramaId] = first;
       _metaLoaded.add(dramaId);
-      // 顺带缓存剧集列表：**选集面板复用同一次 c03 详情**（面板打开时零额外请求）
-      _episodes[dramaId] = episodes;
-      _episodeMeta[dramaId] = (
-        freeEpisodeCount: detail.freeEpisodeCount,
-        episodePriceCoin: detail.episodePriceCoin,
-      );
 
       final description = detail.description;
       // 兜底产物：条目自带 `description` 时，view 会优先用条目那份（见 feed_view）。
@@ -625,7 +606,10 @@ class FeedLogic extends GetxController {
   // - **收藏是「剧」维度**（`item.id`）。
   // - **用响应返回的计数更新 UI**（规格 `:178-180`），不做本地 ±1。
 
-  /// 首集 id —— 点赞/评论/举报都打在这一集上（与 §九 的 `likeCount`/`commentCount` 同源）。
+  /// 首集 id —— 点赞/评论都打在这一集上（与 §九 的 `likeCount`/`commentCount` 同源）。
+  ///
+  /// ⚠️ **举报不再由本页发起**（产品口径 2026-10）：入口移到剧详情右上角，且是**剧维度**
+  /// （`ReportTargetType.drama` + `dramaId`），所以这里不再有「举报本集」的用法。
   int? firstEpisodeIdOf(FeedItem item) => item.firstEpisodeId;
 
   /// 点赞 / 取消点赞（集维度，作用于**首个集**）。
@@ -712,98 +696,7 @@ class FeedLogic extends GetxController {
     );
   }
 
-  // ══════════════════════════ ③c 选集面板（懒加载 + 缓存）══════════════════════════
-
-  /// 打开选集面板。
-  ///
-  /// feed 条目**只有 `firstEpisodeId`**，没有剧集列表 —— 所以这里按需拉一次
-  /// `c03` 详情并**按剧缓存**（`_episodes`）；平时（条目自带 `firstEpisodeId`）
-  /// 一次都不打。面板先以 `loading` 态弹出，拿到数据后原地填充（不卡界面）。
-  Future<void> openPicker() async {
-    final item = state.current;
-    if (item == null) return;
-    state.pickerDramaId.value = item.id;
-    state.pickerOpen.value = true;
-    state.pickerError.value = null;
-
-    final cached = _episodes[item.id];
-    if (cached != null) {
-      _applyEpisodes(item.id, cached);
-      return;
-    }
-    state.pickerEpisodes.clear();
-    await _loadEpisodesForPicker(item.id);
-  }
-
-  void closePicker() {
-    state.pickerOpen.value = false;
-    state.pickerDramaId.value = null;
-    state.pickerError.value = null;
-  }
-
-  /// 面板里重试（上次加载失败）。
-  Future<void> retryPicker() async {
-    final dramaId = state.pickerDramaId.value;
-    if (dramaId == null) return;
-    await _loadEpisodesForPicker(dramaId, force: true);
-  }
-
-  /// 面板里点某一集：**换到那一集继续播**（加锁集也先切过去，由付费墙承接 —— 与播放页同口径）。
-  Future<void> selectEpisode(EpisodeItem episode) async {
-    final dramaId = state.pickerDramaId.value;
-    closePicker();
-    if (dramaId == null) return;
-    await _ensureCredential(
-      dramaId,
-      playNow: true,
-      force: true,
-      episodeIdOverride: episode.id,
-    );
-  }
-
-  Future<void> _loadEpisodesForPicker(int dramaId, {bool force = false}) async {
-    final content = _content;
-    if (content == null) {
-      state.pickerError.value = '内容服务未就绪';
-      return;
-    }
-    state.pickerLoading.value = true;
-    state.pickerError.value = null;
-    try {
-      final detail = (await content.dramaDetail(dramaId)).unwrap();
-      final episodes = [...detail.episodes]
-        ..sort((a, b) => a.epNo.compareTo(b.epNo));
-      _episodes[dramaId] = episodes;
-      _episodeMeta[dramaId] = (
-        freeEpisodeCount: detail.freeEpisodeCount,
-        episodePriceCoin: detail.episodePriceCoin,
-      );
-      // 顺手把 `firstEpisodeId` 的兜底也补上（与 `_loadDramaMeta` 同源）
-      _firstEpisode[dramaId] = episodes.isEmpty ? null : episodes.first.id;
-      _metaLoaded.add(dramaId);
-      if (state.pickerDramaId.value == dramaId) {
-        _applyEpisodes(dramaId, episodes);
-      }
-    } catch (e) {
-      if (state.pickerDramaId.value == dramaId) {
-        state.pickerError.value = describeError(e);
-      }
-    } finally {
-      if (state.pickerDramaId.value == dramaId) {
-        state.pickerLoading.value = false;
-      }
-    }
-  }
-
-  void _applyEpisodes(int dramaId, List<EpisodeItem> episodes) {
-    state.pickerEpisodes.assignAll(episodes);
-    final meta = _episodeMeta[dramaId];
-    state.pickerFreeEpisodeCount.value = meta?.freeEpisodeCount ?? 0;
-    state.pickerEpisodePriceCoin.value = meta?.episodePriceCoin ?? 0;
-    state.pickerLoading.value = false;
-  }
-
-  // ══════════════════════════ ③d 付费墙（c07 解锁）══════════════════════════
+  // ══════════════════════════ ③c 付费墙（c07 解锁）══════════════════════════
 
   /// 当前条目是否卡在付费墙（有 `canPlay:false` 的凭证）。
   ///

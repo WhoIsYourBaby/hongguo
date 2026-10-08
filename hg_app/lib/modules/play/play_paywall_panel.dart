@@ -24,6 +24,11 @@ import '../../core/theme/yemei_typography.dart';
 /// 4. `vipPlan == null` 时**整块会员卡不出现**（不留空块，规格 `vip_plan_empty`）；
 /// 5. `processing` 期间按钮禁用、面板不可被误关闭（防重复下单/重复扣费）。
 ///
+/// ## 最高 66% 屏高（产品口径 2026-10）
+/// 稿子画的是**不限高的贴底 sheet**；但内容是「会员卡 + 金币卡 + 充值行 + 脚注」四段，
+/// 小屏 / 长文案时贴底一顶就**几乎撑满整屏**（D7 轻提示里点「查看解锁方式」时最明显）。
+/// 现在外层限高 `screenHeight * 0.66`，超出部分在**面板内滚动**（底部四段仍够得到）。
+///
 /// ## 与稿子的三处偏差（如实标注，原因都在 core 模型）
 /// - **没有封面图**：`Paywall` 只有 `{dramaId, dramaTitle, priceCoin, coinBalance, vipPlan}`
 ///   —— **没有封面字段**（core 不可改）→ 头部保留 48 宽封面位但渲染占位块（不出破图）。
@@ -143,122 +148,133 @@ class PlayPaywallPanel extends StatelessWidget {
     final canAfford = paywall.canAfford;
     final bottomInset = MediaQuery.paddingOf(context).bottom;
 
+    // ⚠️ **最大高度 = 66% 屏幕高**（产品口径 2026-10）：面板内容在长内容 / 小屏上会超过一屏，
+    //    不设限时它从底部顶上来会**几乎撑满整屏**（D7「查看解锁方式」就是这样弹出来的）。
+    //    超过 66% 的部分在面板内滚动 —— 底部几行（充值行 / 脚注 / 「暂不解锁」）仍够得到。
+    //    取 `sizeOf` 而不是 `paddingOf`：要的是**整屏高**的 66%，不是扣掉安全区后的可用高度。
+    final maxHeight = MediaQuery.sizeOf(context).height * 0.66;
+
     return Positioned.fill(
       key: const Key('play-paywall-backdrop'),
       child: ColoredBox(
         color: YemeiColors.scrim,
         child: Align(
           alignment: Alignment.bottomCenter,
-          child: SingleChildScrollView(
-            child: Container(
-              key: const Key('play-paywall'),
-              width: double.infinity,
-              padding: EdgeInsets.fromLTRB(
-                YemeiSpacing.md,
-                YemeiSpacing.roomy,
-                YemeiSpacing.md,
-                YemeiSpacing.lg + bottomInset,
-              ),
-              decoration: const BoxDecoration(
-                color: YemeiColors.surface,
-                borderRadius: YemeiRadius.sheet,
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  // ── sheet-handle（稿子 36×4、圆角 9、下留 16）──
-                  Center(
-                    child: Container(
-                      width: 36,
-                      height: 4,
-                      decoration: BoxDecoration(
-                        color: YemeiColors.line,
-                        borderRadius: BorderRadius.circular(
-                          YemeiRadius.progress + 7,
+          child: ConstrainedBox(
+            // 这个 key 只给回归测试量「可见高度」用（内容高度由里面的 `play-paywall` 量）
+            key: const Key('play-paywall-limit'),
+            constraints: BoxConstraints(maxHeight: maxHeight),
+            child: SingleChildScrollView(
+              child: Container(
+                key: const Key('play-paywall'),
+                width: double.infinity,
+                padding: EdgeInsets.fromLTRB(
+                  YemeiSpacing.md,
+                  YemeiSpacing.roomy,
+                  YemeiSpacing.md,
+                  YemeiSpacing.lg + bottomInset,
+                ),
+                decoration: const BoxDecoration(
+                  color: YemeiColors.surface,
+                  borderRadius: YemeiRadius.sheet,
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    // ── sheet-handle（稿子 36×4、圆角 9、下留 16）──
+                    Center(
+                      child: Container(
+                        width: 36,
+                        height: 4,
+                        decoration: BoxDecoration(
+                          color: YemeiColors.line,
+                          borderRadius: BorderRadius.circular(
+                            YemeiRadius.progress + 7,
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                  const SizedBox(height: YemeiSpacing.md),
-
-                  // ── 头：封面位 + 剧名 / 第 N 集 / 为什么被拦 + 关闭 ──
-                  _Header(
-                    title: paywall.dramaTitle,
-                    epNo: epNo,
-                    processing: processing,
-                    onClose: onClose,
-                  ),
-                  const SizedBox(height: YemeiSpacing.cozy),
-
-                  // ── 会员卡（D7 主推路径；`vipPlan == null` 时整块不出现）──
-                  if (plan != null) ...[
-                    _VipCard(
-                      plan: plan,
+                    const SizedBox(height: YemeiSpacing.md),
+  
+                    // ── 头：封面位 + 剧名 / 第 N 集 / 为什么被拦 + 关闭 ──
+                    _Header(
+                      title: paywall.dramaTitle,
+                      epNo: epNo,
                       processing: processing,
-                      onVip: onVip,
+                      onClose: onClose,
                     ),
                     const SizedBox(height: YemeiSpacing.cozy),
-                  ],
-
-                  // ── 金币解锁卡（次要路径：kv 版式）──
-                  _CoinCard(
-                    priceCoin: paywall.priceCoin,
-                    coinBalance: paywall.coinBalance,
-                    canAfford: canAfford,
-                    shortfall: _shortfall,
-                    insufficient: insufficient,
-                    processing: processing,
-                    errorMessage: errorMessage,
-                    onRetryUnlock: onRetryUnlock,
-                    onCoinUnlock: () => _confirmUnlock(context),
-                    onRecharge: onRecharge,
-                  ),
-                  const SizedBox(height: YemeiSpacing.cozy),
-
-                  // ── 充值引导行 ──
-                  _RechargeRow(processing: processing, onRecharge: onRecharge),
-                  const SizedBox(height: YemeiSpacing.md),
-
-                  // ── 脚注 + 暂不解锁 ──
-                  const Text(
-                    '单集价格与余额以服务端下发为准，客户端不改价；解锁结果以服务端返回的余额为准。',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      color: YemeiColors.muted,
-                      fontSize: 11.5,
-                      height: 1.65,
-                    ),
-                  ),
-                  const SizedBox(height: YemeiSpacing.xs),
-                  Center(
-                    child: TextButton(
-                      key: const Key('play-paywall-not-now'),
-                      onPressed: processing ? null : onClose,
-                      style: TextButton.styleFrom(
-                        minimumSize: const Size(0, 44),
-                        foregroundColor: YemeiColors.silver,
+  
+                    // ── 会员卡（D7 主推路径；`vipPlan == null` 时整块不出现）──
+                    if (plan != null) ...[
+                      _VipCard(
+                        plan: plan,
+                        processing: processing,
+                        onVip: onVip,
                       ),
-                      child: const Text('暂不解锁，返回播放'),
+                      const SizedBox(height: YemeiSpacing.cozy),
+                    ],
+  
+                    // ── 金币解锁卡（次要路径：kv 版式）──
+                    _CoinCard(
+                      priceCoin: paywall.priceCoin,
+                      coinBalance: paywall.coinBalance,
+                      canAfford: canAfford,
+                      shortfall: _shortfall,
+                      insufficient: insufficient,
+                      processing: processing,
+                      errorMessage: errorMessage,
+                      onRetryUnlock: onRetryUnlock,
+                      onCoinUnlock: () => _confirmUnlock(context),
+                      onRecharge: onRecharge,
                     ),
-                  ),
-
-                  if (processing) ...[
+                    const SizedBox(height: YemeiSpacing.cozy),
+  
+                    // ── 充值引导行 ──
+                    _RechargeRow(processing: processing, onRecharge: onRecharge),
+                    const SizedBox(height: YemeiSpacing.md),
+  
+                    // ── 脚注 + 暂不解锁 ──
+                    const Text(
+                      '单集价格与余额以服务端下发为准，客户端不改价；解锁结果以服务端返回的余额为准。',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        color: YemeiColors.muted,
+                        fontSize: 11.5,
+                        height: 1.65,
+                      ),
+                    ),
                     const SizedBox(height: YemeiSpacing.xs),
-                    const Center(
-                      key: Key('play-paywall-processing'),
-                      child: SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: YemeiColors.accentHover,
-                          backgroundColor: YemeiColors.quiet,
+                    Center(
+                      child: TextButton(
+                        key: const Key('play-paywall-not-now'),
+                        onPressed: processing ? null : onClose,
+                        style: TextButton.styleFrom(
+                          minimumSize: const Size(0, 44),
+                          foregroundColor: YemeiColors.silver,
+                        ),
+                        child: const Text('暂不解锁，返回播放'),
+                      ),
+                    ),
+  
+                    if (processing) ...[
+                      const SizedBox(height: YemeiSpacing.xs),
+                      const Center(
+                        key: Key('play-paywall-processing'),
+                        child: SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: YemeiColors.accentHover,
+                            backgroundColor: YemeiColors.quiet,
+                          ),
                         ),
                       ),
-                    ),
+                    ],
                   ],
-                ],
+                ),
               ),
             ),
           ),

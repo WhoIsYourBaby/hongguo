@@ -8,13 +8,11 @@ import '../../core/network/content_api.dart';
 import '../../core/network/interaction_api.dart';
 import '../../core/network/dio_client.dart';
 import '../../core/network/models/content_models.dart';
-import '../../core/network/models/interaction_models.dart' show ReportTargetType;
 import '../../core/network/models/play_models.dart';
 import '../../core/network/play_api.dart';
 import '../../core/network/trade_api.dart';
 import '../../core/session/session_controller.dart';
 import '../interaction/comment_sheet_view.dart';
-import '../interaction/report_dialog_view.dart';
 import 'play_paywall_logic.dart';
 import 'play_paywall_state.dart';
 import 'play_player_state.dart';
@@ -41,12 +39,15 @@ import 'video_playback_engine.dart';
 /// 8. **付费墙是 `code:0` 的业务状态** → 渲染面板，**绝不弹错误 toast**。
 ///
 /// ## 轻互动（c06，已接线）
-/// 点赞（**集维度**）/ 收藏（**剧维度**）/ 评论（面板）/ 举报（弹窗）都接真实 c06：
+/// 点赞（**集维度**）/ 收藏（**剧维度**）/ 评论（面板）都接真实 c06：
 /// - 未登录 → 本页统一的 `_askLogin` 门（不静默失败）；
 /// - **写接口返回的计数直接用于更新 UI**（规格 `:27`）—— 不做本地 ±1；
 /// - 点赞态没有初值来源（c03/c05 都不吐）→ `isLiked` 首帧 `null`，只影响图标选中态，
 ///   收藏态初值取 c03 详情的三态 `isFavorite`（`null` 不得当 false 渲染）。
 /// 解锁 / 开通会员 / 充值属 c07（付费墙面板本体是 B3）→ 已接。
+///
+/// ⚠️ **举报不在本页**（产品口径 2026-10）：原右侧互动栏第 5 颗「更多 → 举报本集」连同
+/// `tapMore()` 一并移除，举报入口只剩**剧详情右上角**一个（**剧维度**，`ReportTargetType.drama`）。
 class PlayPlayerLogic extends GetxController {
   PlayPlayerLogic({
     PlayApi? api,
@@ -574,29 +575,6 @@ class PlayPlayerLogic extends GetxController {
       //    （面板内自己 +1 了，但面板外读的是详情里的 `commentCount`）。
       //    只在**真发过**时重拉 —— 不像「关闭面板就重拉」那样每次白跑一个请求。
       onCommentPosted: () => unawaited(_loadEpisodes()),
-    );
-  }
-
-  /// 更多 → 举报本集。
-  ///
-  /// 口径依据 `specs/interaction_report_dialog.yaml`：
-  /// `:24`「举报需登录」、`:107-109` `guest` 态「先登录（redirect 回原页面）」
-  /// 「登录成功后回到弹层或原页面」。
-  ///
-  /// ⚠️ 举报**本集**（`targetType: episode`）而不是整部剧 —— 用户当前在看这一集。
-  ///
-  /// **剧详情页没有举报入口** —— 我核过 `content_drama_detail.yaml` 全文
-  /// （`:7` 只引了 c03 详情 + c06 收藏），**「举报」零命中**，所以别去那一页加一个
-  /// 规格没要求的按钮。（s1-play 交付时推测「剧详情要接举报本剧」，那是错的。）
-  void tapMore() {
-    if (!_isLoggedIn()) {
-      _askLogin('举报');
-      return;
-    }
-    showReportDialog(
-      targetType: ReportTargetType.episode,
-      targetId: episodeId,
-      redirectPath: playPath(dramaId, episodeId),
     );
   }
 

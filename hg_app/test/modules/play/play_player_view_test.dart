@@ -11,7 +11,9 @@
 //   ④ 连播：`nextEpisodeId == null` 时**不请求下一集**；
 //   ⑤ 凭证过期 → 销毁重建 controller 并 seek 回原进度续播；
 //   ⑥ seek 触发的重新拉播放列表被闸门拦下 → **付费墙**，不是崩溃/黑屏；
-//   ⑦ 20801 / 20802 的两种语义不同的错误态。
+//   ⑦ 20801 / 20802 的两种语义不同的错误态；
+//   ⑧ 互动栏顺序 = 收藏 / 评论 / 点赞 / 选集，且**没有「更多」**（2026-10 产品口径）；
+//   ⑨ 付费墙面板最高 66% 屏高（超出部分面板内滚动，底部按钮仍够得到）。
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -32,6 +34,14 @@ void main() {
     tester.view.physicalSize = const Size(1200, 2400);
     tester.view.devicePixelRatio = 3;
     addTearDown(tester.view.reset);
+  }
+
+  /// 面板**限高 66% 屏高**（产品口径 2026-10）→ 靠下的元素（金币卡按钮 / 脚注 /
+  /// 「暂不解锁」）落在视口外，直接 `tap` 会打空（只留一条 warnIfMissed 警告）。
+  /// 所以点之前先把目标滚进可视区。
+  Future<void> scrollPanelTo(WidgetTester tester, Key key) async {
+    await tester.ensureVisible(find.byKey(key));
+    await tester.pumpAndSettle();
   }
 
   /// 通过**真实的路由模式** `/play/:dramaId/:episodeId` 起页面。
@@ -94,6 +104,30 @@ void main() {
     expect(find.text('你好少年'), findsOneWidget);
     expect(find.text('第 1 集'), findsOneWidget);
     expect(find.byKey(const Key('play-paywall')), findsNothing);
+  });
+
+  testWidgets('⚠️ 互动栏顺序固定为 收藏 / 评论 / 点赞 / 选集，且**没有「更多」**', (tester) async {
+    await pumpPlayer(tester, playApi: FakePlayApi(), engine: FakePlaybackEngine());
+
+    const order = [
+      'play-rail-favorite',
+      'play-rail-comment',
+      'play-rail-like',
+      'play-rail-picker',
+    ];
+    for (final key in order) {
+      expect(find.byKey(Key(key)), findsOneWidget, reason: '$key 必须在互动栏里');
+    }
+    expect(
+      find.byKey(const Key('play-rail-more')),
+      findsNothing,
+      reason: '「更多（举报）」已按产品口径 2026-10 移除 —— 举报入口只在剧详情右上角',
+    );
+    expect(find.text('更多'), findsNothing);
+
+    // 同一 Column → 视觉顺序 = y 坐标递增（改回点赞在前的写法会在这里断）
+    final tops = [for (final key in order) tester.getTopLeft(find.byKey(Key(key))).dy];
+    expect(tops, orderedEquals([...tops]..sort()));
   });
 
   testWidgets('⚠️ 缺省不带 startPositionMs → **从 0 起播**（不 seek）', (tester) async {
@@ -167,6 +201,42 @@ void main() {
     expect(engine.loadedUrls, isEmpty);
   });
 
+  testWidgets('⚠️ 付费墙面板最高 66% 屏高，超出部分在面板内滚动', (tester) async {
+    final engine = FakePlaybackEngine();
+    final api = FakePlayApi(
+      onCredential: (_) async => ok(
+        credentialFixture(canPlay: false, paywall: paywallFixture(coinBalance: 100)),
+      ),
+    );
+
+    await pumpPlayer(tester, playApi: api, engine: engine);
+
+    // 测试面 = 1200×2400 @3 → 400×800 逻辑像素
+    final screenHeight = tester.view.physicalSize.height / tester.view.devicePixelRatio;
+    final cap = screenHeight * 0.66;
+
+    // ① 内容本身比上限高（否则这条断言是空的 —— 面板本来就没撑满）
+    expect(
+      tester.getSize(find.byKey(const Key('play-paywall'))).height,
+      greaterThan(cap),
+      reason: '面板内容本就超过 66% 屏高，正是「查看解锁方式」被顶满屏的原因',
+    );
+    // ② 可见高度被限制在 66%
+    expect(
+      tester.getSize(find.byKey(const Key('play-paywall-limit'))).height,
+      lessThanOrEqualTo(cap + 0.5),
+      reason: '面板可见高度不得超过 66% 屏高',
+    );
+
+    // ③ 超出部分没有被裁掉：把最底部的「暂不解锁」滚进来仍点得到
+    await scrollPanelTo(tester, const Key('play-paywall-not-now'));
+    final notNow = tester.getRect(find.byKey(const Key('play-paywall-not-now')));
+    expect(notNow.bottom, lessThanOrEqualTo(screenHeight + 0.5));
+    await tester.tap(find.byKey(const Key('play-paywall-not-now')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('play-paywall')), findsNothing, reason: '面板内可滚动且关闭按钮可用');
+  });
+
   testWidgets('付费墙：`vipPlan == null` 时不留空会员区块', (tester) async {
     final engine = FakePlaybackEngine();
     final api = FakePlayApi(
@@ -192,6 +262,7 @@ void main() {
 
     expect(find.text('去充值'), findsWidgets);
     // 点它只提示接口未接入（c07 / B3），**不假装成功**
+    await scrollPanelTo(tester, const Key('play-paywall-coin-btn'));
     await tester.tap(find.byKey(const Key('play-paywall-coin-btn')));
     await tester.pump();
     expect(find.byKey(const Key('play-login-dialog')), findsOneWidget);

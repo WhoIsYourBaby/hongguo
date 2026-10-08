@@ -1,20 +1,23 @@
-// 推荐流 7 处接线测试 —— 对应 `specs/feed_home.yaml` 与 `c04-feed.md` §九。
+// 推荐流接线测试：点赞 / 收藏 / 评论 / 付费卡 **4 处已覆盖**，另有「未登录 → 登录门」
+// 与「互动栏版式」两组契约用例 —— 对应 `specs/feed_home.yaml` 与 `c04-feed.md` §九。
 //
-// 覆盖（这正是「功能做好了但用户点不到」的那 7 处）：
+// 覆盖（这正是「功能做好了但用户点不到」的那几处）：
 //   ① 点赞：**集维度**，打在 `firstEpisodeId` 上；用**响应计数**更新 UI；
 //   ② 收藏：**剧维度**（`item.id`）；`isFavorite == null` 时按「收藏」发（幂等，不是取消）；
 //   ③ 评论：唤起面板，传 `firstEpisodeId` + 条目评论数；发成功后**本地 +1**（写接口没有计数）；
-//   ④ 选集：feed 条目没有剧集列表 → **打开时懒加载一次 c03 详情并按剧缓存**（不是一屏 N 个请求）；
-//   ⑤ 更多：举报弹窗，`targetType = episode`（用户在看这一集）；
-//   ⑥ 搜索：**带 `routeRegistered` 守卫**（硬编码 toast 是「登记了也不通电」的根源）；
-//   ⑦ 付费卡：三个按钮接真实接口（金币解锁 → c07 → 成功后在**本条**继续播）；
-//   ⑧ 未登录：点赞/收藏/评论**走登录流程且不发请求**。
+//   ④ 付费卡：三个按钮接真实接口（金币解锁 → c07 → 成功后在**本条**继续播）；
+//   ⑤ 未登录：点赞/收藏/评论**走登录流程且不发请求**；
+//   ⑥ 互动栏版式：顺序 收藏 / 评论 / 点赞，且「选集」「更多」不复存在（2026-10 产品口径）。
+//
+// ⚠️ 搜索入口的 `routeRegistered` 守卫**在本文件（以及全仓测试里）没有用例** ——
+//    历史头部曾把它列为已覆盖，实际没有；要补的话放这里最合适。
+// ⚠️ 原来的「选集面板」与「更多 → 举报」两组用例已随产品口径（2026-10）移除：
+//    互动栏收敛为 收藏 / 评论 / 点赞，选集能力在播放页与剧详情宫格，举报入口在剧详情右上角。
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
 import 'package:hg_app/core/network/api_envelope.dart';
-import 'package:hg_app/core/network/api_exception.dart';
 import 'package:hg_app/core/network/dio_client.dart';
 import 'package:hg_app/core/network/models/auth_models.dart';
 import 'package:hg_app/core/network/models/interaction_models.dart';
@@ -28,7 +31,7 @@ import 'package:hg_app/modules/feed/feed_view.dart';
 import 'package:hg_app/modules/play/play_paywall_logic.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../fake_content_api.dart' show FakeContentApi, detailFixture, epFixture, ok;
+import '../fake_content_api.dart' show FakeContentApi, detailFixture, ok;
 import '../interaction/fake_interaction_api.dart';
 import '../play/fake_play_apis.dart' show FakePlayApi, credentialFixture;
 import '../trade/fake_trade_api.dart';
@@ -333,96 +336,7 @@ void main() {
     expect(logic.state.commentCountOf(logic.state.current!), 8);
   });
 
-  // ══════════════════════════ ④ 选集（懒加载 + 缓存）══════════════════════════
-
-  group('选集面板', () {
-    test('⚠️ 打开时**懒加载一次** c03 详情，再次打开走缓存（不发第二次）', () async {
-      final interaction = FakeInteractionApi();
-      final detailCalls = <int>[];
-      final content = FakeContentApi(
-        onDetail: (id) async {
-          detailCalls.add(id);
-          return ok(
-            detailFixture(
-              episodes: [epFixture(id: 7279, epNo: 1, isFree: true), epFixture(id: 7280, epNo: 2)],
-            ),
-          );
-        },
-      );
-      final logic = await buildLogic(
-        interaction: interaction,
-        loggedIn: true,
-        content: content,
-      );
-
-      await logic.openPicker();
-      expect(logic.state.pickerOpen.value, isTrue);
-      expect(logic.state.pickerEpisodes.length, 2);
-      expect(detailCalls, [4485]);
-
-      logic.closePicker();
-      await logic.openPicker();
-      expect(detailCalls, [4485], reason: '第二次走缓存，不该再打 c03（这是「一屏每条都拉」的防线）');
-      expect(logic.state.pickerEpisodes.length, 2);
-    });
-
-    test('加载失败 → 面板给错误并可重试；成功后填充', () async {
-      final interaction = FakeInteractionApi();
-      var fail = true;
-      final content = FakeContentApi(
-        onDetail: (_) async {
-          if (fail) {
-            throw const BizException(code: 90002, message: '服务端开小差了');
-          }
-          return ok(detailFixture(episodes: [epFixture(id: 7279, epNo: 1)]));
-        },
-      );
-      final logic = await buildLogic(
-        interaction: interaction,
-        loggedIn: true,
-        content: content,
-      );
-
-      await logic.openPicker();
-      expect(logic.state.pickerError.value, isNotNull);
-      expect(logic.state.pickerEpisodes, isEmpty);
-
-      fail = false;
-      await logic.retryPicker();
-      expect(logic.state.pickerError.value, isNull);
-      expect(logic.state.pickerEpisodes.length, 1);
-    });
-
-    test('面板里选某一集 → 用**该集**重取凭证（force）并起播', () async {
-      final interaction = FakeInteractionApi();
-      final play = FakePlayApi(
-        onCredential: (id) async => ok(credentialFixture(episodeId: id, epNo: id == 7280 ? 2 : 1)),
-      );
-      final content = FakeContentApi(
-        onDetail: (_) async => ok(
-          detailFixture(episodes: [epFixture(id: 7279, epNo: 1), epFixture(id: 7280, epNo: 2)]),
-        ),
-      );
-      final logic = FeedLogic(
-        FakeFeedApi([feedItem()]),
-        play,
-        content,
-        await session(loggedIn: true),
-        interactionApi: interaction,
-        playerFactory: FakeFeedPlayerFactory(FakeFeedPlayer()),
-      );
-      await logic.loadFirstPage();
-
-      await logic.openPicker();
-      await logic.selectEpisode(epFixture(id: 7280, epNo: 2));
-
-      expect(play.credentialCalls, contains(7280), reason: '用面板选中的那一集重取凭证');
-      expect(logic.state.pickerOpen.value, isFalse, reason: '选完即关面板');
-      expect(logic.state.runtime[4485]?.epNo, 2);
-    });
-  });
-
-  // ══════════════════════════ ⑦ 付费卡解锁 ══════════════════════════
+  // ══════════════════════════ ⑤ 付费卡解锁 ══════════════════════════
 
   group('付费卡', () {
     test('⚠️ 金币解锁成功 → 重取凭证（在本条继续播，不换剧）', () async {
@@ -462,6 +376,24 @@ void main() {
   // ══════════════════════════ widget：rail / 登录门 / 付费卡 ══════════════════════════
 
   group('FeedView', () {
+    testWidgets('⚠️ 互动栏顺序固定为 收藏 / 评论 / 点赞，且没有「选集」「更多」', (tester) async {
+      await pumpFeed(tester, interaction: FakeInteractionApi(), loggedIn: true);
+
+      // ① 删掉的两颗按钮不得复活（图标 + 文案两路都查，别只查文案）
+      expect(find.byIcon(Icons.format_list_bulleted_rounded), findsNothing);
+      expect(find.byIcon(Icons.more_vert_rounded), findsNothing);
+      expect(find.text('选集'), findsNothing);
+      expect(find.text('更多'), findsNothing);
+
+      // ② 顺序：按**期望顺序**取 y 坐标，若实现顺序变了就不再递增
+      final tops = [
+        tester.getTopLeft(find.byIcon(Icons.bookmark_border_rounded)).dy, // 收藏
+        tester.getTopLeft(find.byIcon(Icons.mode_comment_outlined)).dy, // 评论
+        tester.getTopLeft(find.byIcon(Icons.favorite_border_rounded)).dy, // 点赞
+      ];
+      expect(tops, orderedEquals([...tops]..sort()), reason: '顺序必须是 收藏 / 评论 / 点赞');
+    });
+
     testWidgets('⚠️ 点赞与评论显示**服务端计数**；已点赞显示实心', (tester) async {
       final interaction = FakeInteractionApi(
         onLike: (id) async => ok(const LikeState(liked: true, likeCount: 8912)),
@@ -536,31 +468,6 @@ void main() {
       expect(find.byKey(const Key('feed-paywall-unlock')), findsOneWidget);
       expect(find.byKey(const Key('feed-paywall-recharge')), findsOneWidget);
       expect(find.textContaining('后续批次'), findsNothing);
-    });
-
-    testWidgets('选集按钮 → 打开面板（懒加载 c03 详情）', (tester) async {
-      final interaction = FakeInteractionApi();
-      final detailCalls = <int>[];
-      final content = FakeContentApi(
-        onDetail: (id) async {
-          detailCalls.add(id);
-          return ok(
-            detailFixture(episodes: [epFixture(id: 7279, epNo: 1, isFree: true)]),
-          );
-        },
-      );
-      await pumpFeed(
-        tester,
-        interaction: interaction,
-        loggedIn: true,
-        content: content,
-      );
-
-      await tester.tap(find.byIcon(Icons.format_list_bulleted_rounded));
-      await tester.pumpAndSettle();
-
-      expect(detailCalls, [4485], reason: '打开面板才拉一次 c03 详情');
-      expect(find.textContaining('选集'), findsWidgets);
     });
   });
 }

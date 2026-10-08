@@ -278,6 +278,10 @@ class _PlayPlayerViewState extends State<PlayPlayerView>
 
   // ══════════════════════════ 右侧互动栏 ══════════════════════════
 
+  /// 右侧互动栏：**收藏 / 评论 / 点赞 / 选集**（产品口径 2026-10）。
+  ///
+  /// ⚠️ 原第 5 颗「更多」已移除（它只挂 `tapMore` 一个动作）—— 举报入口现在只在
+  /// **剧详情右上角**，且是**剧维度**（`ReportTargetType.drama`），本页不再有举报入口。
   Widget _buildRail(PlayPlayerState state) {
     final episode = state.currentEpisode;
     return Positioned(
@@ -286,15 +290,6 @@ class _PlayPlayerViewState extends State<PlayPlayerView>
       bottom: 122,
       child: Column(
         children: [
-          // 点赞（集维度）：初值来自 c03 详情里**该集**的 `isLiked`，动作后由 c06 响应覆盖。
-          // 计数同理：动作后用 c06 的变更后计数，动作前用该集的 `likeCount`（不编数）。
-          _RailButton(
-            buttonKey: const Key('play-rail-like'),
-            icon: state.isLiked == true ? Icons.favorite : Icons.favorite_border,
-            selected: state.isLiked == true,
-            label: state.likeCount == null ? null : formatCount(state.likeCount!),
-            onTap: _logic.tapLike,
-          ),
           // 收藏（**剧维度**）：初值来自 c03 详情的三态 `isFavorite`（null 不得当 false）
           // 与整剧 `favoriteCount`；动作后由 c06 响应覆盖。
           _RailButton(
@@ -312,17 +307,20 @@ class _PlayPlayerViewState extends State<PlayPlayerView>
             label: episode == null ? null : formatCount(episode.commentCount),
             onTap: _logic.tapComment,
           ),
+          // 点赞（集维度）：初值来自 c03 详情里**该集**的 `isLiked`，动作后由 c06 响应覆盖。
+          // 计数同理：动作后用 c06 的变更后计数，动作前用该集的 `likeCount`（不编数）。
+          _RailButton(
+            buttonKey: const Key('play-rail-like'),
+            icon: state.isLiked == true ? Icons.favorite : Icons.favorite_border,
+            selected: state.isLiked == true,
+            label: state.likeCount == null ? null : formatCount(state.likeCount!),
+            onTap: _logic.tapLike,
+          ),
           _RailButton(
             buttonKey: const Key('play-rail-picker'),
             icon: Icons.grid_view_outlined,
             label: '选集',
             onTap: _logic.openPicker,
-          ),
-          _RailButton(
-            buttonKey: const Key('play-rail-more'),
-            icon: Icons.more_horiz,
-            label: '更多',
-            onTap: _logic.tapMore,
           ),
         ],
       ),

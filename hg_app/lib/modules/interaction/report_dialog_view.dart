@@ -11,7 +11,8 @@ import 'report_dialog_state.dart';
 
 /// 举报弹窗（`specs/interaction_report_dialog.yaml`，稿 `design/od/interaction_report_dialog.html`）。
 ///
-/// 它是**居中的弹层**（不是路由）：用 [showReportDialog] 从评论行 / 播放页 / 剧详情唤起。
+/// 它是**居中的弹层**（不是路由）：用 [showReportDialog] 从评论行 / 剧详情唤起。
+/// ⚠️ 播放页**不再是入口**（2026-10 产品口径：那颗「更多 → 举报本集」已随互动栏改版移除）。
 ///
 /// 结构：标题「举报」+ 对象摘要 → 「请选择举报原因」固定选项 → 「补充说明（可选）」→
 /// 取消 / 提交举报。
@@ -283,8 +284,9 @@ class _ReasonOption extends StatelessWidget {
 ///
 /// ⚠️ 必须传 [targetType]/[targetId]（**别把集报成剧**）：
 /// - 评论行的「举报」→ `ReportTargetType.comment` + 评论 id
-/// - 播放页「举报本集」→ `ReportTargetType.episode` + 集 id
-/// - 剧详情「举报本剧」→ `ReportTargetType.drama` + 剧 id
+/// - 剧详情右上角「举报本剧」→ `ReportTargetType.drama` + 剧 id
+/// - ⚠️ `ReportTargetType.episode` 仍是**合法类型**（弹窗与后端都支持），但 2026-10 起
+///   **客户端没有任何入口**报单集（播放页的「更多 → 举报本集」已移除）—— 别照旧注释加回来。
 Future<void> showReportDialog({
   required ReportTargetType targetType,
   required int targetId,

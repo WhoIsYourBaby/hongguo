@@ -8,7 +8,7 @@ import 'package:get/get.dart';
 /// |---|---|---|
 /// | 我的收藏（[favoritesRoute]） | `/favorites` | **页码型页面**，从个人中心「收藏」压栈进入；`AppRoutes` 里已留有注释行的占位 |
 /// | 评论面板 | —— | **不需要路由**：它是播放页内的浮层，用 [showCommentSheet] 弹（`showModalBottomSheet`） |
-/// | 举报弹窗 | —— | **不需要路由**：它是浮层，用 [showReportDialog] 弹（`showDialog`）；可从评论行 / 播放页 / 剧详情唤起 |
+/// | 举报弹窗 | —— | **不需要路由**：它是浮层，用 [showReportDialog] 弹（`showDialog`）；可从评论行 / 剧详情唤起（⚠️ 播放页的「更多 → 举报本集」已按 2026-10 产品口径移除） |
 ///
 /// ⚠️ 在 Lead 登记之前，[favoritesRouteRegistered] 返回 `false`，
 /// 个人中心等入口应先提示而不是跳到 `/notfound`（与 B1/B2 的 `routeRegistered` 同源同语义）。

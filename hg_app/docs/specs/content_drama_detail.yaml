@@ -4,7 +4,7 @@ document:
   language: zh-CN
   page_id: "content_drama_detail"
   source_file: null
-  spec_source: "hg_server/docs/c03-content.md（剧详情）+ c06-interaction.md（收藏）"
+  spec_source: "hg_server/docs/c03-content.md（剧详情）+ c06-interaction.md（收藏 / 举报）"
 
 scope:
   product: "红果短剧"
@@ -89,13 +89,18 @@ data_model:
     - "GET /api/user/content/dramas/:id"
     - "POST /api/user/interaction/favorites，请求 {dramaId}，响应 {favorited, favoriteCount}"
     - "DELETE /api/user/interaction/favorites/:dramaId"
+    - "POST /api/user/interaction/reports，请求 {targetType: DRAMA, targetId: dramaId, reason, description?}（右上角「举报本剧」，2026-10 新增；`reason` 是自由文本，见 interaction_report_dialog.yaml）"
 
 page_structure:
   - id: "app_bar"
     purpose: "返回与次要操作"
     visibility: "始终（随滚动可渐变为浮层）"
-    required_content: ["返回", "剧名（滚动后显示）"]
-    required_actions: ["返回上一页"]
+    # 勘误（2026-10，产品口径）：右上角新增「举报」入口 —— 原推荐流互动栏的
+    # 「更多 → 举报本集」被移除，举报统一收到本页，且目标是**整部剧**
+    # （`ReportTargetType.drama` + dramaId），不是某一集（本页没有「当前集」）。
+    # 该入口原列在本文件 open_questions（位置未定），现已定案。
+    required_content: ["返回", "剧名（滚动后显示）", "举报入口（右上角）"]
+    required_actions: ["返回上一页", "举报本剧（未登录先走登录流程）"]
   - id: "hero"
     purpose: "建立第一印象"
     visibility: "始终"
@@ -164,6 +169,10 @@ interactions:
     preconditions: ["未登录"]
     behavior: "跳转登录，携带 redirect 回本页与 intent 表示原收藏动作"
     feedback: "登录成功后回到本页并自动完成收藏"
+  - trigger: "点击右上角「举报本剧」"
+    preconditions: ["详情已加载（20601 / 加载中不出现该按钮）"]
+    behavior: "弹举报弹窗，目标固定为**整部剧**（`ReportTargetType.drama` + `dramaId`）——本页没有「当前集」，不报单集；未登录先跳登录（带 redirect 回本页），登录后**不自动补做举报**"
+    feedback: "居中弹层；提交成功 / 重复举报 / 不能举报自己 都只给轻提示，不改本页可见性与任何计数"
   - trigger: "下拉刷新"
     preconditions: []
     behavior: "重新拉取剧详情（含续播位置与收藏态）"
@@ -178,6 +187,10 @@ navigation:
     destination: "登录页"
     arguments: ["redirect = 本页", "intent = favorite:dramaId"]
     return_value: "登录成功后自动完成收藏"
+  - action: "未登录点击举报"
+    destination: "登录页"
+    arguments: ["redirect = 本页（**不带 intent**：登录后不自动补做举报）"]
+    return_value: "回到本页，举报按钮仍可再点"
 
 acceptance_criteria:
   - "页面展示的集数等于 episodes 数组长度，与 totalEpisodes 不一致时以数组为准"
@@ -201,9 +214,9 @@ assumptions:
   - "简介默认折叠 3 行，可展开"
   - "选集宫格默认正序；倒序切换是可选增强，后端不参与"
   - "点加锁集也先进入播放页（由付费墙承接），而不是在本页弹付费面板"
+  - "举报入口位于**右上角**（app_bar），目标为**整部剧**（`ReportTargetType.drama` + dramaId）：2026-10 产品定案 —— 原推荐流互动栏的「更多 → 举报本集」已移除，举报统一收到本页；未登录先走登录流程（`interaction_report_dialog.yaml:24`）"
 
 open_questions:
   - "D5 未定：从 feed 进入时是否还需要经过本页（沉浸式直接起播则本页主要服务于收藏/历史入口）"
   - "是否需要展示 creatorName（第三方创作者的曝光策略未定义）"
-  - "是否需要「举报剧」入口（后端支持 ReportTargetType.DRAMA，产品未定入口位置）"
   - "D3 未定：本页是否属 P0"

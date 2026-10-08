@@ -391,7 +391,7 @@ void main() {
     return session;
   }
 
-  testWidgets('冷启动：起播第一条 + 上滑提示；到底后展示「没有更多了」', (tester) async {
+  testWidgets('冷启动：起播第一条；到底后展示「没有更多了」', (tester) async {
     final feed = _FakeFeedApi(
       (_, _) async => _ok(_page([_item(id: 4485, title: '你好少年', firstEpisodeId: 7279)])),
     );
@@ -417,10 +417,11 @@ void main() {
     // 进入即起播（第一条的凭证来自 c05，播放地址交给播放器）
     expect(player.loads, hasLength(1));
     expect(player.loads.first.path, contains('/ep7279/'));
-    // 剧名 / 眉标 / 上滑提示
+    // 剧名 / 眉标
     expect(find.text('你好少年'), findsOneWidget);
     expect(find.text('夜魅独播 · 第 1 集 / 共 2 集'), findsOneWidget);
-    expect(find.text('上滑换剧'), findsOneWidget);
+    // ⚠️ 中间底部的「上滑换剧」提示已按产品口径（2026-10）移除 —— 手势仍在，提示不再出现
+    expect(find.text('上滑换剧'), findsNothing);
     // 无续播位 → 显示免费集数
     expect(find.text('前 1 集免费'), findsOneWidget);
     // ⚠️ 起播用的是 c04 给的 firstEpisodeId → **一次 c03 详情都不打**
@@ -1055,8 +1056,8 @@ void main() {
     final player = await pumpOnePlayingItem(tester);
     final logic = Get.find<FeedLogic>();
 
-    // 评论面板 = `Get.bottomSheet`（`GetModalBottomSheetRoute`，`PopupRoute` → `opaque == false`），
-    // 举报弹窗 = `Get.dialog`（`GetDialogRoute`，同样是 `PopupRoute`）。
+    // 评论面板 = `Get.bottomSheet`（`GetModalBottomSheetRoute`，`PopupRoute` → `opaque == false`）。
+    // ⚠️ 本页的举报弹窗已随互动栏改版移除（2026-10）；同类的 `Get.dialog` 一样不算离开本页。
     unawaited(
       Get.bottomSheet<void>(
         const SizedBox(height: 200, child: Text('评论面板')),

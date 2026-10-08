@@ -7,7 +7,6 @@ import '../../core/network/content_api.dart';
 import '../../core/network/dio_client.dart';
 import '../../core/network/models/play_models.dart';
 import '../../core/network/play_api.dart';
-import '../../core/network/models/interaction_models.dart';
 import '../../core/router/app_route_observer.dart';
 import '../../core/router/app_routes.dart';
 import '../../core/session/session_controller.dart';
@@ -17,8 +16,6 @@ import '../../core/theme/yemei_spacing.dart';
 import '../../core/theme/yemei_typography.dart';
 import '../drama_detail/drama_detail_route.dart';
 import '../interaction/comment_sheet_view.dart';
-import '../interaction/report_dialog_view.dart';
-import '../play/play_episode_picker_sheet.dart';
 import '../play/play_format.dart';
 import '../shell/shell_view.dart';
 import 'feed_api.dart';
@@ -37,13 +34,13 @@ import 'feed_player.dart';
 /// 顶部搜索入口 → 纵向分页容器（一屏一剧：画面层 / 点击层 / 信息区 / 右侧互动栏 / 进度条）
 /// → 末页「正在加载下一条…」或「没有更多了」→ 空态 / 错误态 / 网络横幅。
 ///
-/// ## ⚠️ 四处与稿子/规格的取舍（已上报，未自行隐藏）
+/// ## ⚠️ 六处与稿子/规格的取舍（已上报，未自行隐藏）
 /// 1. **稿子的底部 Tab 栏不在本页**：稿子把 `.tabbar.is-overlay` 画进了页面，
 ///    但 App 里它是 shell 的 `bottomNavigationBar`（D2）。所以稿子里所有
 ///    `bottom: calc(var(--tabbar-h) + X)` 的偏移在本页都**减掉 64**
 ///    （body 底边已经是 Tab 栏上沿）。
-/// 2. **没有任何无限循环动画**：稿子的 `.spinner`（`spin infinite`）与 `.hint-swipe`（`bob infinite`）
-///    都做成静态版。理由与 `TheaterView` 的骨架屏相同 —— shell 的 `IndexedStack` 会保留未选中
+/// 2. **没有任何无限循环动画**：稿子的 `.spinner`（`spin infinite`）做成静态版。
+///    理由与 `TheaterView` 的骨架屏相同 —— shell 的 `IndexedStack` 会保留未选中
 ///    Tab 的子树，无限动画会让既有的 `test/modules/splash_boot_test.dart` 在
 ///    `pumpAndSettle()` 上永不收敛。
 /// 3. **点击画面的语义取「播放/暂停」**（稿子 `act="toggle"` + 规格 `video_stage.required_actions`
@@ -54,12 +51,21 @@ import 'feed_player.dart';
 ///    稿子 `.media` 写的是 `object-fit:cover`（铺满 + 裁剪），但 9:16 片源在长屏手机上
 ///    cover 会左右各裁约 6%，贴边字幕/关键信息会被切掉。产品口径改为「完整显示优先」，
 ///    实现见 `feed_player.dart` 的 `surface()`（`BoxFit.contain`）。
+/// 5. **右侧互动栏只留「收藏 / 评论 / 点赞」（产品口径，2026-10）**：稿子 `.rail` 上还有
+///    「选集」「更多」两颗按钮，产品要求移除 —— **选集**能力仍在播放页与剧详情的选集宫格；
+///    **举报**入口移到剧详情的**右上角**（剧维度，`ReportTargetType.drama`，见
+///    `drama_detail_view.dart` 的 `_FloatBar`）。所以本页**不再有**选集面板、也不再弹举报
+///    （剩下的浮层只有评论面板）。已同步 `feed_home.yaml` 的 assumptions。
+/// 6. **不显示「上滑换剧」提示（产品口径，2026-10）**：稿子首条有一条 `.hint-swipe`
+///    （上箭头 + 「上滑换剧」，`bob infinite`），产品要求移除这块**中间底部**的提示 UI。
+///    ⚠️ 只删提示，**手势与行为一条没动**：上滑换剧、剧内连播、到底「没有更多了」都照旧；
+///    `FeedState.showSwipeHint` 这个只服务该提示的状态也一并删掉了。已同步规格 assumptions。
 ///
 /// ## 离开本页要暂停（本页不是路由，不会被 dispose）
 /// `IndexedStack` 常驻 4 个 Tab，push 到别的页面 / 切到别的 Tab 时本页**都还活着** ——
 /// 播放器默认会继续出声。所以这里挂了两个可见性来源（见 [FeedLogic.onPageHidden]）：
 /// 1. **整页路由**：`AppRouteObserver` + `RouteAware`（`didPushNext` / `didPopNext`）。
-///    ⚠️ 评论面板 / 举报弹窗这类**浮层不算**离开本页（`opaque == false` 已被过滤），点开评论不停播。
+///    ⚠️ 评论面板这类**浮层不算**离开本页（`opaque == false` 已被过滤），点开评论不停播。
 /// 2. **主壳 Tab**：只读 `ShellLogic.index`（同 `ProfileView` 的做法，不改 shell）。
 ///
 /// 回来时**原位续播**；离开前就是用户手动暂停的，回来保持暂停（不偷偷出声）。
@@ -246,7 +252,6 @@ class _FeedViewState extends State<FeedView>
         final buffering = state.buffering.value;
         final progress = state.progress.value;
         final badge = state.stageBadge.value;
-        final showHint = state.showSwipeHint.value;
         final paywall = state.paywall.value;
         final player = _logic.player;
 
@@ -332,7 +337,6 @@ class _FeedViewState extends State<FeedView>
                     progress: stage.isCurrent ? progress : 0,
                     stageBadge: stage.isCurrent ? badge : '',
                     paywall: stage.isCurrent ? paywall : null,
-                    showSwipeHint: i == 0 && showHint,
                     player: player,
                     onTogglePlay: () => unawaited(_logic.togglePlay()),
                     onRetryItem: () => unawaited(_logic.retryItem()),
@@ -341,13 +345,11 @@ class _FeedViewState extends State<FeedView>
                     onLike: () => _onLike(stage.item),
                     onFavorite: () => _onFavorite(stage.item),
                     onComment: () => _onComment(stage.item),
-                    onPicker: () => unawaited(_logic.openPicker()),
-                    onMore: () => _onMore(stage.item),
                     paywallBusy: state.unlocking.value,
-                    onPaywallUnlock: () => unawaited(_logic.unlockCurrentEpisode()),
-                    onPaywallVip: () => unawaited(
-                      _openTradePage(AppRoutes.vipPlans, '开通会员页'),
-                    ),
+                    onPaywallUnlock: () =>
+                        unawaited(_logic.unlockCurrentEpisode()),
+                    onPaywallVip: () =>
+                        unawaited(_openTradePage(AppRoutes.vipPlans, '开通会员页')),
                     onPaywallRecharge: () => unawaited(
                       _openTradePage(AppRoutes.coinRecharge, '金币充值页'),
                     ),
@@ -377,27 +379,6 @@ class _FeedViewState extends State<FeedView>
                 ],
               ),
             ),
-
-            // ⑨ 选集面板（覆盖整页）
-            //
-            // ⚠️ feed 条目**只有 `firstEpisodeId`**，没有剧集列表 —— 所以面板打开时
-            //    **按需拉一次 c03 详情并按剧缓存**（`FeedLogic._episodes`），
-            //    平时（条目自带 firstEpisodeId）一次都不打；不是「一屏每条都拉」。
-            //    面板自身有 `loading` 态，先弹出骨架再原地填充，不卡界面。
-            if (state.pickerOpen.value)
-              PlayEpisodePickerSheet(
-                episodes: state.pickerEpisodes,
-                currentEpisodeId:
-                    state.runtime[state.pickerDramaId.value]?.episodeId,
-                dramaTitle: state.current?.title ?? '',
-                loading: state.pickerLoading.value,
-                error: state.pickerError.value,
-                freeEpisodeCount: state.pickerFreeEpisodeCount.value,
-                episodePriceCoin: state.pickerEpisodePriceCoin.value,
-                onSelect: (episode) => unawaited(_logic.selectEpisode(episode)),
-                onClose: _logic.closePicker,
-                onRetry: () => unawaited(_logic.retryPicker()),
-              ),
           ],
         );
       }),
@@ -450,23 +431,6 @@ class _FeedViewState extends State<FeedView>
         episodeId: episodeId,
         commentCount: _logic.state.commentCountOf(item),
         onCommentPosted: () => _logic.onCommentPosted(item.id),
-      ),
-    );
-  }
-
-  /// 更多 → 举报本集（弹窗，不是路由）。
-  void _onMore(FeedItem item) {
-    if (!_requireLoginFor('举报')) return;
-    final episodeId = _logic.firstEpisodeIdOf(item);
-    if (episodeId == null) {
-      _toast('本条暂无可举报的剧集');
-      return;
-    }
-    unawaited(
-      showReportDialog(
-        targetType: ReportTargetType.episode,
-        targetId: episodeId,
-        redirectPath: AppRoutes.shell,
       ),
     );
   }
@@ -592,7 +556,6 @@ class _FeedStage extends StatelessWidget {
     required this.progress,
     required this.stageBadge,
     required this.paywall,
-    required this.showSwipeHint,
     required this.player,
     required this.onTogglePlay,
     required this.onRetryItem,
@@ -601,8 +564,6 @@ class _FeedStage extends StatelessWidget {
     required this.onLike,
     required this.onFavorite,
     required this.onComment,
-    required this.onPicker,
-    required this.onMore,
     required this.paywallBusy,
     required this.onPaywallUnlock,
     required this.onPaywallVip,
@@ -637,7 +598,6 @@ class _FeedStage extends StatelessWidget {
   /// ⚠️ 完整付费面板是 **B3**（`play_paywall_sheet` 规格）的交付物，本页只给一张
   /// **如实说明卡**（价格/余额都来自服务端），不放假按钮、也不假装能解锁。
   final EpisodeCredential? paywall;
-  final bool showSwipeHint;
   final FeedPlayer? player;
   final VoidCallback onTogglePlay;
   final VoidCallback onRetryItem;
@@ -646,8 +606,6 @@ class _FeedStage extends StatelessWidget {
   final VoidCallback onLike;
   final VoidCallback onFavorite;
   final VoidCallback onComment;
-  final VoidCallback onPicker;
-  final VoidCallback onMore;
 
   /// 解锁请求在途（付费卡上的按钮置灰）。
   final bool paywallBusy;
@@ -716,22 +674,15 @@ class _FeedStage extends StatelessWidget {
             child: Center(child: _StageBadge(label: '缓冲中…', spinner: true)),
           )
         else if (isCurrent && stageBadge.isNotEmpty)
-          IgnorePointer(child: Center(child: _StageBadge(label: stageBadge))),
-
-        // ⑤ 上滑提示（仅首条、未被消耗）—— 同样是纯提示，不吃点击
-        if (showSwipeHint)
-          const Positioned(
-            left: 0,
-            right: 0,
-            bottom: YemeiSpacing.cozy,
-            child: IgnorePointer(child: _SwipeHint()),
+          IgnorePointer(
+            child: Center(child: _StageBadge(label: stageBadge)),
           ),
 
-        // ⑥ 信息区（稿子 `bottom: tabbar(64)+36` → body 内 36，收敛到刻度 32）
+        // ⑤ 信息区（稿子 `bottom: tabbar(64)+36` → body 内 36，收敛到刻度 32）
         Positioned(
           left: 0,
           right: 0,
-          bottom: YemeiSpacing.xl,
+          bottom: YemeiSpacing.unit,
           child: _FeedInfo(
             item: item,
             credential: credential,
@@ -744,7 +695,7 @@ class _FeedStage extends StatelessWidget {
           ),
         ),
 
-        // ⑦ 右侧互动栏（稿子 `bottom: tabbar(64)+42` → body 内 42，收敛到刻度 32）
+        // ⑥ 右侧互动栏（稿子 `bottom: tabbar(64)+42` → body 内 42，收敛到刻度 32）
         Positioned(
           right: YemeiSpacing.xs,
           bottom: YemeiSpacing.xl,
@@ -758,12 +709,10 @@ class _FeedStage extends StatelessWidget {
             onLike: onLike,
             onFavorite: onFavorite,
             onComment: onComment,
-            onPicker: onPicker,
-            onMore: onMore,
           ),
         ),
 
-        // ⑧ 进度条：贴着 body 底边（稿子 `bottom: var(--tabbar-h)` → body 内 0）
+        // ⑦ 进度条：贴着 body 底边（稿子 `bottom: var(--tabbar-h)` → body 内 0）
         Positioned(
           left: 0,
           right: 0,
@@ -1375,7 +1324,10 @@ class _GhostButton extends StatelessWidget {
   }
 }
 
-/// 右侧互动栏（`.rail`）：点赞 / 收藏 / 评论 / 选集 / 更多。
+/// 右侧互动栏（`.rail`）：**收藏 / 评论 / 点赞**（产品口径 2026-10，见 `FeedView` 类注释第 5 条）。
+///
+/// 稿子 `.rail` 上原本还有「选集」「更多（含举报）」两颗按钮，产品要求移除：
+/// 选集能力仍在播放页与剧详情宫格；举报入口移到剧详情右上角（**剧维度**，不再报单集）。
 ///
 /// 计数来自 c04 条目（§九 的 `likeCount` / `commentCount`），写接口返回后再用服务端值覆盖；
 /// **收藏按稿子只给文字、不显示计数**（剧维度）；拿不到计数的场景**不写死 0、也不造假**
@@ -1391,8 +1343,6 @@ class _FeedRail extends StatelessWidget {
     required this.onLike,
     required this.onFavorite,
     required this.onComment,
-    required this.onPicker,
-    required this.onMore,
   });
 
   /// 点赞数（**首个集**的）—— 已显示的 0 是「已知的 0」。
@@ -1407,8 +1357,6 @@ class _FeedRail extends StatelessWidget {
   final VoidCallback onLike;
   final VoidCallback onFavorite;
   final VoidCallback onComment;
-  final VoidCallback onPicker;
-  final VoidCallback onMore;
 
   @override
   Widget build(BuildContext context) {
@@ -1418,16 +1366,6 @@ class _FeedRail extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          // 点赞（**集维度**，作用于首个集）：稿子 `.rail-btn` 上用**计数**当文案，
-          // `aria-pressed=true` 时图标实心 + 强调色。
-          _RailButton(
-            icon: isLiked == true ? Icons.favorite : Icons.favorite_border_rounded,
-            label: formatCount(likeCount),
-            selected: isLiked == true,
-            busy: likeBusy,
-            onTap: onLike,
-          ),
-          const SizedBox(height: YemeiSpacing.compact),
           // 收藏（**剧维度**）：稿子是文字「收藏」+ 选中态（不显示计数）。
           _RailButton(
             icon: isFavorite == true
@@ -1446,16 +1384,16 @@ class _FeedRail extends StatelessWidget {
             onTap: onComment,
           ),
           const SizedBox(height: YemeiSpacing.compact),
+          // 点赞（**集维度**，作用于首个集）：稿子 `.rail-btn` 上用**计数**当文案，
+          // `aria-pressed=true` 时图标实心 + 强调色。
           _RailButton(
-            icon: Icons.format_list_bulleted_rounded,
-            label: '选集',
-            onTap: onPicker,
-          ),
-          const SizedBox(height: YemeiSpacing.compact),
-          _RailButton(
-            icon: Icons.more_vert_rounded,
-            label: '更多',
-            onTap: onMore,
+            icon: isLiked == true
+                ? Icons.favorite
+                : Icons.favorite_border_rounded,
+            label: formatCount(likeCount),
+            selected: isLiked == true,
+            busy: likeBusy,
+            onTap: onLike,
           ),
         ],
       ),
@@ -1531,34 +1469,6 @@ class _FeedProgressBar extends StatelessWidget {
         widthFactor: progress.clamp(0.0, 1.0),
         child: Container(color: YemeiColors.accentHover),
       ),
-    );
-  }
-}
-
-/// 上滑提示（稿子 `.hint-swipe`；**去掉 `bob` 无限动画**，理由见 `FeedView` 类注释）。
-class _SwipeHint extends StatelessWidget {
-  const _SwipeHint();
-
-  @override
-  Widget build(BuildContext context) {
-    return const Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Icon(
-          Icons.keyboard_arrow_up_rounded,
-          color: YemeiColors.silver,
-          size: YemeiSpacing.lg,
-        ),
-        SizedBox(height: YemeiSpacing.tight),
-        Text(
-          '上滑换剧',
-          style: TextStyle(
-            color: YemeiColors.silver,
-            fontSize: YemeiTypography.labelSize,
-            letterSpacing: 0.9,
-          ),
-        ),
-      ],
     );
   }
 }
