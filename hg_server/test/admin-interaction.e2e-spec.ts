@@ -312,6 +312,14 @@ describe('AdminInteraction (e2e)', { timeout: 30_000 }, () => {
     // 只删本文件建的临时屏蔽词（前缀隔离）
     await prisma.sensitiveWord.deleteMany({ where: { word: { startsWith: wordPrefix } } });
 
+    // ⚠️ **`admin_user` 本体必须删** —— 上面只删了 `adminOperationLog`
+    //    （那是它的外键引用），漏掉本体就会每跑一次在库里留下 3 个测试管理员。
+    //    2026-10-09 首次执行时实测泄漏 `b07_{super,admin,creator}_<suffix>` 3 个，
+    //    已补此处并复跑确认。
+    if (createdAdminIds.length > 0) {
+      await prisma.adminUser.deleteMany({ where: { id: { in: createdAdminIds } } });
+    }
+
     await app.close();
   });
 
