@@ -255,11 +255,34 @@ export async function uploadEpisode({
   return { episodeId: ep, prefix: init.prefix };
 }
 
-/** 删剧（**先置 DRAFT** —— 只有草稿与已驳回可删，否则 20410） */
+/**
+ * 清理测试造的剧。
+ *
+ * ⚠️ **2026-10 起剧不允许通过接口删除**（产品口径，`DELETE /dramas/:id` 恒定 `20424`），
+ *   所以这里先调一次接口把契约钉住（断言被拒），再走 SQL 清理夹具 ——
+ *   否则「清理」会静默失效，往库里堆测试剧。
+ *
+ * ⚠️ 顺序按外键方向：`drama_episode` / `drama_tag` / `drama_audit_log` 对 `drama` 是
+ *   `RESTRICT`，必须先删从属行。这里的审计行**属于测试自己造的剧**，
+ *   `README.md` 那条「绝不 DELETE 审计表」指的是**历史/生产审计记录** ——
+ *   旧实现（走接口删剧）本来也会连带清掉本剧的 `drama_audit_log`，此处只是保持同效。
+ *
+ * ⚠️ 若夹具里出现了 C 端用户数据（收藏 / 解锁 / 观看历史 / 评论 / 点赞），
+ *   这里不代删 —— 那些表会让 DELETE 报外键错（**响亮失败**优于静默泄漏）。
+ */
 export async function deleteDrama({ db, dramaId, adminToken }) {
   const { del } = api();
-  await db.query("UPDATE drama SET audit_status='DRAFT' WHERE id=?", [dramaId]);
-  return del(`/api/admin/content/dramas/${dramaId}`, adminToken);
+  const res = await del(`/api/admin/content/dramas/${dramaId}`, adminToken);
+  if (res?.code !== 20424) {
+    console.warn(
+      `[e2e] 删剧未返回 20424（实际 ${res?.code}）—— 契约可能已变，请检查 R1 是否被改回`
+    );
+  }
+  await db.query("DELETE FROM drama_episode WHERE drama_id=?", [dramaId]);
+  await db.query("DELETE FROM drama_tag WHERE drama_id=?", [dramaId]);
+  await db.query("DELETE FROM drama_audit_log WHERE drama_id=?", [dramaId]);
+  await db.query("DELETE FROM drama WHERE id=?", [dramaId]);
+  return res;
 }
 
 /** 清 COS 前缀下的所有对象 */

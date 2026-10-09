@@ -31,8 +31,11 @@ import EpisodeUploadWizard from "./components/EpisodeUploadWizard.vue";
  * 同一个 `name` 配不同 `:id` 会互相污染，切剧时看到上一部剧的集。
  *
  * ⚠️ **「删除」与「重排」的可用性来自服务端规则，不是权限**：
- * · 删集：**播出过的集删不掉**（`approvedAt !== null` → `20413`）。
- *   这里用 `approvedAt` **提前置灰**，不让创作者点一次错一次。
+ * · 删集：**已过审（`auditStatus = 'APPROVED'`）或播出过（`approvedAt` 非空）
+ *   的集删不掉** → `20413`。这里用**同一组判据**提前置灰，不让创作者点一次错一次。
+ *   ⚠️ 两个判据都要留（见 b03-content 5.12 链①）：只看 `approvedAt` 会放过
+ *   「已过审但 `approvedAt` 尚未落库」的集；只看 `auditStatus` 会放过被举报
+ *   下架（`REJECTED`）但播出过的集 —— 那是会销毁举报处置证据的路径。
  * · 重排：只在剧 `DRAFT` / `REJECTED` 时允许（剧审核中会 `20410`）。
  */
 
@@ -135,12 +138,13 @@ function openEdit(row: EpisodeVo) {
 }
 
 /**
- * 播出过的集不可删 —— 用 `approvedAt` 提前判定，对应服务端 `20413`。
+ * 已过审或播出过的集不可删 —— 与服务端链① 的两条判据**逐字对齐**
+ * （`approvedAt !== null || auditStatus === 'APPROVED'` → `20413`）。
  *
  * ⚠️ 这是**行级**判据，所以要放在 `:disabled` 上而不是 `v-perms`（权限）上。
  */
 function deletable(row: EpisodeVo): boolean {
-  return row.approvedAt === null;
+  return row.approvedAt === null && row.auditStatus !== "APPROVED";
 }
 
 /**
@@ -463,7 +467,7 @@ function onReordered() {
           </el-button>
           <el-tooltip
             :disabled="deletable(row)"
-            content="该集已经审核通过并播出过，不能删除"
+            content="该集已审核通过，不能删除"
             placement="top"
           >
             <span>

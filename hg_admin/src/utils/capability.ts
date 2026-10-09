@@ -28,7 +28,9 @@ export const CAP = {
   // ── 内容生产（服务端：SUPER_ADMIN, CREATOR）──
   dramaCreate: { perms: ["drama:write:own"] },
   dramaUpdate: { perms: ["drama:write:own"] },
-  dramaDelete: { perms: ["drama:write:own"] },
+  // ⚠️ 这里**没有** `dramaDelete`：剧任何状态都不允许删除（服务端恒定 `20424`，
+  //    见 `hg_server/docs/b03-content.md` 5.9），剧库也摘掉了删除按钮。
+  //    不要因为它"只是权限项"就加回来 —— 那会重新造出一个点了必失败的入口。
   dramaSubmit: { perms: ["drama:submit"] },
 
   /**

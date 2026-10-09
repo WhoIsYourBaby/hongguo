@@ -36,6 +36,11 @@ import type {
  *
  * 4. **列表默认排序 `sort DESC, createdAt DESC`**，与 C 端口径一致 ——
  *    前端**不要**再排一次，否则运营看到的顺序和用户看到的不是一回事。
+ *
+ * 5. **剧不允许删除**（产品口径 2026-10）：服务端保留了 `DELETE /dramas/:id`
+ *    这条路由但**恒定拒绝 `20424`**，所以本文件**不再导出 `deleteDrama`** ——
+ *    剧库里也没有删除入口。处置一部剧只能下架 / 上架。见 5.9。
+ *    （剧集仍可删，判据是「未过审且从未播出过」，见 5.12。）
  */
 
 // ────────────────────────── 类型 ──────────────────────────
@@ -212,13 +217,15 @@ export const updateDrama = (id: number, data: UpdateDramaPayload) =>
   });
 
 /**
- * 删剧。
+ * ⚠️ **剧不允许删除**（产品口径 2026-10，见 `hg_server/docs/b03-content.md` 5.9）。
  *
- * ⚠️ 有用户数据（播放/点赞/收藏/评论）时是 `20409`，**不是**删不掉就静默成功。
- * 服务端会连带删掉剧集与标签关联。
+ * 所以这里**没有** `deleteDrama`：服务端 `DELETE /dramas/:id` 保留路由但
+ * **恒定拒绝 `20424`**，前端留一个必失败的入口只会让运营点一次错一次。
+ * 处置一部剧只能**下架 / 上架**（`updateShelf`，仅超管）。
+ *
+ * ⚠️ 剧集（`deleteEpisode`）仍然可以删，但判据是「**未过审且从未播出过**」
+ * （`approvedAt` 为 null **且** `auditStatus ≠ 'APPROVED'` → 否则 `20413`）。
  */
-export const deleteDrama = (id: number) =>
-  http.request<ApiResult>("delete", `/api/admin/content/dramas/${id}`);
 
 // ────────────────────────── 剧：状态流转 ──────────────────────────
 

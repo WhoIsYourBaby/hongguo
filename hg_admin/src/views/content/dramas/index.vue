@@ -1,17 +1,10 @@
 <script setup lang="ts">
 import { onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
-import { ElMessageBox } from "element-plus";
-import { message } from "@/utils/message";
 import { fmtTime } from "@/utils/format";
 import { usePagedList } from "@/hooks/usePagedList";
 import { CAP } from "@/utils/capability";
-import {
-  deleteDrama,
-  listDramas,
-  type DramaVo,
-  type ListDramasQuery
-} from "@/api/content";
+import { listDramas, type DramaVo, type ListDramasQuery } from "@/api/content";
 import { listCategories, type CategoryVo } from "@/api/taxonomy";
 import type { AuditStatus, FinishStatus, ShelfStatus } from "@/api/enums";
 import StatusTag from "../_shared/StatusTag.vue";
@@ -30,9 +23,13 @@ import DramaOpsDropdown from "./components/DramaOpsDropdown.vue";
  * ⚠️ **列表默认排序由服务端决定**（`sort DESC, createdAt DESC`，与 C 端口径一致）。
  * 前端**不要再排一次** —— 运营看到的顺序必须和用户看到的是同一个。
  *
- * ⚠️ **删除的可用性看 `auditStatus`，不是看权限**：只有 `DRAFT` / `REJECTED`
- * 能删（`20409` 是有用户数据、`20410` 是状态不对）。所以是**每个行**判断，
- * 不是一个全局能力位。
+ * ⚠️ **这里没有「删除」入口，而且不该有**（产品口径 2026-10，见
+ * `hg_server/docs/b03-content.md` 5.9）：剧**任何状态都不允许删除**，
+ * 服务端 `DELETE /dramas/:id` 保留路由但恒定返回 `20424`。
+ * 要处置一部剧只能**下架**（`PUT /dramas/:id/shelf`）。
+ *
+ * ⚠️ **误建的草稿剧从此没有清理途径**（产品已知并接受）——
+ * 不要顺手加「归档 / 隐藏草稿剧」之类的旁路，那等于把删除改个名字绕回来。
  */
 
 const router = useRouter();
@@ -69,11 +66,6 @@ function categoryName(id: number | null): string {
   return categories.value.find(c => c.id === id)?.name ?? `#${id}`;
 }
 
-/** 只有草稿与驳回可删 —— 与 `deleteDrama` 服务端判据一致 */
-function deletable(row: DramaVo): boolean {
-  return row.auditStatus === "DRAFT" || row.auditStatus === "REJECTED";
-}
-
 const dialogVisible = ref(false);
 const editingId = ref<number | null>(null);
 
@@ -90,24 +82,10 @@ function openEpisodes(row: DramaVo) {
   router.push(`/content/dramas/${row.id}/episodes`);
 }
 
-async function onDelete(row: DramaVo) {
-  try {
-    await ElMessageBox.confirm(
-      `确定删除《${row.title}》吗？其全部剧集与标签关联会一并删除，此操作不可撤销。`,
-      "删除确认",
-      { type: "warning", confirmButtonText: "删除", cancelButtonText: "取消" }
-    );
-  } catch {
-    return;
-  }
-  const res = await deleteDrama(row.id);
-  if (!res?.success) {
-    message(`${res?.message ?? "删除失败"}（${res?.code}）`, { type: "error" });
-    return;
-  }
-  message("已删除", { type: "success" });
-  fetchList();
-}
+/**
+ * ⚠️ **这里曾经有 `deletable()` 与 `onDelete()`，随「剧不允许删除」一并摘掉。**
+ * 服务端恒定返回 `20424`，前端留一个必失败的入口只会让运营点一次错一次。
+ */
 </script>
 
 <template>
@@ -257,7 +235,7 @@ async function onDelete(row: DramaVo) {
         <template #default="{ row }">{{ fmtTime(row.createdAt) }}</template>
       </el-table-column>
 
-      <el-table-column label="操作" width="300" fixed="right">
+      <el-table-column label="操作" width="240" fixed="right">
         <template #default="{ row }">
           <el-button
             v-perms="CAP.dramaUpdate.perms"
@@ -274,29 +252,10 @@ async function onDelete(row: DramaVo) {
           <DramaOpsDropdown :drama="row" @changed="fetchList" />
 
           <!--
-            ⚠️ 不可删时**置灰而不是隐藏** —— 隐藏会让运营以为「这行没有删除功能」，
-               而置灰 + tooltip 能说明「为什么不能删」。
-               抄分类管理页的「el-tooltip 包 span 包 el-button」形态：
-               `v-perms` 做的是 removeChild，直接加在 el-button 上在 v-for 里安全，
-               但 tooltip 需要 span 才能承载 disabled 的 button。
+            ⚠️ **这里没有「删除」，也不要加回来。** 剧任何状态都不允许删除
+               （服务端恒定 `20424`，见 b03-content 5.9）—— 处置一部剧只能**下架**，
+               入口在 `DramaOpsDropdown` 里（`CAP.dramaShelf`）。
           -->
-          <el-tooltip
-            :disabled="deletable(row)"
-            :content="`当前状态（${row.auditStatus}）不可删除，只有草稿与已驳回可删`"
-            placement="top"
-          >
-            <span>
-              <el-button
-                v-perms="CAP.dramaDelete.perms"
-                link
-                type="danger"
-                :disabled="!deletable(row)"
-                @click="onDelete(row)"
-              >
-                删除
-              </el-button>
-            </span>
-          </el-tooltip>
         </template>
       </el-table-column>
     </el-table>
