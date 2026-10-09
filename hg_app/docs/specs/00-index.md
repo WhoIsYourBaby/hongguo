@@ -32,10 +32,10 @@
 | [user_login](user_login.yaml) | 登录 | A2 | 7 | 8 | 无刷新 token；`20002` 不区分用户不存在/密码错 |
 | [user_register](user_register.yaml) | 注册 | A3 | 7 | 7 | 邀请码填错**拒绝注册**（20007）；注册即登录态 |
 | [user_profile_home](user_profile_home.yaml) | 个人中心 | E1 | 8 | 7 | 匿名可进；头像用预设；`isVip` 只信服务端 |
-| [content_drama_detail](content_drama_detail.yaml) | 剧详情 | B5 | 7 | 11 | **无评论区**；选集用 `episodes` 数组；`totalEpisodes` 仅供参考 |
+| [content_drama_detail](content_drama_detail.yaml) | 剧详情 | B5 | 7 | 12 | **无评论区**；选集用 `episodes` 数组；`totalEpisodes` 仅供参考 |
 | [play_episode_picker](play_episode_picker.yaml) | 选集面板 | C2 | 6 | 6 | 集号可能不连续；锁标记只信 `canPlay` |
 | [play_player](play_player.yaml) | 播放页 | C1 | 14 | 14 | 播放列表不可缓存；凭证过期自动重签；已看完判定在客户端；**D7 配套：撞墙前轻提示** |
-| [play_paywall_sheet](play_paywall_sheet.yaml) | 付费墙面板（含解锁确认） | C3 + C4 | 12 | 8 | 付费墙是 `code:0` 的业务状态；**D7 已定：主推会员、不做批量解锁** |
+| [play_paywall_sheet](play_paywall_sheet.yaml) | 付费墙面板（含解锁确认） | C3 + C4 | 12 | 9 | 付费墙是 `code:0` 的业务状态；**D7 已定：主推会员、不做批量解锁** |
 | [trade_vip_plans](trade_vip_plans.yaml) | 开通会员 | C5 + C7 | 10 | 8 | mock 支付仍走完整状态机；续费是**叠加** |
 | [trade_coin_recharge](trade_coin_recharge.yaml) | 金币充值 | C6 + C7 | 9 | 8 | 到账含赠送；失败重试**复用同一订单号** |
 
@@ -49,7 +49,7 @@
 | [interaction_favorites](interaction_favorites.yaml) | 我的收藏 | E2 | 9 | 7 | 剧维度；下架剧不展示但**不得本地删记录** |
 | [play_watch_history](play_watch_history.yaml) | 观看历史 | E3 | 10 | 9 | 每剧一条；游标不透明；点击条目要带 `startPositionMs` |
 
-**合计：214 个页面状态 · 191 条验收标准 · 88 个待确认项（其中首版 22 份规格）。**
+**合计：214 个页面状态 · 193 条验收标准 · 88 个待确认项（其中首版 22 份规格）。**
 
 > 计数口径：`states:` / `acceptance_criteria:` / `open_questions:` 下的**列表项个数**。
 > 改规格时记得同步这两处数字（本轮核对发现此前已漂：`feed_home`、`app_splash`、`content_drama_detail` 等 5 行）。
@@ -105,7 +105,7 @@
 | 缺口 | 影响哪些规格 |
 |---|---|
 | `rankings` / `categories` 响应字段与 `sort` 取值未定义 | 榜单、剧场（`sort` 仍保留在接口层，只是无 UI 入口） |
-| `tags` 响应字段未定义 | **无**（2026-10 剧场页移除标签筛选后已无页面使用；`ContentApi.tags()` 与 `tagId` 入参仍留在 core 契约里） |
+| `tags` 响应字段未定义 | 剧详情（`dramas/:id` 的 `tags[]` 仍渲染标签胶囊）；剧场页仅不再传 `tagId`、不再调 `/content/tags` |
 | `orders` / `coin-ledger` 响应字段与分页参数未定义 | 我的订单、金币钱包 |
 | `search/history` 响应字段未定义 | 搜索 |
 | `account/feedback` 响应字段未逐字段定义 | 意见反馈 |

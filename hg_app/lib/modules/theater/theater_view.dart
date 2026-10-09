@@ -258,7 +258,7 @@ class _Chip extends StatelessWidget {
         onTap: onTap,
         borderRadius: YemeiRadius.circle,
         child: Container(
-          constraints: const BoxConstraints(minHeight: 28),
+          constraints: const BoxConstraints(minHeight: 44),
           padding: const EdgeInsets.symmetric(horizontal: YemeiSpacing.cozy),
           alignment: Alignment.center,
           decoration: BoxDecoration(

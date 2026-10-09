@@ -678,7 +678,8 @@ class _FeedStage extends StatelessWidget {
             child: Center(child: _StageBadge(label: stageBadge)),
           ),
 
-        // ⑤ 信息区（稿子 `bottom: tabbar(64)+36` → body 内 36，收敛到刻度 32）
+        // ⑤ 信息区（**产品口径 2026-10**：`bottom` 用刻度 `unit` ＝ 8，比稿子更贴底；
+        //    稿子 `bottom: tabbar(64)+36` → body 内 36、收敛值 32 只作历史记录，不改布局）
         Positioned(
           left: 0,
           right: 0,

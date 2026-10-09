@@ -20,6 +20,10 @@ import 'report_dialog_view.dart';
 /// 底部输入区（写评论 · 当前集 + 字数 + 发送）。
 ///
 /// ⚠️ 视图**只读 state、只调 logic**，不发请求。
+///
+/// ⚠️ **举报弹窗的入口有两处**：本页评论行（`COMMENT`，**只有他人评论**，自己的评论不给
+/// 举报按钮）与剧详情右上角（`DRAMA`）；`EPISODE` 目标类型仍合法但**已无客户端入口**
+/// （产品口径 2026-10）。
 class CommentSheetView extends StatefulWidget {
   const CommentSheetView({
     super.key,

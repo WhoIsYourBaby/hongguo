@@ -99,7 +99,7 @@
 | **S6** | 测试数据（15–30 部剧 + 2–3 个 C 端用户） | Lead 主导 | App 体验验证 |
 
 > ⚠️ **Lead 必须执行的一步：注册路由 + 挂载点**。B1 三页的可达性至今无人负责 ——
-> `lib/core/router/app_routes.dart:19-22` 的 `dramaDetail`/`theater`/`ranking` **仍是注释**；
+> `lib/core/router/app_routes.dart:19-22` 的 `dramaDetail`/`theater`/`ranking` 曾是注释（**已于 `ab264ac` 完成登记**）；
 > 剧场/榜单其实是 shell 的 `IndexedStack` 子视图（`shell_view.dart:50-52`），剧详情目录尚不存在。
 > 而 §2.2 规定路由是 **Lead 独占**、UI agent 只能交清单 →
 > **跳过这一步，S1-4a 交付后页面根本进不去，验收却会绿（它只跑 analyze/test）。**
@@ -169,7 +169,7 @@
 | S3-1 | c06-interaction 12 接口 | `src/modules/user/interaction/**`（新建） | S0-2 | 收藏=剧/点赞=集/评论=集；写接口返回变更后计数；举报重复走唯一索引→`20903`；**评论列表也要做三层可见性** |
 | S3-2 | c08-search 4 接口 | `src/modules/user/search/**`（新建） | S0-3 | `LIKE` 匹配 title/description；排序＝完全匹配 > 前缀 > 播放量；空词/命中 BLOCK 词返回空且**不记历史**；限流 `21101` |
 | S5-1 | 后台 b06 订单页 | `hg_admin/src/views/trade/**`（**新建**） | S2-1 | ① `GET /api/admin/trade/vip-orders?status=PAID` 得 200 且 `list` 非空（**PAID 订单需先经 c07 的 `mock-pay` 造单**）；② 按 **`orderNo`（精确）** 与 **`userKeyword`（用户名/昵称）** 筛选生效 —— 二者**都在契约内**（`b06-trade.md:101-111` §5.3「订单列表的筛选维度」）；③ `GET /api/admin/trade/orders/:orderNo` 命中；④ 分页字段用 `page`（**不是 `currentPage`**） |
-| S5-2 | 后台 b07 评论举报处置页 | `hg_admin/src/views/interaction/**`（**新建**） | S3-1 | 直接引用 `b07-interaction.md` **第 1–5 条**验收（`:391-395`，含「处理一条后其余同态」与 `handlerId`/`handleRemark`/`handledAt` 非空）作为验收原文<br>⚠️ 补权限断言：**ADMIN 对剧级举报只能选 `OFFLINE_EPISODE`/`REJECT`**，`OFFLINE_DRAMA` 仅 SUPER_ADMIN 可选（`b07-interaction.md:118-119`）→ 该能力**依赖 S0-1** |
+| S5-2 | 后台 b07 评论举报处置页 | `hg_admin/src/views/interaction/**`（**新建**） | S3-1 | 直接引用 `b07-interaction.md` **第 1–5 条**验收（`:391-395`，含「处理一条后其余同态」与 `handlerId`/`handleRemark`/`handledAt` 非空）作为验收原文<br>⚠️ 补权限断言：**ADMIN 对剧集（EPISODE）举报只能选 `OFFLINE_EPISODE` 或 `REJECT`；对剧（DRAMA）举报只能 `REJECT`（下架整剧 `OFFLINE_DRAMA` 仅 SUPER_ADMIN）**（`b07-interaction.md:118-119`）→ 该能力**依赖 S0-1** |
 
 ### App UI 批次：严格串行（D20，不做并行）
 

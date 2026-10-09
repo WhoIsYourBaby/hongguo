@@ -159,7 +159,7 @@
    - **B0 已落地的 4 页**（启动 / 登录 / 注册 / 设置）：`logic` 已按契约写好 → **只改 `view`**，不要重写 logic。
      ⚠️ 精确说：只有 `auth/login`、`auth/register` 是 **logic + state 三件套齐全**；
      `splash/`、`settings/` **没有 state 层**（只有 `SplashLogic` / `SettingsLogic`），照旧即可，不必补 state。
-   - **B1–B4 的页面**（剧场/榜单/剧详情/推荐流/播放/付费/…）：`logic`/`state` **尚不存在，必须新建**；
+   - **B1–B4 的页面**（剧场/榜单/剧详情/推荐流/播放/付费/…）：**B0–B4 五批已落地，`logic`/`state` 已存在**（改动前先读 `docs/specs/` 对应页）；
      且按 [`05`](05-app-tech-decisions.md) 的硬约束，**网络调用只能出现在 `*_logic.dart`，view 不发请求**。
 5. 验证：`flutter analyze`（0 issue）+ `flutter test` + **为该页新增 widget 测试**（覆盖加载 / 空 / 错误 / 未登录等关键态）；
 6. 交付：该页 diff + **规格 `acceptance_criteria` 逐条对照表** + 可选截图，你确认后进下一页。

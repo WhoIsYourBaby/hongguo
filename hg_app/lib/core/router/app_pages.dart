@@ -203,8 +203,9 @@ class AppPages {
         );
       }),
     ),
-    // 我的收藏：**需登录**。评论面板/举报弹窗**不是路由**（bottomSheet/dialog），
-    // 由播放页与剧详情页直接调用。
+    // 我的收藏：**需登录**。评论面板/举报弹窗**不是路由**（bottomSheet/dialog）：
+    // 评论面板由**推荐流与播放页**调 `showCommentSheet`；举报弹窗由**评论行**（`COMMENT`，
+    // 仅他人评论）与**剧详情右上角**（`DRAMA`）调 `showReportDialog`。
     GetPage(
       name: AppRoutes.favorites,
       page: () => const PageTagFrame(child: FavoritesView()),

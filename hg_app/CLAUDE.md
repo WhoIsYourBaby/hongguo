@@ -55,10 +55,13 @@ flutter build ios --release            # iOS（需 Xcode；真机安装还要签
 - **业务规则的事实来源是 `docs/specs/`**：23 份页面设计规格（含状态与验收标准），
   改页面前先读对应规格；开工会话的记录在 `docs/01`–`docs/07`。
 - ⚠️ 本机 `flutter`/`dart` 需要写 `~/flutter/bin/cache`（工作区外），在受限沙箱下需授权才能运行。
-- ⚠️ **举报入口的位置（2026-10 产品口径，已覆盖旧规格）**：推荐流右侧互动栏**只有收藏 / 评论 / 点赞**，
+- ⚠️ **举报入口的位置（2026-10 产品口径，已同步到 specs：`docs/specs/feed_home.yaml`、
+  `play_player.yaml`、`content_drama_detail.yaml`）**：推荐流右侧互动栏**只有收藏 / 评论 / 点赞**，
   播放页互动栏**只有收藏 / 评论 / 点赞 / 选集**（两页的「更多（举报）」都已移除）；
-  全 App **唯一**的举报入口是**剧详情右上角**，报的是**整部剧**（`ReportTargetType.drama`）。
+  举报入口有**两处**：**评论行**（`ReportTargetType.comment`，仅他人评论）+
+  **剧详情右上角**（`ReportTargetType.drama`，剧维度）。
   `EPISODE` 目标类型仍合法但客户端已无入口 —— 别再往推荐流/播放页加举报按钮。
+  （2026-10 已接线：播放页点赞 / 收藏、剧详情收藏与举报都走 c06 真实接口；原 `task-34` 条目已闭环）
 
 **项目定位**：`hongguo` workspace 的 App 端，同目录下还有
 `hg_server`（NestJS 后端）、`hg_admin`（Vue3 管理端）、`hls_tool`（Flutter 桌面切片工具）。

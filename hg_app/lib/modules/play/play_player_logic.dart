@@ -47,7 +47,8 @@ import 'video_playback_engine.dart';
 /// 解锁 / 开通会员 / 充值属 c07（付费墙面板本体是 B3）→ 已接。
 ///
 /// ⚠️ **举报不在本页**（产品口径 2026-10）：原右侧互动栏第 5 颗「更多 → 举报本集」连同
-/// `tapMore()` 一并移除，举报入口只剩**剧详情右上角**一个（**剧维度**，`ReportTargetType.drama`）。
+/// `tapMore()` 一并移除 —— **本页（播放页）已无举报入口**；**剧维度**入口在**剧详情右上角**
+/// （`ReportTargetType.drama`），**评论维度**入口在**评论行**（`ReportTargetType.comment`）。
 class PlayPlayerLogic extends GetxController {
   PlayPlayerLogic({
     PlayApi? api,

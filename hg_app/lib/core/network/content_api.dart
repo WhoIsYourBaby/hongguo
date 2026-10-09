@@ -29,6 +29,9 @@ abstract class ContentApi {
   /// 标签列表：**公开**，无请求参数，**不分页**（裸数组）。
   ///
   /// ⚠️ 元素**没有 `icon`** —— `Tag` 表没有该列。
+  ///
+  /// ⚠️ **App 已无页面调用**（剧场页 2026-10 起不调 `/content/tags`）；**服务端契约保留**
+  /// （`hg_server/docs/c03-content.md`，S0-3 已冻结字段），**勿按「无调用方」删除**。
   @GET('/api/user/content/tags')
   Future<ApiEnvelope<List<TagItem>>> tags();
 
@@ -40,6 +43,9 @@ abstract class ContentApi {
   /// - `page` / `pageSize` 越界**夹取**（不报错，响应回显夹取后的值）
   ///
   /// ⚠️ 只返回 `APPROVED + ONLINE` 的剧。
+  ///
+  /// ⚠️ `tagId`：**App 已无页面调用**（剧场页 2026-10 起不再携带该参数）；**服务端契约保留**
+  /// （`hg_server/docs/c03-content.md`，S0-3 已冻结字段），**勿按「无调用方」删除**。
   @GET('/api/user/content/dramas')
   Future<ApiEnvelope<PagedData<DramaCard>>> dramas({
     @Query('categoryId') int? categoryId,

@@ -40,8 +40,9 @@ import 'drama_detail_state.dart';
 /// - 播放页属 B2：`/play` 由路由守卫兜底（未登记时给提示，不落 `/notfound`）。
 /// - **举报本剧**（右上角，产品口径 2026-10）：目标是**整部剧**（`ReportTargetType.drama`），
 ///   未登录先走登录流程，见 `DramaDetailLogic.tapReport`。原推荐流互动栏的
-///   「更多 → 举报本集」已随该栏改版（收藏 / 评论 / 点赞）一并移除 —— 举报只剩本页一个入口，
-///   且**不报单集**。
+///   「更多 → 举报本集」已随该栏改版（收藏 / 评论 / 点赞）一并移除 ——
+///   但**剧维度**的举报入口只有本页右上角（`DRAMA`）；**评论举报（`COMMENT`）仍在评论行**，
+///   且**不报单集**；`EPISODE` **无客户端入口**。
 class DramaDetailView extends StatefulWidget {
   const DramaDetailView({super.key});
 

@@ -7,7 +7,7 @@ import 'package:get/get.dart';
 /// | 页面 | 路由 | 说明 |
 /// |---|---|---|
 /// | 我的收藏（[favoritesRoute]） | `/favorites` | **页码型页面**，从个人中心「收藏」压栈进入；`AppRoutes` 里已留有注释行的占位 |
-/// | 评论面板 | —— | **不需要路由**：它是播放页内的浮层，用 [showCommentSheet] 弹（`showModalBottomSheet`） |
+/// | 评论面板 | —— | **不需要路由**：它是浮层，用 [showCommentSheet] 弹（`showModalBottomSheet`）；**推荐流与播放页**都调它（播放页互动栏 / 推荐流互动栏） |
 /// | 举报弹窗 | —— | **不需要路由**：它是浮层，用 [showReportDialog] 弹（`showDialog`）；可从评论行 / 剧详情唤起（⚠️ 播放页的「更多 → 举报本集」已按 2026-10 产品口径移除） |
 ///
 /// ⚠️ 在 Lead 登记之前，[favoritesRouteRegistered] 返回 `false`，
