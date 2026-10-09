@@ -537,63 +537,26 @@ export class AdminContentService {
   }
 
   /**
-   * 删除剧。**仅 `DRAFT` / `REJECTED`，且零用户数据**（见 5.9）。
+   * 删除剧。**任何角色、任何状态都恒定拒绝**（产品口径 2026-10，见 5.9）。
    *
-   * ⚠️ 「零解锁」不够，必须**零用户数据**。这些表对 `drama` / `drama_episode`
-   * 都是必填外键且 **`ON DELETE RESTRICT`**（实测 `migration.sql`）——
-   * 只校验解锁的话，一部有收藏但没人付费的剧删起来照样撞 500。
-   * **这一步不是优化，是把 500 转成可读业务错误的必需步骤。**
+   * ⚠️ **路由保留、行为恒定失败** —— 剧只能**下架 / 上架**，不能删除。
+   * 早期版本允许删 `DRAFT` / `REJECTED` 且零用户数据的剧；那次口径变更的
+   * 理由是「删剧」= 一次性作废整个作品，而它下面的集可能与用户付费、
+   * 观看历史、举报处置证据纠缠在一起，级联清理的副作用无法收敛。
    *
-   * ⚠️ **不做级联删除用户数据**：删掉用户的收藏与观看历史是破坏性的、
-   * 且用户无从知晓。相比之下「这部剧删不掉」只是运营上的不便。
-   * **宁可拒绝删除，也不要静默销毁用户数据。**
+   * ⚠️ **先做归属校验，再恒定拒绝。** `loadOwnedDrama` 必须保留：
+   * 否则「不存在 / 不是你的剧」与「是你自己的剧」会得到同一个 `20424`，
+   * 5.3 的归属语义（不泄露别人的剧 id）就丢了。
+   *
+   * ⚠️ **原来的级联清理与 banner 降级已随本次口径变更删除。**
+   * 它们在本函数进入事务之前就已不可达（恒定抛 `20424`），留着只会让
+   * 后来者误以为「某些状态下剧还是会被删 / 运营位还是会被降级」——
+   * 而这是**死代码**，永远不会执行。`EC.DRAMA_HAS_USER_DATA(20409)`
+   * 与「剧级用户数据计数」一并停用。
    */
   async deleteDrama(admin: CurrentAdminEntity, id: number): Promise<void> {
-    const drama = await this.loadOwnedDrama(admin, id);
-
-    if (drama.auditStatus !== 'DRAFT' && drama.auditStatus !== 'REJECTED') {
-      throw new BizException(
-        EC.DRAMA_STATE_FORBIDS_OPERATION,
-        '仅草稿或已驳回的剧可以删除，已上线的请改为下架',
-      );
-    }
-
-    await this.prisma.$transaction(async (tx) => {
-      const [unlocks, favorites, histories, comments, likes] =
-        await Promise.all([
-          tx.episodeUnlock.count({ where: { dramaId: id } }),
-          tx.userFavorite.count({ where: { dramaId: id } }),
-          tx.playHistory.count({ where: { dramaId: id } }),
-          tx.comment.count({ where: { episode: { dramaId: id } } }),
-          tx.userLike.count({ where: { episode: { dramaId: id } } }),
-        ]);
-
-      if (unlocks + favorites + histories + comments + likes > 0) {
-        throw new BizException(EC.DRAMA_HAS_USER_DATA);
-      }
-
-      // ⚠️ **指向本剧的运营位要降级，否则会留下死链。**
-      //
-      //    `banner.linkValue` 对剧是**弱引用**（存的是 id 字符串，没有外键），
-      //    剧被删掉后那条 banner 还在，`linkType` 仍是 `DRAMA` ——
-      //    C 端用户点进去是空白页，而管理端列表看起来一切正常。
-      //
-      //    这里**不拒绝删除**（剧该删还是要删），而是把它降级成
-      //    「纯图片 banner」：图还在、位还在、只是不再跳转。
-      //    这比留下一个必然 404 的跳转要好。
-      await tx.banner.updateMany({
-        where: { linkType: 'DRAMA', linkValue: String(id) },
-        data: { linkType: 'NONE', linkValue: null },
-      });
-
-      // 此时只剩自己与从属的创作数据，可安全清理。
-      // ⚠️ `drama_audit_log → drama` 是 **RESTRICT**（实测 `migration.sql:452`），
-      //    必须显式删，否则 delete 会撞 500。
-      await tx.dramaTag.deleteMany({ where: { dramaId: id } });
-      await tx.dramaAuditLog.deleteMany({ where: { dramaId: id } });
-      await tx.dramaEpisode.deleteMany({ where: { dramaId: id } });
-      await tx.drama.delete({ where: { id } });
-    });
+    await this.loadOwnedDrama(admin, id);
+    throw new BizException(EC.DRAMA_DELETE_FORBIDDEN);
   }
 
   // ══════════════════════════ 剧集 ══════════════════════════
@@ -709,18 +672,28 @@ export class AdminContentService {
   /**
    * 删除集。**有序判定链，顺序不可调换**（见 5.12）。
    *
-   * ⚠️ **不能只看 `auditStatus`** —— 举报处置会把一个**已播出**的集置成
-   * `REJECTED`，那时它在 `auditStatus` 上和「从未过审的增量集」一模一样。
-   * 只看它会删掉一个有付费记录、有观看历史的集，撞 `RESTRICT` 外键报 500 ——
-   * 而那是**正常的举报处置路径**，不是什么异常数据。
+   * ⚠️ **链① 有两条判据，缺一条就会开出一条删除路径，所以两条都要留：**
+   *
+   * - `auditStatus === 'APPROVED'`：**已过审**的集不能删。它已经通过审核，
+   *   删除没有审核兜底（创作者抽走一集，用户侧直接少一集）。
+   * - `approvedAt !== null`：**播出过**的集不能删。`b07-interaction` 的举报
+   *   处置会把一个已播出的集置成 `REJECTED`，那时它在 `auditStatus` 上和
+   *   「从未过审的增量集」一模一样 —— 只看状态会删掉一个有付费记录、
+   *   有观看历史的集，撞 `RESTRICT` 外键报 500，而那正是 **b07 文档警告的
+   *   「举报处置证据被删除」**。这条判据是那次事故留下的安全网。
+   *
+   * 两条互为兜底：只看 `approvedAt` 会放过「已过审但 `approvedAt` 尚未落库」
+   * 的集（写入端在 b04）；只看 `auditStatus` 会放过被举报下架的已播出集。
+   *
+   * ⚠️ 这条链与「能否换片」的判据**故意不同** —— 换片有审核兜底（改完要重审），
+   * 删除没有（用户付费拿到的内容直接消失）。
    */
   async deleteEpisode(admin: CurrentAdminEntity, id: number): Promise<void> {
     const ep = await this.loadOwnedEpisode(admin, id);
     const dramaId = ep.dramaId;
 
-    // ① 播出过 → 拒。**这一条与「能否换片」的判据故意不同**：
-    //    换片有审核兜底，删除没有（用户付费拿到的内容直接消失）
-    if (ep.approvedAt !== null) {
+    // ① **播出过或已过审 → 拒。** 两条判据都要（理由见上方注释）
+    if (ep.approvedAt !== null || ep.auditStatus === 'APPROVED') {
       throw new BizException(EC.EPISODE_ALREADY_APPROVED);
     }
     // ② 整剧在审核 → 先撤回

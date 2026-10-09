@@ -877,25 +877,36 @@ describe('AdminContent (e2e)', { timeout: 30_000 }, () => {
   // ══════════════════════════ 删除 ══════════════════════════
 
   describe('删除（5.9 / 5.12）', () => {
-    it('删除 `DRAFT` 的剧 → 成功，剧集一并清理', async () => {
-      const id = await seedDrama(creatorAId);
-      await seedEpisode(id);
-      const res = await request(app.getHttpServer())
-        .delete(`${API}/dramas/${id}`)
-        .set('Authorization', `Bearer ${creatorAToken}`);
-      expect(res.body.code).toBe(0);
-      expect(await prisma.dramaEpisode.count({ where: { dramaId: id } })).toBe(0);
-    });
+    /**
+     * ⚠️ **R1（产品口径 2026-10）：剧任何状态下都不允许删除。**
+     *
+     * 路由保留、行为**恒定拒绝**（`20424`）。参数化四种状态是这条规则的要点
+     * —— 早期版本只拒 `PENDING` / `APPROVED`，`DRAFT` / `REJECTED` 可删。
+     *
+     * 这条用例同时是**数据零残留**的证明：拒绝发生在任何写操作之前，
+     * 剧、剧集都必须原样还在（早期版本会在这里级联清库）。
+     */
+    it.each(['DRAFT', 'REJECTED', 'PENDING', 'APPROVED'] as const)(
+      '删除 %s 的剧 → **20424**，且数据零残留',
+      async (status) => {
+        const id = await seedDrama(creatorAId, { auditStatus: status });
+        await seedEpisode(id, { epNo: 1 });
+        await seedEpisode(id, { epNo: 2 });
 
-    it.each(['PENDING', 'APPROVED'] as const)('删除 %s 的剧 → 20410', async (status) => {
-      const id = await seedDrama(creatorAId, { auditStatus: status });
-      const res = await request(app.getHttpServer())
-        .delete(`${API}/dramas/${id}`)
-        .set('Authorization', `Bearer ${creatorAToken}`);
-      expect(res.body.code).toBe(20410);
-    });
+        const res = await request(app.getHttpServer())
+          .delete(`${API}/dramas/${id}`)
+          .set('Authorization', `Bearer ${creatorAToken}`);
+        expect(res.body.code).toBe(20424);
 
-    it('⚠️ 有**收藏**但没人付费的剧也删不掉（零解锁不够，必须零用户数据）', async () => {
+        // ⚠️ 剧还在、集一条不少 —— 「删不掉」不能是「删了一半」
+        expect(await prisma.drama.count({ where: { id } })).toBe(1);
+        expect(
+          await prisma.dramaEpisode.count({ where: { dramaId: id } }),
+        ).toBe(2);
+      },
+    );
+
+    it('⚠️ 有**收藏**的剧也报 `20424`（`20409` 已停用），且收藏原样保留', async () => {
       const id = await seedDrama(creatorAId);
       const user = await prisma.user.create({
         data: {
@@ -911,7 +922,12 @@ describe('AdminContent (e2e)', { timeout: 30_000 }, () => {
       const res = await request(app.getHttpServer())
         .delete(`${API}/dramas/${id}`)
         .set('Authorization', `Bearer ${creatorAToken}`);
-      expect(res.body.code).toBe(20409);
+      expect(res.body.code).toBe(20424);
+
+      // 恒定拒绝的路径不该碰用户数据
+      expect(
+        await prisma.userFavorite.count({ where: { userId: user.id } }),
+      ).toBe(1);
 
       await prisma.userFavorite.deleteMany({ where: { userId: user.id } });
       await prisma.user.delete({ where: { id: user.id } });
@@ -936,6 +952,25 @@ describe('AdminContent (e2e)', { timeout: 30_000 }, () => {
       expect(res.body.code).toBe(20413);
     });
 
+    /**
+     * ⚠️ **链① 的第二条判据：已过审即拒。**
+     *
+     * 只看 `approvedAt` 会放过「已过审但 `approvedAt` 尚未落库」的集
+     * （写入端在 b04，这里直接造库态模拟那个窗口）。
+     */
+    it('⚠️ 已过审（`auditStatus = APPROVED`）但 `approvedAt` 为 null 的集 → 20413', async () => {
+      const id = await seedDrama(creatorAId);
+      const epId = await seedEpisode(id, {
+        auditStatus: 'APPROVED',
+        approvedAt: null,
+      });
+
+      const res = await request(app.getHttpServer())
+        .delete(`${API}/episodes/${epId}`)
+        .set('Authorization', `Bearer ${creatorAToken}`);
+      expect(res.body.code).toBe(20413);
+    });
+
     it('⚠️ 链① 先于链③ —— 播出过的集即使 `PENDING` 也报 20413', async () => {
       const id = await seedDrama(creatorAId);
       const epId = await seedEpisode(id, {
@@ -948,9 +983,12 @@ describe('AdminContent (e2e)', { timeout: 30_000 }, () => {
       expect(res.body.code).toBe(20413);
     });
 
-    it('从未播出过的集可以删', async () => {
+    it('未过审且从未播出过的集仍可删', async () => {
       const id = await seedDrama(creatorAId);
-      const epId = await seedEpisode(id, { approvedAt: null });
+      const epId = await seedEpisode(id, {
+        auditStatus: 'DRAFT',
+        approvedAt: null,
+      });
       const res = await request(app.getHttpServer())
         .delete(`${API}/episodes/${epId}`)
         .set('Authorization', `Bearer ${creatorAToken}`);

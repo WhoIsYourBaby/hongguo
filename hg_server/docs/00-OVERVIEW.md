@@ -419,7 +419,9 @@ canPlay(user, episode):
 40. 迁移流程：`migrate diff --from-config-datasource` 生成 SQL → `migrate deploy` 应用
     （因远程库账号无全局 CREATE 权限，用不了 `migrate dev` 和 `--from-migrations`）
 41. 金额一律用**分**（`Int`）；金币一律用 `Int`
-42. **删除剧/集前必须校验「零用户数据」** —— 字段冗余的 `Restrict` 外键是安全网，
+42. **剧任何情况下都不允许删除**（产品口径 2026-10，恒定 `20424`）—— 只能下架 / 上架。
+    **删除剧集前必须校验「零用户数据」且该集未过审、未播出过**（`approvedAt IS NULL`
+    且 `auditStatus <> 'APPROVED'`）—— 字段冗余的 `Restrict` 外键是安全网，
     不要为了「跑通」去级联删用户数据
 
 ---

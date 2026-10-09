@@ -222,8 +222,9 @@ function makeService(opts: {
   const auditLogCreateMany = vi.fn(async (..._args: unknown[]) => ({ count: 0 }));
   const epFindMany = vi.fn(async () => epList);
 
-  // 删剧时降级运营位的调用记录（见 `banner: { updateMany }` 的 stub）
-
+  // 运营位降级的调用记录（见 `banner: { updateMany }` 的 stub）。
+  // ⚠️ 2026-10 口径变更后 `deleteDrama` 不再调用它，这里保留是为了
+  //    在删除剧的用例里断言「降级**没有**发生」（死代码已删的证据）。
   const bannerUpdateMany = vi.fn(async () => ({ count: 0 }));
 
 
@@ -257,9 +258,8 @@ function makeService(opts: {
       findFirst: vi.fn(async () => ({ auditRemark: null })),
     },
     dramaTag: { deleteMany: vi.fn(), createMany: vi.fn() },
-    // ⚠️ 删剧时要**降级**指向它的运营位（`banner.linkValue` 对剧是弱引用，
-    //    不降级就留下死链）。少了这个 stub，`deleteDrama` 会抛
-    //    `TypeError` —— 那正是这 4 条用例存在的意义
+    // ⚠️ 删剧时**曾经**要降级指向它的运营位（`banner.linkValue` 对剧是弱引用）。
+    //    剧已禁止删除，这条路径随之消失 —— stub 留着供「降级未发生」的反向断言用
     banner: { updateMany: bannerUpdateMany },
     dramaAuditLog: {
       deleteMany: vi.fn(),
@@ -683,75 +683,63 @@ describe('归属隔离（5.3）', () => {
 
 // ══════════════════════════ 删除链 ══════════════════════════
 
-describe('删除剧（5.9）', () => {
-  it.each(['DRAFT', 'REJECTED'] as const)('%s → 可删', async (status) => {
-    const { service } = makeService({ drama: dramaRow({ auditStatus: status }) });
-    await expect(service.deleteDrama(CREATOR, 12)).resolves.toBeUndefined();
-  });
+describe('删除剧（5.9：任何角色、任何状态都恒定被拒）', () => {
+  it.each(['DRAFT', 'REJECTED', 'PENDING', 'APPROVED'] as const)(
+    '%s → **20424**（剧不允许删除，请改用下架）',
+    async (status) => {
+      const { service } = makeService({
+        drama: dramaRow({ auditStatus: status }),
+      });
+      await expectBiz(
+        service.deleteDrama(CREATOR, 12),
+        EC.DRAMA_DELETE_FORBIDDEN,
+      );
+    },
+  );
 
-  it.each(['PENDING', 'APPROVED'] as const)('%s → 20410', async (status) => {
-    const { service } = makeService({ drama: dramaRow({ auditStatus: status }) });
+  it('⚠️ 有用户数据也报 `20424` —— `20409` 这条分支已停用（判据不经过用户数据）', async () => {
+    // 早期版本：零解锁不够、必须零用户数据，否则 20409。
+    // 口径变更后剧根本不允许删，用户数据计数连读都不读。
+    const { service } = makeService({ userData: { userFavorite: 3 } });
     await expectBiz(
       service.deleteDrama(CREATOR, 12),
-      EC.DRAMA_STATE_FORBIDS_OPERATION,
+      EC.DRAMA_DELETE_FORBIDDEN,
     );
   });
 
-  it('⚠️ 有**收藏**但没人付费 → 也拒绝（`零解锁` 不够，必须零用户数据）', async () => {
-    // 只校验解锁的话，一部有收藏没付费的剧删起来照样撞 RESTRICT 外键报 500
-    const { service } = makeService({ userData: { userFavorite: 3 } });
-    await expectBiz(service.deleteDrama(CREATOR, 12), EC.DRAMA_HAS_USER_DATA);
+  it('⚠️ 不是自己的剧 → **20401**（归属校验先于恒定拒绝，不泄露存在性）', async () => {
+    const { service } = makeService({ drama: null });
+    await expectBiz(
+      service.deleteDrama(CREATOR, 12),
+      EC.DRAMA_NOT_FOUND_OR_FORBIDDEN,
+    );
   });
 
-  it('有评论 → 拒绝', async () => {
-    const { service } = makeService({ userData: { comment: 1 } });
-    await expectBiz(service.deleteDrama(CREATOR, 12), EC.DRAMA_HAS_USER_DATA);
-  });
-
-  it('⚠️ 删除时**先删 `drama_audit_log`** —— 它对 drama 是 RESTRICT，不删会 500', async () => {
+  it('⚠️ 恒定拒绝：**不进入事务**，级联清理（集/标签/审核日志）都不发生', async () => {
+    // 这三步是本次口径变更删掉的死代码 —— 断言它**真的没被执行**，
+    // 而不是「因为抛错了所以看起来没执行」
     const { service, tx } = makeService();
-    await service.deleteDrama(CREATOR, 12);
-    const log = tx.dramaAuditLog as unknown as { deleteMany: ReturnType<typeof vi.fn> };
-    expect(log.deleteMany).toHaveBeenCalledWith({ where: { dramaId: 12 } });
+    await expectBiz(
+      service.deleteDrama(CREATOR, 12),
+      EC.DRAMA_DELETE_FORBIDDEN,
+    );
+
+    expect(tx.drama.delete).not.toHaveBeenCalled();
+    expect(tx.dramaEpisode.deleteMany).not.toHaveBeenCalled();
+    expect(tx.dramaTag.deleteMany).not.toHaveBeenCalled();
+    expect(tx.dramaAuditLog.deleteMany).not.toHaveBeenCalled();
   });
 
-  it('零用户数据时按顺序清理四张表并删剧', async () => {
+  it('⚠️ 恒定拒绝：**运营位降级也不发生**（死代码已删）', async () => {
+    // 早期「删剧时降级指向它的 banner」是为了防死链；剧删不掉了，降级的前提不存在。
+    // 若它仍被执行，运营会看到一条**指向存活剧的 banner 被静默改成了不跳转**。
     const { service, tx } = makeService();
-    await service.deleteDrama(CREATOR, 12);
-    expect(tx.dramaTag.deleteMany).toHaveBeenCalled();
-    expect(tx.dramaEpisode.deleteMany).toHaveBeenCalled();
-    expect(tx.drama.delete).toHaveBeenCalledWith({ where: { id: 12 } });
-  });
+    await expectBiz(
+      service.deleteDrama(CREATOR, 12),
+      EC.DRAMA_DELETE_FORBIDDEN,
+    );
 
-  it('⚠️ 删剧时**降级指向它的运营位** —— 否则 C 端点进去是空白页', async () => {
-    // ⚠️ `banner.linkValue` 对剧是**弱引用**（存的是 id 字符串，没有外键）：
-    //    剧删了那条 banner 还在、`linkType` 仍是 `DRAMA`，C 端用户点进去
-    //    是空白页，而**管理端列表看起来一切正常** —— 典型的静默失效。
-    //
-    //    这里不拒绝删剧（该删还是要删），而是把它降级成「纯图片 banner」：
-    //    图还在、位还在、只是不再跳转。
-    const { service, tx } = makeService();
-    await service.deleteDrama(CREATOR, 12);
-
-    expect(tx.banner.updateMany).toHaveBeenCalledWith({
-      where: { linkType: 'DRAMA', linkValue: '12' },
-      data: { linkType: 'NONE', linkValue: null },
-    });
-  });
-
-  it('⚠️ 降级只动**指向本剧**的运营位（`linkValue` 是**字符串**，不能写成数字）', async () => {
-    // 库里 `link_value` 是 `VARCHAR`，写成数字 12 永远匹配不上 ——
-    // 而失败是静默的（updateMany 返回 count: 0，不报错）
-    const { service, tx } = makeService();
-    await service.deleteDrama(CREATOR, 12);
-
-    const where = (
-      tx.banner.updateMany as unknown as {
-        mock: { calls: Array<[{ where: { linkValue: unknown } }]> };
-      }
-    ).mock.calls[0]![0].where;
-    expect(typeof where.linkValue).toBe('string');
-    expect(where.linkValue).not.toBe(12);
+    expect(tx.banner.updateMany).not.toHaveBeenCalled();
   });
 });
 
@@ -765,6 +753,20 @@ describe('删除集（5.12 的有序判定链）', () => {
       }),
     });
     await expectBiz(service.deleteEpisode(CREATOR, 88), EC.EPISODE_ALREADY_APPROVED);
+  });
+
+  it('① 已过审（`auditStatus = APPROVED`）但 `approvedAt` 为 null → **20413**', async () => {
+    // ⚠️ 这是 R2 的另一半判据：**只看 `approvedAt` 不够**。
+    //    `approvedAt` 的写入端在 b04，若它还没补齐（或数据修复场景），
+    //    一个已过审的集在 `approvedAt` 上仍是 null —— 那时只有
+    //    `auditStatus` 这条判据能拦住它被创作者抽走。
+    const { service } = makeService({
+      episode: episodeRow({ auditStatus: 'APPROVED', approvedAt: null }),
+    });
+    await expectBiz(
+      service.deleteEpisode(CREATOR, 88),
+      EC.EPISODE_ALREADY_APPROVED,
+    );
   });
 
   it('⚠️ ① 先于 ②③④ —— 播出过的集，即使剧在审核中也报 20413', async () => {

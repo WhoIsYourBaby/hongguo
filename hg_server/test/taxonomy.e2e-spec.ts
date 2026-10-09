@@ -766,11 +766,11 @@ describe('AdminTaxonomy (e2e)', { timeout: 30_000 }, () => {
 
   // ══════════════════════════ 生命周期联动 ══════════════════════════
 
-  describe('⚠️ 删剧时降级指向它的运营位（防死链）', () => {
-    it('剧被删后，指向它的 banner 变成「无跳转」', async () => {
-      // ⚠️ `linkValue` 对剧是**弱引用**（字符串，没有外键）：剧删了那条 banner
-      //    还在、`linkType` 仍是 `DRAMA`，C 端用户点进去是空白页，
-      //    而**管理端列表看起来一切正常** —— 典型的静默失效
+  describe('⚠️ 剧不允许删除（产品口径 2026-10）', () => {
+    it('删剧恒定 `20424`；指向它的运营位**保持 DRAMA 跳转不变**（剧还在，不产生死链）', async () => {
+      // 演变史：R1 之前剧可删，那时靠 `deleteDrama` 里的 banner 降级防死链；
+      // 2026-10 起**任何状态都不允许删剧**（`EC.DRAMA_DELETE_FORBIDDEN = 20424`），
+      // 降级逻辑随之删除 —— 剧不会消失，所以那条 banner 必须原样保留。
       const dramaId = await seedDrama();
       const img = await makeBannerImage();
 
@@ -778,7 +778,7 @@ describe('AdminTaxonomy (e2e)', { timeout: 30_000 }, () => {
         .post(`${API}/banners`)
         .set('Authorization', `Bearer ${superToken}`)
         .send({
-          title: '要死链的',
+          title: '指向剧的',
           image: img,
           position: 'HOME',
           linkType: 'DRAMA',
@@ -792,12 +792,14 @@ describe('AdminTaxonomy (e2e)', { timeout: 30_000 }, () => {
         .delete(`${API}/dramas/${dramaId}`)
         .set('Authorization', `Bearer ${superToken}`)
         .expect(200);
-      expect(del.body.code).toBe(0);
+      expect(del.body.code).toBe(20424);
+
+      // 剧仍在（没有被连带删除）
+      expect(await prisma.drama.count({ where: { id: dramaId } })).toBe(1);
 
       const after = await prisma.banner.findUnique({ where: { id: bannerId } });
-      expect(after?.linkType).toBe('NONE');
-      expect(after?.linkValue).toBeNull();
-      // 图还在、位还在 —— 只是不再跳转
+      expect(after?.linkType).toBe('DRAMA');
+      expect(after?.linkValue).toBe(String(dramaId));
       expect(after?.image).toBe(img);
     });
   });

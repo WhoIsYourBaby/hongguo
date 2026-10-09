@@ -23,6 +23,10 @@
 /// 「集下线后创作者可以换片，换完重审才能上线」，所以已播出的集**可以**换。
 /// 而删除没有审核兜底（用户付费拿到的集会直接消失），所以一律拒绝。
 /// **两个问题的答案故意不同。**
+///
+/// ⚠️ 2026-10 起链① 是**两条判据**（`approvedAt` 非空 **或** `auditStatus
+/// = 'APPROVED'`）—— `approvedAt` 仍是那条「不可变历史事实」的证据，
+/// 详见 5.12。
 approvedAt DateTime? @map("approved_at")
 ```
 
@@ -123,9 +127,10 @@ if (episodeAudit ∈ {APPROVED, PENDING}) → 10415           // ②
 > ⚠️ 这一节的结论经过修订：本文档**上一版**曾要求给 s01 加第三个判据
 > （`approvedAt` 非空且剧非 `DRAFT` 就不许换片），那是基于「已播出内容一律锁定」
 > 的旧设想。产品决策改为「集离线即可换、重审才能上线」之后，那个改动就不需要了。
-> **`approvedAt` 的作用因此收窄为「删除保护」** —— 见 5.12 链①。
+> **`approvedAt` 的作用因此收窄为「删除保护」** —— 见 5.12 链①
+> （2026-10 起链① 另有 `auditStatus = 'APPROVED'` 一条判据）。
 
-### 0.2 `error-code.ts`：补 2 个常量
+### 0.2 `error-code.ts`：补常量
 
 ```ts
 // ── b03-content 区间，20415 之后 ──
@@ -139,6 +144,18 @@ DRAMA_TAXONOMY_INVALID: 20418,
 [EC.EPISODE_HAS_USER_DATA]: '该剧集已有用户数据（解锁/观看/评论），只能下架不能删除',
 [EC.DRAMA_TAXONOMY_INVALID]: '分类或标签不存在',
 ```
+
+> ### ⚠️ 2026-10 口径变更：`DRAMA_HAS_USER_DATA` 已停用，新增 `DRAMA_DELETE_FORBIDDEN`
+>
+> ```ts
+> // ── 2026-10：剧任何情况下都不允许删除（见 5.9）──
+> DRAMA_DELETE_FORBIDDEN: 20424,   // '剧不允许删除，请改用下架'
+> ```
+>
+> `DRAMA_HAS_USER_DATA(20409)` **不再有任何抛出点**（剧级用户数据计数与整条
+> 级联删除路径一并删除，见 5.9）。常量与文案**保留**（`error-code.ts` 里已标
+> 「已停用」），避免码值被别的模块复用时语义漂移；`ERROR_MESSAGE` 的同步表
+> 不做删除。**后续 reviewer 不要把它当"漏接的码"报回来。**
 
 > **`20418` 是把 500 转成业务码的必需步骤**：`drama.category_id` 与
 > `drama_tag.tag_id` 都是必填外键，**插入不存在的 id 会撞 `P2003`**
@@ -189,7 +206,7 @@ DRAMA_TAXONOMY_INVALID: 20418,
 | GET | `/api/admin/content/dramas/:id` | 全部 | 详情（含剧集） |
 | POST | `/api/admin/content/dramas` | **SUPER_ADMIN / CREATOR** | 创建草稿 |
 | PUT | `/api/admin/content/dramas/:id` | **SUPER_ADMIN / CREATOR** | 编辑（受状态限制，见 5.1） |
-| DELETE | `/api/admin/content/dramas/:id` | **SUPER_ADMIN / CREATOR** | 删除（见 5.9） |
+| DELETE | `/api/admin/content/dramas/:id` | **SUPER_ADMIN / CREATOR** | ⚠️ **恒定拒绝（已废弃）** —— 剧不允许删除，一律 `20424`，请改用下架（见 5.9） |
 | POST | `/api/admin/content/dramas/:id/submit` | **SUPER_ADMIN / CREATOR** | 提交审核 |
 | POST | `/api/admin/content/dramas/:id/withdraw` | **SUPER_ADMIN / CREATOR** | 撤回审核（见 5.5） |
 | PUT | `/api/admin/content/dramas/:id/shelf` | **仅超管** | 上架 / 下架（见 5.10） |
@@ -223,7 +240,7 @@ DRAMA_TAXONOMY_INVALID: 20418,
 | GET | `/api/admin/content/dramas/:id/episodes` | 全部 | 剧集列表 |
 | POST | `/api/admin/content/dramas/:id/episodes` | **SUPER_ADMIN / CREATOR** | **新增集（唯一入口）** |
 | PUT | `/api/admin/content/episodes/:id` | **SUPER_ADMIN / CREATOR** | 编辑单集 |
-| DELETE | `/api/admin/content/episodes/:id` | **SUPER_ADMIN / CREATOR** | 删除集（见 5.12） |
+| DELETE | `/api/admin/content/episodes/:id` | **SUPER_ADMIN / CREATOR** | 删除集（见 5.12；判据是「从未过审**且**从未播出过」） |
 | PUT | `/api/admin/content/dramas/:id/episodes/reorder` | **SUPER_ADMIN / CREATOR** | 批量重排 |
 | POST | `/api/admin/content/episodes/submit` | **SUPER_ADMIN / CREATOR** | 增量集提交审核（批量） |
 
@@ -291,7 +308,7 @@ DRAMA_TAXONOMY_INVALID: 20418,
 > | 措辞 | 判据 | 用在哪 |
 > |---|---|---|
 > | **曾经上线过** | `drama.publishedAt IS NOT NULL` | 定价永久锁定（硬规则 2） |
-> | **该集播出过** | `episode.approvedAt IS NOT NULL` | **只看它决定能否删除**（5.12 链①） |
+> | **该集播出过** | `episode.approvedAt IS NOT NULL` | **删除保护之一**（5.12 链① 的另一条是 `auditStatus = 'APPROVED'`） |
 > | **当前在架** | `drama.shelfStatus = 'ONLINE'` | 展示与播放；以及**能否重排** |
 > | **该集待审/被驳回** | `episode.auditStatus ∈ {DRAFT, REJECTED}` | **能否换片**（见下）。它与「该集离线」同义 |
 >
@@ -307,7 +324,8 @@ DRAMA_TAXONOMY_INVALID: 20418,
 | `freeEpisodeCount` | ✅ 创作者 | 🔒 | ✅ 创作者 | ✅ **仅超管** ᵇ | ✅ **仅超管** ᵇ |
 | **新增剧集** | ✅ | 🔒 | ✅ | ✅ | ✅ |
 | **替换视频** | ✅ | 🔒 | ✅ | ⚠️ **仅未过审的集** ᵃ | 🔒 见 5.1 的护栏 |
-| **删除剧集** | ✅ | 🔒 | ✅ | ⚠️ **仅未播出过的集** ᵃ | ⚠️ **仅未播出过的集** ᵃ |
+| **删除剧集** | ✅ | 🔒 | ✅ | ⚠️ **仅未过审且未播出过的集** ᵃ | ⚠️ **仅未过审且未播出过的集** ᵃ |
+| **删除剧**（整剧） | ❌ | ❌ | ❌ | ❌ | ❌ ⚠️ **任何状态都不允许**（`20424`，只能下架） |
 | 重排剧集顺序 | ✅ | 🔒 | ✅ | 🔒 | 🔒 |
 | 上下架 | — | — | — | ✅ 仅超管 | ✅ 仅超管 |
 | **撤回审核** | — | ✅ | — | ❌ | ✅ |
@@ -317,12 +335,13 @@ DRAMA_TAXONOMY_INVALID: 20418,
 > | 操作 | 判据 | 为什么 |
 > |---|---|---|
 > | **替换视频** | 集 `auditStatus ∈ {DRAFT, REJECTED}` 且剧非 `PENDING` | 有审核兜底 —— 改完必须重审才能上线 |
-> | **删除** | 该集 `approvedAt IS NULL` | 没有兜底 —— 用户付费拿到的集会直接消失 |
+> | **删除集** | 该集 `approvedAt IS NULL` **且** `auditStatus ≠ 'APPROVED'` | 没有兜底 —— 用户付费拿到的集、或已过审的集会直接消失 |
+> | **删除剧** | **恒不允许**（`20424`） | 一次性作废整个作品，级联清理会牵连用户数据与举报处置证据（见 5.9） |
 >
-> 所以「被举报下架的集」**能换片、不能删**；「整剧下架未撤回时被联动置 `OFFLINE` 的集」
-> **两个都不能**（换片被 `auditStatus` 拦，删除被 `approvedAt` 拦）。
+> 所以「被举报下架的集」**能换片、不能删**（`approvedAt` 非空）；「整剧下架未撤回时被联动置 `OFFLINE` 的集」
+> **两个都不能**（换片被 `auditStatus` 拦，删除被 `approvedAt` / `auditStatus` 拦）。
 > 详见 5.1 的换片判据与 5.12 的判定链。
-> 删集的具体前置条件见 5.12。
+> 删集的具体前置条件见 5.12；删剧见 5.9。
 >
 > **ᵇ 是「超管」不是「管理员」。** ADMIN 对本模块**零写权限**（见接口表下方说明），
 > 所以调整免费集数只能由超管通过独立接口 `PUT /dramas/:id/free-episodes` 完成。
@@ -426,7 +445,8 @@ DRAMA_TAXONOMY_INVALID: 20418,
 一条新增的剧集如果被驳回，它用户根本看不到，
 此时整剧的锁定规则不应适用于它，否则会死锁：
 
-> 被驳回的增量集：删不掉（**剧在架**，删集只允许在 `approvedAt` 为 `null` 的集上）、
+> 被驳回的增量集：删不掉（**剧在架**，删集只允许在「未过审且 `approvedAt` 为
+> `null`」的集上，见 5.12 链①）、
 > 传不了新的 → **永久卡在剧里占着 `epNo`**
 >
 > （**「换不了视频」不是理由** —— 被驳回的增量集是离线的，按 5.1 的判据
@@ -493,7 +513,8 @@ const canEditEpisodeContent =
 > **最常见的路径**两子句都不满足，创作者什么都改不了，整部剧卡死。
 > 而那条攻击本来就由 ① 挡住，与剧状态无关。
 >
-> ⚠️ **`approvedAt` 不参与这个判断。** 它只用于**删除**保护（5.12 链①）。
+> ⚠️ **`approvedAt` 不参与这个判断。** 它只用于**删除**保护（5.12 链①；
+> 2026-10 起链① 另有 `auditStatus = 'APPROVED'` 一条判据）。
 > 替换内容有审核兜底，删除没有（用户付费拿到的集直接消失）——
 > 这两个问题的答案故意不同，见 5.10 的判据对照表。
 
@@ -504,13 +525,15 @@ const canEditEpisodeContent =
 合规上没有敞口；而创作者需要一个自纠错通道。
 
 **它换不走的是什么**：`approvedAt`（只写一次）保住了「这一集播出过」这个事实，
-所以**删除**仍然被拒（5.12 链①）—— 用户付费拿到的内容不会因为"它被下架了"就消失。
+所以**删除集**仍然被拒（5.12 链①）—— 用户付费拿到的内容不会因为"它被下架了"就消失。
+（链① 另有一条 `auditStatus = 'APPROVED'` 判据，见 5.12。）
 
 因此对于 `auditStatus ∈ {DRAFT, REJECTED}` 的剧集：
 
 - ✅ 允许**重传视频**（见 `s01-upload` 6.3 / 6.7）
 - ✅ 允许**重新提交审核**（`DRAFT` / `REJECTED` → `PENDING`）
-- ✅ 允许**删除** —— 但**另有**一道 `approvedAt` 闸门（见 5.12）
+- ✅ 允许**删除** —— 但**另有**一道闸门：必须**未过审且从未播出过**
+  （`auditStatus ≠ APPROVED` **且** `approvedAt IS NULL`，见 5.12 链①）
 
 > ⚠️ **「能重传」的闸门在 `s01-upload`，不在本模块。** `episode/init` 只检查
 > `auditStatus`（剧 `PENDING` → `10415`；集 `APPROVED`/`PENDING` → `10415`），
@@ -1128,68 +1151,71 @@ await prisma.$transaction(async (tx) => {
 > 100 集就是 100 次往返。MVP 可接受（重排是极低频操作），
 > 若将来成为瓶颈，改成一条带 `CASE WHEN` 的原生 update。
 
-### 5.9 删除剧：仅 `DRAFT` / `REJECTED`，且**零用户数据**
+### 5.9 删除剧：**禁止删除**（`20424`，恒定拒绝）⚠️
+
+> **产品口径 2026-10（用户拍板）：剧任何角色、任何状态下都不允许删除，只能下架 / 上架。**
 
 | 剧 `auditStatus` | 能否删除 |
 |---|---|
-| `DRAFT` | ✅ |
-| `REJECTED` | ✅ **弃稿可清理** |
-| `PENDING` | ❌ 先撤回 |
-| `APPROVED` | ❌ 只能下架 |
+| `DRAFT` | ❌ |
+| `REJECTED` | ❌ |
+| `PENDING` | ❌ |
+| `APPROVED` | ❌ |
 
-**`REJECTED` 也允许删** —— 创作者判断这部没救、要放弃重做时，
-否则弃稿会在列表里永久堆积。
-
-#### ⚠️ 「零解锁」不够，必须「零用户数据」
-
-**这是 5.1 的撤回路径引入的新情况。**
-
-撤回是 `APPROVED + OFFLINE → DRAFT`，所以 **`DRAFT` 不再等于「从未发布过」**——
-一部上线过、被下架、被撤回的剧，状态虽是 `DRAFT`，但可能已经有：
-用户收藏、观看历史、评论、点赞、金币解锁。
-
-这些表对 `drama` / `drama_episode` 都是必填关系且**未声明 `onDelete`，
-Prisma 默认 `Restrict`** —— 只校验「零解锁」的话，一部有收藏但没人付费的剧
-删起来照样撞 500。
-
-**规则：以下计数全部为 0 才允许删除。**
+**路由保留、行为恒定失败** —— `DELETE /api/admin/content/dramas/:id`
+继续存在（避免旧客户端/旧脚本得到 404），但一律抛 `20424`
+（「剧不允许删除，请改用下架」）。归属校验仍然先做：不是自己的剧返回
+`20401`（见 5.3 的「不泄露存在性」），是自己的剧才是 `20424`。
 
 ```ts
-await prisma.$transaction(async (tx) => {
-  const [unlocks, favorites, histories, comments, likes] = await Promise.all([
-    tx.episodeUnlock.count({ where: { dramaId: id } }),
-    tx.userFavorite.count({ where: { dramaId: id } }),
-    tx.playHistory.count({ where: { dramaId: id } }),
-    tx.comment.count({ where: { episode: { dramaId: id } } }),
-    tx.userLike.count({ where: { episode: { dramaId: id } } }),
-  ]);
-  if (unlocks + favorites + histories + comments + likes > 0) {
-    throw new BizException(EC.DRAMA_HAS_USER_DATA);
-  }
-
-  // 此时只剩自己与从属的创作数据，可安全清理
-  await tx.dramaTag.deleteMany({ where: { dramaId: id } });
-  await tx.dramaAuditLog.deleteMany({ where: { dramaId: id } });
-  await tx.dramaEpisode.deleteMany({ where: { dramaId: id } });
-  await tx.drama.delete({ where: { id } });
-});
+async deleteDrama(admin: CurrentAdminEntity, id: number): Promise<void> {
+  await this.loadOwnedDrama(admin, id);        // 归属校验保留
+  throw new BizException(EC.DRAMA_DELETE_FORBIDDEN);  // 20424，恒定
+}
 ```
 
-**为什么不做级联删除用户数据**：删掉用户的收藏和观看历史是**破坏性的**，
-且用户无从知晓。相比之下「这部剧删不掉」只是运营上的不便。
-**宁可拒绝删除，也不要静默销毁用户数据。**
+#### ⚠️ 已经删掉的死代码（不要恢复）
 
-> **为什么不加 `onDelete: CASCADE` 一劳永逸**：那会让任何一次误删
-> 静默销毁大量用户数据且无法恢复。当前的 `Restrict` 是**安全网**，
-> 配合上面的显式校验，把 500 转成友好的 `20409`。
+早期版本允许删 `DRAFT` / `REJECTED` 且零用户数据的剧，其事务里有：
 
-**`report` 表无需处理** —— 多态关联（`targetType` + `targetId`）没有外键，
-不会挡住删除。留下的悬空记录属可接受（举报记录本就该保留一段时间）。
+1. **五张用户数据表的计数**（`episode_unlock` / `user_favorite` /
+   `play_history` / `comment` / `user_like`）→ `20409`；
+2. **运营位降级**（`banner.linkType = 'DRAMA'` 且 `linkValue = String(id)`
+   → `NONE` + `null`，防死链，见原 5.18.5）；
+3. **级联清理** `drama_tag` / `drama_audit_log` / `drama_episode` 后删 `drama`。
 
-> ⚠️ **删剧时还要降级指向它的运营位**（`banner.linkType = 'DRAMA'` 且
-> `linkValue = String(id)` → 置为 `NONE` + `null`）。`linkValue` 对剧是
-> **弱引用**（id 字符串，没有外键），不降级就会留下必然 404 的死链，
-> 而管理端列表看起来一切正常。见 5.18.5。
+恒定拒绝之后这四步**一步都不可达**，已从代码中删除。留着它们的害处不是
+「多几行」，而是**读者会以为「某些状态下剧还是会被删 / 运营位还是会被降级」**，
+并据此在别处做错误假设（例如以为 banner 需要重建）。
+
+> ⚠️ **`DRAMA_HAS_USER_DATA(20409)` 因此停用**：常量与文案保留在
+> `error-code.ts` 里并标注「已停用」，但**已无任何抛出点**。
+> **后续 reviewer 不要再把它当"漏接的码"报回来**（见 0.2）。
+>
+> ⚠️ **`EC.DRAMA_STATE_FORBIDS_OPERATION(20410)` 也不再从删剧路径抛出** ——
+> 删剧不再看 `auditStatus`。
+
+#### 为什么不做成「有用户数据就拒、没有就删」（即旧设计）
+
+旧设计把「零用户数据」当成删除的前置闸门。问题在于**剧级删除的爆炸半径
+不是一部剧**：
+
+- 剧下面挂着集，集下面挂着 `comment` / `user_like` / `episode_unlock` /
+  `play_history`，还有 `drama_audit_log` —— **举报处置的证据**。
+  b07 的处置记录会以 `dramaId` 挂在剧上，删剧会把它们一起带走，
+  与「处置要能追溯」的硬要求冲突。
+- 而且 `report` 表对剧是**多态弱引用**（`targetType` + `targetId`，无外键），
+  删剧不会挡住它，只会留下一批指向不存在剧的举报记录。
+
+「剧删不掉」只是运营上的不便（下架即可），而「静默销毁证据 / 用户数据」
+是不可逆的。**宁可拒绝删除，也不要不可逆操作。**
+
+#### ⚠️ 误建的草稿剧从此没有清理途径 —— 产品已知并接受
+
+`DRAFT` / `REJECTED` 的弃稿剧会永久留在剧库里，**没有归档 / 隐藏功能**。
+这是 2026-10 决策时明确接受的代价。
+**不要在客户端或服务端顺手加「归档草稿剧」之类的旁路** —— 那等于把删除
+改个名字绕回来，需要重新走一次产品决策。
 
 ### 5.10 上下架必须联动剧集 ⚠️
 
@@ -1234,9 +1260,11 @@ await prisma.$transaction(async (tx) => {
 > 用反了会出两种事故：拿 `approvedAt` 去恢复 → 违规集重新上线（举报处置失效）；
 > 拿 `shelfStatus` 去拦删除 → 那正要拦的集（离线但播出过）反而被判可删（见 5.12 链①）。
 >
-> **删除**的判据是 `approvedAt`（曾经播没播过 —— 付费用户的权益不能因为
-> 「现在下架了」就消失）；**换片**的判据是 `shelfStatus`（现在看不看得到 ——
-> 看不到就能改，反正要重审）。
+> **删除集**的判据是「`approvedAt` 非空**或** `auditStatus = 'APPROVED'`」
+> （曾经播没播过 / 过没过审 —— 付费用户的权益不能因为「现在下架了」就消失，
+> 过审内容也不能被创作者抽走）；**换片**的判据是 `shelfStatus`
+> （现在看不看得到 —— 看不到就能改，反正要重审）。
+> **删剧**（2026-10 起）不看任何判据，恒定拒绝（见 5.9）。
 
 #### 为什么这个条件能同时挡住「举报下架的集」
 
@@ -1296,31 +1324,36 @@ await prisma.$transaction(async (tx) => {
 
 | 序 | 条件 | 结果 |
 |---|---|---|
-| ① | 该集 `approvedAt IS NOT NULL` | ❌ **`20413`** 已播出内容，不能删 |
+| ① | 该集 `approvedAt IS NOT NULL` **或** `auditStatus = 'APPROVED'` | ❌ **`20413`** 已播出 / 已过审的内容，不能删 |
 | ② | 剧 `auditStatus = PENDING` | ❌ **`20410`** 先撤回整剧审核 |
 | ③ | 该集 `auditStatus = PENDING` | ❌ **`20410`** 先撤回该集审核 |
 | ④ | 该集有**用户数据**（unlock / history / comment / like 任一 > 0） | ❌ **`20417`** 只能下架不能删 |
 | ⑤ | 以上都不命中 | ✅ 允许删除 |
 
+> ⚠️ **链① 的两条判据都必须保留，缺一条就会开出一条删除路径：**
+>
+> | 判据 | 缺了它会怎样 |
+> |---|---|
+> | `auditStatus = 'APPROVED'` | 已过审但 `approvedAt` 尚未落库的集（写入端在 b04）会被放行 —— 删除**没有审核兜底** |
+> | `approvedAt IS NOT NULL` | **这正是下方那段事故**：被举报下架（`REJECTED`）但播出过的集变得可删 = 举报处置证据被销毁 |
+>
+> 两条互为兜底，`20413` 的文案「该剧集已过审，不允许修改或删除」对两条都成立。
+> 单测里两条各有一条用例（`approvedAt` 非空 + `REJECTED`；`APPROVED` + `approvedAt` 为 null）。
+
 #### ⚠️ 与「删除剧」（5.9）的口径差异 —— 故意的，不是疏漏
 
 | 操作 | 闸门 |
 |---|---|
-| **删除剧**（5.9） | 五张用户数据表计数**全为 0**；**不看** `approvedAt` |
-| **删除集**（本节） | 链① `approvedAt` 非空即拒；链④ 零用户数据 |
+| **删除剧**（5.9） | **恒定拒绝**（`20424`），**不看任何状态** —— 只能下架 / 上架 |
+| **删除集**（本节） | 链① 已过审或播出过即拒；链④ 零用户数据 |
 
-两者**只在一种状态上分叉**：一部从未上线过、也没有任何用户数据的剧，
-里面有一个 `approvedAt` 非空的集（可达：审核员部分通过后创作者又加了一集、
-剧被分支 ③ 推回 `DRAFT`）。
-此时 `DELETE /episodes/:id` 被拒（`20413`），而 `DELETE /dramas/:id` **允许**，
-会把那个集一起删掉。
-
-**这是有意的**：删**剧**是「创作者判断这部没救、放弃重做」，是一次性作废整个作品，
-`approvedAt` 的集在剧都没了之后没有保留意义；
-而删**单集**是在一部**还在**的剧里抽掉一集，用户可能正看着它 —— 所以要严一档。
+2026-10 之前两者的口径是「删剧更松（可删弃稿）、删集更严」，**现在删剧
+整条路径关闭**，所以「删剧会把已播出的集一起删掉」这个分叉**已不存在** ——
+剧根本删不掉，弃稿剧只能下架或留在库里（见 5.9 的「已知并接受」）。
 
 > ⚠️ 链④ 的「与 §5.9 同构」只指**闸门本身**（零用户数据），
-> 不含链①。早期措辞写成「与剧级同构」不准确。
+> 且 §5.9 自 2026-10 起已整体停用 —— 这句历史措辞不再指向任何现行规则。
+> **删集的链④ 仍然生效**（它有独立的抛出点 `EPISODE_HAS_USER_DATA`）。
 
 #### ⚠️ 为什么不能只看 `auditStatus`（这是本节最要紧的一处）
 
@@ -1341,7 +1374,10 @@ await prisma.$transaction(async (tx) => {
 
 而早期文档把这种情况归为「数据不一致（有人手改过库）」并说"让它 500"——
 **归因错了**：这是**正常的举报处置路径**，不是什么异常数据。
-判据 `approvedAt`（见 0.1）与闸门 ④（与 §5.9 的剧级规则同构）一起把它堵住。
+判据 `approvedAt`（见 0.1）与闸门 ④（零用户数据）一起把它堵住。
+**注意闸门 ④ 兜不住它**：处置后的集可能确实没有付费/评论数据，
+所以链① 的 `approvedAt` 判据是**唯一**能拦住这条证据销毁路径的东西 ——
+2026-10 的复核正是据此**保留**了它（同时新增了 `auditStatus` 判据）。
 
 #### 删除事务
 
@@ -1701,7 +1737,7 @@ before/after 的操作**由 Service 显式写带完整 detail 的日志**。
 |---|---|---|---|
 | `POST /dramas` | `CREATE_DRAMA` | `drama` | |
 | `PUT /dramas/:id` | `UPDATE_DRAMA` | `drama` | |
-| `DELETE /dramas/:id` | `DELETE_DRAMA` | `drama` | |
+| `DELETE /dramas/:id` | `DELETE_DRAMA` | `drama` | ⚠️ 路由保留但**恒定拒绝** `20424`（5.9）—— 日志照记（失败也是审计事实） |
 | `POST /dramas/:id/submit` | `SUBMIT_DRAMA` | `drama` | |
 | `POST /dramas/:id/withdraw` | `WITHDRAW_DRAMA` | `drama` | |
 | `PUT /dramas/:id/shelf` | `DRAMA_ONLINE` / `DRAMA_OFFLINE` | `drama` | **`s00` 已登记** |
@@ -1747,9 +1783,9 @@ before/after 的操作**由 Service 显式写带完整 detail 的日志**。
 
 | # | 剧 audit | 剧 shelf | 剧 publishedAt | 集 approvedAt | 集 audit | 场景 | 允许的操作 |
 |---|---|---|---|---|---|---|---|
-| 1 | `DRAFT` | `OFFLINE` | null | null | `DRAFT` | 新建的剧 | 自由编辑、加集、删集、删剧、提交 |
+| 1 | `DRAFT` | `OFFLINE` | null | null | `DRAFT` | 新建的剧 | 自由编辑、加集、删集、提交（**删剧恒被拒**，见 5.9） |
 | 2 | `PENDING` | `OFFLINE` | null | null | `PENDING` | 首次提审中 | **只读**，改动一律先 `withdraw` |
-| 3 | `REJECTED` | `OFFLINE` | null | null | `REJECTED`/`DRAFT` | 首次被驳回 | 自由编辑、加集、删集、删剧、重新提交 |
+| 3 | `REJECTED` | `OFFLINE` | null | null | `REJECTED`/`DRAFT` | 首次被驳回 | 自由编辑、加集、删集、重新提交（**删剧恒被拒**） |
 | 4 | `REJECTED` | `OFFLINE` | null | **非空** | `APPROVED` | **部分通过**被驳回的剧（审核员只批了一部分） | 已过审的集**锁定**；未过审的可改可删 |
 | 5 | `APPROVED` | `ONLINE` | 非空 | 非空 | `APPROVED` | 正常在线 | 只能加集；已有集全锁；定价锁 |
 | 6 | `APPROVED` | `OFFLINE` | 非空 | 非空 | `APPROVED` | 超管下架 | 同 #5 + 可 `withdraw` 去改内容 |
@@ -1757,7 +1793,7 @@ before/after 的操作**由 Service 显式写带完整 detail 的日志**。
 | 8 | `DRAFT` | `OFFLINE` | **非空** | **非空**（撤回前已过审的集）/ `null`（增量集） | `DRAFT` | **下架 + 撤回**（返工中） | 自由编辑（**定价除外**）—— 这是「改已播出内容」的唯一通道 |
 | 9 | `PENDING` | `OFFLINE` | **非空** | **非空** / `null` | `PENDING` | 重审提审中 | 只读，改动先 `withdraw` |
 | 10 | `APPROVED` | `ONLINE` | **非空** | 非空 | `APPROVED` | 重审通过 → 回到在线 | 同 #5 |
-| **11** | **`REJECTED`** | `OFFLINE` | **非空** | 非空 | `APPROVED` / `REJECTED` | **重审被驳**（#8 → 提交 → 部分通过部分驳回） | 已过审的集**锁定**；可 `withdraw` 再返工（见 5.5）；**有用户数据 → 不能删剧** |
+| **11** | **`REJECTED`** | `OFFLINE` | **非空** | 非空 | `APPROVED` / `REJECTED` | **重审被驳**（#8 → 提交 → 部分通过部分驳回） | 已过审的集**锁定**；可 `withdraw` 再返工（见 5.5）；**删剧恒被拒**（`20424`），删集看链① |
 | **12** | `DRAFT` | `OFFLINE` | null | 非空 | `APPROVED` | **部分通过后被驳回**的剧，创作者又加了一集 → 分支 ③ 把剧推回 `DRAFT` | 已过审的集**可改**（剧 DRAFT = 返工态）；⚠️ 加集**会顺带清掉 `drama.auditRemark`** |
 | **13** | `APPROVED` | `OFFLINE` | **非空** | 非空 | `APPROVED` / `REJECTED` | #6 的在线态被超管下架，且其中有被举报处置过的集 | ⚠️ **全部锁定** —— 剧已下架但**未撤回**，超管可直接重新上架，此时改内容会绕过审核（见 5.1 的护栏） |
 
@@ -1765,7 +1801,8 @@ before/after 的操作**由 Service 显式写带完整 detail 的日志**。
 
 - **#4 与 #12 说明「剧的状态」不能决定「集能不能改」** —— 审核员部分通过、
   部分驳回时，同一部剧里 `APPROVED` 与 `REJECTED` 的集并存。
-  §5.12 的判定链**必须逐集判**（这也是链① 用 `approvedAt` 而不是剧状态的原因）。
+  §5.12 的判定链**必须逐集判**（这也是链① 用 `approvedAt` / `auditStatus`
+  而不是剧状态的原因）。
 - **⚠️ #8 与 #1 只差 `publishedAt`，但 #8 的集维度必然是"有 `approvedAt` 非空的集"**
   —— 因为 `publishedAt` 非空意味着走过分支 ⑤，而分支 ⑤ 要求 `approved > 0`。
   早期版本把 #8 的集 `approvedAt` 写成 `DRAFT`（一个状态值填进了 DateTime 列），
@@ -1774,8 +1811,8 @@ before/after 的操作**由 Service 显式写带完整 detail 的日志**。
   `auditStatus` 是 `REJECTED`、`shelfStatus` 是 `OFFLINE` ——
   **可以换片**（已离线，改完重审），**不可以删除**（`approvedAt` 非空，
   用户付费拿到的内容不能消失）。
-  只看 `auditStatus` 会让它变成「可删」，只看 `shelfStatus` 会让它变成「可删」，
-  两个判据必须各管各的。
+  只看 `auditStatus` 会让它变成「可删」（**链① 保留 `approvedAt` 就是为了堵它**），
+  只看 `shelfStatus` 也会让它变成「可删」，两个判据必须各管各的。
 - **⚠️ #11 是修好 §5.15 分支 ① 之后才出现的状态**（上一轮复核发现），
   也是 5.5 必须允许从 `REJECTED` 撤回的原因 —— 否则它是个死胡同。
 - **⚠️ #11 与 #12 的「允许的操作」列对钱的两格不适用**：它们
@@ -1844,35 +1881,36 @@ MariaDB 报 `LengthMismatch` → Prisma 映射为 `P2000` → **`90002` + HTTP 5
 > 代价是运营目前需要手动把图放进桶的 `banner/` 目录。
 > 等有了上传通道，这里不需要改。
 
-#### 5.18.5 ⚠️ 删剧时降级指向它的运营位
+#### 5.18.5 ⚠️ 「删剧时降级运营位」已随删剧禁用而删除（死代码）
 
 `banner.linkValue` 对剧是**弱引用**（存的是 id 字符串，没有外键）。
-剧删掉后那条 banner 还在、`linkType` 仍是 `DRAMA` ——
-C 端用户点进去是空白页，而**管理端列表看起来一切正常**。
-
-`deleteDrama` 的事务里做降级（**不拒绝删除** —— 剧该删还是要删）：
+**2026-10 之前**，删剧的事务里会把指向它的运营位降级成「纯图片」，
+防止 C 端点进去是空白页：
 
 ```ts
+// ⚠️ 已经删掉的死代码 —— 剧不再可删，这段永远不会执行
 await tx.banner.updateMany({
   where: { linkType: 'DRAMA', linkValue: String(id) },
   data: { linkType: 'NONE', linkValue: null },
 });
 ```
 
-图还在、位还在，只是不再跳转 —— 比留下一个必然 404 的跳转要好。
+**为什么现在删掉**：剧任何情况下都删不掉（5.9），「剧被删掉后留下死链」
+这个前提**不存在**了。留着它反而有害 —— 一旦有人（误）恢复它，
+运营会看到一条**指向存活剧的 banner 被静默改成不跳转**。
 
-> ⚠️ **已知缺口：这条兜底有一个很窄的盲区。**
-> `linkType = DRAMA` 的**目标存在性校验**（`resolveLink` 里的 `drama.count`）
-> 与 `banner.create` 不在同一事务里。若「另一个管理员删除那部剧」的降级
-> `updateMany` 恰好在本条 `create` **之前**提交，新插入的 banner 不会命中
-> 那条 `where`，落库后仍指向一个已被删除的剧。
+> ⚠️ **原来这里记的那个「毫秒级竞态盲区」也随之消失**，不需要再修：
+> 它说的正是「另一个管理员删剧的降级与本次 `banner.create` 交错」。
+> 剧删不掉 → 没有降级 → 没有交错。
 >
-> 窗口是毫秒级、且需要两人同时操作，本批**不修**（要闭合得把 `drama.count`
-> 与 `banner.create` 放进同一事务并对剧行加锁）。真正会读到这条数据的是
-> `c03-content`，届时可以在读侧顺带兜一层。
+> ⚠️ 但**弱引用本身的读侧兜底仍然值得做**：如果将来真的出现「banner
+> 指向不存在的剧」（例如直接改库），`c03-content` 的读侧应能识别并跳过。
+> 当前 `banner.create` / `banner.update` 的 `resolveLink` 已经校验
+> `linkType = DRAMA` 的目标存在性（`20421`，见 5.18.1）。
 
 ⚠️ `link_value` 是 **`VARCHAR`**，必须 `String(id)` —— 写成数字 `12`
 永远匹配不上，且失败是**静默**的（`updateMany` 返回 `count: 0`，不报错）。
+这条仍然适用于**校验**（`resolveLink` 比对目标 id 时的类型口径）。
 
 #### 5.18.6 列表口径
 
@@ -1899,11 +1937,11 @@ C 端的口径（只返回 `ENABLED` 且在窗口内的）在 `c03-content` 侧�
 | `20406` | 免费集数不能超过总集数 |
 | `20407` | 请选择分类 |
 | `20408` | 该分类/标签下仍有剧，无法删除 |
-| `20409` | 该剧已有用户数据，只能下架不能删除（**不是只有"付费"** —— 收藏/历史/评论/点赞任一存在即触发） |
+| `20409` | ~~该剧已有用户数据，只能下架不能删除~~ ⚠️ **已停用**（2026-10 口径变更：剧任何状态都不允许删除，见 5.9 / 20424）。常量与文案保留，**已无抛出点**，后续 reviewer 不要当漏接的码报回来 |
 | `20410` | 当前状态不允许此操作（如待审核时改字段） |
 | `20411` | 定价已锁定，上线后不可修改 |
 | `20412` | 当前状态不允许撤回审核（需先下架） |
-| `20413` | 该剧集**已播出过**，不允许删除（判据是 `approvedAt` 非空，**不是** `shelfStatus = ONLINE`） |
+| `20413` | 该剧集**已过审或已播出过**，不允许删除（判据是 `auditStatus = 'APPROVED'` **或** `approvedAt` 非空，**不是** `shelfStatus = ONLINE`。两条都要留 —— 见 5.12 链①） |
 | `20414` | 该剧集尚未上传切片文件 |
 | `20415` | 剧集序号分配冲突，请重试（⚠️ 必须由 `retryOnConflict` 的 catch 转出来，否则实际返回 500 —— 见 5.14） |
 | `20416` | 剧集不存在或无权访问（**新增**，见 0.2。与 `10408` 不是同一个码：`10408` 是上传侧，本码是内容管理侧） |
@@ -1914,6 +1952,7 @@ C 端的口径（只返回 `ENABLED` 且在窗口内的）在 `c03-content` 侧�
 | `20421` | 跳转配置不合法（**新增**，批 3。`linkType` 与 `linkValue` 不匹配） |
 | `20422` | 结束时间必须晚于开始时间（**新增**，批 3） |
 | `20423` | 运营位图片不可用（**新增**，批 3。⚠️ **不复用通用的 `10001`** —— 那个码在 DTO 校验失败时是 HTTP 400、在 Service 里抛时是 200，按状态码分派的客户端会走错分支） |
+| `20424` | **剧不允许删除，请改用下架**（**新增**，2026-10。`DELETE /dramas/:id` 保留路由但**恒定拒绝**，任何角色任何状态都是这个码 —— 见 5.9） |
 
 ## 七、验收标准
 
@@ -1925,6 +1964,8 @@ C 端的口径（只返回 `ENABLED` 且在窗口内的）在 `c03-content` 侧�
 ### 越权与权限
 
 - [ ] 创作者 A 用剧 B 的 id 调详情/编辑/删除/提交/撤回，**全部** `20401`（不泄露存在性）
+      —— ⚠️ 删剧虽有 5.9 的恒定 `20424`，**归属校验仍在前面**：别人的剧必须是 `20401`，
+      否则「这个 id 存在且属于别人」与「这个 id 是我自己的」返回同一个码
 - [ ] **创作者 A 用 B 的 `episodeId` 调 `PUT /episodes/:id` → `20416`**
 - [ ] **创作者 A 用 B 的 `episodeId` 调 `DELETE /episodes/:id` → `20416`，且 B 的集**未被删除**
 - [ ] **`POST /episodes/submit` 的 ids 混入一个 B 的集 → 整体 `20416`，A 自己的集也没被改动**（不能部分成功）
@@ -2002,8 +2043,17 @@ C 端的口径（只返回 `ENABLED` 且在窗口内的）在 `c03-content` 侧�
 - [ ] **b07 举报处置后 `drama.auditRemark` 不被改写成「举报处置：…」**
 - [ ] **并发新增两集 → 断言返回码**：两个都成功，或落败的那个是 `20415`（**不是 `90001`/500**）
 - [ ] 删集**不会**删掉 `drama_audit_log`（`episodeId` 外键是 SET NULL，日志应保留且 `episodeId` 变 null）
-- [ ] 删除剧时 `drama_episode` / `drama_tag` / `drama_audit_log` 一并清理，无残留
-- [ ] 删除有用户数据的剧 → `20409`；`REJECTED` 的无用户数据剧可删
+- [ ] **任何状态（`DRAFT` / `REJECTED` / `PENDING` / `APPROVED`）删剧 → 恒定 `20424`**，
+      **且数据零残留**（剧在、剧集一条不少、`drama_tag` / `drama_audit_log` 未被动过、
+      指向它的 banner 未降级）—— 见 5.9。**参数化四种状态**是这条的要点，
+      早期版本只有 `DRAFT` / `REJECTED` 可删
+- [ ] **有用户数据（收藏 / 历史 / 评论 / 点赞 / 解锁）的剧 → 仍然是 `20424`**
+      （`20409` 已停用；断言**不是** `20409`，且用户数据原样保留）
+- [ ] **删别人的剧 → `20401`**（归属校验先于恒定拒绝，不泄露存在性）
+- [ ] **未过审且从未播出过的集仍可删**（`auditStatus ≠ APPROVED` 且 `approvedAt IS NULL`）
+      —— 这是创作者清理误传集的唯一途径，见 5.12 链⑤
+- [ ] **已过审（`auditStatus = 'APPROVED'`）但 `approvedAt` 为 `null` 的集 → `20413`**
+      —— 链① 的第二条判据（需直接写库构造）
 - [ ] 删除**被引用的标签** → `20408`（**不是 500**）；删被引用的分类 → `20408`
 
 ### 分类 / 标签 / 运营位（批 3）
@@ -2038,7 +2088,9 @@ C 端的口径（只返回 `ENABLED` 且在窗口内的）在 `c03-content` 侧�
 - [ ] **并发删除后保存 → `20418` / `20420`**（`P2025` 翻译，不是 `90002` + 500）
 - [ ] **越权探针用一次性资源，且守卫失灵时资源不被改动**（断言改名/删除都没发生）
 - [ ] **只传 `linkType: 'NONE'` → 旧的 `linkValue` 被清空**
-- [ ] **⚠️ 删剧后，指向它的 banner 变成 `linkType = 'NONE'`、`linkValue = null`，且 `image` 不变**
+- [ ] **删剧恒定被拒后，指向它的 banner 保持原样**（`linkType = 'DRAMA'`、`linkValue` 不变）
+      —— 2026-10 起剧删不掉，「降级防死链」的兜底已删除（见 5.18.5）。
+      **不要**再断言「删剧后 banner 被降级成 `NONE`」
 - [ ] 审计：`targetType` 是 `category` / `tag` / `banner`（不是 `content`）；
       失败也记（`success: false`）；`POST` 的 `targetId` 为 `null`
 - [ ] **写接口的 HTTP 状态码是 `200` 不是 `201`**（envelope 统一了状态码）
@@ -2084,7 +2136,8 @@ C 端的口径（只返回 `ENABLED` 且在窗口内的）在 `c03-content` 侧�
 | `recompute` 分支 ① 的早退条件 | **`publishedAt` 非空 **且** `auditStatus = APPROVED`** | 只判 `publishedAt` 会让「下架重审」永久死锁（见 5.15） |
 | ~~`PUT /dramas/:id/sort` 的角色~~ | **已被下面的产品决策取代 → ADMIN + 超管** | 它在 `c04-feed` 的推荐流打分里是人工加权项，属**运营配置**而非内容字段 |
 | `reorder` 的归属校验 | 必须校验 id 集合是本剧的一个**排列** | 早期只按 `id` 写回 = 跨租户写（见 5.8） |
-| 删集的额外闸门 | **零用户数据** + **`approvedAt` 非空即拒** | 只判 `auditStatus` 会删掉被举报下架、有付费记录的集（见 5.12） |
+| 删集的额外闸门 | **零用户数据** + **链①：`approvedAt` 非空或 `auditStatus = APPROVED` 即拒** | 只判 `auditStatus` 会删掉被举报下架、有付费记录的集；只判 `approvedAt` 会放过「已过审但 `approvedAt` 尚未落库」的集（见 5.12） |
+| ~~删剧的闸门（`DRAFT`/`REJECTED` + 零用户数据 + 级联清理 + banner 降级）~~ | **已废止 → 剧恒定不可删（`20424`）** | 2026-10 口径变更，见下节与 5.9 |
 
 ### 产品决策（2026-09-30，用户拍板）
 
@@ -2098,3 +2151,11 @@ C 端的口径（只返回 `ENABLED` 且在窗口内的）在 `c03-content` 侧�
 | 封面的值 | 桶内相对路径 `cover/{adminId}/{文件名}`，**服务端查 COS 验存在** | 图片没有 `complete` 步骤，服务端手里没有「已上传」记录（见 5.3.1） |
 | `post /episodes/submit` 的请求体 | `{ ids: number[] }` | `s01-upload` §四 ⑤ 已经这么写了，b03 之前没定义 |
 | 审计 | 每个写接口显式给 `targetType`；钱相关的走 Service 写 before/after | 拦截器默认推出来的 `targetType` 全是 `content`，区分不了剧和集（见 5.16） |
+
+### 产品决策（2026-10，用户拍板）⚠️ 变更了已上线模块的行为
+
+| 决策点 | 结论 | 影响 |
+|---|---|---|
+| **剧能否删除** | **任何角色、任何状态下都不允许** —— 路由保留但恒定拒绝 `20424`，只能下架 / 上架 | 删掉整条级联清理 + banner 降级死代码；`DRAMA_HAS_USER_DATA(20409)` 停用；误建草稿剧**没有清理途径**（已知并接受，**不要加归档/隐藏旁路**）。见 5.9 |
+| **删集的判据** | 由「`approvedAt` 非空」**扩为**「`approvedAt` 非空 **或** `auditStatus = 'APPROVED'`」，链②③④ 顺序与语义不变 | 已过审的集不能被创作者抽走（删除没有审核兜底）；**`approvedAt` 判据必须保留** —— 只看 `auditStatus` 会让被举报下架但播出过的集变得可删，那正是 b07 警告的证据销毁路径。错误码沿用 `20413`。见 5.12 |
+| **管理端入口** | 剧列表**摘掉「删除」按钮**；剧集页 `deletable` 加 `auditStatus !== 'APPROVED'`，tooltip 改为「该集已审核通过，不能删除」 | 后端契约变了，前端不能还留可点入口（点了必 `20424`）。见 `hg_admin/src/views/content/` |
