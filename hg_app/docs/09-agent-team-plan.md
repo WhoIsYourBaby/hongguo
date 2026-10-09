@@ -96,7 +96,7 @@
 | **S3** | c06-interaction、c08-search + App **B3**（付费墙/会员/充值/钱包/订单，5 页） | 3 路并行 | 收藏/评论/搜索、付费 UI |
 | **S4** | App **B4**（个人中心/反馈/收藏/评论/举报/搜索，6 页）+ `GET /api/user/config`（待产品拍板） | 2 路并行（B4 与 config 解耦） | App 数据可运营 |
 | **S5** | 后台 b06 订单页 / b07 评论举报处置页 | 2 路并行 | App 数据可运营 |
-| **S6** | 测试数据（15–30 部剧 + 2–3 个 C 端用户） | Lead 主导 | App 体验验证 |
+| ~~S6~~ | ~~测试数据（15–30 部剧 + 2–3 个 C 端用户）~~ | Lead 串行 ✅ **已完成（2026-10-09）** | App 体验验证（详见 §四 S6 卡） |
 
 > ⚠️ **Lead 必须执行的一步：注册路由 + 挂载点**。B1 三页的可达性至今无人负责 ——
 > `lib/core/router/app_routes.dart:19-22` 的 `dramaDetail`/`theater`/`ranking` 曾是注释（**已于 `ab264ac` 完成登记**）；
@@ -152,7 +152,7 @@
 | ~~S0-2~~ | ~~补 c05 的 `20804–20807`~~ | `src/common/constants/error-code.ts` | — | ✅ **已完成**：4 个码 EC↔ERROR_MESSAGE 成对、与 `c05-play.md` §0.1 逐字一致；`typecheck` + **761/761 测试**通过（Lead 独立复核） |
 | ~~S0-3~~ | ~~补 5 处字段级契约（覆盖 6 个接口）~~ | `hg_server/docs/{c03-content,c07-trade,c08-search}.md` | — | ✅ **已完成并冻结**：`rankings`/`tags`/`categories`/`orders`/`coin-ledger`/`search/history` 的请求+响应示例齐全，逐字段标注 ←schema 出处；`tag` 无 `icon` 列等反陷阱已显式写明（Lead 独立复核 schema 声明属实）。**契约已冻结，S1/S2/S3 照它实现** |
 | ~~S0-3b~~ | ~~补 `/dramas` 的 `sort` 取值枚举~~ | `hg_server/docs/c03-content.md` | S0-3 | ✅ **已完成**（S0-3 遗留缺口，阻塞 S1-1）：`sort` 可选、默认 `default`、非法→`10001`；三档 `default` / `hot` / `newest`，与 §5.5 榜单口径同源；与 `categoryId`/`tagId`/分页**正交可组合** |
-| S0-4 | 联调开关 | `.env`（`THROTTLE_REGISTER_LIMIT=10000`） | — | 连续注册 10 次不再 429 |
+| ~~S0-4~~ | ~~联调开关~~ | `.env`（`THROTTLE_REGISTER_LIMIT=10000`） | — | ✅ **已完成（2026-10-09）**：`.env` 补 `THROTTLE_REGISTER_LIMIT=10000`，并顺带补了造数据时同样会撞的 `THROTTLE_LOGIN_LIMIT` / `THROTTLE_ADMIN_LOGIN_LIMIT=10000`（默认 10/分钟，批量造数据时直接 `20006`）。⚠️ 这三个值在**模块加载时读一次**，改完必须重启服务 |
 | ~~S0-5~~ | ~~**`core/theme` 令牌对齐**（`docs/08` 第四节 7 项）~~ | `lib/core/theme/**` **+ `lib/modules/shell/**`**<br>（第 4 项底栏高度 `56` 在 `shell/shell_view.dart:118`，**不在 theme**） | — | ✅ **已完成**（Lead 逐项 grep 复核）：① `mono`+`tabularFigures` ② 中文 fallback 三字体 ③ `shade`/`scrim` 折算 sRGB，且**主题内 `BoxShadow` 0 处**（D18 达成）④ 底栏 `56→64` ⑤⑥ 间距 12 档 + 圆角 9 档常量（散值收敛移交 UI 批次）⑦ **复核后维持 `bodyMedium=text`**（改 `muted` 会塌掉三层文本色）|
 | S0-6 | **最小付费测试数据**（脚本 = c01 注册 + 直连 UPDATE/INSERT） | `hg_server/scripts/**`（与 S0-1 同目录，**需新建**）<br>⚠️ **写生产远程库**<br>✅ **已授权（2026-10-05）：先 SELECT 预览 → 用户确认 → 再执行**；付费集数据**已拍板复用 7279 的切片**（内容与第 1 集相同，仅测试数据） | — | **必须落在剧 4485**（全库唯一有真实切片的剧）：<br>① 追加付费集：`epNo=2`、`isFree=false`、`mediaStatus=READY`、`durationMs>0`（**留 0 会撞 `POST /play/history` 的 `10001`**）、`auditStatus=APPROVED`、`shelfStatus=ONLINE`、`videoUrl` 与 `hlsKey` **复制自 7279**（同目录 → 切片真实可播；内容与第 1 集相同，仅测试数据）<br>② 剧 4485：`totalEpisodes=2`；⚠️ **`freeEpisodeCount` 必须保持 `1`**（live 值；schema 默认是 **2** 不是 0）—— **改成 2 会被 `syncFreeFlags` 把新集同步成免费集**（判据是 `epNo <= freeCount`），导致 S1-3 全部**假绿**<br>③ C 端用户 **3 个**，全部**走 c01 注册接口**（保证 `coin_account` 行与可登录口令）：**A=无币**、**B=`vipExpireAt` 改为过去**、**C=持解锁**<br>④ `episode_unlock` **一行**，挂 **C**：`userId`/`dramaId`/`episodeId` **三者必填**（`dramaId` 无默认，漏写即 INSERT 报错）、`unlockType` **必填无默认**、`coinCost=38`（默认 0 会记成零成本）；`@@unique([userId,episodeId])` 冲突即说明已造过<br>⚠️ **解锁记录绝不能挂在 A 或 B 上** —— 挂 A 反证第 b 步、挂 B 反证第 c 步<br>⚠️ `drama_episode` 默认值**全部落在「不可播」**（`mediaStatus=PENDING`、`videoUrl=null`、`durationMs=0`、`auditStatus=PENDING`、`shelfStatus=OFFLINE`、`isFree=false`）—— **逐个显式写**，漏一个就会以 `20801/20802` 假绿<br>⚠️ 数据**只用于播放闸门类断言**，不能证明上下架/审核流程（与 [04](04-backend-gap-tickets.md) 的告诫一致） |
 | S1-1 | c03-content 5 接口 | `src/modules/user/content/**`（新建） | **S0-3**（`categories`/`tags`/`rankings` 字段契约）+ `whereVisible()` 口径（§三已冻结，无独立任务） | 匿名拿 10 个分类；`GET dramas` 只返回已上线剧；`dramas/:id` **绝不返回 `videoUrl`**；榜单 4 种可返回 |
@@ -170,6 +170,7 @@
 | S3-2 | c08-search 4 接口 | `src/modules/user/search/**`（新建） | S0-3 | `LIKE` 匹配 title/description；排序＝完全匹配 > 前缀 > 播放量；空词/命中 BLOCK 词返回空且**不记历史**；限流 `21101` |
 | S5-1 | 后台 b06 订单页 | `hg_admin/src/views/trade/**`（**新建**） | S2-1 | ① `GET /api/admin/trade/vip-orders?status=PAID` 得 200 且 `list` 非空（**PAID 订单需先经 c07 的 `mock-pay` 造单**）；② 按 **`orderNo`（精确）** 与 **`userKeyword`（用户名/昵称）** 筛选生效 —— 二者**都在契约内**（`b06-trade.md:101-111` §5.3「订单列表的筛选维度」）；③ `GET /api/admin/trade/orders/:orderNo` 命中；④ 分页字段用 `page`（**不是 `currentPage`**） |
 | S5-2 | 后台 b07 评论举报处置页 | `hg_admin/src/views/interaction/**`（**新建**） | S3-1 | 直接引用 `b07-interaction.md` **第 1–5 条**验收（`:391-395`，含「处理一条后其余同态」与 `handlerId`/`handleRemark`/`handledAt` 非空）作为验收原文<br>⚠️ 补权限断言：**ADMIN 对剧集（EPISODE）举报只能选 `OFFLINE_EPISODE` 或 `REJECT`；对剧（DRAMA）举报只能 `REJECT`（下架整剧 `OFFLINE_DRAMA` 仅 SUPER_ADMIN）**（`b07-interaction.md:118-119`）→ 该能力**依赖 S0-1** |
+| ~~S6~~ | ~~测试数据（15–30 部剧 + 2–3 个 C 端用户）~~ | `hg_server/scripts/seed-s6-catalog.ts`（**新建**）<br>⚠️ **写生产远程库**<br>✅ **已授权（2026-10-09）：先 dry-run 预览 → `--apply`** | S0-1（**上架仅超管** —— S6 曾经的最后一公里）、S0-4（限流开关） | ✅ **已完成（2026-10-09）**：<br>① **20 部剧**（覆盖全部 10 个分类、1–3 集）**全部走后台真实流程** —— 封面上传（STS 直传）→ 建剧 → 建集 → 传切片（`episode/init` 临时凭证 → `episode/complete`）→ 提交审核 → 审核通过 → **上架（超管）**；**0 失败**，C 端可见剧 **1 → 21**。<br>② 切片由 ffmpeg 现生成、自检 MPEG-TS 同步字节（`0x47`）、全剧集复用（同 S0-6 先例）；**未加密**（m3u8 无 `EXT-X-KEY`）→ `hlsKey=null`。<br>③ 可播性已验（S1-3 口径）：`/play/episodes/:id` → `canPlay=true`、`durationMs=12000`；`playUrl` 清单的切片被改写成**带签名的绝对 COS URL**，`curl` 首片 **HTTP 200**；付费集 `canPlay=false` + `paywall.priceCoin` 正确；剧场 `total=21`、分类筛选、榜单 `hot`/`newest`、搜索、推荐流（`firstEpisodeId`）都已消费到新数据。<br>④ **顺带在真实链路验证两条新规则**：`DELETE /dramas/:id` → **`20424`**（R1）、`DELETE /episodes/:id`（已过审）→ **`20413`**（R2）。<br>⑤ C 端账号：S0-6 的 3 个 `paid_test_*` + 手工注册的 `ligun1234` + S5 的 6 个 `s5_*`（5 个举报人 + 1 个下单/发评论）——**超出「2–3 个」是因为 S5-2 要求「一条评论被 5 人举报」**。<br>⚠️ **已知瑕疵**：本机 ffmpeg 无 `drawtext`，封面是**纯色 3:4 占位图**（不带文字）——用管理端「内容管理 → 封面」重传即可（同一套 STS 直传）。<br>⚠️ 剧**不能删**（R1），要收回去只能**下架** |
 
 ### App UI 批次：严格串行（D20，不做并行）
 
@@ -360,15 +361,18 @@ GET /api/user/content/categories
 
 ## 八、执行前置清单
 
-- [ ] 后端服务起在 `:3200`（当前**未运行**）
-- [ ] `.env` 设 `THROTTLE_REGISTER_LIMIT=10000`（否则注册 5 次/小时/IP 会卡死联调）
-- [ ] **S0-1** 超管凭据恢复（⚠️ 需写生产库授权）
-- [ ] **S0-2** `20804–20807` 补齐
-- [ ] **S0-3** 5 处字段契约补齐
-- [ ] **S0-5** `core/theme` 令牌对齐 —— **阻塞全部 UI 批次**
-- [ ] **S0-6** 最小付费测试数据 —— **阻塞 S1-3 的完整验收**
-- [ ] C 端用户 0 → 先自助注册 2–3 个（seed 不造 C 端账号）
-- [ ] App 侧 `flutter pub get`
+> 2026-10-09 复核：下面带 ✅ 的项已关闭；其余是**每轮联调都要重做**的一次性动作。
+
+- [x] 后端服务起在 `:3200`（2026-10-09 联调期间已在跑）
+- [x] `.env` 设 `THROTTLE_REGISTER_LIMIT=10000`（**S0-4 已完成**，另补 `THROTTLE_LOGIN_LIMIT` / `THROTTLE_ADMIN_LOGIN_LIMIT=10000` —— 默认 10/分钟会把批量造数据卡在 `20006`；⚠️ 改完**必须重启**，阈值在模块加载时读一次）
+- [x] **S0-1** 超管凭据恢复（⚠️ 需写生产库授权）
+- [x] **S0-2** `20804–20807` 补齐
+- [x] **S0-3** 5 处字段契约补齐
+- [x] **S0-5** `core/theme` 令牌对齐 —— **阻塞全部 UI 批次**
+- [x] **S0-6** 最小付费测试数据 —— **阻塞 S1-3 的完整验收**
+- [x] C 端用户 0 → 先自助注册 2–3 个（seed 不造 C 端账号）：现有 10 个（`paid_test_a/b/c`、`ligun1234`、S5 的 `s5_author` + `s5_reporter_1..5`）
+- [x] **S6** 造 15–30 部剧（20 部，走后台真实流程；见 §四 S6 卡）
+- [x] App 侧 `flutter pub get`
 - [ ] 确认本机 `flutter`/`dart` 可写 `~/flutter/bin/cache`（工作区外，沙箱下需授权）
 
 ---
