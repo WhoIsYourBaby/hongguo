@@ -133,14 +133,6 @@ img { display:block; max-width:100%; }
 .segmented button:hover { color:var(--silver); }
 .segmented button[aria-selected="true"] { color:var(--text); }
 .segmented button[aria-selected="true"]::after { transform:translateX(-50%) scaleX(1); }
-.chips { --od-gap:8px; padding:12px 16px; }
-.chip {
-  display:inline-flex; align-items:center; min-height:38px; padding:0 14px;
-  border:1px solid var(--line); border-radius:999px; background:transparent;
-  color:var(--muted); font-size:13px; transition:color .18s ease, background .18s ease, border-color .18s ease;
-}
-.chip:hover { color:var(--text); border-color:var(--silver); }
-.chip[aria-selected="true"] { background:var(--accent-soft); border-color:var(--accent); color:var(--text); }
 .tag {
   display:inline-flex; align-items:center; padding:3px 9px; border:1px solid var(--line);
   border-radius:999px; color:var(--silver); font-size:11px;
@@ -230,7 +222,7 @@ img { display:block; max-width:100%; }
 .sheet-head { display:grid; gap:6px; margin-bottom:16px; }
 .sheet-head h2 { font-size:19px; letter-spacing:.05em; }
 
-/* ── 对话框（举报 / 确认） ─────────────────────────────────────── */
+/* ── 对话框（金币确认 / 登录） ─────────────────────────────────── */
 .dialog-backdrop {
   position:absolute; inset:0; z-index:9; display:grid; place-items:center; padding:24px;
   background:color-mix(in oklch, black 66%, transparent);
@@ -373,8 +365,6 @@ img { display:block; max-width:100%; }
 .cmt + .cmt { border-top:var(--hairline); } .avatar { display:grid; place-items:center; width:36px; height:36px; border-radius:50%; background:var(--quiet); color:var(--silver); font-family:var(--serif); font-size:15px; }
 .cmt-copy { display:grid; gap:5px; }
 .cmt-name { color:var(--silver); font-size:12px; } .cmt-text { color:var(--text); font-size:13px; line-height:1.55; } .cmt-meta { color:var(--muted); font-size:11px; }
-/* 更多面板 */
-.more-list { display:grid; gap:8px; } .more-list .btn { width:100%; justify-content:flex-start; }
   </style>
 </head>
 <body>
@@ -401,16 +391,16 @@ img { display:block; max-width:100%; }
 
         <!-- 右侧互动栏（spec page_structure: side_actions） -->
         <aside class="rail" data-od-id="player-side-actions" aria-label="互动">
-          <button class="rail-btn" type="button" id="likeBtn" aria-pressed="false" aria-label="点赞本集" data-od-id="rail-like">
-            <span class="rail-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 20s-7.4-4.6-7.4-9.7A4.3 4.3 0 0 1 12 7.4a4.3 4.3 0 0 1 7.4 2.9C19.4 15.4 12 20 12 20z"/></svg></span><span class="rail-txt num" id="likeCount">1.2万</span></button>
+          <!-- 口径 2026-10：互动栏只有 4 颗，**顺序即视觉顺序 = 收藏 → 评论 → 点赞 → 选集**；
+               原第 5 颗「更多（举报）」整颗移除（举报入口只在剧详情右上角，剧维度）。 -->
           <button class="rail-btn" type="button" id="favBtn" aria-pressed="false" aria-label="收藏整部剧" data-od-id="rail-favorite">
             <span class="rail-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m12 4.6 2.5 4.9 5.4.8-3.9 3.8.9 5.4-4.9-2.6-4.9 2.6.9-5.4L4.1 10.3l5.4-.8z"/></svg></span><span class="rail-txt num" id="favCount">3.4万</span></button>
           <button class="rail-btn" type="button" id="cmtBtn" aria-label="打开评论" data-od-id="rail-comment">
             <span class="rail-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M20 12.4c0 3.7-3.6 6.6-8 6.6a9.6 9.6 0 0 1-2.5-.3L5.2 20l.6-3.1A6.2 6.2 0 0 1 4 12.4C4 8.7 7.6 5.8 12 5.8s8 2.9 8 6.6z"/></svg></span><span class="rail-txt num" id="cmtCount">892</span></button>
+          <button class="rail-btn" type="button" id="likeBtn" aria-pressed="false" aria-label="点赞本集" data-od-id="rail-like">
+            <span class="rail-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 20s-7.4-4.6-7.4-9.7A4.3 4.3 0 0 1 12 7.4a4.3 4.3 0 0 1 7.4 2.9C19.4 15.4 12 20 12 20z"/></svg></span><span class="rail-txt num" id="likeCount">1.2万</span></button>
           <button class="rail-btn" type="button" id="pickBtn" aria-label="打开选集" data-od-id="rail-episodes">
             <span class="rail-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="3"/><path d="M3.5 9h17M9.5 9v10.5"/></svg></span><span class="rail-txt">选集</span></button>
-          <button class="rail-btn" type="button" id="moreBtn" aria-label="更多，含举报" data-od-id="rail-more">
-            <span class="rail-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="6" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="12" cy="18" r="1.3"/></svg></span><span class="rail-txt">更多</span></button>
         </aside>
 
         <!-- 控制层（spec page_structure: control_layer） -->
@@ -526,37 +516,6 @@ img { display:block; max-width:100%; }
         </section>
       </div>
 
-      <!-- 更多（含举报） -->
-      <div class="sheet-backdrop" id="moreBackdrop" data-od-id="player-more-sheet" aria-hidden="true">
-        <section class="sheet" role="dialog" aria-modal="true" aria-labelledby="moreTitle">
-          <div class="sheet-handle" aria-hidden="true"></div>
-          <div class="sheet-head"><h2 id="moreTitle">更多</h2></div>
-          <div class="more-list">
-            <button class="btn" type="button" id="reportEpBtn">举报本集</button>
-            <button class="btn" type="button" id="reportDramaBtn">举报整部剧</button>
-            <button class="btn btn-ghost" type="button" id="moreClose">取消</button>
-          </div>
-        </section>
-      </div>
-
-      <!-- 举报弹窗（targetType 为 EPISODE 或 DRAMA） -->
-      <div class="dialog-backdrop" id="reportBackdrop" data-od-id="player-report-dialog" aria-hidden="true">
-        <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="reportTitle">
-          <h2 id="reportTitle">举报本集</h2>
-          <p class="meta" id="reportTarget">请选择举报原因</p>
-          <div class="chips" id="reasonChips" role="group" aria-label="举报原因">
-            <button class="chip" type="button" data-reason="内容违规" aria-selected="false">内容违规</button>
-            <button class="chip" type="button" data-reason="侵权盗版" aria-selected="false">侵权盗版</button>
-            <button class="chip" type="button" data-reason="低俗不良" aria-selected="false">低俗不良</button>
-            <button class="chip" type="button" data-reason="其他" aria-selected="false">其他</button>
-          </div>
-          <div class="dialog-actions">
-            <button class="btn" type="button" id="reportCancel">取消</button>
-            <button class="btn" type="button" id="reportSubmit" disabled>提交</button>
-          </div>
-        </div>
-      </div>
-
       <!-- 金币解锁确认：先确认再扣，不自动扣费 -->
       <div class="dialog-backdrop" id="coinBackdrop" data-od-id="player-coin-confirm" aria-hidden="true">
         <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="coinTitle">
@@ -601,7 +560,7 @@ img { display:block; max-width:100%; }
     var DRAMA = { total: 62, free: 12, coinPrice: 90 };
     var EP_MS = 186000;  /* durationMs：服务端按 m3u8 EXTINF 累加，客户端以播放器时长兜底 */
     var RATE = 4;        /* 演示节奏：媒体时间按 4× 推进，便于走到结尾触发连播 / 已看完 */
-    var unlocked = {}, watched = {}, hinted = {}, reported = {};
+    var unlocked = {}, watched = {}, hinted = {};
     var coins = 120, cur = DRAMA.free, pos = 0, playing = false, buffering = false;
     var guest = STATE === "guest" ? true : !readAuth();
     var pendingIntent = null, openLayer = null, lastFocus = null;
@@ -861,32 +820,6 @@ img { display:block; max-width:100%; }
       var i = pendingIntent; pendingIntent = null;
       if (i === "like") { $("likeBtn").click(); } else if (i === "fav") { $("favBtn").click(); } else if (i === "comment") { $("cmtBtn").click(); }
       report(false);   /* 登录后回到本页并补一次进度上报 */
-    });
-
-    /* ── 更多 / 举报（targetType 为 EPISODE 或 DRAMA） ── */
-    var reportTarget = "EPISODE", reportEp = DRAMA.free;
-    $("moreBtn").addEventListener("click", function () { openSheet($("moreBackdrop")); });
-    $("moreClose").addEventListener("click", function () { closeSheet($("moreBackdrop")); });
-    $("reportEpBtn").addEventListener("click", function () { openReport("EPISODE"); });
-    $("reportDramaBtn").addEventListener("click", function () { openReport("DRAMA"); });
-    function openReport(target) {
-      reportTarget = target; reportEp = cur;
-      if (reported[target]) { toast("这一项已经举报过了"); return; }
-      closeSheet($("moreBackdrop"));
-      $("reportTitle").textContent = target === "EPISODE" ? "举报本集" : "举报整部剧";
-      $("reportTarget").textContent = target === "EPISODE" ? "第 " + cur + " 集" : "整部剧";
-      Array.prototype.forEach.call($("reasonChips").querySelectorAll(".chip"), function (c) { c.setAttribute("aria-selected", "false"); });
-      $("reportSubmit").disabled = true; openSheet($("reportBackdrop"));
-    }
-    $("reasonChips").addEventListener("click", function (e) {
-      var c = e.target && e.target.closest ? e.target.closest(".chip") : null;
-      if (!c) return;
-      Array.prototype.forEach.call(this.querySelectorAll(".chip"), function (x) { x.setAttribute("aria-selected", x === c ? "true" : "false"); });
-      $("reportSubmit").disabled = false;
-    });
-    $("reportCancel").addEventListener("click", function () { closeSheet($("reportBackdrop")); });
-    $("reportSubmit").addEventListener("click", function () {
-      reported[reportTarget] = true; closeSheet($("reportBackdrop")); toast("举报已提交，我们会尽快核实");
     });
 
     /* ── 面板开关：role=dialog + aria-modal + aria-hidden 同步，Esc / 点遮罩关闭 ── */
