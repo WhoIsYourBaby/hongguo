@@ -111,6 +111,8 @@ export const EC = {
   FREE_EPISODES_EXCEED_TOTAL: 20406,
   DRAMA_CATEGORY_REQUIRED: 20407,
   CATEGORY_IN_USE: 20408,
+  // ⚠️ **已停用**（产品口径 2026-10：剧**任何情况下都不允许删除**，见 `DRAMA_DELETE_FORBIDDEN`）
+  //    —— 码位保留、不回收、不复用，只为不打断已有客户端的映射表。
   DRAMA_HAS_USER_DATA: 20409,
   DRAMA_STATE_FORBIDS_OPERATION: 20410,
   DRAMA_PRICE_LOCKED: 20411,
@@ -149,6 +151,10 @@ export const EC = {
   //    在 Service 里抛时是 HTTP 200，按状态码分派的客户端会走错分支；
   //    而且它跨了模块段（b03 拥有 20400-20499）。
   BANNER_IMAGE_INVALID: 20423,
+  // 剧**任何情况下都不允许删除**（产品口径 2026-10）：只能下架 / 上架。
+  // ⚠️ 路由**保留但恒定拒绝** —— 老客户端 / 脚本 / 运维工具拿到明确业务原因，
+  //    而不是框架级 404；也留了一处可断言的点守住这条规则。
+  DRAMA_DELETE_FORBIDDEN: 20424,
 
   // ── b04-audit 20500-20599 ──
   AUDIT_REMARK_REQUIRED: 20501,
@@ -320,6 +326,7 @@ export const ERROR_MESSAGE: Readonly<Record<number, string>> = {
   [EC.DRAMA_PRICE_LOCKED]: '定价已锁定，上线后不可修改',
   [EC.DRAMA_NOT_RETRACTABLE]: '当前状态不允许撤回审核（需先下架）',
   [EC.EPISODE_ALREADY_APPROVED]: '该剧集已过审，不允许修改或删除',
+  [EC.DRAMA_DELETE_FORBIDDEN]: '剧不允许删除，请改用下架',
   [EC.EPISODE_MEDIA_NOT_UPLOADED]: '该剧集尚未上传切片文件',
   [EC.EPISODE_NO_CONFLICT]: '剧集序号分配冲突，请重试',
   [EC.ADMIN_EPISODE_NOT_FOUND_OR_FORBIDDEN]: '剧集不存在或无权访问',

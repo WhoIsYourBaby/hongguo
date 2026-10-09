@@ -33,6 +33,9 @@ import { AdminAuthModule } from './modules/admin/auth/admin-auth.module.js';
 import { AdminAccountModule } from './modules/admin/account/admin-account.module.js';
 import { AdminContentModule } from './modules/admin/content/admin-content.module.js';
 import { AdminAuditModule } from './modules/admin/audit/admin-audit.module.js';
+// ⚠️ 骨架由 Lead 落位（阶段一三路并行），owner 只填模块内部
+import { AdminTradeModule } from './modules/admin/trade/admin-trade.module.js';
+import { AdminInteractionModule } from './modules/admin/interaction/admin-interaction.module.js';
 
 @Module({
   imports: [
@@ -67,6 +70,9 @@ import { AdminAuditModule } from './modules/admin/audit/admin-audit.module.js';
     AdminAccountModule,
     AdminContentModule,
     AdminAuditModule,
+    // S5-1（b06-trade）/ S5-2（b07-interaction）—— 阶段一
+    AdminTradeModule,
+    AdminInteractionModule,
   ],
   providers: [
     // ── 全局管道 ──

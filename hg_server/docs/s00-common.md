@@ -519,7 +519,8 @@ URL 字符串，可读性差、且无法区分同路径的不同语义。**显�
 | `CREATE_CREATOR` / `CREATE_ADMIN` / `UPDATE_CREATOR` / `UPDATE_ADMIN` / `RESET_PASSWORD` / `TOGGLE_STATUS` | `b02-account` |
 | `AUDIT_REVIEW`（通过/驳回同一个动作码，`action` 记在 `detail` 里） | `b04-audit` |
 | `DRAMA_OFFLINE` / `DRAMA_ONLINE` | `b03-content` |
-| `REPORT_HANDLE` / `COMMENT_HIDE` | `b07-interaction` |
+| `REPORT_HANDLE` / `COMMENT_HIDE` / `COMMENT_RESTORE` / `COMMENT_DELETE` / `SENSITIVE_WORD_CREATE` / `SENSITIVE_WORD_DELETE` | `b07-interaction`（后四个 2026-10 实现时补登记；本模块日志**全部由 Service 同事务写**，控制器不标 `@LogAction`） |
+| `CREATE_VIP_PLAN` / `UPDATE_VIP_PLAN` / `CREATE_COIN_PLAN` / `UPDATE_COIN_PLAN` / `TOGGLE_STATUS`（targetType 区分 `vip_plan` / `coin_plan`） | `b06-trade`（2026-10 实现时登记） |
 | `ADJUST_COIN` / `ADJUST_VIP` / `USER_BAN` | `b05-user` |
 | `UPDATE_CONFIG` / `REBUILD_COUNTS` | `b08-system` |
 
