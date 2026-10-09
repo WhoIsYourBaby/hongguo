@@ -55,9 +55,11 @@
 | **剧集** | `OFFLINE_EPISODE` | **下架该集** + 举报 `HANDLED` |
 | | `REJECT` | 举报不成立 |
 
-> ⚠️ **剧/集举报必须有处置动作**。`ReportTargetType` 枚举里有 `DRAMA` / `EPISODE`，
-> C 端也开放了这两个举报入口 —— 如果后台只有评论类的 action，
-> 管理员对剧集举报只能 `REJECT`，`report` 记录永远停在 `PENDING`，
+> ⚠️ **剧/集举报必须有处置动作**。`ReportTargetType` 枚举里有 `DRAMA` / `EPISODE`。
+> **2026-10 起 C 端只有 `COMMENT`（评论行）与 `DRAMA`（剧详情右上角）两个举报入口**，
+> `EPISODE` 已无任何客户端入口 —— 但**枚举值与 `OFFLINE_EPISODE` 动作必须保留**，
+> 用于历史数据与其它渠道受理，**不因客户端无入口而删除**。
+> 如果后台只有评论类的 action，管理员对剧举报只能 `REJECT`，`report` 记录永远停在 `PENDING`，
 > **举报通道形同摆设，违规内容无法通过举报链路下架**。
 
 #### ⚠️ `OFFLINE_EPISODE` 必须同时把 `auditStatus` 置为 `REJECTED`
@@ -116,7 +118,9 @@ await prisma.$transaction(async (tx) => {
 - ✅ `auditStatus` 如实反映「这一集没通过审核」
 
 **权限**：`OFFLINE_DRAMA` 复用 `b03-content` 5.10 的下架逻辑（剧 + 全部在线集 → `OFFLINE`），
-**仅 `SUPER_ADMIN` 可选**。`ADMIN` 对剧集举报只能选 `OFFLINE_EPISODE` 或 `REJECT`。
+**仅 `SUPER_ADMIN` 可选**。`ADMIN` 对剧集举报只能选 `OFFLINE_EPISODE` 或 `REJECT`；
+对 `DRAMA` 目标的举报**只有 `REJECT`** —— 下架整剧 `OFFLINE_DRAMA` 需 `SUPER_ADMIN`，
+与 `permissions.ts` 的 `content:offline` 仅超管一致（同 `b03-content` 5.10 的「仅超管」）。
 
 ---
 
@@ -305,17 +309,22 @@ const dramaId = comment.episode.dramaId;
 `handlerId` 记录**谁处理的**，`handleRemark` 记录**为什么这么处理**。
 两者都不能为空——举报处置是最容易产生纠纷的环节。
 
-### 5.5 同一评论被多人举报时，一并处理
+### 5.5 同一目标被多人举报时，一并处理
 
-一条评论可能被 5 个人举报，产生 5 条 `report` 记录。
-管理员处理其中一条时，**同目标的其他 PENDING 举报应当一并置为相同状态**：
+一条评论可能被 5 个人举报，产生 5 条 `report` 记录；**同一部剧（`DRAMA`）、同一集（`EPISODE`）同理**。
+管理员处理其中一条时，**同目标（同 `targetType` + 同 `targetId`）的其他 PENDING 举报应当一并置为相同状态**：
 
 ```ts
 await tx.report.updateMany({
-  where: { targetType: 'COMMENT', targetId: commentId, status: 'PENDING' },
+  where: { targetType, targetId, status: 'PENDING' },
   data: { status, handlerId: admin.id, handledAt: new Date(), handleRemark: remark },
 });
 ```
+
+剧（`DRAMA`）与集（`EPISODE`）同理：同一目标的多条 PENDING **一次处置**，
+`status` 与 `handlerId` / `handleRemark` / `handledAt` 一并写入。
+**重复处置同一目标应当幂等** —— 例如对一部已下线的剧再 `OFFLINE_DRAMA`，
+不得报错，也不得重复写日志。
 
 否则管理员要重复处理 5 次同样的内容。
 
@@ -391,7 +400,8 @@ export class SensitiveWordService {
 - [ ] 隐藏评论后，C 端评论列表不再返回它，`commentCount` 正确 -1（两级都减）
 - [ ] 恢复评论后，`commentCount` 正确 +1
 - [ ] 删除评论时，该评论的 `comment_like` 记录一并清理
-- [ ] 一条评论被 5 人举报，处理其中一条后，**其余 4 条也变为相同状态**
+- [ ] 一条评论被 5 人举报，处理其中一条后，**其余 4 条同态**；同一部剧（或同一集）被多人举报同理
+      （同目标的一次处置完，重复处置同一目标幂等）
 - [ ] 举报处理记录中 `handlerId` / `handleRemark` / `handledAt` 均非空
 - [ ] 举报队列默认按等待时长升序
 - [ ] 新增屏蔽词后 **60 秒内**（理想为立即）C 端发含该词的评论被拦截
