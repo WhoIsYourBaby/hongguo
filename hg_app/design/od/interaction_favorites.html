@@ -321,7 +321,7 @@ img { display:block; max-width:100%; }
 .fav-head h2 { font-size:15px; letter-spacing:.05em; color:var(--silver); }
 .fav-head .meta { white-space:nowrap; }
 
-/* 剧卡片：左侧整块（封面 + 文案）进详情，右侧 44px「取消收藏」；两块互不重叠、不会误触 */
+/* 剧卡片：左侧整块（封面 + 文案）进播放页（首集起播），右侧 44px「取消收藏」；两块互不重叠、不会误触 */
 .fav-list { padding-top:2px; }
 .fav-row { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:4px; padding:6px 0; }
 .fav-open {
@@ -563,7 +563,7 @@ img { display:block; max-width:100%; }
       var status = done ? '<span class="pill is-done">已完结</span>'
                         : '<span class="pill"><i class="badge-dot" aria-hidden="true"></i>连载中</span>';
       return '<li class="list-row fav-row" data-od-id="favorite-item-' + (index + 1) + '" data-drama-id="' + d.id + '">' +
-        '<button class="fav-open" type="button" data-act="open" aria-label="查看《' + d.title + '》详情">' +
+        '<button class="fav-open" type="button" data-act="open" aria-label="播放《' + d.title + '》（首集起播）">' +
           '<span class="thumb"><img src="' + d.cover + '" width="300" height="412" alt="《' + d.title + '》封面" loading="lazy"></span>' +
           '<span class="fav-copy">' +
             '<span class="row-title">《' + d.title + '》</span>' +
@@ -708,11 +708,12 @@ img { display:block; max-width:100%; }
       }, 720);
     }
 
-    /* ── 剧卡片：进入剧详情（收藏是剧维度，续播由详情页承接） ─────── */
-    function openDrama(id) {
+    /* ── 剧卡片：进入播放页（**首集起播**，只传 dramaId、不消费观看记录；
+         收藏是剧维度，续播由剧详情主按钮承接） ─────── */
+    function openPlay(id) {
       var hit = null;
       for (var i = 0; i < FAVORITES.length; i++) { if (FAVORITES[i].id === id) { hit = FAVORITES[i]; } }
-      toast(hit ? "打开剧详情 ·《" + hit.title + "》" : "打开剧详情");
+      toast(hit ? "打开播放页（首集起播）·《" + hit.title + "》" : "打开播放页（首集起播）");
     }
 
     listEl.addEventListener("click", function (ev) {
@@ -721,7 +722,7 @@ img { display:block; max-width:100%; }
       var row = closest(btn, ".fav-row");
       if (!row) { return; }
       if (btn.dataset.act === "remove") { cancelFavorite(row, btn); return; }
-      if (btn.dataset.act === "open") { openDrama(row.dataset.dramaId); }
+      if (btn.dataset.act === "open") { openPlay(row.dataset.dramaId); }
     });
     moreBtn.addEventListener("click", loadMore);
     retryBtn.addEventListener("click", retryFromError);

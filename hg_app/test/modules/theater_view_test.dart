@@ -251,9 +251,9 @@ void main() {
     expect(find.text('没有更多了'), findsOneWidget);
   });
 
-  // ────────────────────────── 导航：进入播放页（自动续播） ──────────────────────────
+  // ────────────────────────── 导航：进入播放页（首集起播） ──────────────────────────
 
-  testWidgets('⚠️ 点剧卡片 → 播放页**自动续播**（不再进剧详情，只传 dramaId）', (tester) async {
+  testWidgets('⚠️ 点剧卡片 → 播放页**首集起播**（不再进剧详情，只传 dramaId）', (tester) async {
     usePhoneSurface(tester);
     final api = FakeContentApi(
       onDramas: (categoryId, tagId, sort, page, pageSize) async =>
@@ -266,7 +266,7 @@ void main() {
         getPages: [
           GetPage(
             name: '/play/:dramaId',
-            page: () => const Scaffold(body: Text('play-resume')),
+            page: () => const Scaffold(body: Text('play-first-episode')),
           ),
           GetPage(
             name: '/drama/:id',
@@ -280,9 +280,9 @@ void main() {
     await tester.tap(find.text('你好少年'));
     await tester.pumpAndSettle();
 
-    // 产品口径 2026-10：只给剧 id 走自动续播，起播集/起播位由播放页解析
+    // 产品口径 2026-10-09：只给剧 id → 播放页取第 1 集起播，本页不查也不传观看记录
     expect(Get.currentRoute, '/play/4485');
-    expect(find.text('play-resume'), findsOneWidget);
+    expect(find.text('play-first-episode'), findsOneWidget);
     expect(find.text('drama-detail'), findsNothing, reason: '不再经剧详情中转');
   });
 }

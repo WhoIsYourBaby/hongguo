@@ -126,9 +126,9 @@ void main() {
     expect(find.text('热播剧A'), findsOneWidget);
   });
 
-  // ────────────────────────── 导航：进入播放页（自动续播） ──────────────────────────
+  // ────────────────────────── 导航：进入播放页（首集起播） ──────────────────────────
 
-  testWidgets('⚠️ 点榜单行 → 播放页**自动续播**（不再进剧详情，只传 dramaId）', (tester) async {
+  testWidgets('⚠️ 点榜单行 → 播放页**首集起播**（不再进剧详情，只传 dramaId）', (tester) async {
     usePhoneSurface(tester);
     final api = FakeContentApi(
       onRankings: (type, limit) async => ok([cardFixture(id: 4485, title: '热播剧A')]),
@@ -140,7 +140,7 @@ void main() {
         getPages: [
           GetPage(
             name: '/play/:dramaId',
-            page: () => const Scaffold(body: Text('play-resume')),
+            page: () => const Scaffold(body: Text('play-first-episode')),
           ),
           GetPage(
             name: '/drama/:id',
@@ -155,7 +155,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(Get.currentRoute, '/play/4485');
-    expect(find.text('play-resume'), findsOneWidget);
+    expect(find.text('play-first-episode'), findsOneWidget);
     expect(find.text('drama-detail'), findsNothing, reason: '不再经剧详情中转');
   });
 }

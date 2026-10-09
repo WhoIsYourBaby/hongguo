@@ -34,7 +34,7 @@
 | [user_profile_home](user_profile_home.yaml) | 个人中心 | E1 | 8 | 7 | 匿名可进；头像用预设；`isVip` 只信服务端 |
 | [content_drama_detail](content_drama_detail.yaml) | 剧详情 | B5 | 7 | 12 | **无评论区**；选集用 `episodes` 数组；`totalEpisodes` 仅供参考 |
 | [play_episode_picker](play_episode_picker.yaml) | 选集面板 | C2 | 6 | 6 | 集号可能不连续；锁标记只信 `canPlay` |
-| [play_player](play_player.yaml) | 播放页 | C1 | 15 | 20 | 播放列表不可缓存；凭证过期自动重签；已看完判定在客户端；**D7 配套：撞墙前轻提示**；**自动续播（只给 dramaId）五条验收 + 整页兜底态** |
+| [play_player](play_player.yaml) | 播放页 | C1 | 15 | 20 | 播放列表不可缓存；凭证过期自动重签；已看完判定在客户端；**D7 配套：撞墙前轻提示**；**首集起播（只给 dramaId，不消费观看记录）+ 整页兜底态** |
 | [play_paywall_sheet](play_paywall_sheet.yaml) | 付费墙提醒卡（播放页/推荐流**公共组件**） | C3 + C4 | 11 | 11 | 付费墙是 `code:0` 的业务状态；**D7 已定：主推会员、不做批量解锁**；**一次点击即解锁（无二次确认）** |
 | [trade_vip_plans](trade_vip_plans.yaml) | 开通会员 | C5 + C7 | 10 | 8 | mock 支付仍走完整状态机；续费是**叠加** |
 | [trade_coin_recharge](trade_coin_recharge.yaml) | 金币充值 | C6 + C7 | 9 | 8 | 到账含赠送；失败重试**复用同一订单号** |
@@ -43,13 +43,13 @@
 
 | page_id | 页面 | 对应页面地图 | 状态数 | 验收条数 | 备注 |
 |---|---|---|---|---|---|
-| [content_drama_list](content_drama_list.yaml) | 剧场（剧库） | B2 | 9 | 8 | 筛选变化必须回第 1 页且**丢弃迟到响应** |
-| [content_ranking](content_ranking.yaml) | 榜单 | B3 | 6 | 5 | 四个 Tab **各自独立请求**；客户端不重排；5 分钟缓存是正常的 |
-| [content_search](content_search.yaml) | 搜索 | B4 | 9 | 8 | 无联想补全；空词/屏蔽词不记历史；限流 `21101` 单独处理 |
-| [interaction_favorites](interaction_favorites.yaml) | 我的收藏 | E2 | 9 | 7 | 剧维度；下架剧不展示但**不得本地删记录** |
+| [content_drama_list](content_drama_list.yaml) | 剧场（剧库） | B2 | 9 | 9 | 筛选变化必须回第 1 页且**丢弃迟到响应**；卡片点击只传 `dramaId`（首集起播） |
+| [content_ranking](content_ranking.yaml) | 榜单 | B3 | 6 | 6 | 四个 Tab **各自独立请求**；客户端不重排；5 分钟缓存是正常的 |
+| [content_search](content_search.yaml) | 搜索 | B4 | 9 | 9 | 无联想补全；空词/屏蔽词不记历史；限流 `21101` 单独处理 |
+| [interaction_favorites](interaction_favorites.yaml) | 我的收藏 | E2 | 9 | 8 | 剧维度；下架剧不展示但**不得本地删记录**；卡片点击只传 `dramaId`（首集起播） |
 | [play_watch_history](play_watch_history.yaml) | 观看历史 | E3 | 10 | 9 | 每剧一条；游标不透明；点击条目要带 `startPositionMs` |
 
-**合计：214 个页面状态 · 201 条验收标准 · 88 个待确认项（其中首版 22 份规格）。**
+**合计：214 个页面状态 · 205 条验收标准 · 88 个待确认项（其中首版 22 份规格）。**
 
 > 计数口径：`states:` / `acceptance_criteria:` / `open_questions:` 下的**列表项个数**。
 > 改规格时记得同步这两处数字（本轮核对发现此前已漂：`feed_home`、`app_splash`、`content_drama_detail` 等 5 行）。
@@ -70,9 +70,10 @@
 
 1. **观看链路**：**沉浸式首页（一屏一剧、进入即播、上滑换剧）** → 剧详情 → 选集 → 播放 → 剧内连播/已看完
 2. **付费链路**：撞付费墙 → 金币解锁 / 开通会员 / 余额不足充值 → 回来续播
-3. **发现与资产链路**：剧场/榜单/搜索 **点击剧卡片 → 播放页（自动续播）**；收藏与历史 → 继续观看。
-   ⚠️ 2026-10 产品口径：这四处（含我的收藏）**不再经剧详情中转**，起播集/起播位由播放页用
-   c03 详情的 `resumeEpisodeId` / `resumeProgressMs` 解析（`play_player.yaml` 的 `auto_resume`）。
+3. **发现与资产链路**：剧场/榜单/搜索 **点击剧卡片 → 播放页（首集起播）**；收藏与历史 → 继续观看。
+   ⚠️ 产品口径 2026-10-09：这四处（含我的收藏）**不再经剧详情中转**，只给 dramaId，
+   由播放页取 c03 详情的**第 1 集**起播、起播位 0 —— 这四处**不消费观看记录**
+   （`play_player.yaml` 的 `first_episode`）；续播只留剧详情主按钮与观看历史两个显式入口。
    剧详情页现状入口 = 推荐流信息区的集数文案按钮（「第 N 集 / 共 M 集」，2026-10 文案收敛前
    是「剧集详情」）（+ 分享链接落地）
 4. **账号与互动链路**：登录注册 → 个人中心 → 评论/举报/反馈/邀请/钱包/订单 → 设置

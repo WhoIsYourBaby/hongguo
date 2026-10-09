@@ -10,7 +10,7 @@ scope:
   product: "红果短剧"
   flavor: "C 端 App"
   platform: "mobile"
-  route: "/play/:dramaId/:episodeId（显式选集；起始进度走 arguments.startPositionMs）｜/play/:dramaId（**自动续播**：只给剧，起播集与起播位由本页解析）"
+  route: "/play/:dramaId/:episodeId（显式选集；起始进度走 arguments.startPositionMs）｜/play/:dramaId（**首集起播**：只给剧，播 c03 详情的第 1 集、起播位 0）"
   page_name: "播放页"
   design_system: "视觉表现由外部新设计系统决定；本规格只约束功能、信息、状态、交互与导航。"
 
@@ -44,21 +44,21 @@ entry_and_context:
     - "剧详情页主按钮「继续观看 第 N 集」（**显式续播**：arguments 里额外携带 `startPositionMs`，值来自 c03 的 `resumeProgressMs`）"
     - "推荐流信息区的集数文案按钮（「第 N 集 / 共 M 集」，2026-10 前文案为「剧集详情」）→ 剧详情（**本次跳转不携带集与起播位**）→ 播放"
     - "观看历史条目（**显式续播**：携带 startPositionMs = progressMs）"
-    - "**剧场 / 榜单 / 搜索结果 / 我的收藏** 的剧卡片点击（**自动续播**：只给 `dramaId`，走 `/play/:dramaId`，起播集与起播位由本页解析，见 `auto_resume`）"
+    - "**剧场 / 榜单 / 搜索结果 / 我的收藏** 的剧卡片点击（**首集起播**：只给 `dramaId`，走 `/play/:dramaId`，播 c03 详情的第 1 集、起播位 0，**不消费观看记录**，见 `first_episode`）"
   route_arguments:
     - name: "episodeId"
-      meaning: "要播放的集 ID；`/play/:dramaId/:episodeId` 下**必填**；`/play/:dramaId`（自动续播）下**不传**"
+      meaning: "要播放的集 ID；`/play/:dramaId/:episodeId` 下**必填**；`/play/:dramaId`（首集起播）下**不传**"
     - name: "dramaId"
       meaning: "所属剧 ID；用于收藏（剧维度）与进度上报"
     - name: "startPositionMs"
-      meaning: "起始播放位置（arguments）；**只有「剧详情主按钮·继续观看」与「观看历史」两个显式续播入口才携带**。自动续播模式（`/play/:dramaId`）**不接受这个 key**，起播位由本页解析（见 `auto_resume`）；其它情况缺省从 0 开始。不接受别的别名 key"
-  auto_resume:
+      meaning: "起始播放位置（arguments）；**只有「剧详情主按钮·继续观看」与「观看历史」两个显式续播入口才携带**。首集起播模式（`/play/:dramaId`）**忽略这个 key**（起播位恒为 0，不是报错，见 `first_episode`）；其它情况缺省从 0 开始。不接受别的别名 key"
+  first_episode:
     route: "/play/:dramaId（`episodeId` 缺省）"
-    scope: "**仅**剧场 / 榜单 / 搜索结果 / 我的收藏四个入口。剧详情宫格与主按钮、观看历史一律显式带集，**不自动续播**；推荐流**不进本路由**（它在页内用 c04 的 firstEpisodeId 直播，唯一路由出口是剧详情）"
-    source: "本页**自己**的 c03 详情响应（`resumeEpisodeId` / `resumeProgressMs`，与选集列表同一次请求），**不额外请求** c05 观看历史"
+    scope: "**仅**剧场 / 榜单 / 搜索结果 / 我的收藏四个入口。剧详情宫格与主按钮、观看历史一律显式带集；推荐流**不进本路由**（它在页内用 c04 的 firstEpisodeId 直播，唯一路由出口是剧详情）"
+    source: "本页**自己**的 c03 详情响应（`episodes[]`，与选集列表同一次请求）—— **不读取** `resumeEpisodeId` / `resumeProgressMs`，也**不额外请求** c05 观看历史"
     rules:
-      - "`resumeEpisodeId` 命中 `episodes[]`（数组只含已上线集）→ 用该集：`resumeProgressMs / durationMs > 0.9`（已看完）→ **重看该集（从 0 开始）**；否则 seek 到 `resumeProgressMs`"
-      - "无历史（含未登录 —— c03 不返回 resume 字段）或 `resumeEpisodeId` 已不在 `episodes[]`（该集下架/未过审）→ **第 1 集、从 0 开始**"
+      - "取 `episodes[]` 的**第 1 项**（数组只含已上线集，服务端按集号升序）→ 起播位**恒为 0**"
+      - "⚠️ **不消费观看记录**（产品口径 2026-10-09）：详情里带 `resumeEpisodeId` / `resumeProgressMs` 也一律忽略；caller 传 `startPositionMs` 同样忽略。续播只留「剧详情主按钮·继续观看」与「观看历史」两个**显式**入口"
       - "`episodes[]` 为空 → 整页兜底态「暂无可播放的剧集」，**不请求播放凭证**"
       - "c03 返回 20601（剧不存在/已下架）→ 整页兜底态，**不请求播放凭证**；详情的网络/5xx 失败 → 同一兜底态但**可重试**"
   prerequisites:
@@ -69,7 +69,7 @@ data_model:
   inputs:
     - name: "episodeId"
       type: "number"
-      required: "仅 `/play/:dramaId/:episodeId` 必填；自动续播 `/play/:dramaId` **不传**"
+      required: "仅 `/play/:dramaId/:episodeId` 必填；首集起播 `/play/:dramaId` **不传**"
     - name: "progressMs / durationMs"
       type: "number"
       required: true
@@ -128,7 +128,7 @@ page_structure:
     purpose: "付费闸门承接"
     visibility: "canPlay == false"
     required_content: ["由 play_paywall_sheet 规格定义"]
-    required_actions: ["金币解锁", "开通会员", "去充值"]
+    required_actions: ["金币解锁（余额不足时**同一枚**按钮文案变「去充值」，动作切到充值）", "开通会员"]
   - id: "episode_end"
     purpose: "一集结束时的去向"
     visibility: "播放到结尾或 progressMs/durationMs > 0.9"
@@ -149,11 +149,11 @@ page_structure:
 
 states:
   - id: "initial_loading"
-    trigger: "进入页面并请求播放凭证（**自动续播模式先取 c03 详情解析起播集**：解析不出来时一次凭证都不请求）"
+    trigger: "进入页面并请求播放凭证（**首集起播模式先取 c03 详情解析第 1 集**：解析不出来时一次凭证都不请求）"
     required_behavior: ["展示封面或黑底 + loading", "此时不展示控制层之外的互动数据（计数可能尚未返回）"]
   - id: "ready"
     trigger: "凭证返回 canPlay == true 且 playUrl 非 null"
-    required_behavior: ["用 playUrl 初始化播放器", "若带 startPositionMs 则从该位置起播", "播放器自动请求 m3u8 与密钥，客户端不干预"]
+    required_behavior: ["用 playUrl 初始化播放器", "若带 startPositionMs 则从该位置起播（首集起播模式下该值恒为 0，必然从 0 起播）", "播放器自动请求 m3u8 与密钥，客户端不干预"]
   - id: "playing"
     trigger: "开始播放"
     required_behavior: ["每 5 秒上报一次进度（需登录）", "上报失败静默重试，不弹错、不暂停"]
@@ -193,9 +193,9 @@ states:
     required_behavior: ["自动重新获取播放凭证并续播", "重签仍失败时提示「播放凭证已过期，请重试」并保留进度", "不得写入日志或上报的 URL 中含 token"]
   - id: "error_network"
     trigger: "网络异常或 5xx"
-    required_behavior: ["保留当前进度", "提供重试", "重试成功后从上次进度继续"]
-  - id: "auto_resume_blocked"
-    trigger: "自动续播模式（`/play/:dramaId`）连「该播哪一集」都定不下来：`episodes[]` 为空、剧不存在（20601）、dramaId 非法，或 c03 详情网络失败"
+    required_behavior: ["保留当前进度", "提供重试", "重试成功后从上次进度继续（首集起播模式下起播位恒为 0，重试即从第 1 集的 0 秒重新起播）"]
+  - id: "first_episode_blocked"
+    trigger: "首集起播模式（`/play/:dramaId`）连「该播哪一集」都定不下来：`episodes[]` 为空、剧不存在（20601）、dramaId 非法，或 c03 详情网络失败"
     required_behavior:
       - "展示**整页兜底态**（`play-blocked`），**不初始化播放器**、**不请求播放凭证**"
       - "可重试（详情拉取失败）→ 给「重试」；不可重试（剧不存在 / 无可播集 / dramaId 非法）→ 给「返回」"
@@ -288,11 +288,11 @@ acceptance_criteria:
   - "下一集需要付费时，在撞墙之前出现过一次轻提示，且该提示不产生任何扣费"
   - "同一集只出现一次付费轻提示"
   - "页面不出现清晰度、倍速、下载、弹幕、投屏入口"
-  - "从剧场 / 榜单 / 搜索结果 / 我的收藏进本页（`/play/:dramaId`）时自动接着该剧观看记录播放；未登录或无历史 → 第 1 集 0 秒"
-  - "自动续播时若历史落在**已看完**的集（进度比 > 0.9），从该集 0 秒重看，而不是 seek 到结尾"
-  - "自动续播时若历史集已不在 `episodes[]`（下架/未过审），退回第 1 集 0 秒，不报错"
-  - "自动续播模式下 `episodes[]` 为空或剧不存在（20601）时展示整页兜底态，且**不发起凭证请求**"
-  - "显式带集进入本页（剧详情宫格/主按钮、观看历史）时行为不变 —— **不**消费观看记录，也不接受自动续播"
+  - "从剧场 / 榜单 / 搜索结果 / 我的收藏进本页（`/play/:dramaId`）时**播第 1 集、起播位 0**：**不消费观看记录**（详情带 `resumeEpisodeId` / `resumeProgressMs` 也忽略），caller 传 `startPositionMs` 也不认（产品口径 2026-10-09）"
+  - "⚠️ 续播只由两个**显式**入口发起：剧详情主按钮（`startPositionMs = resumeProgressMs`）与观看历史（`startPositionMs = progressMs`）"
+  - "播放页的起播依据只来自**路由参数 + 同一次 c03 详情**：两种模式都**不额外请求** c05 观看历史（首集起播的起播集与选集列表/互动初值同一次响应）"
+  - "首集起播模式下 `episodes[]` 为空或剧不存在（20601）时展示整页兜底态，且**不发起凭证请求**"
+  - "显式带集进入本页（剧详情宫格/主按钮、观看历史）时行为不变 —— 按传进来的 `episodeId`（与可选的 `startPositionMs`）起播，不被首集起播口径影响"
 
 assumptions:
   - "进程内保留最近一次凭证，用于同一次的续播与重签，但不写磁盘"

@@ -498,7 +498,7 @@
       if (link) {
         e.preventDefault();
         var rank = Array.prototype.indexOf.call(panel.querySelectorAll(".rank-link"), link) + 1;
-        toast("《" + link.dataset.drama + "》第 " + rank + " 名 · 进入剧详情（返回仍停在" + tabById(state.tab).label + "）");
+        toast("《" + link.dataset.drama + "》第 " + rank + " 名 · 进入播放页（首集起播；返回仍停在" + tabById(state.tab).label + "）");
       }
     });
 

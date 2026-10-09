@@ -7,21 +7,21 @@ import 'package:get/get.dart';
 /// （见 `modules/drama_detail/drama_detail_logic.dart` 的 `openEpisode`）。
 /// 若只登记裸 `/play`，GetX 匹配不上、会落到 `/notfound`。
 ///
-/// ⚠️ 另有**自动续播**模式 `/play/:dramaId`（[playResumePattern]）—— 两个模式都已在
-/// `lib/core/router/app_pages.dart` 登记（`AppRoutes.play` / `AppRoutes.playResume`），
-/// 分别对应「显式选集」与「剧场/榜单/搜索/收藏四入口的自动续播」。
-/// 字符串必须与 `AppRoutes.play` / `AppRoutes.playResume` 逐字一致，
+/// ⚠️ 另有**只给剧**模式 `/play/:dramaId`（[playFirstEpisodePattern]）—— 两个模式都已在
+/// `lib/core/router/app_pages.dart` 登记（`AppRoutes.play` / `AppRoutes.playFirstEpisode`），
+/// 分别对应「显式选集」与「剧场/榜单/搜索/收藏四入口的首集起播」。
+/// 字符串必须与 `AppRoutes.play` / `AppRoutes.playFirstEpisode` 逐字一致，
 /// 回归用例 `test/core/play_route_contract_test.dart` 会守住这条。
 const String playRoutePrefix = '/play';
 
 /// 注册用的模式串（`GetPage.name`）。
 const String playRoutePattern = '/play/:dramaId/:episodeId';
 
-/// 注册用的模式串（**自动续播**，`GetPage.name`）：只给剧 id。
+/// 注册用的模式串（**首集起播**，`GetPage.name`）：只给剧 id。
 ///
 /// ⚠️ 与 [playRoutePattern] 是**同一个 `PlayPlayerView`** 的两个模式，两个都必须在
 /// `app_pages.dart` 登记 —— 否则 `/play/4485` 会落到 `/notfound`。
-const String playResumePattern = '/play/:dramaId';
+const String playFirstEpisodePattern = '/play/:dramaId';
 
 /// 观看历史路由（规格 `play_watch_history.yaml`：`/history`，从个人中心进入）。
 const String playHistoryRoute = '/history';
@@ -37,11 +37,12 @@ const String playCoinRechargeRoutePath = '/coins/recharge';
 /// 具体播放路径（`Get.toNamed` 需要具体路径，模式串只用于注册）。
 String playPath(int dramaId, int episodeId) => '$playRoutePrefix/$dramaId/$episodeId';
 
-/// **自动续播**的具体路径：`/play/4485` —— 剧场 / 榜单 / 搜索结果 / 我的收藏四入口用。
+/// **首集起播**的具体路径：`/play/4485` —— 剧场 / 榜单 / 搜索结果 / 我的收藏四入口用。
 ///
-/// 起播集与起播位由播放页自己解析（c03 详情的 `resumeEpisodeId` / `resumeProgressMs`），
-/// **调用方不查观看记录、也不传 `episodeId` / `startPositionMs`**。
-String playResumePath(int dramaId) => '$playRoutePrefix/$dramaId';
+/// 这四处**只给剧、不消费观看记录**（产品口径 2026-10-09）：播哪一集由播放页取 c03 详情的
+/// **第 1 集**决定，起播位恒为 0。调用方**只传 `dramaId`**，
+/// **不传 `episodeId` / `startPositionMs`**（续播只留剧详情主按钮与观看历史两个显式入口）。
+String playFirstEpisodePath(int dramaId) => '$playRoutePrefix/$dramaId';
 
 /// 路由是否已登记（`lib/core/router/app_pages.dart` 的 `GetPage.name`）。
 ///

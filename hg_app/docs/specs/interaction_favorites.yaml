@@ -62,7 +62,7 @@ page_structure:
     purpose: "收藏剧列表"
     visibility: "数据非空"
     required_content: ["封面", "标题", "集数与连载状态", "取消收藏入口", "继续观看入口（可选）"]
-    required_actions: ["点击进入播放页（自动续播）", "取消收藏", "上滑加载更多", "下拉刷新"]
+    required_actions: ["点击进入播放页（首集起播）", "取消收藏", "上滑加载更多", "下拉刷新"]
   - id: "empty_state"
     purpose: "没有收藏"
     visibility: "total 为 0"
@@ -105,7 +105,7 @@ interactions:
     feedback: "行消失 + 总数 -1；失败回滚"
   - trigger: "点击剧卡片"
     preconditions: []
-    behavior: "进入播放页并**自动续播**（只携带 dramaId，起播集/起播位由播放页解析）"
+    behavior: "进入播放页并**首集起播**（只携带 dramaId；播第 1 集、起播位 0，本页**不查也不传**观看记录）"
     feedback: "页面跳转"
   - trigger: "下拉刷新"
     preconditions: []
@@ -118,7 +118,7 @@ interactions:
 
 navigation:
   - action: "点击剧卡片"
-    destination: "播放页（**自动续播**；不再进剧详情 —— 产品口径 2026-10）"
+    destination: "播放页（**首集起播**；不再进剧详情 —— 产品口径 2026-10-09）"
     arguments: ["dramaId"]
     return_value: "返回后本页需刷新：播放页里能**取消收藏**（剧维度、同一份记录），被取消的剧必须从列表移除"
   - action: "未登录"
@@ -134,10 +134,11 @@ acceptance_criteria:
   - "已下架的剧不在列表中，但**不得**因此把收藏记录本地删除（重新上架后应重新出现）"
   - "未登录进入时先登录，且登录后自动加载列表"
   - "空收藏展示引导而不是空白页"
+  - "点击剧卡片只跳 `/play/{dramaId}`：**不携带** `episodeId` 与 `startPositionMs`（续播只在剧详情主按钮与观看历史发起）"
 
 assumptions:
   - "取消收藏用行内按钮或左滑，二者取其一（由设计系统定）"
-  - "列表不自带「继续观看」按钮，卡片点击**直接进播放页自动续播**（产品口径 2026-10：不再经剧详情中转）"
+  - "列表不自带「继续观看」按钮，卡片点击**直接进播放页首集起播**（产品口径 2026-10-09：不再经剧详情中转，也不再自动续播）"
 
 open_questions:
   - "D3 未定：本页是否属首版范围"

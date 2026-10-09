@@ -15,7 +15,7 @@ import 'favorites_state.dart';
 /// 结构（与稿一一对应）：
 /// - `app_bar`：返回 + 「我的收藏」+ 总数「共 N 部」
 /// - `favorite_list`：每行 = 左块（封面 + 《标题》 + 「更新至 N 集」+ 连载/完结 pill）
-///   整块点进**播放页自动续播**；右侧 44px「取消收藏」独立按钮（与左块不重叠、不会误触）
+///   整块点进**播放页首集起播**；右侧 44px「取消收藏」独立按钮（与左块不重叠、不会误触）
 /// - 底部：加载更多 / 没有更多了 / 已下架说明
 /// - `empty_state`：还没有收藏的剧 + 去剧场逛逛
 /// - guest：去登录；error：重试
@@ -100,7 +100,7 @@ class _FavoritesViewState extends State<FavoritesView> {
       return _Notice(
         key: const Key('favorites-empty'),
         title: '还没有收藏的剧',
-        // 本页点卡片进的是播放页自动续播（不再经剧详情中转）；收藏本身仍可在剧详情与播放页发起
+        // 本页点卡片进的是播放页首集起播（不再经剧详情中转）；收藏本身仍可在剧详情与播放页发起
         message: '在剧详情或播放页点收藏，这里就会留下它。',
         actionLabel: '去剧场逛逛',
         onAction: _logic.goTheater,

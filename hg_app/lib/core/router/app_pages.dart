@@ -134,14 +134,15 @@ class AppPages {
     // 播放页：`dramaId` / `episodeId` 由 logic 自己读 `Get.parameters`，binding 不传参。
     // `engine` / `isLoggedIn` 走生产默认值（`VideoPlaybackEngine` + `SessionController`）。
     //
-    // ⚠️ 两个模式（显式带集 / 自动续播）是**同一个页面 + 同一份 binding**，所以用同一个
+    // ⚠️ 两个模式（显式带集 / 只给剧的首集起播）是**同一个页面 + 同一份 binding**，所以用同一个
     //    工厂函数生成 —— 复制两份的话，将来 binding 多一个依赖只改一处，两条模式行为就会不一致。
     _playPage(AppRoutes.play),
-    // 播放页（**自动续播**）：`/play/:dramaId` —— 剧场 / 榜单 / 搜索 / 我的收藏四入口。
+    // 播放页（**首集起播**）：`/play/:dramaId` —— 剧场 / 榜单 / 搜索 / 我的收藏四入口。
     //    两个模式互斥（`/play/4485` 匹配不到带集的模式，反之亦然），顺序无关。
-    //    起播集与起播位由 `PlayPlayerLogic` 用 c03 详情的 resume 字段解析。
+    //    这四处**不消费观看记录**（产品口径 2026-10-09）：播哪一集由 `PlayPlayerLogic`
+    //    取 c03 详情的**第 1 集**决定，起播位恒为 0。
     //    契约（字面量一致 + 两条都登记）由 `test/core/play_route_contract_test.dart` 守住。
-    _playPage(AppRoutes.playResume),
+    _playPage(AppRoutes.playFirstEpisode),
     GetPage(
       name: AppRoutes.history,
       page: () => const PageTagFrame(child: PlayHistoryView()),

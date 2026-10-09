@@ -216,7 +216,7 @@ class _PlayPlayerViewState extends State<PlayPlayerView>
             if (state.notReady.value) _buildProcessing(),
             if (state.ticketExpired.value) _buildTicketExpired(state),
             if (state.networkError.value != null) _buildNetwork(state),
-            // 自动续播专有：连「该播哪一集」都没定（剧不存在 / 无可播集 / 详情失败）
+            // 首集起播专有：连「该播哪一集」都没定（剧不存在 / 无可播集 / 详情失败）
             if (state.blocked.value) _buildBlocked(state),
 
             if (paywall != null)
@@ -683,7 +683,7 @@ class _PlayPlayerViewState extends State<PlayPlayerView>
     );
   }
 
-  /// **自动续播**入口（`/play/:dramaId`）的整页兜底态：剧不存在/已下架、无可播集、
+  /// **首集起播**入口（`/play/:dramaId`）的整页兜底态：剧不存在/已下架、无可播集、
   /// 或剧集信息压根没拉到。**不展示播放器**，也不请求凭证。
   ///
   /// 可重试（详情网络失败）→「重试」；不可重试（剧不存在、无剧集）→「返回」。

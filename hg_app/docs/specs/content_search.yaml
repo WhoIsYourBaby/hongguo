@@ -88,7 +88,7 @@ page_structure:
     purpose: "搜索结果"
     visibility: "已提交搜索"
     required_content: ["结果计数（total）", "剧卡片列表"]
-    required_actions: ["点击进入播放页（自动续播）", "上滑加载更多", "下拉刷新"]
+    required_actions: ["点击进入播放页（首集起播）", "上滑加载更多", "下拉刷新"]
   - id: "no_result"
     purpose: "空结果"
     visibility: "total 为 0"
@@ -149,10 +149,14 @@ interactions:
     preconditions: ["还有下一页"]
     behavior: "以同一关键词请求 page+1"
     feedback: "追加结果"
+  - trigger: "点击结果项"
+    preconditions: []
+    behavior: "进入播放页并**首集起播**（只携带 dramaId；播第 1 集、起播位 0，本页**不查也不传**观看记录）"
+    feedback: "页面跳转"
 
 navigation:
   - action: "点击结果项"
-    destination: "播放页（**自动续播**；不再进剧详情 —— 产品口径 2026-10）"
+    destination: "播放页（**首集起播**；不再进剧详情 —— 产品口径 2026-10-09）"
     arguments: ["dramaId"]
     return_value: "返回后保留关键词与结果、滚动位置"
   - action: "未登录进入历史"
@@ -169,11 +173,13 @@ acceptance_criteria:
   - "点击热搜词或历史词直接出结果，无需用户再次点击搜索"
   - "清空历史后重新进入页面不再显示旧历史"
   - "输入过程中不产生任何网络请求（无补全接口）"
+  - "点击结果项只跳 `/play/{dramaId}`：**不携带** `episodeId` 与 `startPositionMs`（续播只在剧详情主按钮与观看历史发起）"
 
 assumptions:
   - "搜索为提交式（回车/点击按钮），不是输入即搜"
   - "热词与历史各自的条数由服务端决定，客户端不做截断"
   - "历史时间字段是否存在待契约补齐，缺失时只展示关键词"
+  - "列表不自带「继续观看」按钮，结果项点击**直接进播放页首集起播**（产品口径 2026-10-09：不再经剧详情中转，也不再自动续播）"
 
 open_questions:
   - "T0-3：search/history 响应字段未定义"

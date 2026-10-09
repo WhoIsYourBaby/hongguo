@@ -9,7 +9,7 @@ import '../../core/network/interaction_api.dart';
 import '../../core/network/models/content_models.dart';
 import '../../core/session/session_controller.dart';
 import '../play/play_route.dart'
-    show playPatternRegistered, playResumePath, playResumePattern;
+    show playFirstEpisodePath, playFirstEpisodePattern, playPatternRegistered;
 import '../shell/shell_view.dart';
 import 'favorites_state.dart';
 import 'interaction_routes.dart';
@@ -183,10 +183,10 @@ class FavoritesLogic extends GetxController {
     }
   }
 
-  /// 点击卡片 → **播放页自动续播**（产品口径 2026-10：不再经剧详情中转）。
+  /// 点击卡片 → **播放页首集起播**（产品口径 2026-10-09：不再经剧详情中转，也不消费观看记录）。
   ///
-  /// 只传 `dramaId`（`/play/:dramaId`）—— 起播集与起播位由播放页解析 c03 详情的
-  /// `resumeEpisodeId` / `resumeProgressMs`，本页不查观看记录。
+  /// 只传 `dramaId`（`/play/:dramaId`）—— 播哪一集由播放页取 c03 详情的**第 1 集**决定，
+  /// 起播位恒为 0；本页**不查、也不传**观看记录（续播只在剧详情主按钮与观看历史上）。
   ///
   /// ⚠️ **返回后必须重拉第一页**：播放页里能**取消收藏**（剧维度、与「我的收藏」
   /// 是同一份记录），不重拉就会「在播放器里取消了收藏，退回列表还在」。
@@ -194,13 +194,13 @@ class FavoritesLogic extends GetxController {
   /// ⚠️ 重拉**不看登录态**：登录可能在播放页里失效（20003 只清本地会话），
   /// 那种情况下更要重拉 —— `loadFirst` 自己会走未登录闸门并把页面切到 guest 态。
   Future<void> openPlay(int dramaId) async {
-    // 本页跳的是**自动续播**模式，就查该模式的登记（前缀判定会误放行 → 落 /notfound）
-    if (!playPatternRegistered(playResumePattern)) {
+    // 本页跳的是**首集起播**模式，就查该模式的登记（前缀判定会误放行 → 落 /notfound）
+    if (!playPatternRegistered(playFirstEpisodePattern)) {
       _toast('提示', '播放页尚未接入');
       return;
     }
     _needsReloadAfterReturn = true;
-    await Get.toNamed(playResumePath(dramaId), arguments: {'dramaId': dramaId});
+    await Get.toNamed(playFirstEpisodePath(dramaId), arguments: {'dramaId': dramaId});
     if (_needsReloadAfterReturn) {
       _needsReloadAfterReturn = false;
       await loadFirst(refreshing: true);

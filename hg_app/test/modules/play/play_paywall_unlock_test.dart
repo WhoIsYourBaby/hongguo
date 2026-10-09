@@ -46,25 +46,40 @@ void main() {
     required FakeTradeApi tradeApi,
     required FakePlayApi playApi,
     bool loggedIn = true,
+    FakePlaybackEngine? engine,
+    String route = '/play/4485/7279',
+    Map<String, dynamic>? arguments,
   }) async {
     usePhoneSurface(tester);
-    final engine = FakePlaybackEngine();
+    final playbackEngine = engine ?? FakePlaybackEngine();
     final logic = PlayPlayerLogic(
       api: playApi,
       contentApi: FakeContentApi(
         onDetail: (_) async => ok(dramaDetailFixture()),
       ),
-      engine: engine,
+      engine: playbackEngine,
       isLoggedIn: () => loggedIn,
     );
     // 付费墙的解锁 logic 从 DI 取 TradeApi
     Get.put<TradeApi>(tradeApi);
     await tester.pumpWidget(
       GetMaterialApp(
-        initialRoute: '/play/4485/7279',
+        // `initialRoute` 没法带 arguments：要验参数就先落占位页再 push
+        initialRoute: arguments == null ? route : '/boot',
         getPages: [
+          if (arguments != null)
+            GetPage(
+              name: '/boot',
+              page: () => const Scaffold(body: Text('boot')),
+            ),
           GetPage(
             name: '/play/:dramaId/:episodeId',
+            page: () => const PlayPlayerView(),
+            binding: BindingsBuilder(() => Get.put<PlayPlayerLogic>(logic)),
+          ),
+          // 首集起播模式（`/play/:dramaId`）：本文件用它守「解锁后不得沿用 caller 的续播位」
+          GetPage(
+            name: '/play/:dramaId',
             page: () => const PlayPlayerView(),
             binding: BindingsBuilder(() => Get.put<PlayPlayerLogic>(logic)),
           ),
@@ -75,6 +90,9 @@ void main() {
         ],
       ),
     );
+    if (arguments != null) {
+      unawaited(Get.toNamed<dynamic>(route, arguments: arguments));
+    }
     await tester.pump();
     await tester.pump();
     await tester.pump();
@@ -169,6 +187,35 @@ void main() {
     expect(find.byKey(const Key('play-paywall-notice')), findsNothing);
   });
 
+  testWidgets('⚠️ 首集起播 + caller 传 startPositionMs：解锁后仍从**第 1 集的 0 秒**起播', (tester) async {
+    final engine = FakePlaybackEngine();
+    final playApi = playableAfterUnlock();
+    final trade = FakeTradeApi();
+    await pumpPaywall(
+      tester,
+      tradeApi: trade,
+      playApi: playApi,
+      engine: engine,
+      route: '/play/4485',
+      // 规格 `first_episode`：本模式**忽略** startPositionMs（起播位恒为 0）
+      arguments: const <String, dynamic>{'dramaId': 4485, 'startPositionMs': 12345},
+    );
+
+    expect(find.byKey(const Key('play-paywall-notice')), findsOneWidget);
+    expect(playApi.credentialCalls.first, 7279, reason: '首集起播：取的是第 1 集');
+
+    await scrollPanelTo(tester, const Key('play-paywall-unlock'));
+    await tester.tap(find.byKey(const Key('play-paywall-unlock')));
+    await tester.pumpAndSettle();
+
+    expect(engine.loadedUrls, isNotEmpty, reason: '解锁后确实起播了（不是真空通过）');
+    expect(
+      engine.seekCalls,
+      isEmpty,
+      reason: '引擎从未起来时的兜底位也必须是 0 —— 绝不能沿用 caller 传的 12.345s',
+    );
+  });
+
   testWidgets('⚠️ 余额不足（21001）：卡片保留 + 充值引导，且**不重取凭证**', (tester) async {
     final playApi = playableAfterUnlock();
     final trade = FakeTradeApi(
@@ -189,7 +236,10 @@ void main() {
       1,
       reason: '没解锁成功就不该重取凭证',
     );
-    expect(find.byKey(const Key('play-paywall-recharge')), findsOneWidget);
+    // ⚠️ 充值引导由**同一枚** `-unlock` 按钮承担：不再有独立的 `-recharge`
+    //    （否则余额不足时会并排出现两枚一模一样的「去充值」）
+    expect(find.byKey(const Key('play-paywall-recharge')), findsNothing);
+    expect(find.text('去充值'), findsOneWidget);
   });
 
   testWidgets('⚠️ 连点解锁：只发 1 次请求（防重复扣费）', (tester) async {

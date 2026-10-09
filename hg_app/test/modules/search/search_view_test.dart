@@ -343,9 +343,9 @@ void main() {
     expect(find.byKey(const Key('search-history-block')), findsNothing);
   });
 
-  // ────────────────────────── 导航：进入播放页（自动续播） ──────────────────────────
+  // ────────────────────────── 导航：进入播放页（首集起播） ──────────────────────────
 
-  testWidgets('⚠️ 点结果行 → 播放页**自动续播**（不再进剧详情）', (tester) async {
+  testWidgets('⚠️ 点结果行 → 播放页**首集起播**（不再进剧详情）', (tester) async {
     usePhoneSurface(tester);
     final api = FakeSearchApi(
       onSearch: (q, page, pageSize) async =>
@@ -358,7 +358,7 @@ void main() {
         getPages: [
           GetPage(
             name: '/play/:dramaId',
-            page: () => const Scaffold(body: Text('play-resume')),
+            page: () => const Scaffold(body: Text('play-first-episode')),
           ),
           GetPage(
             name: '/drama/:id',
@@ -379,7 +379,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(Get.currentRoute, '/play/4485');
-    expect(find.text('play-resume'), findsOneWidget);
+    expect(find.text('play-first-episode'), findsOneWidget);
     expect(find.text('drama-detail'), findsNothing, reason: '不再经剧详情中转');
   });
 }

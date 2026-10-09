@@ -24,13 +24,13 @@
     },
     {
       "name": "content_drama_list.html",
-      "bytes": 57489,
-      "sha256_16": "962f32bb5c635abf"
+      "bytes": 57522,
+      "sha256_16": "86fff36ca9434676"
     },
     {
       "name": "content_ranking.html",
-      "bytes": 216041,
-      "sha256_16": "50b365b64818cbda"
+      "bytes": 216056,
+      "sha256_16": "387d51e654b2d4fb"
     },
     {
       "name": "content_drama_detail.html",
@@ -39,8 +39,8 @@
     },
     {
       "name": "content_search.html",
-      "bytes": 55182,
-      "sha256_16": "ed5d015e9435d121"
+      "bytes": 55250,
+      "sha256_16": "3e90c5c768d832c6"
     },
     {
       "name": "feed_home.html",
@@ -99,8 +99,8 @@
     },
     {
       "name": "interaction_favorites.html",
-      "bytes": 45299,
-      "sha256_16": "f222f256645f7673"
+      "bytes": 45444,
+      "sha256_16": "ce213f8f6b4fe137"
     },
     {
       "name": "interaction_comment_sheet.html",

@@ -740,14 +740,15 @@ img { display:block; max-width:100%; }
     }
     $("resultList").addEventListener("click", function (e) {
       var row = e.target && e.target.closest ? e.target.closest(".list-link") : null;
-      if (row) { openDrama(row.getAttribute("data-drama-id")); }
+      if (row) { openPlay(row.getAttribute("data-drama-id")); }
     });
     function renderFoot() { $("listEnd").hidden = !(total > 0 && results.length >= total); }
 
     /* ── 导航动作（原型内用 toast 代替跳转） ────────────────────── */
-    function openDrama(id) {
-      /* 导航：剧详情页，参数 dramaId；返回后应保留关键词、结果与滚动位置 */
-      toast("打开剧详情 · " + id);
+    function openPlay(id) {
+      /* 导航：播放页，**只传 dramaId**（首集起播，不消费观看记录）；
+         返回后应保留关键词、结果与滚动位置 */
+      toast("打开播放页（首集起播）· " + id);
     }
 
     /* ── 状态展示 ───────────────────────────────────────────────── */

@@ -663,7 +663,7 @@ img { display:block; max-width:100%; }
         + (item.freeEpisodeCount == null ? "" : "，前 " + item.freeEpisodeCount + " 集免费")
         + (item.playCount == null ? "" : "，播放量 " + formatCount(item.playCount))
         + (item.favoriteCount == null ? "" : "，收藏 " + formatCount(item.favoriteCount))
-        + "，进入剧详情";
+        + "，进入播放页（首集起播）";
       return '<article class="drama-card" data-od-id="drama-card-' + item.slug + '">'
         + '<button class="card-hit" type="button" data-drama-id="' + item.id + '" data-drama-title="' + esc(item.title) + '" aria-label="' + esc(label) + '">'
           + '<span class="cover">'
@@ -895,7 +895,7 @@ img { display:block; max-width:100%; }
     els.grid.addEventListener("click", function (e) {
       var hit = e.target.closest(".card-hit");
       if (!hit) return;
-      toast("《" + hit.dataset.dramaTitle + "》· 进入剧详情（返回后保留当前筛选）");
+      toast("《" + hit.dataset.dramaTitle + "》· 进入播放页（首集起播；返回后保留当前筛选）");
     });
     /* 清除筛选 / 重试 / 加载更多：统一入口（两处「清除筛选」共用同一动作） */
     document.addEventListener("click", function (e) {

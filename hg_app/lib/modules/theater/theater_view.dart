@@ -443,14 +443,14 @@ class _GridArea extends StatelessWidget {
     ];
   }
 
-  /// 点剧卡片 → **播放页自动续播**（产品口径 2026-10：不再经剧详情中转）。
+  /// 点剧卡片 → **播放页首集起播**（产品口径 2026-10-09：不再经剧详情中转，也不消费观看记录）。
   ///
-  /// 只传 `dramaId`（`/play/:dramaId`）—— 起播集与起播位由播放页用 c03 详情的
-  /// `resumeEpisodeId` / `resumeProgressMs` 解析，本页**不查、也不传**观看记录。
+  /// 只传 `dramaId`（`/play/:dramaId`）—— 播哪一集由播放页取 c03 详情的**第 1 集**决定，
+  /// 起播位恒为 0；本页**不查、也不传**观看记录（续播只在剧详情主按钮与观看历史上）。
   void _openPlay(int dramaId) {
-    if (playPatternRegistered(playResumePattern)) {
+    if (playPatternRegistered(playFirstEpisodePattern)) {
       Get.toNamed(
-        playResumePath(dramaId),
+        playFirstEpisodePath(dramaId),
         arguments: <String, dynamic>{'dramaId': dramaId},
       );
       return;

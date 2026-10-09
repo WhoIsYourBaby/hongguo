@@ -82,7 +82,7 @@ page_structure:
     purpose: "剧卡片列表"
     visibility: "数据非空"
     required_content: ["封面", "标题", "集数与免费集数说明", "连载状态", "播放量与收藏数"]
-    required_actions: ["点击进入播放页（自动续播）", "上滑加载更多", "下拉刷新"]
+    required_actions: ["点击进入播放页（首集起播）", "上滑加载更多", "下拉刷新"]
   - id: "empty_state"
     purpose: "筛选结果为空"
     visibility: "total 为 0"
@@ -138,12 +138,12 @@ interactions:
     feedback: "刷新指示器"
   - trigger: "点击卡片"
     preconditions: []
-    behavior: "进入播放页并**自动续播**（只携带 dramaId，起播集/起播位由播放页解析）"
+    behavior: "进入播放页并**首集起播**（只携带 dramaId；播第 1 集、起播位 0，本页**不查也不传**观看记录）"
     feedback: "页面跳转"
 
 navigation:
   - action: "点击剧卡片"
-    destination: "播放页（**自动续播**；不再进剧详情 —— 产品口径 2026-10）"
+    destination: "播放页（**首集起播**；不再进剧详情 —— 产品口径 2026-10-09）"
     arguments: ["dramaId"]
     return_value: "返回后保留筛选与滚动位置"
   - action: "点击搜索入口"
@@ -160,6 +160,7 @@ acceptance_criteria:
   - "未登录状态下能正常拿到列表，且不会因为个性化字段为 null 而显示 0"
   - "首屏加载失败展示整页错误态；翻页失败不影响已加载内容"
   - "卡片不出现播放按钮或播放地址"
+  - "点击剧卡片只跳 `/play/{dramaId}`：**不携带** `episodeId` 与 `startPositionMs`（续播只在剧详情主按钮与观看历史发起）"
 
 assumptions:
   - "分类为单选且可取消（默认「全部」）"

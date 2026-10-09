@@ -37,13 +37,14 @@ import 'video_playback_engine.dart';
 /// 6. `nextEpisodeId == null` = 已看完 → **不得再请求下一集**。
 /// 7. **D7 配套**：连播撞到付费集**之前**给一次轻提示（不打断播放、不自动扣费、同一集只提示一次）。
 /// 8. **付费墙是 `code:0` 的业务状态** → 渲染面板，**绝不弹错误 toast**。
-/// 9. **两种进入模式**（`specs/play_player.yaml` 的 `route_arguments` / `auto_resume`）：
+/// 9. **两种进入模式**（`specs/play_player.yaml` 的 `route_arguments` / `first_episode`）：
 ///    - `/play/:dramaId/:episodeId` —— **显式选集**。起播位只认 `arguments.startPositionMs`
 ///      （剧详情主按钮「继续观看」与观看历史两个入口才携带），缺省从 0 开始；
-///    - `/play/:dramaId` —— **自动续播**。**只有**剧场 / 榜单 / 搜索 / 我的收藏四个入口走它：
-///      起播集与起播位由本页用 c03 详情的 `resumeEpisodeId` / `resumeProgressMs` 解析
-///      （[resolveAutoResumeStart]），不额外请求 c05 观看历史。
-///    ⚠️ **剧详情宫格/主按钮**与**观看历史**一律显式带集，**不自动消费观看记录**；
+///    - `/play/:dramaId` —— **首集起播**。**只有**剧场 / 榜单 / 搜索 / 我的收藏四个入口走它：
+///      本页用 c03 详情的 `episodes[]` 取**第 1 集**，起播位**恒为 0**
+///      （[resolveFirstEpisodeId]），不额外请求 c05 观看历史。
+///    ⚠️ **这四个入口不消费观看记录**（产品口径 2026-10-09：取消此前的自动续播口径）——
+///    续播只留**剧详情主按钮**与**观看历史**两个显式入口；
 ///    推荐流**不进本路由**（它在页内用 c04 的 `firstEpisodeId` 直播）。
 ///
 /// ## 轻互动（c06，已接线）
@@ -111,20 +112,21 @@ class PlayPlayerLogic extends GetxController {
   int dramaId = 0;
   int episodeId = 0;
 
-  /// 起播位置（来自路由参数 / 观看历史条目 / **自动续播解析**）。
+  /// 起播位置（来自路由参数 / 观看历史条目）。
   int startPositionMs = 0;
 
-  /// 是否处于**自动续播**模式（`/play/:dramaId`：路由只给剧、没给集）。
+  /// 是否处于**首集起播**模式（`/play/:dramaId`：路由只给剧、没给集）。
   ///
-  /// 口径（产品 2026-10）：**只有**剧场 / 榜单 / 搜索 / 我的收藏四个入口走这条路；
-  /// 剧详情宫格与主按钮、观看历史一律显式带 `episodeId`，**不自动续播**。
+  /// 口径（产品 2026-10-09）：**只有**剧场 / 榜单 / 搜索 / 我的收藏四个入口走这条路，
+  /// 播 c03 详情的**第 1 集**、起播位 0，**不消费观看记录**。
+  /// 剧详情宫格与主按钮、观看历史一律显式带 `episodeId` / `startPositionMs`。
   /// 解析成功后置回 false（此后与显式选集模式完全同构）。
-  bool _autoResume = false;
+  bool _firstEpisodeMode = false;
 
-  /// 自动续播解析出的起播位（毫秒）。**只在引擎还没起来时**用作兜底 ——
+  /// 首集起播/显式续播解析出的起播位（毫秒）。**只在引擎还没起来时**用作兜底 ——
   /// 「续播集是付费集 → 付费墙 → 解锁后重取凭证」这条路上引擎从未 load
   /// （`snapshot.position` 恒为 0），不兜底就会从 0 重播，与页面文案
-  /// 「解锁后从本条继续播放」和规格 `auto_resume` 都相悖。
+  /// 「解锁后从本条继续播放」相悖。（首集起播模式下它恒为 0。）
   int _resumePositionMs = 0;
 
   /// 请求序号：只允许最新一次请求写回（防迟到响应）。
@@ -199,11 +201,12 @@ class PlayPlayerLogic extends GetxController {
     // 失败只影响选集面板与互动初值，不阻断播放。
     final episodesTask = _loadEpisodes();
 
-    // ⚠️ **自动续播**（`/play/:dramaId`）必须先等 c03 详情：起播集与起播位都在它里面。
+    // ⚠️ **首集起播**（`/play/:dramaId`）必须先等 c03 详情：播哪一集在它里面
+    //    （取 `episodes[]` 的第 1 项，起播位 0）。
     //    显式选集模式（剧详情/观看历史）保持原来的「不等详情」。
-    if (_autoResume) {
-      final resolution = await _resolveAutoResume(episodesTask);
-      if (seq != _seq) return; // 迟到响应：**连同兜底态一起丢弃**（`_resolveAutoResume` 不再写 state）
+    if (_firstEpisodeMode) {
+      final resolution = await _resolveFirstEpisode(episodesTask);
+      if (seq != _seq) return; // 迟到响应：**连同兜底态一起丢弃**（`_resolveFirstEpisode` 不再写 state）
       final blocked = resolution.blocked;
       if (blocked != null) {
         // 播不了：写兜底态，**不取凭证**
@@ -211,11 +214,11 @@ class PlayPlayerLogic extends GetxController {
         state.loading.value = false;
         return;
       }
-      final start = resolution.start!;
-      episodeId = start.episodeId;
-      startPositionMs = start.startPositionMs;
-      _resumePositionMs = start.startPositionMs;
-      _autoResume = false; // 之后与显式选集模式完全同构
+      episodeId = resolution.episodeId!;
+      // ⚠️ 起播位**恒为 0**：本模式不消费观看记录，也不接受 caller 的 `startPositionMs`
+      startPositionMs = 0;
+      _resumePositionMs = 0;
+      _firstEpisodeMode = false; // 之后与显式选集模式完全同构
     } else {
       episodesTask.ignore();
     }
@@ -248,29 +251,30 @@ class PlayPlayerLogic extends GetxController {
     }
   }
 
-  /// 自动续播模式下解析起播集与起播位（`/play/:dramaId`，见 `specs/play_player.yaml`
-  /// 的 `auto_resume`）。
+  /// 首集起播模式下解析「播哪一集」（`/play/:dramaId`，见 `specs/play_player.yaml`
+  /// 的 `first_episode`）。
   ///
-  /// 返回 `null` = **播不了**：此时 `state.blocked*` 已写好，调用方**不要再取凭证**。
+  /// 返回 `blocked != null` = **播不了**：此时兜底态内容已随返回值给出，调用方写 state 后
+  /// **不要再取凭证**。
   ///
   /// 数据来源是**本页已有的那次 c03 详情**（[episodesTask]，与选集列表/互动初值同一次请求）
-  /// —— 不额外请求 c05 观看历史（那接口没有按剧过滤的能力）。
-  /// 解析结果：要么给起播集与起播位，要么给出整页兜底态的内容。
+  /// —— 不额外请求 c05 观看历史（本模式**根本不消费观看记录**）。
+  /// 结果：要么给第 1 集的 `episodeId`，要么给出整页兜底态的内容。
   ///
   /// ⚠️ **本方法不写 state**：它内部要 await c03 详情，而调用方 `boot()` 的
   ///    `seq != _seq` 守卫在 await 之后。直接在这里写 `blocked*` 时，迟到的那次
   ///    boot 会把兜底卡片画到一个已经由新的 boot 正常起播的页面上。
   Future<
     ({
-      ({int episodeId, int startPositionMs})? start,
+      int? episodeId,
       ({String title, String message, bool retryable})? blocked,
     })
   >
-  _resolveAutoResume(Future<EpisodesLoad> episodesTask) async {
+  _resolveFirstEpisode(Future<EpisodesLoad> episodesTask) async {
     if (dramaId <= 0) {
       // 路由参数缺失/非法 → 与「剧不存在」同态
       return (
-        start: null,
+        episodeId: null,
         blocked: (
           title: '剧不存在或已下架',
           message: '链接可能已失效，返回上一页看看别的剧。',
@@ -284,7 +288,7 @@ class PlayPlayerLogic extends GetxController {
       final notFound = load.errorCode == ErrorCode.dramaUnavailable;
       final serverMessage = load.errorMessage;
       return (
-        start: null,
+        episodeId: null,
         blocked: (
           title: notFound ? '剧不存在或已下架' : '加载失败',
           // 20601 用服务端文案，但**空串要兜住**（否则渲染成空标题）
@@ -297,11 +301,11 @@ class PlayPlayerLogic extends GetxController {
         ),
       );
     }
-    final start = resolveAutoResumeStart(detail);
-    if (start == null) {
+    final firstEpisodeId = resolveFirstEpisodeId(detail);
+    if (firstEpisodeId == null) {
       // 剧在架但**一集可播的都没有**（增量集未过审）—— 与剧详情 `empty_episodes` 同口径
       return (
-        start: null,
+        episodeId: null,
         blocked: (
           title: '暂无可播放的剧集',
           message: '这部剧已经上架，剧集还在审核中，敬请期待。',
@@ -309,10 +313,10 @@ class PlayPlayerLogic extends GetxController {
         ),
       );
     }
-    return (start: start, blocked: null);
+    return (episodeId: firstEpisodeId, blocked: null);
   }
 
-  /// 写入整页兜底态（自动续播专有）。
+  /// 写入整页兜底态（首集起播专有）。
   void _block(String title, String message, {required bool retryable}) {
     state.blocked.value = true;
     state.blockedTitle.value = title;
@@ -346,16 +350,20 @@ class PlayPlayerLogic extends GetxController {
     //    放在这里之后：那几帧仍显示旧集的**最新**状态，随后整体进入新集的初值。
     _resetEpisodeInteraction();
     episodeId = nextEpisodeId;
+    // ⚠️ **显式选集即「播哪一集已定」**：必须关掉首集起播模式 —— 否则首集解析还在途时
+    //    用户从选集面板点了第 N 集，随后的 `boot()` 会再进首集分支、把 `episodeId`
+    //    覆盖回 `episodes.first.id`（点了第 8 集却回第 1 集）。
+    _firstEpisodeMode = false;
     startPositionMs = 0;
     await boot();
   }
 
-  /// 重试（网络异常 / 处理中 / 凭证过期 / **自动续播兜底态**四个态共用）。
+  /// 重试（网络异常 / 处理中 / 凭证过期 / **首集起播兜底态**四个态共用）。
   Future<void> retry() async {
     state.networkError.value = null;
     state.notReady.value = false;
     state.ticketExpired.value = false;
-    // 兜底态可重试时（详情拉取失败）`_autoResume` 仍为 true → `boot()` 会重新解析起播集
+    // 兜底态可重试时（详情拉取失败）`_firstEpisodeMode` 仍为 true → `boot()` 会重新解析首集
     _clearBlocked();
     final credential = state.credential.value;
     if (credential == null || !credential.canPlay) {
@@ -710,15 +718,17 @@ class PlayPlayerLogic extends GetxController {
     await Get.toNamed(
       '/login',
       arguments: {
-        // ⚠️ **自动续播模式下起播集还没解析出来**（加载中就能点 rail → 走到这里，
+        // ⚠️ **首集起播模式下起播集还没解析出来**（加载中就能点 rail → 走到这里，
         //    此时 `episodeId` 仍是 0）—— 必须回「只给剧」的模式，不能拼出
         //    `/play/{dramaId}/0`（3 段路由里 `episodeId` 是必填，靠 0 被拒绝才自愈是撞运气）。
-        'redirect': _autoResume
-            ? playResumePath(dramaId)
+        'redirect': _firstEpisodeMode
+            ? playFirstEpisodePath(dramaId)
             : playPath(dramaId, episodeId),
         'intent': _pendingIntent ?? 'play',
-        // 显式选集模式：把起播位一起带回，否则登录回来会从 0 重播
-        if (startPositionMs > 0) 'startPositionMs': startPositionMs,
+        // 显式选集模式：把起播位一起带回，否则登录回来会从 0 重播。
+        // ⚠️ 首集起播模式**不带**：该模式下起播位恒为 0，带回一个 caller 传的值只会误导。
+        if (!_firstEpisodeMode && startPositionMs > 0)
+          'startPositionMs': startPositionMs,
       },
     );
     // ⚠️ 登录回来**必须重拉剧集列表** —— 登录前拿到的是匿名详情，
@@ -822,8 +832,8 @@ class PlayPlayerLogic extends GetxController {
     if (_refreshing) return;
     _refreshing = true;
     // ⚠️ 引擎**从未起来**时（起播就被付费墙拦下 → 解锁 → 重取凭证）`snapshot.position`
-    //    恒为 0，直接用它会从 0 重播、丢掉 `resumeProgressMs` / `startPositionMs` ——
-    //    与页面文案「解锁后从本条继续播放」和规格 `auto_resume` 都相悖。
+    //    恒为 0，直接用它会从 0 重播、丢掉显式续播入口传来的 `startPositionMs` ——
+    //    与页面文案「解锁后从本条继续播放」相悖。
     final position =
         resumeFrom ??
         (!_engine.snapshot.initialized && _resumePositionMs > 0
@@ -1015,16 +1025,16 @@ class PlayPlayerLogic extends GetxController {
     state.likeCountOverride.value = null;
   }
 
-  /// 拉 c03 详情：**选集列表 + 互动初值 + 自动续播的起播依据**（同一个响应）。
+  /// 拉 c03 详情：**选集列表 + 互动初值 + 首集起播的起播依据**（同一个响应）。
   ///
-  /// 返回 [EpisodesLoad]（详情 + 失败时的服务端错误码/文案）—— **自动续播模式要 await
+  /// 返回 [EpisodesLoad]（详情 + 失败时的服务端错误码/文案）—— **首集起播模式要 await
   /// 它**来解析起播集；显式选集模式是 fire-and-forget（失败只影响选集面板与互动初值，
   /// 不阻断播放）。
   ///
   /// ⚠️ 错误码/文案**随返回值走**，不再用实例字段承接：本方法可能被并发调用
   /// （`boot()` 的并行取数 + `openPicker()` 补拉 + 登录/发评论后的重拉），
   /// 实例字段会被后一次调用清空，导致「迟到的 20601」被读成「网络失败（可重试）」——
-  /// 而这两者的兜底语义完全不同（`play_player.yaml` 的 `auto_resume.rules`）。
+  /// 而这两者的兜底语义完全不同（`play_player.yaml` 的 `first_episode.rules`）。
   Future<EpisodesLoad> _loadEpisodes() async {
     final api = _contentApi;
     if (api == null || dramaId <= 0) {
@@ -1054,7 +1064,7 @@ class PlayPlayerLogic extends GetxController {
       state.dramaFavoriteCount.value = detail.favoriteCount;
       return (detail: detail, errorCode: null, errorMessage: null);
     } on BizException catch (e) {
-      // 20601 等业务码要随结果返回：自动续播的兜底态靠它区分「剧不存在」与「网络失败」
+      // 20601 等业务码要随结果返回：首集起播的兜底态靠它区分「剧不存在」与「网络失败」
       if (seq == _episodesSeq) state.episodesError.value = e.message;
       return (detail: null, errorCode: e.code, errorMessage: e.message);
     } catch (e) {
@@ -1108,7 +1118,8 @@ class PlayPlayerLogic extends GetxController {
     state.ticketExpired.value = false;
     state.networkError.value = null;
     // ⚠️ 整页兜底态也是「每集状态」的一部分：漏清会让换集后残留上一集的兜底卡片
-    //    （`blockedRetryable` 除了 `_block()` 没有任何别的写入点，最容易漏）
+    //    （`blockedRetryable` 除了 `_block()` 没有别的**置 true** 的写入点，复位只在
+    //    `_clearBlocked()` —— 这里必须显式调一次，最容易漏）
     _clearBlocked();
     _hintShown = false;
     _endHandled = false;
@@ -1123,19 +1134,20 @@ class PlayPlayerLogic extends GetxController {
     // ⚠️ 只认路由里的实名参数（`dramaId` / `episodeId`）：规格 `route_arguments`
     //    明确「**不接受别的别名 key**」。以前的 `id` 兜底既多余又危险 ——
     //    调用方一旦在 arguments 里带 `id`，它会被同时读成 dramaId 与 episodeId，
-    //    静默把自动续播模式关掉（退化成「播 id 那一集」）。
+    //    静默把首集起播模式关掉（退化成「播 id 那一集」）。
     dramaId = _readPositiveInt(const ['dramaId']);
     episodeId = _readPositiveInt(const ['episodeId']);
-    // ⚠️ `episodeId` 缺省（`/play/:dramaId`）= **自动续播**模式：起播集与起播位在 `boot()`
-    //    里用 c03 详情的 `resumeEpisodeId` / `resumeProgressMs` 解析。
-    //    只有剧场 / 榜单 / 搜索 / 我的收藏四入口走这条（产品口径 2026-10）；
-    //    显式带集的路由（剧详情宫格/主按钮、观看历史）行为完全不变。
-    _autoResume = episodeId <= 0;
+    // ⚠️ `episodeId` 缺省（`/play/:dramaId`）= **首集起播**模式：播哪一集在 `boot()` 里
+    //    取自 c03 详情的 `episodes[]` **第 1 项**，起播位恒为 0。
+    //    只有剧场 / 榜单 / 搜索 / 我的收藏四入口走这条（产品口径 2026-10-09），
+    //    且**不消费观看记录**；显式带集的路由（剧详情宫格/主按钮、观看历史）行为完全不变。
+    _firstEpisodeMode = episodeId <= 0;
     // ⚠️ 起播位置**只认这一个 key**（`play_player.yaml` 的 `route_arguments`）：
     //    剧详情主按钮与观看历史列表都传 `startPositionMs` —— 正是「用户显式确认续播」
-    //    的两个入口。**自动续播模式下不接受这个 key**（起播位由本页解析），也不接受别的别名。
+    //    的两个入口。**首集起播模式下不接受这个 key**（`boot()` 里强制归 0），也不接受别的别名。
     startPositionMs = _readNonNegativeInt(const ['startPositionMs']);
-    // 显式模式：起播位同样是「引擎没起来时要兜住的位置」（付费墙→解锁→重取凭证）
+    // 显式模式：起播位同样是「引擎没起来时要兜住的位置」（付费墙→解锁→重取凭证）；
+    // 首集起播模式下 `boot()` 会把这两个字段一起归 0。
     _resumePositionMs = startPositionMs;
   }
 
@@ -1198,42 +1210,17 @@ class PlayPlayerLogic extends GetxController {
   }
 }
 
-/// **自动续播**的起播决策 —— 纯函数（无 IO、无状态），口径见 `specs/play_player.yaml`
-/// 的 `auto_resume`，直接单测它比驱动整页便宜。
+/// **首集起播**的起播决策 —— 纯函数（无 IO、无状态），口径见 `specs/play_player.yaml`
+/// 的 `first_episode`，直接单测它比驱动整页便宜。
 ///
-/// 输入 c03 详情，输出 `(episodeId, startPositionMs)`；返回 `null` = **无可播集**
-/// （调用方据此走整页兜底态，且**不请求播放凭证**）。
+/// 输入 c03 详情，输出**第 1 集的 `episodeId`**（`episodes[]` 服务端已按集号升序）；
+/// 返回 `null` = **无可播集**（调用方据此走整页兜底态，且**不请求播放凭证**）。
 ///
-/// 规则（产品口径 2026-10）：
-/// 1. `resumeEpisodeId` 命中 `episodes[]`（数组**只含已上线集**）→ 用该集；
-///    无历史（含未登录 —— c03 不给 resume 字段）或历史集已下线 → **第 1 集从 0 开始**；
-/// 2. 命中续播集时：`resumeProgressMs / durationMs > 0.9`（**已看完**）→ **重看该集（从 0）**，
-///    否则 seek 到 `resumeProgressMs`。
-({int episodeId, int startPositionMs})? resolveAutoResumeStart(
-  DramaDetail detail,
-) {
+/// ⚠️ 起播位恒为 0：剧场 / 榜单 / 搜索 / 我的收藏四入口**不消费观看记录**
+/// （产品口径 2026-10-09）—— `resumeEpisodeId` / `resumeProgressMs` 在这里**不再被读取**。
+/// 续播只留剧详情主按钮与观看历史两个显式入口（它们带 `startPositionMs`）。
+int? resolveFirstEpisodeId(DramaDetail detail) {
   final episodes = detail.episodes;
   if (episodes.isEmpty) return null; // 剧在架但一集可播的都没有
-
-  EpisodeItem? target;
-  final resumeEpisodeId = detail.resumeEpisodeId;
-  if (resumeEpisodeId != null) {
-    for (final episode in episodes) {
-      if (episode.id == resumeEpisodeId) {
-        target = episode;
-        break;
-      }
-    }
-  }
-  // 无历史 / 历史集已不在线 → 第 1 集（服务端已按集号升序）从 0 开始
-  if (target == null) return (episodeId: episodes.first.id, startPositionMs: 0);
-
-  final progressMs = detail.resumeProgressMs ?? 0;
-  final durationMs = target.durationMs;
-  final finished =
-      durationMs > 0 && progressMs / durationMs > PlayPlayerLogic.finishedRatio;
-  return (
-    episodeId: target.id,
-    startPositionMs: (finished || progressMs <= 0) ? 0 : progressMs,
-  );
+  return episodes.first.id;
 }
