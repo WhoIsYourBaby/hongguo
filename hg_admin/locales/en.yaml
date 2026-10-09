@@ -77,6 +77,15 @@ menus:
   pureCategories: Categories
   pureTags: Tags
   pureBanners: Banners
+  pureTrade: Trade
+  pureTradeOrders: Orders
+  pureTradeOrderDetail: Order Detail
+  pureTradeStats: Revenue
+  pureTradePlans: Plans
+  pureInteraction: Comments & Reports
+  pureInteractionReports: Report Queue
+  pureInteractionComments: Comments
+  pureInteractionWords: Blocked Words
   pureHome: Home
   pureLogin: Login
   pureEmpty: Empty Page

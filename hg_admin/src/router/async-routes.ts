@@ -1,4 +1,4 @@
-import { account, audit, content, operation } from "@/router/enums";
+import { account, audit, content, interaction, operation, trade } from "@/router/enums";
 
 /**
  * 本地静态路由表 —— 菜单的**当前**来源。
@@ -300,9 +300,139 @@ const operationRouter = {
   ]
 };
 
+/**
+ * 交易管理（`b06-trade`）—— 订单查询、收入概览、套餐（**只读**）。
+ *
+ * ⚠️ **受众 `SUPER_ADMIN` + `ADMIN`**（与 `b06-trade.md` §二 的接口表一致）：
+ * - 订单 3 条 + `/stats`：ADMIN+ 只读（`order:read` / `stats:review`）
+ * - 套餐两张列表：服务端 **读 ADMIN+、写仅超管**（Lead 2026-10 裁定）
+ *
+ * ⚠️ **本页没有任何写操作** —— 订单是只读凭证（不提供退款 / 取消 / 补单），
+ * 套餐也只做只读展示 + 启停状态徽标。套餐的增改启停是超管接口，
+ * 本批**不做管理页**（要做得先补权限串 `plan:write` 的按钮级能力）。
+ *
+ * ⚠️ `roles` 写在每一个子级上（父级 meta 不进 `to.matched`，只写父级等于没写）。
+ */
+const TRADE_ROLES = ["SUPER_ADMIN", "ADMIN"];
+
+const tradeRouter = {
+  path: "/trade",
+  redirect: "/trade/orders",
+  meta: {
+    icon: "ri:exchange-dollar-line",
+    title: "menus.pureTrade",
+    rank: trade,
+    roles: TRADE_ROLES
+  },
+  children: [
+    {
+      path: "/trade/orders",
+      component: "trade/orders/index",
+      name: "TradeOrders",
+      meta: {
+        icon: "ri:bill-line",
+        title: "menus.pureTradeOrders",
+        roles: TRADE_ROLES
+      }
+    },
+    {
+      path: "/trade/orders/:orderNo",
+      component: "trade/orders/detail",
+      name: "TradeOrderDetail",
+      meta: {
+        title: "menus.pureTradeOrderDetail",
+        // 隐藏路由：必须从列表点进来，离开 `:orderNo` 没有意义
+        showLink: false,
+        // 同剧集页：列表按路由 `name` 缓存，同一 name 配不同 `:orderNo` 会互相污染
+        keepAlive: false,
+        // 高亮父菜单，否则进来后左侧没有任何选中项
+        activePath: "/trade/orders",
+        roles: TRADE_ROLES
+      }
+    },
+    {
+      path: "/trade/stats",
+      component: "trade/stats/index",
+      name: "TradeStats",
+      meta: {
+        icon: "ri:line-chart-line",
+        title: "menus.pureTradeStats",
+        roles: TRADE_ROLES
+      }
+    },
+    {
+      path: "/trade/plans",
+      component: "trade/plans/index",
+      name: "TradePlans",
+      meta: {
+        icon: "ri:vip-crown-line",
+        title: "menus.pureTradePlans",
+        roles: TRADE_ROLES
+      }
+    }
+  ]
+};
+
+/**
+ * 评论与举报（`b07-interaction`）—— 评论管理、举报队列处置、屏蔽词库。
+ *
+ * ⚠️ **受众 `SUPER_ADMIN` + `ADMIN`**（服务端本模块 8 条路由都是这两个角色，
+ * 权限串是 `interaction:manage`）。
+ *
+ * ⚠️ 有一项**仅超管**的能力藏在举报处置里：`OFFLINE_DRAMA`（下架整部剧）——
+ * 按钮级用 `CAP.reportOfflineDrama`（`content:offline`）单独藏，
+ * 而不是把整页对 ADMIN 藏掉。
+ */
+const INTERACTION_ROLES = ["SUPER_ADMIN", "ADMIN"];
+
+const interactionRouter = {
+  path: "/interaction",
+  redirect: "/interaction/reports",
+  meta: {
+    icon: "ri:chat-poll-line",
+    title: "menus.pureInteraction",
+    rank: interaction,
+    roles: INTERACTION_ROLES
+  },
+  children: [
+    {
+      path: "/interaction/reports",
+      component: "interaction/reports/index",
+      name: "InteractionReports",
+      meta: {
+        icon: "ri:flag-2-line",
+        title: "menus.pureInteractionReports",
+        roles: INTERACTION_ROLES
+      }
+    },
+    {
+      path: "/interaction/comments",
+      component: "interaction/comments/index",
+      name: "InteractionComments",
+      meta: {
+        icon: "ri:chat-3-line",
+        title: "menus.pureInteractionComments",
+        roles: INTERACTION_ROLES
+      }
+    },
+    {
+      path: "/interaction/words",
+      component: "interaction/words/index",
+      name: "InteractionWords",
+      meta: {
+        icon: "ri:filter-3-line",
+        title: "menus.pureInteractionWords",
+        roles: INTERACTION_ROLES
+      }
+    }
+  ]
+};
+
 export const localAsyncRoutes = [
   accountRouter,
   contentRouter,
   auditRouter,
-  operationRouter
+  operationRouter,
+  tradeRouter,
+  interactionRouter
 ];

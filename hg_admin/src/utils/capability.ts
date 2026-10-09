@@ -108,7 +108,55 @@ export const CAP = {
 
   categoryWrite: { perms: ["category:write"] },
   tagWrite: { perms: ["tag:write"] },
-  bannerWrite: { perms: ["banner:write"] }
+  bannerWrite: { perms: ["banner:write"] },
+
+  // ────────────────────────── b06 交易管理 ──────────────────────────
+  //
+  // 服务端 `admin-trade-order.controller.ts` 是类级
+  // `@RequireRole(SUPER_ADMIN, ADMIN)`，对应权限串 `order:read` / `stats:review`
+  // （两者都在 ADMIN 的权限数组里）。
+
+  /** 订单三个查询（`/vip-orders`、`/coin-orders`、`/orders/:orderNo`） */
+  tradeOrders: { perms: ["order:read"] },
+  /** 收入概览（`/stats`） */
+  tradeStats: { perms: ["stats:review"] },
+
+  /**
+   * 套餐与档位的**读**（`GET /vip-plans`、`GET /coin-plans`）。
+   *
+   * ⚠️ **逃生口**：服务端这两条是逐方法标注的
+   * `@RequireRole(SUPER_ADMIN, ADMIN)`（Lead 2026-10 裁定：读给 ADMIN+、写仅超管），
+   * 而 `permissions.ts` 里**没有「读套餐」的权限串** —— `plan:write` 是**写**、
+   * 且仅超管通过通配符获得。**不要借用 `plan:write`**：那会让 ADMIN
+   * 连写按钮一起看见，而服务端会拒（`20102`）。
+   */
+  tradePlans: { roles: ["SUPER_ADMIN", "ADMIN"] },
+
+  /**
+   * 套餐与档位的**写**（新增 / 编辑 / 启停，5 条）。
+   * 服务端仅 `SUPER_ADMIN`，权限串 `plan:write`。本批没有管理页，
+   * 但能力项先登记好，将来做编辑页直接可用。
+   */
+  tradePlanWrite: { perms: ["plan:write"] },
+
+  // ────────────────────────── b07 评论与举报 ──────────────────────────
+  //
+  // 服务端本模块 8 条路由都是 `@RequireRole(SUPER_ADMIN, ADMIN)`，
+  // 对应权限串 `interaction:manage`（在 ADMIN 的权限数组里）。
+  // b07 **没有更细的权限串**，所以本页不再拆细项。
+
+  /** 评论管理 + 举报处置 + 屏蔽词库（本模块统一能力） */
+  interactionManage: { perms: ["interaction:manage"] },
+
+  /**
+   * ⚠️ 举报处置里的「**下架整部剧**」（`OFFLINE_DRAMA`）—— **仅超管**。
+   *
+   * 依据：`b07-interaction.md` §5.4 的权限段 + `permissions.ts` 的
+   * `content:offline`（超管专属，与 b03 的上下架同一个能力）。
+   * **不要借用 `interaction:manage`** —— ADMIN 有这个串，
+   * 借了就会显示一个点了必 `20102` 的动作。
+   */
+  reportOfflineDrama: { perms: ["content:offline"] }
 } as const;
 
 export type CapKey = keyof typeof CAP;

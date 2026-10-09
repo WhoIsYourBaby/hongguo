@@ -80,6 +80,17 @@ menus:
   pureCategories: 分类管理
   pureTags: 标签管理
   pureBanners: 运营位
+  # ── b06 交易管理（仅 SUPER_ADMIN + ADMIN 可见）──
+  pureTrade: 交易管理
+  pureTradeOrders: 订单查询
+  pureTradeOrderDetail: 订单详情
+  pureTradeStats: 收入概览
+  pureTradePlans: 套餐与档位
+  # ── b07 评论与举报（仅 SUPER_ADMIN + ADMIN 可见）──
+  pureInteraction: 评论与举报
+  pureInteractionReports: 举报队列
+  pureInteractionComments: 评论管理
+  pureInteractionWords: 屏蔽词库
   pureHome: 首页
   pureLogin: 登录
   pureEmpty: 无Layout页

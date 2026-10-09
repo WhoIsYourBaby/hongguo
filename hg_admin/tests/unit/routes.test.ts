@@ -64,18 +64,21 @@ function collectLeaves(
 const leaves = collectLeaves(localAsyncRoutes as RouteRecordRaw[]);
 
 describe("路由表：roles 必须写在每个叶子路由上", () => {
-  it("顶层恰好是四个业务模块（演示模块已归档，不得回到这张表）", () => {
+  it("顶层恰好是六个业务模块（演示模块已归档，不得回到这张表）", () => {
     // ⚠️ 这条不是凑数：如果哪天 `localAsyncRoutes` 改名或改成默认导出，
     //    `collectLeaves` 会**当场抛错**（整个文件 FAIL，不会静默空过）；
     //    如果它被清空或掺进演示模块，这条精确断言会立刻红。
     //    2026-10-02 起改为精确断言：演示模块（system/monitor/permission/
     //    frame/tabs）已归档到 `src/router/demo/async-routes.ts`（见那里的 README），
-    //    这张表只允许有四个业务模块。
+    //    这张表只允许有业务模块。
+    //    2026-10-09 新增 `/trade`（b06）与 `/interaction`（b07）。
     expect((localAsyncRoutes as RouteRecordRaw[]).map(r => r.path)).toEqual([
       "/account",
       "/content",
       "/audit",
-      "/operation"
+      "/operation",
+      "/trade",
+      "/interaction"
     ]);
   });
 
