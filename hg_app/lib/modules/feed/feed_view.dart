@@ -638,7 +638,8 @@ class _FeedStage extends StatelessWidget {
           Center(
             // 付费墙 = **公共提醒卡**（`core/widgets/paywall/paywall_notice.dart`）：
             // 与播放页共用同一份实现与文案口径；key 前缀 `feed-paywall` 保持不变，
-            // 既有测试断点（`feed-paywall-notice/-unlock/-recharge`）不漂。
+            // 既有测试断点（`feed-paywall-notice` / `-unlock`，以及凭证没带 `paywall` 时
+            // 兜底的那枚 `-recharge`）不漂。
             //
             // ⚠️ 卡片只占中间一块（**不铺吃掉点击的遮罩**）：上滑换剧与画面点击照旧透过 ——
             //    「不解锁也还有别的出路」是播放页与推荐流的同一口径。

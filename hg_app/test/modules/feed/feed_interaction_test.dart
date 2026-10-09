@@ -466,7 +466,8 @@ void main() {
 
       expect(find.byKey(const Key('feed-paywall-notice')), findsOneWidget);
       expect(find.byKey(const Key('feed-paywall-unlock')), findsOneWidget);
-      expect(find.byKey(const Key('feed-paywall-recharge')), findsOneWidget);
+      // 动作行最多两枚：充值引导挂在 `-unlock` 上，没有独立的 `-recharge`
+      expect(find.byKey(const Key('feed-paywall-recharge')), findsNothing);
       expect(find.textContaining('后续批次'), findsNothing);
     });
   });

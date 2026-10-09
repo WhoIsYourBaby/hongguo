@@ -105,7 +105,7 @@ page_structure:
     purpose: "付费闸门"
     visibility: "当前集 canPlay 为 false"
     required_content: ["由 play_paywall_sheet 规格定义"]
-    required_actions: ["金币解锁", "开通会员", "去充值"]
+    required_actions: ["金币解锁（余额不足时**同一枚**按钮文案变「去充值」，动作切到充值）", "开通会员"]
   - id: "end_state"
     purpose: "内容到底"
     visibility: "hasMore 为 false 且已滑到最后一条"

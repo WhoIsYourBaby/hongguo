@@ -30,6 +30,13 @@ import '../../theme/yemei_typography.dart';
 /// `-processing` / `-limit`），调用方传自己的前缀即可保住既有测试断点
 /// （播放页 `play-paywall`、推荐流 `feed-paywall`）。
 ///
+/// ⚠️ **动作行最多两枚按钮**：`-vip`（开通会员）+ `-unlock`（金币动作 ——
+/// 余额 ≥ 价格时是「N 金币解锁」，余额不足时**同一枚**文案变「去充值」、动作切到充值）。
+/// 余额不足时**不再另挂一枚** `-recharge`：那会与 `-unlock` 撞成两枚文案与动作
+/// 完全相同的「去充值」（2026-10 修正，规格见 `specs/play_paywall_sheet.yaml` 的 `states.initial`）。
+/// `-recharge` 只在 **`paywall == null`** 时出现 —— 那时价格与解锁都拿不到，
+/// 它是卡片唯一的去向按钮（对应本类 `paywall` 字段文档的「只保留标题与去向按钮」）。
+///
 /// ## 调用方负责「不吃掉别人的点击」
 /// 卡片自己只管自身区域。压暗层 / 遮罩**必须由调用方**用 `IgnorePointer` 包住 ——
 /// 播放页的右侧互动栏（选集 / 收藏 / 评论 / 点赞）与返回键在付费墙期间**必须仍可点**，
@@ -138,7 +145,7 @@ class PaywallNotice extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             // ⚠️ **信息区可滚、动作区常驻**：内容的滚动上限由外层 `-limit`（66% 屏高）决定，
-            //    但动作行（金币解锁 / 去充值）与唯一出口「暂不解锁」放在滚动区**之外** ——
+            //    但动作行（开通会员 / 金币动作）与唯一出口「暂不解锁」放在滚动区**之外** ——
             //    否则内容一超限，唯一的关闭出口要先滚动才看得见（旧贴底面板把 X 放在固定头部，
             //    这正是不能退化的那条）。
             Flexible(
@@ -282,9 +289,13 @@ class PaywallNotice extends StatelessWidget {
             ),
 
             const SizedBox(height: YemeiSpacing.compact),
-            // ── 动作行（常驻）：会员（主推）/ 金币解锁（次要）/ 去充值 ──
-            // ⚠️ 用 `Wrap` 而不是 `Row`：三枚按钮在窄屏 / 长文案下会溢出，
-            //    `Wrap` 自动换行；按钮本身也**不能**用 `Size.fromHeight`
+            // ── 动作行（常驻，**最多两枚**）：开通会员（主推）+ 金币动作 ──
+            // ⚠️ 金币动作**只有一枚**：余额够就是「N 金币解锁」，不够就是「去充值」。
+            //    以前这里还挂着一枚常驻的独立「去充值」，余额不足时与上面那枚撞成
+            //    两枚文案、动作、回调完全相同的按钮（2026-10 删除，规格 `states.initial`）。
+            //    只有 `paywall == null`（拿不到价格与解锁）时才由 `-recharge` 兜底唯一去向。
+            // ⚠️ 用 `Wrap` 而不是 `Row`：窄屏 / 长文案下按钮换行而不是溢出；
+            //    按钮本身也**不能**用 `Size.fromHeight`
             //    （它是无限宽，放进行内会 "BoxConstraints forces an infinite width"）。
             Wrap(
               alignment: WrapAlignment.center,
@@ -300,20 +311,23 @@ class PaywallNotice extends StatelessWidget {
                 if (p != null)
                   _PaywallAction(
                     buttonKey: Key('$keyPrefix-unlock'),
-                    // 余额不足：按钮改为充值引导（规格 `initial`），**不产生扣费**
+                    // 余额不足：**同一枚**按钮改为充值引导（规格 `initial`），**不产生扣费**
                     label: busy
-                        ? '解锁中…'
+                        ? (cannotAfford ? '处理中…' : '解锁中…')
                         : (cannotAfford ? '去充值' : '${p.priceCoin} 金币解锁'),
                     primary: true,
                     // ⚠️ **一次点击即解锁**（产品口径 2026-10：去掉二次确认）：
                     //    防重复扣费靠「`busy` 期间按钮禁用 + 服务端幂等」，不再弹确认弹层。
                     onTap: busy ? null : (cannotAfford ? onRecharge : onUnlock),
                   ),
-                _PaywallAction(
-                  buttonKey: Key('$keyPrefix-recharge'),
-                  label: '去充值',
-                  onTap: busy ? null : onRecharge,
-                ),
+                // `paywall == null`（推荐流的凭证理论上可能没带 paywall）：价格与解锁都拿不到，
+                // 这一枚是全卡**唯一**的去向按钮 —— 别顺手删掉，否则卡片会变成没有任何动作。
+                if (p == null)
+                  _PaywallAction(
+                    buttonKey: Key('$keyPrefix-recharge'),
+                    label: '去充值',
+                    onTap: busy ? null : onRecharge,
+                  ),
               ],
             ),
 

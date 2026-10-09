@@ -68,8 +68,17 @@ void main() {
     expect(find.byKey(const Key('demo-paywall-notice')), findsOneWidget);
     expect(find.byKey(const Key('demo-paywall-vip')), findsOneWidget);
     expect(find.byKey(const Key('demo-paywall-unlock')), findsOneWidget);
-    expect(find.byKey(const Key('demo-paywall-recharge')), findsOneWidget);
     expect(find.byKey(const Key('demo-paywall-not-now')), findsOneWidget);
+    // ⚠️ 动作行最多两枚：**没有独立的「去充值」按钮**，金币动作就挂在 `-unlock` 上
+    expect(find.byKey(const Key('demo-paywall-recharge')), findsNothing);
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('demo-paywall-unlock')),
+        matching: find.text('38 金币解锁'),
+      ),
+      findsOneWidget,
+      reason: '余额够（100 ≥ 38）→ 同一枚按钮显示价格，而不是「去充值」',
+    );
     // 上下文与金额都是**服务端字段**直出，客户端不改价
     expect(
       tester.widget<Text>(find.byKey(const Key('demo-paywall-context'))).data,
@@ -129,6 +138,9 @@ void main() {
     // 会员套餐为空 → 会员行与开通按钮都不出现
     expect(find.byKey(const Key('demo-paywall-vip')), findsNothing);
     expect(find.byKey(const Key('demo-paywall-vip-line')), findsNothing);
+    // ⚠️ 余额不足**不再出现两枚「去充值」**：只有金币动作那一枚（挂在 `-unlock` 上）
+    expect(find.byKey(const Key('demo-paywall-recharge')), findsNothing);
+    expect(find.text('去充值'), findsOneWidget);
 
     await tester.tap(find.byKey(const Key('demo-paywall-unlock')));
     await tester.pumpAndSettle();
@@ -244,10 +256,53 @@ void main() {
     // ① 不许出现「还差 0 金币」这种算不出来的差额
     expect(find.textContaining('还差 0 金币'), findsNothing);
     expect(find.byKey(const Key('demo-paywall-short-note')), findsOneWidget);
-    // ② 按钮与说明同源：一律走充值，不发解锁
+    // ② 动作行**两枚**：开通会员 + 去充值（后者由同一枚金币按钮承担），不重复出现
+    expect(find.byKey(const Key('demo-paywall-vip')), findsOneWidget);
+    expect(find.byKey(const Key('demo-paywall-recharge')), findsNothing);
+    expect(find.text('去充值'), findsOneWidget);
+    // ③ 按钮与说明同源：一律走充值，不发解锁
     await tester.tap(find.byKey(const Key('demo-paywall-unlock')));
     await tester.pumpAndSettle();
     expect(unlocks, 0);
     expect(recharges, 1);
+  });
+
+  testWidgets('⚠️ 余额不足 + 在途：文案是「处理中…」（动作是充值，不是解锁）', (tester) async {
+    await pumpNotice(
+      tester,
+      PaywallNotice(
+        paywall: Paywall(
+          dramaId: 4485,
+          dramaTitle: '你好少年',
+          priceCoin: 38,
+          coinBalance: 5,
+        ),
+        keyPrefix: 'demo-paywall',
+        busy: true,
+        onUnlock: () {},
+        onRecharge: () {},
+      ),
+    );
+
+    // 在途时不得 `pumpAndSettle`（进度指示是无限动画）
+    expect(find.text('处理中…'), findsOneWidget);
+    expect(find.text('解锁中…'), findsNothing);
+    expect(find.byKey(const Key('demo-paywall-recharge')), findsNothing);
+  });
+
+  testWidgets('⚠️ paywall == null：不显示价格/解锁，但保留「去充值」这唯一去向', (tester) async {
+    await pumpNotice(
+      tester,
+      PaywallNotice(keyPrefix: 'demo-paywall', onRecharge: () {}),
+    );
+
+    // 没有 paywall 就没有上下文/价格/会员/解锁
+    expect(find.byKey(const Key('demo-paywall-context')), findsNothing);
+    expect(find.byKey(const Key('demo-paywall-amount')), findsNothing);
+    expect(find.byKey(const Key('demo-paywall-vip')), findsNothing);
+    expect(find.byKey(const Key('demo-paywall-unlock')), findsNothing);
+    // ⚠️ 但卡片**不能变成没有任何动作**：此时「去充值」是唯一出口，且只有一枚
+    expect(find.byKey(const Key('demo-paywall-recharge')), findsOneWidget);
+    expect(find.text('去充值'), findsOneWidget);
   });
 }
