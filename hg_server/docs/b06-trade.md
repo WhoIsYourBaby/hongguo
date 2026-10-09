@@ -1,7 +1,7 @@
 # b06 · AdminTradeModule（toB 订单与套餐）
 
 > 前缀 `/api/admin/trade` · 目录 `src/modules/admin/trade/`
-> 订单查询：`ADMIN` 只读；**套餐配置：仅 `SUPER_ADMIN`**
+> 订单查询：`ADMIN` 只读；**套餐配置（写）：仅 `SUPER_ADMIN`**；套餐**读**：`ADMIN+`（见 §二 的裁定说明）
 
 ## 一、职责边界
 
@@ -31,7 +31,16 @@
 | POST | `/api/admin/trade/vip-plans` | **SUPER_ADMIN** | 新增套餐 |
 | PUT | `/api/admin/trade/vip-plans/:id` | **SUPER_ADMIN** | 编辑套餐 |
 | PUT | `/api/admin/trade/vip-plans/:id/status` | **SUPER_ADMIN** | 启用 / 停用 |
-| GET/POST/PUT | `/api/admin/trade/coin-plans[/:id]` | 同上 | 金币档位 |
+| GET/POST/PUT | `/api/admin/trade/coin-plans[/:id]` | 读 ADMIN+ / 写 **SUPER_ADMIN** | 金币档位 |
+
+> ⚠️ **本节的权限是「读给 ADMIN+、写仅超管」**（Lead 裁定 2026-10，消歧）：
+> 模块头写的「套餐配置：仅 `SUPER_ADMIN`」指的是**配置（写）**。
+> 依据：① 本表逐行标注 `GET … ADMIN+` 是最细粒度的契约；② `00-OVERVIEW.md` 的权限矩阵
+> 把「订单查看」（ADMIN ✅）与「套餐 / 定价配置」（ADMIN ❌）**分成两行**——「配置」= 写；
+> ③ 后台交易页面向运营 / 财务（ADMIN），套餐列表只读必须可见。
+>
+> **管理端套餐列表不带 `status` 时返回全部（含 `DISABLED`）** —— 否则停用过的套餐
+> 无法在后台重新启用。「只返回启用项」是 **C 端**口径（`GET /api/user/trade/vip-plans`）。
 
 ```jsonc
 // GET /vip-orders?status=PAID&payChannel=MOCK&startDate=&endDate=&page=1
@@ -106,7 +115,7 @@ await prisma.vipPlan.update({ where: { id }, data: { status: 'DISABLED' } });
 | `payChannel` | MVP 全是 `MOCK` |
 | `orderNo` | 精确查询（客诉时最常用） |
 | `userKeyword` | 按用户名/昵称搜 |
-| `startDate` / `endDate` | 按 `createdAt` 区间 |
+| **`startDate` / `endDate`** | 按 `createdAt` 区间。**`endDate` 只给日期（`2026-09-30`）时按「含当天」补到当日 23:59:59.999** —— 否则「筛 9/30 查出 0 单」会让对账极难自查 |
 
 **mock 期间务必支持按 `payChannel` 筛选** —— 接真支付后，
 需要能一键排除掉所有 mock 订单来核对真实收入。
@@ -126,6 +135,16 @@ coinConsumed     = SUM(-change) FROM coin_ledger WHERE type='UNLOCK' AND created
 
 `coinConsumed` 要从 **`coin_ledger`** 统计，不要从 `episode_unlock` 统计——
 `episode_unlock` 只记金币解锁，但 `coin_ledger` 才是一切金币变动的唯一真相。
+
+`arpu` 的口径在 §二 的示例里**算不出来**（`380000 / 50 = 7600`，示例写 `6333`）——
+那组数字是示意值，不是可复算的口径。**唯一定义（2026-10 裁定）**：
+
+```
+arpu = (vipRevenueCents + coinRevenueCents) / 区间内「去重付费用户数」
+       分母 = 两张订单表 PAID 单的 userId 并集大小；分母为 0 → arpu = 0
+```
+
+即「区间总收入 ÷ 区间**去重**付费用户数」，向下取整，单位仍是**分**。前端除以 100 展示。
 
 ### 5.5 收入统计不要实时聚合大表
 
@@ -148,7 +167,7 @@ MVP 数据量小，直接 `SUM` 没问题。数据涨起来后（订单十万级
 | 码 | 含义 |
 |---|---|
 | `21301` | 套餐不存在 |
-| `21302` | 该套餐已有订单，无法删除（请改为停用） |
+| `21302` | 该套餐已有订单，无法删除（请改为停用）。**⚠️ 保留定义、当前不可达**：接口清单里**没有**套餐 DELETE 路由（只能停用，见 5.1），`DELETE /vip-plans/:id` 是 404 + `10002`。码位不回收，留给「将来若真的开删除」 |
 | `21303` | 订单不存在 |
 | `21304` | 套餐价格不能为负 |
 | `21305` | 套餐天数必须大于 0 |
@@ -157,12 +176,12 @@ MVP 数据量小，直接 `SUM` 没问题。数据涨起来后（订单十万级
 
 - [ ] 订单列表可按 `status` / `payChannel` / 日期区间 / 订单号筛选
 - [ ] 订单详情展示下单时的**快照**价格与天数（改套餐后不变）
-- [ ] 删除有订单引用的套餐返回 `21302`
-- [ ] 停用套餐后，C 端 `GET /vip-plans` 不再返回它，老订单不受影响
+- [ ] **套餐没有删除路由**：`DELETE /vip-plans/:id` → 404 + `10002`（`21302` 因此不可达，见 §六）
+- [ ] 停用套餐后，C 端 `GET /vip-plans` 不再返回它，老订单不受影响；**管理端列表不带 `status` 时仍能看到它并能重新启用**
 - [ ] 改套餐价格后，新订单用新价，老订单仍显示旧价
 - [ ] `/stats` 的 `vipRevenueCents` 与手工 `SUM` 结果一致
 - [ ] `/stats` 按 `paidAt` 统计，而非 `createdAt`
-- [ ] 用 `ADMIN` 角色新增套餐返回 `20102`；查询订单返回 200
+- [ ] 用 `ADMIN` 角色新增套餐返回 `20102`；查询订单返回 200；**读两张套餐列表放行（ADMIN+）**
 - [ ] 所有金额字段均为整数（分），无浮点数
 
 ## 八、待确认
