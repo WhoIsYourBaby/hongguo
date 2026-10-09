@@ -34,7 +34,7 @@
 | [user_profile_home](user_profile_home.yaml) | 个人中心 | E1 | 8 | 7 | 匿名可进；头像用预设；`isVip` 只信服务端 |
 | [content_drama_detail](content_drama_detail.yaml) | 剧详情 | B5 | 7 | 12 | **无评论区**；选集用 `episodes` 数组；`totalEpisodes` 仅供参考 |
 | [play_episode_picker](play_episode_picker.yaml) | 选集面板 | C2 | 6 | 6 | 集号可能不连续；锁标记只信 `canPlay` |
-| [play_player](play_player.yaml) | 播放页 | C1 | 15 | 19 | 播放列表不可缓存；凭证过期自动重签；已看完判定在客户端；**D7 配套：撞墙前轻提示**；**自动续播（只给 dramaId）五条验收 + 整页兜底态** |
+| [play_player](play_player.yaml) | 播放页 | C1 | 15 | 20 | 播放列表不可缓存；凭证过期自动重签；已看完判定在客户端；**D7 配套：撞墙前轻提示**；**自动续播（只给 dramaId）五条验收 + 整页兜底态** |
 | [play_paywall_sheet](play_paywall_sheet.yaml) | 付费墙提醒卡（播放页/推荐流**公共组件**） | C3 + C4 | 11 | 11 | 付费墙是 `code:0` 的业务状态；**D7 已定：主推会员、不做批量解锁**；**一次点击即解锁（无二次确认）** |
 | [trade_vip_plans](trade_vip_plans.yaml) | 开通会员 | C5 + C7 | 10 | 8 | mock 支付仍走完整状态机；续费是**叠加** |
 | [trade_coin_recharge](trade_coin_recharge.yaml) | 金币充值 | C6 + C7 | 9 | 8 | 到账含赠送；失败重试**复用同一订单号** |
@@ -49,7 +49,7 @@
 | [interaction_favorites](interaction_favorites.yaml) | 我的收藏 | E2 | 9 | 7 | 剧维度；下架剧不展示但**不得本地删记录** |
 | [play_watch_history](play_watch_history.yaml) | 观看历史 | E3 | 10 | 9 | 每剧一条；游标不透明；点击条目要带 `startPositionMs` |
 
-**合计：214 个页面状态 · 200 条验收标准 · 89 个待确认项（其中首版 22 份规格）。**
+**合计：214 个页面状态 · 201 条验收标准 · 88 个待确认项（其中首版 22 份规格）。**
 
 > 计数口径：`states:` / `acceptance_criteria:` / `open_questions:` 下的**列表项个数**。
 > 改规格时记得同步这两处数字（本轮核对发现此前已漂：`feed_home`、`app_splash`、`content_drama_detail` 等 5 行）。

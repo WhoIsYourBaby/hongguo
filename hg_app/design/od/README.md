@@ -66,3 +66,17 @@ Open Design 会话归纳出的**夜魅视觉令牌规格**：6 核心 + 6 扩展
 > ✅ **「6 个旧页」已更正为 5（2026-10-05 复核）**：回源项目实测
 > `28 个 html = 22 页 + yemei-pages.html + 5 个旧页`；源目录中**不存在第 6 个旧 html**。
 > 原「6 个旧页」的说法有误。
+
+## 五、对稿子的本地改动（与源项目不再逐字节一致）
+
+下面两处是**本仓库内的行为修正**，不是 Open Design 的原始产出。`MANIFEST.json` 的
+`bytes` / `sha256_16` 已按改动后的文件**同步重算**（52 条全部可校验）；除这两处外，
+其余文件仍与源项目逐字节一致。
+
+| 文件 | 改动 | 依据 |
+|---|---|---|
+| `play_player.html` | 移除「剧集结束浮层」（`#endOverlay` 及其 CSS / JS）：本集播完**不弹任何浮层**，`nextEpisodeId` 非 null 时直接连播下一集，为 null 时停在结尾（仅控制层「已看完」胶囊） | [`specs/play_player.yaml`](../../docs/specs/play_player.yaml) 的 `page_structure.episode_end` / `states.ended`（产品口径 2026-10） |
+| `yemei-pages.html` | 总览页里 `play_player` 的一句话说明同步去掉「剧集结束浮层」 | 同上 |
+
+⚠️ 冲突裁决口径不变：**视觉以本目录的 HTML 稿为准，功能与行为以 [`docs/specs/*.yaml`](../../docs/specs/00-index.md) 为准**；
+两者再冲突时**停下来上报**，不自行取舍。后续再改稿子，请照上表同样同步 `MANIFEST.json`。

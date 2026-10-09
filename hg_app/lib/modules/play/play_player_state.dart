@@ -134,10 +134,6 @@ class PlayPlayerState {
   /// D7 轻提示：连播撞到付费集**之前**给一次。
   final hintVisible = false.obs;
 
-  /// 已看完浮层 / 自动连播倒计时。
-  final endOverlayVisible = false.obs;
-  final endCountdown = 0.obs;
-
   /// 本集是否已判定看完（进度比 > 0.9，客户端判定）。
   final finished = false.obs;
 

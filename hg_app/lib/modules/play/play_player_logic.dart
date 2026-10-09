@@ -97,9 +97,6 @@ class PlayPlayerLogic extends GetxController {
   /// 进度上报间隔（`play_player`：每 5 秒一次）。
   static const int progressIntervalSeconds = 5;
 
-  /// 自动连播倒计时（设计稿 `play_player.html`：6 秒后自动播放下一集）。
-  static const int endCountdownSeconds = 6;
-
   /// D7 轻提示的提前量：距结尾还差 15 秒时给一次。
   static const int hintLeadMs = 15000;
 
@@ -147,11 +144,11 @@ class PlayPlayerLogic extends GetxController {
   /// D7 轻提示：同一集只提示一次。
   bool _hintShown = false;
 
-  /// 用户已「取消自动播放」——**本集不再自动弹回结束浮层**。
+  /// 本集的「播完 → 自动连播」是否已经触发过（一集只处理一次）。
   ///
-  /// 否则播放器停在结尾（`completed == true`）时每一秒都会把浮层弹回来，
-  /// 用户点掉一次又被弹一次。拖回进度后（不再 finished）自动复位。
-  bool _endDismissed = false;
+  /// 播放器停在结尾（`completed == true`）时 `_checkEnd` 每秒都会被调到，
+  /// 没有这道闩就会每秒重复请求一次下一集凭证。拖回未看完区间后自动复位。
+  bool _endHandled = false;
 
   /// 预取到的下一集是否可播（null = 未知 → **不提示**，宁可不提示也不误报）。
   bool? _nextCanPlay;
@@ -177,10 +174,6 @@ class PlayPlayerLogic extends GetxController {
 
   /// 引擎实例（视图渲染画面用；测试注入假实现）。
   PlaybackEngine get engine => _engine;
-
-  /// 预取到的下一集集号（结束浮层展示「即将播放 第 N 集」；未知则 null）。
-  int? get nextEpNo => _nextEpNo;
-
 
   // ══════════════════════════ 启动 / 切集 ══════════════════════════
 
@@ -378,9 +371,7 @@ class PlayPlayerLogic extends GetxController {
   }
 
   Future<void> _restartCurrent() async {
-    _endDismissed = false;
-    state.endOverlayVisible.value = false;
-    state.endCountdown.value = 0;
+    _endHandled = false;
     state.finished.value = false;
     final credential = state.credential.value;
     if (credential == null) {
@@ -398,9 +389,6 @@ class PlayPlayerLogic extends GetxController {
       await _engine.pause();
       await _reportProgress(force: true);
     } else {
-      // 在结尾浮层上按播放 → 从当前位置继续
-      state.endOverlayVisible.value = false;
-      state.endCountdown.value = 0;
       await _engine.play();
     }
     state.playback.value = _engine.snapshot;
@@ -458,19 +446,6 @@ class PlayPlayerLogic extends GetxController {
 
   /// 「稍后再说」：本集继续播，播完仍会正常进入付费墙态。
   void dismissHint() => state.hintVisible.value = false;
-
-  /// 取消自动连播（本集不再自动弹回浮层）。
-  void cancelAutoPlay() {
-    _endDismissed = true;
-    state.endOverlayVisible.value = false;
-    state.endCountdown.value = 0;
-  }
-
-  /// 「立即播放下一集」。
-  Future<void> playNextNow() => _playNext();
-
-  /// 「重看本集」。
-  Future<void> replayCurrent() => _restartCurrent();
 
   /// 「返回剧详情」。
   void backToDrama() {
@@ -952,14 +927,8 @@ class PlayPlayerLogic extends GetxController {
     // ③ D7 轻提示（一次）
     _checkPrePaywallHint(snapshot);
 
-    // ④ 已看完 / 自动连播
+    // ④ 已看完 / 自动连播（播完即切下一集：无浮层、无倒计时）
     _checkEnd(snapshot);
-
-    // ⑤ 结束浮层的自动连播倒计时：走到 0 就自动请求下一集
-    if (state.endOverlayVisible.value && state.endCountdown.value > 0) {
-      state.endCountdown.value -= 1;
-      if (state.endCountdown.value == 0) unawaited(_playNext());
-    }
   }
 
   void _checkPrePaywallHint(PlaybackSnapshot snapshot) {
@@ -976,32 +945,31 @@ class PlayPlayerLogic extends GetxController {
     }
   }
 
+  /// 完播检查：**播完直接连播下一集，全程不弹任何浮层**（产品口径 2026-10）。
+  ///
+  /// - `nextEpisodeId` 非 null → 立即重新取凭证并切过去（下一集要付费时由付费墙承接）；
+  /// - `nextEpisodeId` 为 null（已是最后一集）→ 只标记已看完，**不请求下一集**，停在结尾。
+  ///
+  /// ⚠️ 播放器停在结尾时本方法每秒都会被调到，所以用 [_endHandled] 上一道闩 ——
+  ///    没有它就会每秒重复请求一次下一集凭证（换集期间 `_reportProgress` 的 await
+  ///    跨越的那几帧尤其明显）。拖回未看完区间后自动复位。
   void _checkEnd(PlaybackSnapshot snapshot) {
     if (!snapshot.initialized) return;
     final finished = snapshot.completed || snapshot.ratio > finishedRatio;
     if (!finished) {
-      // 拖回未看完区间 → 允许下次再看完时重新提示
-      _endDismissed = false;
+      // 拖回未看完区间 → 允许下次播完时重新连播
+      _endHandled = false;
       return;
     }
     state.finished.value = true;
-    if (_endDismissed || state.endOverlayVisible.value) {
-      return;
-    }
-    state.endOverlayVisible.value = true;
-    if (state.hasNextEpisode) {
-      state.endCountdown.value = endCountdownSeconds;
-    } else {
-      // nextEpisodeId 为 null = 已看完：**不请求下一集**
-      state.endCountdown.value = 0;
-    }
+    if (_endHandled) return;
+    _endHandled = true;
+    if (state.hasNextEpisode) unawaited(_playNext());
   }
 
   Future<void> _playNext() async {
     final nextId = state.credential.value?.nextEpisodeId;
     if (nextId == null) return; // 已看完：不得再请求下一集
-    state.endOverlayVisible.value = false;
-    state.endCountdown.value = 0;
     await switchToEpisode(nextId);
   }
 
@@ -1133,8 +1101,6 @@ class PlayPlayerLogic extends GetxController {
     state.paywallEpisodeId.value = null;
     state.paywallEpNo.value = null;
     state.hintVisible.value = false;
-    state.endOverlayVisible.value = false;
-    state.endCountdown.value = 0;
     state.finished.value = false;
     state.notPlayable.value = false;
     state.notPlayableMessage.value = null;
@@ -1145,7 +1111,7 @@ class PlayPlayerLogic extends GetxController {
     //    （`blockedRetryable` 除了 `_block()` 没有任何别的写入点，最容易漏）
     _clearBlocked();
     _hintShown = false;
-    _endDismissed = false;
+    _endHandled = false;
     _nextCanPlay = null;
     _nextPaywall = null;
     _nextEpNo = null;

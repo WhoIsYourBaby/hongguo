@@ -49,8 +49,8 @@
     },
     {
       "name": "play_player.html",
-      "bytes": 67067,
-      "sha256_16": "b1b0c1c8bb52a405"
+      "bytes": 63589,
+      "sha256_16": "343e91d6497a02f6"
     },
     {
       "name": "play_episode_picker.html",
@@ -259,8 +259,8 @@
     },
     {
       "name": "yemei-pages.html",
-      "bytes": 38266,
-      "sha256_16": "4419a49a076443bf"
+      "bytes": 38296,
+      "sha256_16": "77a730df87d82b97"
     }
   ]
 }

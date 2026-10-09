@@ -496,8 +496,8 @@ class FeedLogic extends GetxController {
     }
     // ⚠️ 已经播完（或位置停在片尾）时点画面 = **重播当前集**，不是"继续播"：
     //    播放器停在结尾时 `play()` 只会原地不动（当前位置没有任何可播的帧），
-    //    表现为"点了没反应/还是结尾"。与播放页 `replayCurrent()`（`_restartCurrent` →
-    //    用 `state.credential.value` = **当前集**）同口径。
+    //    表现为"点了没反应/还是结尾"。与播放页 `_restartCurrent`
+    //    （用 `state.credential.value` = **当前集**）同口径。
     //
     // ⚠️ **必须把当前集 id 钉住传下去**：`_ensureCredential` 的重取分支会走
     //    `_resolveEpisodeId`（= `firstEpisodeId`），不传 override 就会出现

@@ -343,12 +343,8 @@ img { display:block; max-width:100%; }
 .hint { position:absolute; left:16px; right:96px; bottom:calc(126px + var(--safe-b)); z-index:7; display:grid; gap:6px; padding:12px 14px; border:1px solid var(--line); border-radius:14px; background:color-mix(in oklch, var(--raised) 94%, transparent); box-shadow:0 14px 34px var(--shade); }
 .hint-copy { color:var(--text); font-size:13px; line-height:1.45; } .hint-note { color:var(--muted); font-size:11px; line-height:1.4; }
 .hint-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:2px; } .hint-actions .btn { min-height:44px; padding-inline:14px; font-size:13px; }
-/* 结束浮层 / 系统态浮层 */
-.overlay, .sysnote { position:absolute; inset:0; z-index:8; display:grid; place-items:center; padding:24px; }
-.overlay { background:color-mix(in oklch, var(--ink) 72%, transparent); } .sysnote { background:color-mix(in oklch, var(--ink) 74%, transparent); }
-.endcard { width:100%; max-width:330px; display:grid; gap:10px; justify-items:center; text-align:center; padding:22px 20px; border:1px solid var(--line); border-radius:18px; background:var(--raised); }
-.end-eyebrow { color:var(--muted); font-size:12px; letter-spacing:.1em; } .endcard h2 { font-size:18px; letter-spacing:.03em; line-height:1.35; text-wrap:balance; }
-.end-actions { display:grid; width:100%; gap:10px; margin-top:6px; } .end-actions .btn { width:100%; }
+/* 系统态浮层（结束浮层已于 2026-10 产品口径整体移除：本集播完直接连播下一集，不弹任何浮层） */
+.sysnote { position:absolute; inset:0; z-index:8; display:grid; place-items:center; padding:24px; background:color-mix(in oklch, var(--ink) 74%, transparent); }
 .sys-card { width:100%; max-width:318px; display:grid; gap:10px; justify-items:center; text-align:center; padding:24px 20px; border:1px solid var(--line); border-radius:18px; background:var(--surface); }
 .sys-card > svg { width:30px; height:30px; fill:none; stroke:var(--silver); stroke-width:1.5; stroke-linecap:round; stroke-linejoin:round; }
 .sys-card h2 { font-size:17px; letter-spacing:.04em; } .sys-card p { max-width:26ch; color:var(--muted); font-size:13px; line-height:1.6; }
@@ -450,19 +446,6 @@ img { display:block; max-width:100%; }
           <div class="hint-actions">
             <button class="btn" type="button" id="hintOpen">查看解锁方式</button>
             <button class="btn btn-ghost" type="button" id="hintLater">稍后再说</button>
-          </div>
-        </div>
-
-        <!-- 剧集结束浮层（spec page_structure: episode_end_overlay） -->
-        <div class="overlay" id="endOverlay" data-od-id="player-end-overlay" hidden>
-          <div class="endcard" role="dialog" aria-modal="true" aria-labelledby="endTitle">
-            <p class="end-eyebrow" id="endEyebrow">本集已看完</p>
-            <h2 id="endTitle">即将播放 第 13 集</h2>
-            <p class="meta" id="endCopy">6 秒后自动播放下一集</p>
-            <div class="end-actions">
-              <button class="btn" type="button" id="endNow" data-act="next">立即播放下一集</button>
-              <button class="btn btn-ghost" type="button" id="endCancel" data-act="stay">取消自动播放</button>
-            </div>
           </div>
         </div>
 
@@ -636,8 +619,7 @@ img { display:block; max-width:100%; }
         donePill = $("donePill"), ctl = $("ctl"), ctlNote = $("ctlNote"), boot = $("boot"),
         bootText = $("bootText"), buffer = $("buffer"), hint = $("hint"), hintCopy = $("hintCopy"),
         playBtn = $("playBtn"), icoPlay = $("icoPlay"), icoPause = $("icoPause"),
-        endOverlay = $("endOverlay"), endEyebrow = $("endEyebrow"), endTitle = $("endTitle"),
-        endCopy = $("endCopy"), endNow = $("endNow"), endCancel = $("endCancel"), toastEl = $("toast");
+        toastEl = $("toast");
     var toastTimer;
     function toast(msg) {
       toastEl.textContent = msg; toastEl.classList.add("is-visible");
@@ -745,7 +727,7 @@ img { display:block; max-width:100%; }
       paint(); paintPlay(); refreshGrid();
     }
     function loadEpisode(n, auto) {
-      cur = n; pos = 0; stopEndTimer(); endOverlay.hidden = true; hint.hidden = true; playing = false; syncEp();
+      cur = n; pos = 0; hint.hidden = true; playing = false; syncEp();
       bootText.textContent = "正在重新获取播放凭证…"; boot.hidden = false;   /* 不复用缓存的播放列表 */
       window.setTimeout(function () { boot.hidden = true; if (auto) { setPlaying(true); } else { paint(); } showCtl(true); }, 700);
     }
@@ -808,50 +790,18 @@ img { display:block; max-width:100%; }
       toast("已用 " + DRAMA.coinPrice + " 金币解锁第 " + ep + " 集"); loadEpisode(ep, true);
     });
 
-    /* ── 一集结束（episode_end_overlay） ── */
-    var endTimer = null;
-    function stopEndTimer() { window.clearInterval(endTimer); window.clearTimeout(endTimer); endTimer = null; }
+    /* ── 一集结束：**不弹任何浮层**，直接连播下一集（产品口径 2026-10：结束浮层已整体移除） ── */
     function onEnded() {
       playing = false; paintPlay(); paint(); markWatched();
-      showEnd(cur < DRAMA.total ? cur + 1 : null);   /* nextEpisodeId；null 表示已看完 */
-    }
-    function showEnd(next) {
-      stopEndTimer(); endOverlay.hidden = false;
-      if (next === null) {                           /* 已看完：不再请求下一集凭证 */
-        endEyebrow.textContent = "已看完"; endTitle.textContent = "全 " + DRAMA.total + " 集已看完";
-        endCopy.textContent = "没有更多剧集了，可以重看或返回剧详情。";
-        endNow.textContent = "重看本集"; endNow.setAttribute("data-act", "replay");
-        endCancel.textContent = "返回剧详情"; endCancel.setAttribute("data-act", "back"); return;
+      var next = cur < DRAMA.total ? cur + 1 : null;   /* nextEpisodeId；null 表示已看完 */
+      if (next === null) {   /* 已看完：不再请求下一集凭证，停在结尾（仅控制层「已看完」胶囊） */
+        note("已看完 · 全 " + DRAMA.total + " 集已看完，停在结尾"); return;
       }
-      if (isLocked(next)) {   /* 会员中途到期 / 下一集需付费：本集允许播完，下一集重新过闸门 */
-        endEyebrow.textContent = "本集已看完"; endTitle.textContent = "下一集（第 " + next + " 集）需要解锁";
-        endCopy.textContent = "不会自动扣费，选择解锁方式后继续观看。";
-        endNow.textContent = "查看解锁方式"; endNow.setAttribute("data-act", "paywall");
-        endCancel.textContent = "留在本集"; endCancel.setAttribute("data-act", "stay"); return;
+      if (isLocked(next)) {   /* 会员中途到期 / 下一集需付费：本集允许播完，切过去时被闸门拦成付费墙 */
+        openPaywall(next); return;
       }
-      endEyebrow.textContent = "本集已看完"; endTitle.textContent = "即将播放 第 " + next + " 集";
-      endNow.textContent = "立即播放下一集"; endNow.setAttribute("data-act", "next");
-      endCancel.textContent = "取消自动播放"; endCancel.setAttribute("data-act", "stay");
-      var left = 6;
-      endCopy.textContent = left + " 秒后自动播放下一集";
-      endTimer = window.setInterval(function () {
-        left -= 1;
-        if (left <= 0) { stopEndTimer(); loadEpisode(next, true); return; }
-        endCopy.textContent = left + " 秒后自动播放下一集";
-      }, 1000);
+      loadEpisode(next, true);   /* 无需倒计时、无需用户确认：播完即切 */
     }
-    endNow.addEventListener("click", function () {
-      var act = endNow.getAttribute("data-act");
-      if (act === "replay") { endOverlay.hidden = true; pos = 0; paint(); setPlaying(true); return; }
-      if (act === "next") { endOverlay.hidden = true; loadEpisode(cur + 1, true); return; }
-      if (act === "paywall") { endOverlay.hidden = true; openPaywall(cur + 1); }
-    });
-    endCancel.addEventListener("click", function () {
-      stopEndTimer(); endOverlay.hidden = true;
-      if (endCancel.getAttribute("data-act") === "back") { toast("返回剧详情"); return; }
-      note("已看完 · 已停止请求下一集");   /* 选择后停在本集的「已看完」态 */
-      donePill.hidden = false;
-    });
 
     /* ── 系统态（凭证过期 / 20802 / 20801 / 网络） ── */
     function showToken() {

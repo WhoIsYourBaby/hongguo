@@ -8,7 +8,8 @@
 //   ① 付费墙是 `code:0` 的业务状态 → 渲染**公共提醒卡**、**不初始化播放器**、不弹错误 toast；
 //   ② 5 秒进度上报 + 暂停/退出补报 + 未登录不上报；
 //   ③ D7：连播撞墙**之前**给一次轻提示，且**只给一次**、不自动扣费；
-//   ④ 连播：`nextEpisodeId == null` 时**不请求下一集**；
+//   ④ 连播：`nextEpisodeId == null` 时**不请求下一集**；结束浮层已整体移除（2026-10 产品口径），
+//      播完直接连播下一集，不弹任何「本集已看完」弹窗；
 //   ⑤ 凭证过期 → 销毁重建 controller 并 seek 回原进度续播；
 //   ⑥ seek 触发的重新拉播放列表被闸门拦下 → **付费墙**，不是崩溃/黑屏；
 //   ⑦ 20801 / 20802 的两种语义不同的错误态；
@@ -529,7 +530,7 @@ void main() {
     expect(engine.unloadCalls, 0);
   });
 
-  testWidgets('⚠️ 连播：进度 > 0.9 出现结束浮层，倒计时后自动播放下一集', (tester) async {
+  testWidgets('⚠️ 连播：本集播完**不弹任何浮层**，直接自动播放下一集', (tester) async {
     final engine = FakePlaybackEngine();
     final api = FakePlayApi(
       onCredential: (id) async => ok(
@@ -546,21 +547,23 @@ void main() {
     engine.emitCompleted();
     await tester.pump(const Duration(seconds: 1));
 
-    expect(find.byKey(const Key('play-end-overlay')), findsOneWidget);
-    expect(find.byKey(const Key('play-end-play-next')), findsOneWidget);
-    expect(find.textContaining('秒后自动播放下一集'), findsOneWidget);
+    // 产品口径 2026-10：**结束浮层整体移除** —— 播完不再有任何「本集已看完」弹窗
+    expect(find.byKey(const Key('play-end-overlay')), findsNothing);
+    expect(find.text('本集已看完'), findsNothing);
+    expect(find.text('已经是最后一集'), findsNothing);
 
-    // 倒计时走完 → 自动请求下一集凭证并播放
-    await tester.pump(const Duration(seconds: 7));
+    // 不需要倒计时也不再需要用户确认：播放器已换到下一集（控制层集号随之更新）
+    await tester.pump();
     await tester.pump();
     await tester.pump();
     await tester.pump();
 
     expect(engine.loadedUrls.length, 2);
     expect(engine.loadedUrls[1], contains('/playlist/7280'));
+    expect(find.text('第 2 集'), findsOneWidget);
   });
 
-  testWidgets('⚠️ `nextEpisodeId == null`：展示已看完，**不请求下一集**', (tester) async {
+  testWidgets('⚠️ `nextEpisodeId == null`：不弹浮层、不请求下一集，停在结尾', (tester) async {
     final engine = FakePlaybackEngine();
     final api = FakePlayApi(
       onCredential: (_) async => ok(credentialFixture(nextEpisodeId: null)),
@@ -570,9 +573,10 @@ void main() {
     engine.emitCompleted();
     await tester.pump(const Duration(seconds: 1));
 
-    expect(find.byKey(const Key('play-end-overlay')), findsOneWidget);
-    expect(find.text('已经是最后一集'), findsOneWidget);
-    expect(find.byKey(const Key('play-end-replay')), findsOneWidget);
+    expect(find.byKey(const Key('play-end-overlay')), findsNothing);
+    expect(find.text('本集已看完'), findsNothing);
+    // 「已看完」只用控制层里那颗胶囊表达（打在集号行上），不打断画面
+    expect(find.byKey(const Key('play-finished-pill')), findsOneWidget);
 
     await tester.pump(const Duration(seconds: 8));
     await tester.pump();
@@ -580,19 +584,48 @@ void main() {
     expect(engine.loadedUrls.length, 1);
   });
 
-  testWidgets('取消自动播放：浮层收起且不切换集', (tester) async {
+  testWidgets('⚠️ 连播闩：进度上报在途时定时器仍在跳，也只切一次下一集', (tester) async {
+    // 换集要先把最终进度上报出去（`switchToEpisode` 的第一句就是 `await _reportProgress`）。
+    // 那次 await 期间 ticker **还没停**，而引擎快照仍是「已播完」——没有 `_endHandled` 闩的话，
+    // 这几帧会各发一次下一集凭证请求（真机上是每秒一次重复请求，测试里表现为重复的 7280）。
     final engine = FakePlaybackEngine();
-    final api = FakePlayApi();
+    final reportGate = Completer<void>();
+    final api = FakePlayApi(
+      onCredential: (id) async => ok(
+        credentialFixture(
+          episodeId: id,
+          epNo: id == 7279 ? 1 : 2,
+          playUrl: 'http://api.test/playlist/$id?token=t',
+          nextEpisodeId: id == 7279 ? 7280 : null,
+        ),
+      ),
+      onReportProgress: (_) async {
+        await reportGate.future;
+        return ok(const OkResult(ok: true));
+      },
+    );
 
     await pumpPlayer(tester, playApi: api, engine: engine, loggedIn: true);
     engine.emitCompleted();
     await tester.pump(const Duration(seconds: 1));
-    await tester.tap(find.byKey(const Key('play-end-cancel')));
-    await tester.pump(const Duration(seconds: 8));
-    await tester.pump();
 
-    expect(find.byKey(const Key('play-end-overlay')), findsNothing);
+    // 上报挂在途：接下来 5 秒 ticker 会照常每秒进 `_checkEnd`
+    await tester.pump(const Duration(seconds: 5));
+    expect(
+      api.credentialCalls,
+      [7279, 7280],
+      reason: '只允许「起播 7279」+「D7 预取下一集 7280」两次，不得重复请求下一集',
+    );
     expect(engine.loadedUrls.length, 1);
+
+    // 放行上报 → 连播正常走完，仍然只切一次
+    reportGate.complete();
+    await tester.pump();
+    await tester.pump();
+    await tester.pump();
+    expect(api.credentialCalls, [7279, 7280, 7280]);
+    expect(engine.loadedUrls.length, 2);
+    expect(engine.loadedUrls[1], contains('/playlist/7280'));
   });
 
   testWidgets('⚠️ 凭证过期：自动重签并**从当前进度续播**（销毁重建 + seek）', (tester) async {

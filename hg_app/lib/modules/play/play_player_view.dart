@@ -21,7 +21,7 @@ import 'play_player_state.dart';
 /// ## 结构（从后到前 = Stack 子节点顺序）
 /// 全屏画面（引擎提供）→ 上下 scrim → 点击区 → 加载/缓冲指示 → **付费墙压暗层**
 /// → 右侧互动栏 → 控制层（返回 / 剧名 / 集号 / 进度条 / 播放暂停）→ D7 轻提示
-/// → 一集结束浮层 → 错误态浮层 → **付费墙提醒卡** → 选集面板 → 互动登录拦截。
+/// → 错误态浮层 → **付费墙提醒卡** → 选集面板 → 互动登录拦截。
 ///
 /// ⚠️ 压暗层排在互动栏 / 控制层**之前**是硬要求，见 `build` 里那段注释：
 ///    压暗只负责"压画面"，不许把别的出路压到看不见。
@@ -198,7 +198,7 @@ class _PlayPlayerViewState extends State<PlayPlayerView>
             //    z 序用例钉住「压暗层 < rail/控制层 < 卡片」这个顺序。
             //    它同时排在卡片之前：卡片照旧浮在最上层。
             //    排在它下面的只有画面 / 上下 scrim / 点击区 / boot / 缓冲；其余整页模态态
-            //    （D7 轻提示 / 结束浮层 / 系统错误卡）与付费墙**互斥**（`_resetPerEpisode()`
+            //    （D7 轻提示 / 系统错误卡）与付费墙**互斥**（`_resetPerEpisode()`
             //    会清干净，`openHintUnlock()` 也先关提示再弹墙），不参与这个叠放关系。
             if (paywall != null)
               Positioned.fill(
@@ -211,7 +211,6 @@ class _PlayPlayerViewState extends State<PlayPlayerView>
             _buildRail(state),
             if (state.controlsVisible.value) _buildControls(state),
             if (state.hintVisible.value) _buildHint(state),
-            if (state.endOverlayVisible.value) _buildEndOverlay(state),
 
             if (state.notPlayable.value) _buildGone(state),
             if (state.notReady.value) _buildProcessing(),
@@ -635,110 +634,6 @@ class _PlayPlayerViewState extends State<PlayPlayerView>
               ],
             ),
           ],
-        ),
-      ),
-    );
-  }
-
-  // ══════════════════════════ 结束浮层 ══════════════════════════
-
-  Widget _buildEndOverlay(PlayPlayerState state) {
-    final hasNext = state.hasNextEpisode;
-    return Positioned.fill(
-      key: const Key('play-end-overlay'),
-      child: ColoredBox(
-        color: const Color(0xB80B0A0E),
-        child: Center(
-          child: Container(
-            margin: const EdgeInsets.symmetric(horizontal: YemeiSpacing.lg),
-            padding: const EdgeInsets.all(YemeiSpacing.lg),
-            decoration: BoxDecoration(
-              color: YemeiColors.raised,
-              border: Border.all(color: YemeiColors.line),
-              borderRadius: BorderRadius.circular(YemeiRadius.large),
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  hasNext ? '本集已看完' : '已经是最后一集',
-                  style: Theme.of(context).textTheme.headlineSmall,
-                ),
-                const SizedBox(height: YemeiSpacing.unit),
-                if (hasNext)
-                  Text(
-                    _logic.nextEpNo == null
-                        ? '即将播放下一集'
-                        : '即将播放 第 ${_logic.nextEpNo} 集',
-                    key: const Key('play-end-next-title'),
-                    style: const TextStyle(
-                      color: YemeiColors.text,
-                      fontSize: 16,
-                    ),
-                  ),
-                const SizedBox(height: YemeiSpacing.snug),
-                Text(
-                  hasNext
-                      ? '${state.endCountdown.value} 秒后自动播放下一集'
-                      : '可以重看本集，或回到剧详情选择其他集。',
-                  key: const Key('play-end-copy'),
-                  style: const TextStyle(
-                    color: YemeiColors.muted,
-                    fontSize: 12.5,
-                    height: 1.5,
-                  ),
-                ),
-                const SizedBox(height: YemeiSpacing.md),
-                if (hasNext) ...[
-                  SizedBox(
-                    width: double.infinity,
-                    child: FilledButton(
-                      key: const Key('play-end-play-next'),
-                      onPressed: () => unawaited(_logic.playNextNow()),
-                      style: FilledButton.styleFrom(
-                        backgroundColor: YemeiColors.accent,
-                        minimumSize: const Size.fromHeight(44),
-                        shape: RoundedRectangleBorder(
-                          borderRadius:
-                              BorderRadius.circular(YemeiRadius.control),
-                        ),
-                      ),
-                      child: const Text('立即播放下一集'),
-                    ),
-                  ),
-                  const SizedBox(height: YemeiSpacing.unit),
-                  TextButton(
-                    key: const Key('play-end-cancel'),
-                    onPressed: _logic.cancelAutoPlay,
-                    child: const Text('取消自动播放'),
-                  ),
-                ] else ...[
-                  SizedBox(
-                    width: double.infinity,
-                    child: FilledButton(
-                      key: const Key('play-end-replay'),
-                      onPressed: () => unawaited(_logic.replayCurrent()),
-                      style: FilledButton.styleFrom(
-                        backgroundColor: YemeiColors.accent,
-                        minimumSize: const Size.fromHeight(44),
-                        shape: RoundedRectangleBorder(
-                          borderRadius:
-                              BorderRadius.circular(YemeiRadius.control),
-                        ),
-                      ),
-                      child: const Text('重看本集'),
-                    ),
-                  ),
-                  const SizedBox(height: YemeiSpacing.unit),
-                  TextButton(
-                    key: const Key('play-end-back'),
-                    onPressed: _logic.backToDrama,
-                    child: const Text('返回剧详情'),
-                  ),
-                ],
-              ],
-            ),
-          ),
         ),
       ),
     );

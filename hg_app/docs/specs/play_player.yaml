@@ -129,13 +129,13 @@ page_structure:
     visibility: "canPlay == false"
     required_content: ["由 play_paywall_sheet 规格定义"]
     required_actions: ["金币解锁", "开通会员", "去充值"]
-  - id: "episode_end_overlay"
+  - id: "episode_end"
     purpose: "一集结束时的去向"
     visibility: "播放到结尾或 progressMs/durationMs > 0.9"
     required_content:
-      - "nextEpisodeId 非 null：倒计时自动播放下一集 + 取消/立即播放"
-      - "nextEpisodeId 为 null：已看完提示 + 返回剧详情或重看"
-    required_actions: ["立即播放下一集", "取消自动播放", "返回"]
+      - "nextEpisodeId 非 null：**无浮层、无倒计时**，直接重新取凭证并切到下一集；下一集需要付费时由付费墙承接"
+      - "nextEpisodeId 为 null：只把本集标记成「已看完」（控制层集号行上的胶囊），停在结尾，**不请求下一集**"
+    required_actions: []
   - id: "comment_sheet"
     purpose: "集维度评论"
     visibility: "由评论入口打开"
@@ -205,8 +205,8 @@ states:
     trigger: "进度比 > 0.9 或播放器到达结尾"
     required_behavior:
       - "标记本集已看完"
-      - "nextEpisodeId 非 null 时进入 episode_end_overlay 的自动连播"
-      - "nextEpisodeId 为 null 时展示已看完并停止请求"
+      - "nextEpisodeId 非 null 时**立即自动连播下一集**（见 page_structure: episode_end）—— 不弹「本集已看完」浮层、不做倒计时、不需要用户确认（产品口径 2026-10 已移除结束浮层）"
+      - "nextEpisodeId 为 null 时只标记已看完，并**停止请求下一集**，停在结尾"
       - "⚠️ **时长取不到时不判完播**（产品决策 2026-10）：判定只认播放器给出的 `completed` / `ratio`，引擎与凭证的 `durationMs` 都为 0 时**维持「未看完」**——宁可这一小撮异常片源不自动连播，也不能让「初始化前的 0 时长」把**所有**用户误判成完播（会直接跳到结尾、不恢复续播位）。这是**上游数据缺陷**（c05 契约要求 `durationMs > 0`），客户端不改判定兜底"
   - id: "app_backgrounded"
     trigger: "应用切后台"
@@ -239,8 +239,8 @@ interactions:
     feedback: "播放器切换；必要时展示付费墙"
   - trigger: "播放到结尾"
     preconditions: ["nextEpisodeId 非 null"]
-    behavior: "倒计时后自动请求下一集凭证并播放；下一集需要付费时展示付费墙"
-    feedback: "倒计时与自动切换；付费墙提醒卡"
+    behavior: "**立即**自动请求下一集凭证并播放（无浮层、无倒计时、无二次确认）；下一集需要付费时展示付费墙"
+    feedback: "画面直接切到下一集；下一集被拦时是付费墙提醒卡"
   - trigger: "接近本集结尾且下一集需要付费"
     preconditions: ["已预取到下一集凭证且其 canPlay 为 false"]
     behavior: "展示一次轻提示（D7 配套）说明下一集需要付费，并给会员/金币解锁两个去向"
@@ -279,7 +279,8 @@ acceptance_criteria:
   - "播放中每 5 秒上报一次进度；连续上报被服务端静默丢弃时播放不受影响"
   - "拖动进度导致播放列表重新请求时，若此时已不再有权观看，则出现付费墙而不是黑屏或错误弹窗"
   - "会员在播放中途到期，当前集能播完；切到下一集时被拦"
-  - "nextEpisodeId 为 null 时不发起下一次凭证请求，展示已看完"
+  - "nextEpisodeId 为 null 时不发起下一次凭证请求，只把本集标记成已看完"
+  - "本集播完**不弹任何结束浮层/弹窗**（2026-10 产品口径）：nextEpisodeId 非 null → 直接连播下一集；为 null → 停在结尾，仅控制层集号行上的「已看完」胶囊提示"
   - "进度比 > 0.9 时被判定为看完"
   - "凭证过期后能自动重签并续播，且 playUrl 不出现在任何日志、埋点或可复制文本中"
   - "未登录时点赞/收藏先走登录，登录成功后回到本页并完成原动作"
@@ -296,7 +297,7 @@ acceptance_criteria:
 assumptions:
   - "进程内保留最近一次凭证，用于同一次的续播与重签，但不写磁盘"
   - "进度上报以播放器 tick 计时 5 秒触发，且暂停/退出时补报一次"
-  - "自动连播默认开启，倒计时时长由设计系统决定"
+  - "自动连播默认开启且**不可关闭**（2026-10 产品口径：结束浮层连同「取消自动播放」一起移除，播完立即切下一集）；不设倒计时"
   - "视频按 `contain` **完整显示**（不裁切、不拉伸，比例不符时上下留黑边）：与推荐流同口径——`VideoPlayer` 的 `Texture` 自身没有宽高比，不给 fit 会被拉满整屏（`BoxFit.fill`），必须由播放引擎显式指定"
   - "互动栏只有 收藏 / 评论 / 点赞 / 选集（2026-10 产品口径）：原第 5 颗「更多（举报）」整颗移除 —— **以本规格为准**。举报入口现在只在剧详情右上角，且是**剧维度**（`ReportTargetType.drama`），本页不再报单集"
   - "余额与价格一律以服务端为准（产品决策 2026-10）：余额不足（21001）时**不额外重取凭证/余额**，卡片改为不显示算不出来的差额（「以服务端为准」），扣费与放行永远走服务端判定"
@@ -306,4 +307,3 @@ open_questions:
   - "D5 未定：从推荐流进入时是否直接起播（决定本页是否需要剧详情作为中转）"
   - "D13 未定：手势集合是否包含双击点赞、长按倍速；**倍速后端无任何支持，纯客户端能力**"
   - "是否展示播放量/点赞数等计数（接口有 likeCount，drama 侧有 playCount，但播放页取哪个字段未定）"
-  - "影片结尾自动播放下一集的倒计时秒数与是否可关闭为默认行为，需产品确认"
