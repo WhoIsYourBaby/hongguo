@@ -14,6 +14,7 @@ import '../../core/theme/yemei_colors.dart';
 import '../../core/theme/yemei_radius.dart';
 import '../../core/theme/yemei_spacing.dart';
 import '../../core/theme/yemei_typography.dart';
+import '../../core/widgets/paywall/paywall_notice.dart';
 import '../drama_detail/drama_detail_route.dart';
 import '../interaction/comment_sheet_view.dart';
 import '../play/play_format.dart';
@@ -259,9 +260,8 @@ class _FeedViewState extends State<FeedView>
         //
         // 理由：GetX 的 `Obx` 只订阅**闭包内直接读到**的 Rx。而 `PageView.builder` 的
         // `itemBuilder` 是 **layout 阶段惰性构建**的，那时 Rx 的收集代理已失效 ——
-        // 在 itemBuilder 里读 `state.runtime[...]` / `state.expanded` / `state.synopsis`
-        // **不会建立订阅**。表现就是：状态变了但界面不刷新
-        // （实测：点「展开简介」后 `state.expanded` 已变，按钮文案却纹丝不动）。
+        // 在 itemBuilder 里读 `state.runtime[...]` / `state.synopsis[...]`
+        // **不会建立订阅**。表现就是：状态变了但界面不刷新。
         // 快照之后，这些读都发生在 Obx 闭包内，订阅正常建立。
         final stages = <_FeedStageVm>[
           for (var i = 0; i < items.length; i++)
@@ -269,13 +269,10 @@ class _FeedViewState extends State<FeedView>
               item: items[i],
               isCurrent: i == index,
               credential: state.runtime[items[i].id]?.credential,
-              epNo: state.runtime[items[i].id]?.epNo,
               itemError: state.runtime[items[i].id]?.error,
               // 简介**优先用条目自带的字段**（服务端 §5.9.1，零额外请求）；
               // `state.synopsis` 只是 `firstEpisodeId` 缺失时那次 c03 兜底的顺带产物。
               synopsis: items[i].description ?? state.synopsis[items[i].id],
-              tags: state.tags[items[i].id] ?? const <String>[],
-              expanded: state.expanded.contains(items[i].id),
               // 计数/互动态：**写接口的响应值优先**，否则用条目初值（规格 :178-180）
               likeCount: state.likeCountOf(items[i]),
               isLiked: state.isLikedOf(items[i]),
@@ -320,11 +317,8 @@ class _FeedViewState extends State<FeedView>
                     item: stage.item,
                     isCurrent: stage.isCurrent,
                     credential: stage.credential,
-                    epNo: stage.epNo,
                     itemError: stage.itemError,
                     synopsis: stage.synopsis,
-                    tags: stage.tags,
-                    expanded: stage.expanded,
                     likeCount: stage.likeCount,
                     isLiked: stage.isLiked,
                     commentCount: stage.commentCount,
@@ -340,7 +334,6 @@ class _FeedViewState extends State<FeedView>
                     player: player,
                     onTogglePlay: () => unawaited(_logic.togglePlay()),
                     onRetryItem: () => unawaited(_logic.retryItem()),
-                    onToggleDesc: () => _logic.toggleDesc(dramaId),
                     onDetail: () => _openDetail(dramaId),
                     onLike: () => _onLike(stage.item),
                     onFavorite: () => _onFavorite(stage.item),
@@ -496,11 +489,8 @@ class _FeedStageVm {
     required this.item,
     required this.isCurrent,
     required this.credential,
-    required this.epNo,
     required this.itemError,
     required this.synopsis,
-    required this.tags,
-    required this.expanded,
     required this.likeCount,
     required this.isLiked,
     required this.commentCount,
@@ -513,11 +503,8 @@ class _FeedStageVm {
   final FeedItem item;
   final bool isCurrent;
   final EpisodeCredential? credential;
-  final int? epNo;
   final String? itemError;
   final String? synopsis;
-  final List<String> tags;
-  final bool expanded;
 
   /// 互动栏的生效值（**服务端写接口的变更后值优先**，否则用条目初值）。
   final int likeCount;
@@ -539,11 +526,8 @@ class _FeedStage extends StatelessWidget {
     required this.item,
     required this.isCurrent,
     required this.credential,
-    required this.epNo,
     required this.itemError,
     required this.synopsis,
-    required this.tags,
-    required this.expanded,
     required this.likeCount,
     required this.isLiked,
     required this.commentCount,
@@ -559,7 +543,6 @@ class _FeedStage extends StatelessWidget {
     required this.player,
     required this.onTogglePlay,
     required this.onRetryItem,
-    required this.onToggleDesc,
     required this.onDetail,
     required this.onLike,
     required this.onFavorite,
@@ -573,13 +556,10 @@ class _FeedStage extends StatelessWidget {
   final FeedItem item;
   final bool isCurrent;
   final EpisodeCredential? credential;
-  final int? epNo;
   final String? itemError;
 
-  /// c04 不带简介/标签，只能从 c03 详情补；补不到就是 null / 空。
+  /// c04 不带简介，只能从 c03 详情补；补不到就是 null。
   final String? synopsis;
-  final List<String> tags;
-  final bool expanded;
   final int likeCount;
 
   /// ⚠️ 三态：`null` = 未知（未登录）→ 按未选中渲染，**不得当 false**。
@@ -595,13 +575,13 @@ class _FeedStage extends StatelessWidget {
   final String stageBadge;
 
   /// 当前集不可播时的付费墙凭证（`canPlay:false` + `paywall{}`）。
-  /// ⚠️ 完整付费面板是 **B3**（`play_paywall_sheet` 规格）的交付物，本页只给一张
-  /// **如实说明卡**（价格/余额都来自服务端），不放假按钮、也不假装能解锁。
+  /// ⚠️ 展示用的是**公共付费墙提醒卡**（`core/widgets/paywall/paywall_notice.dart`，
+  /// 规格 `play_paywall_sheet`）：价格/余额全部来自服务端，不放假按钮、也不假装能解锁。
+  /// 与播放页共用**同一个公共组件**（含「一次点击即解锁」的产品口径）。
   final EpisodeCredential? paywall;
   final FeedPlayer? player;
   final VoidCallback onTogglePlay;
   final VoidCallback onRetryItem;
-  final VoidCallback onToggleDesc;
   final VoidCallback onDetail;
   final VoidCallback onLike;
   final VoidCallback onFavorite;
@@ -656,8 +636,16 @@ class _FeedStage extends StatelessWidget {
           )
         else if (isCurrent && paywall != null)
           Center(
-            child: _PaywallNotice(
-              credential: paywall!,
+            // 付费墙 = **公共提醒卡**（`core/widgets/paywall/paywall_notice.dart`）：
+            // 与播放页共用同一份实现与文案口径；key 前缀 `feed-paywall` 保持不变，
+            // 既有测试断点（`feed-paywall-notice/-unlock/-recharge`）不漂。
+            //
+            // ⚠️ 卡片只占中间一块（**不铺吃掉点击的遮罩**）：上滑换剧与画面点击照旧透过 ——
+            //    「不解锁也还有别的出路」是播放页与推荐流的同一口径。
+            child: PaywallNotice(
+              paywall: paywall!.paywall,
+              keyPrefix: 'feed-paywall',
+              showContext: false,
               busy: paywallBusy,
               onUnlock: onPaywallUnlock,
               onVip: onPaywallVip,
@@ -686,12 +674,10 @@ class _FeedStage extends StatelessWidget {
           bottom: YemeiSpacing.unit,
           child: _FeedInfo(
             item: item,
-            credential: credential,
-            epNo: epNo,
             synopsis: synopsis,
-            tags: tags,
-            expanded: expanded,
-            onToggleDesc: onToggleDesc,
+            // 集号取**当前集凭证**的 `epNo`（剧内连播换集时快照会跟着变，见 `feed_logic` 的
+            // `_onEpisodeEnd`）—— 凭证还没到时为 null，由 `_FeedInfo` 按第 1 集兜底。
+            epNo: credential?.epNo,
             onDetail: onDetail,
           ),
         ),
@@ -859,153 +845,6 @@ class _StageScrim extends StatelessWidget {
   }
 }
 
-/// 付费墙卡（feed 的 `paywall_overlay`）。
-///
-/// 价格/余额一律来自服务端（`paywall.priceCoin` / `paywall.coinBalance`），
-/// 三个动作用**真实接口**：
-/// - **金币解锁** → `FeedLogic.unlockCurrentEpisode()`（走与播放页同一套
-///   `PlayPaywallLogic` → c07），成功后**在本条继续播放**（`continueCurrentEpisode`）；
-/// - **开通会员** → `/vip`；**去充值** → `/coins/recharge`（都带路由守卫，
-///   返回后重取凭证 —— 成了会员 c05 闸门会直接放行）。
-class _PaywallNotice extends StatelessWidget {
-  const _PaywallNotice({
-    required this.credential,
-    required this.busy,
-    required this.onUnlock,
-    required this.onVip,
-    required this.onRecharge,
-  });
-
-  final EpisodeCredential credential;
-  final bool busy;
-  final VoidCallback onUnlock;
-  final VoidCallback onVip;
-  final VoidCallback onRecharge;
-
-  @override
-  Widget build(BuildContext context) {
-    final paywall = credential.paywall;
-    return Container(
-      key: const Key('feed-paywall-notice'),
-      margin: const EdgeInsets.symmetric(horizontal: YemeiSpacing.xxl),
-      padding: const EdgeInsets.all(YemeiSpacing.lg),
-      decoration: BoxDecoration(
-        color: YemeiColors.scrim,
-        borderRadius: YemeiRadius.all(YemeiRadius.large),
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const Text(
-            '本集需解锁',
-            style: TextStyle(
-              color: YemeiColors.text,
-              fontSize: 17,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-          if (paywall != null) ...[
-            const SizedBox(height: YemeiSpacing.xs),
-            Text(
-              paywall.vipPlan == null
-                  ? '单集 ${paywall.priceCoin} 金币 · 当前余额 ${paywall.coinBalance} 金币'
-                  : '单集 ${paywall.priceCoin} 金币 · 当前余额 ${paywall.coinBalance} 金币 · '
-                        '会员 ${(paywall.vipPlan!.priceCents / 100).toStringAsFixed(2)} 元/${paywall.vipPlan!.days} 天',
-              textAlign: TextAlign.center,
-              style: const TextStyle(
-                color: YemeiColors.silver,
-                fontSize: YemeiTypography.captionSize,
-                height: 1.5,
-              ),
-            ),
-          ],
-          const SizedBox(height: YemeiSpacing.compact),
-          const Text(
-            '解锁后会在本条继续播放，不会跳走。',
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              color: YemeiColors.muted,
-              fontSize: YemeiTypography.labelSize,
-              height: 1.5,
-            ),
-          ),
-          const SizedBox(height: YemeiSpacing.md),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              if (paywall?.vipPlan != null)
-                _PaywallAction(
-                  buttonKey: const Key('feed-paywall-vip'),
-                  label: '开通会员',
-                  onTap: busy ? null : onVip,
-                ),
-              if (paywall != null) ...[
-                const SizedBox(width: YemeiSpacing.xs),
-                _PaywallAction(
-                  buttonKey: const Key('feed-paywall-unlock'),
-                  label: busy ? '解锁中…' : '${paywall.priceCoin} 金币解锁',
-                  primary: true,
-                  onTap: busy ? null : onUnlock,
-                ),
-              ],
-              const SizedBox(width: YemeiSpacing.xs),
-              _PaywallAction(
-                buttonKey: const Key('feed-paywall-recharge'),
-                label: '去充值',
-                onTap: busy ? null : onRecharge,
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// 付费卡上的小按钮。
-class _PaywallAction extends StatelessWidget {
-  const _PaywallAction({
-    required this.buttonKey,
-    required this.label,
-    required this.onTap,
-    this.primary = false,
-  });
-
-  final Key buttonKey;
-  final String label;
-  final VoidCallback? onTap;
-  final bool primary;
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      key: buttonKey,
-      onTap: onTap,
-      behavior: HitTestBehavior.opaque,
-      child: Container(
-        padding: const EdgeInsets.symmetric(
-          horizontal: YemeiSpacing.compact,
-          vertical: YemeiSpacing.xs,
-        ),
-        decoration: BoxDecoration(
-          color: primary ? YemeiColors.accent : YemeiColors.quiet,
-          borderRadius: BorderRadius.circular(YemeiRadius.control),
-          border: Border.all(
-            color: onTap == null ? YemeiColors.line : Colors.transparent,
-          ),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            color: onTap == null ? YemeiColors.muted : YemeiColors.text,
-            fontSize: YemeiTypography.labelSize,
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 /// 居中胶囊徽标（`.stage-badge`）。
 class _StageBadge extends StatelessWidget {
   const _StageBadge({required this.label, this.spinner = false});
@@ -1100,45 +939,45 @@ class _ItemErrorCard extends StatelessWidget {
   }
 }
 
-/// 信息区（`.feed-info`）：眉标 / 标题 / 简介 / 标签 / 免费集数提示 / 两个动作。
+/// 信息区（`.feed-info`）：**只有剧名 + 一行简介 +「第 N 集 / 共 M 集」**。
+///
+/// ⚠️ **产品口径（2026-10）**：眉标「夜魅独播 · 第 N 集 / 共 M 集」、分类/标签胶囊、连载状态、
+/// 「前 N 集免费」提示、以及「展开/收起简介」按钮**全部移除**；简介固定**一行**，
+/// 超出末尾以「…」截断（`TextOverflow.ellipsis`），因此不再有可展开态。
+/// 集号/免费集数这些字段仍在 `FeedItem` / 凭证契约里解析。
+///
+/// ⚠️ **产品口径（2026-10 二次收敛）**：底部那颗按钮的文案从「剧集详情」改为
+/// **「第 {当前集号} 集 / 共 {总集数} 集」**（当时口径里的「集号由播放页控制层承担」作废，
+/// 已同步 `docs/specs/feed_home.yaml` 的 `info_panel`）。**只改文案与对齐**：
+/// 它仍是**进剧详情的入口**（`onDetail`，本页通向剧详情的唯一入口），点击行为一条没动。
 class _FeedInfo extends StatelessWidget {
   const _FeedInfo({
     required this.item,
-    required this.credential,
-    required this.epNo,
     required this.synopsis,
-    required this.tags,
-    required this.expanded,
-    required this.onToggleDesc,
+    required this.epNo,
     required this.onDetail,
   });
 
   final FeedItem item;
-  final EpisodeCredential? credential;
-  final int? epNo;
   final String? synopsis;
-  final List<String> tags;
-  final bool expanded;
-  final VoidCallback onToggleDesc;
+
+  /// 当前集号（`c05` 凭证的 `epNo`）—— 剧内连播换集会更新；凭证尚未拿到 → `null`。
+  final int? epNo;
   final VoidCallback onDetail;
-
-  /// 「第 N 集 / 共 M 集」：集号优先取当前凭证（剧内连播后它会变），否则按第 1 集。
-  String get _episodeLabel {
-    final ep = epNo ?? credential?.epNo ?? 1;
-    final total = item.totalEpisodes;
-    return total > 0 ? '第 $ep 集 / 共 $total 集' : '第 $ep 集';
-  }
-
-  /// 信息区那行小字。⚠️ **推荐流不消费观看记录**（产品口径，2026-10）：续播只能由
-  /// 剧详情「继续观看」/ 观看历史显式触发，所以这里**不再显示「上次看到第 N 集，从 X% 继续」**
-  /// —— 推荐流一律从第 1 集 0 秒起播，提示改为按契约给的免费集数（真数据，不编造）。
-  String get _freeEpisodesLabel => '前 ${item.freeEpisodeCount} 集免费';
 
   @override
   Widget build(BuildContext context) {
-    final summary = item.categoryName;
     final desc = synopsis;
     final hasDesc = desc != null && desc.isNotEmpty;
+    // 「第 {当前集} 集 / 共 {总集数} 集」。
+    // - 集号优先用**当前集凭证**的 `epNo`（剧内连播到第 N 集时它是 N）；凭证还没到 →
+    //   按**第 1 集**兜底：推荐流恒从 `firstEpisodeId` 起播（`startEpisodeId`），这是事实不是编造。
+    // - `totalEpisodes` 缺失/为 0 时**不写「共 0 集」**（那是对用户撒谎），只留集号。
+    final totalEpisodes = item.totalEpisodes;
+    final currentEpNo = epNo ?? 1;
+    final episodeLabel = totalEpisodes > 0
+        ? '第 $currentEpNo 集 / 共 $totalEpisodes 集'
+        : '第 $currentEpNo 集';
     return Padding(
       // 稿子 `padding: 0 84px 0 18px`（右侧给互动栏让位）→ 收敛到 64 / 16
       padding: const EdgeInsets.only(
@@ -1152,21 +991,12 @@ class _FeedInfo extends StatelessWidget {
           // ⚠️ 信息区**纯展示的文字全部 IgnorePointer**：`RenderParagraph.hitTestSelf`
           //    为 true，文字会吃掉点击 —— 而画面点击层（② 的 `feed-stage-toggle`）在 Stack 里
           //    位于信息区**下面**，不忽略指针就会出现「点标题/简介那一带想暂停，点了没反应」
-          //    （只有屏幕正中恰好没文字的地方才有效）。两个文字按钮保持可点，故只包文字部分。
+          //    （只有屏幕正中恰好没文字的地方才有效）。文字按钮保持可点，故只包文字部分。
           IgnorePointer(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text(
-                  '夜魅独播 · $_episodeLabel',
-                  style: YemeiTypography.monoOf(
-                    fontSize: YemeiTypography.labelSize,
-                    color: YemeiColors.silver,
-                    letterSpacing: 1,
-                  ),
-                ),
-                const SizedBox(height: YemeiSpacing.xs),
                 Text(
                   item.title,
                   maxLines: 3,
@@ -1179,14 +1009,15 @@ class _FeedInfo extends StatelessWidget {
                     fontWeight: FontWeight.w600,
                   ),
                 ),
-                // 简介来自 c03 详情（c04 不带）；**拿不到就整块不显示**，不编造文案
+                // 简介来自 c03 详情（c04 不带）；**拿不到就整块不显示**，不编造文案。
+                // 产品口径：只给一行，超出以「…」结尾。
                 if (hasDesc) ...[
                   const SizedBox(height: YemeiSpacing.xs),
                   Text(
                     desc,
                     key: const Key('feed-synopsis'),
-                    maxLines: expanded ? null : 2,
-                    overflow: expanded ? null : TextOverflow.ellipsis,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
                       color: YemeiColors.silver,
                       fontSize: YemeiTypography.captionSize,
@@ -1194,111 +1025,21 @@ class _FeedInfo extends StatelessWidget {
                     ),
                   ),
                 ],
-                const SizedBox(height: YemeiSpacing.xs),
-                Wrap(
-                  spacing: YemeiSpacing.xs,
-                  runSpacing: YemeiSpacing.xs,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    if (summary != null && summary.isNotEmpty)
-                      _Tag(label: summary),
-                    for (final tag in tags) _Tag(label: tag),
-                    _StatusPill(
-                      label: item.isFinished ? '已完结' : '连载中',
-                      muted: item.isFinished,
-                    ),
-                  ],
-                ),
-                const SizedBox(height: YemeiSpacing.xs),
-                Text(
-                  _freeEpisodesLabel,
-                  style: const TextStyle(
-                    color: YemeiColors.muted,
-                    fontSize: YemeiTypography.captionSize,
-                  ),
-                ),
               ],
             ),
           ),
           const SizedBox(height: YemeiSpacing.snug),
-          Row(
-            children: [
-              // 没有简介就不放「展开简介」—— 点了没反应的按钮比缺一个按钮更糟
-              if (hasDesc) ...[
-                _GhostButton(
-                  label: expanded ? '收起简介' : '展开简介',
-                  onTap: onToggleDesc,
-                ),
-                const SizedBox(width: YemeiSpacing.snug),
-              ],
-              _GhostButton(label: '剧集详情', onTap: onDetail),
-            ],
-          ),
+          _GhostButton(label: episodeLabel, onTap: onDetail),
         ],
       ),
     );
   }
 }
 
-/// 标签胶囊（`.tag`）。
-class _Tag extends StatelessWidget {
-  const _Tag({required this.label});
-
-  final String label;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(
-        horizontal: YemeiSpacing.roomy,
-        vertical: 3,
-      ),
-      decoration: BoxDecoration(
-        border: Border.all(color: YemeiColors.line),
-        borderRadius: YemeiRadius.all(YemeiRadius.pill),
-      ),
-      child: Text(
-        label,
-        style: const TextStyle(
-          color: YemeiColors.silver,
-          fontSize: YemeiTypography.labelSize,
-        ),
-      ),
-    );
-  }
-}
-
-/// 连载状态小徽标（`.pill`）。
-class _StatusPill extends StatelessWidget {
-  const _StatusPill({required this.label, this.muted = false});
-
-  final String label;
-  final bool muted;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(
-        horizontal: YemeiSpacing.xs,
-        vertical: YemeiSpacing.hair,
-      ),
-      decoration: BoxDecoration(
-        color: YemeiColors.quiet,
-        borderRadius: YemeiRadius.all(YemeiRadius.badge),
-      ),
-      child: Text(
-        label,
-        style: TextStyle(
-          color: muted ? YemeiColors.muted : YemeiColors.silver,
-          fontSize: YemeiTypography.labelSize,
-          height: 1.5,
-        ),
-      ),
-    );
-  }
-}
-
-/// 文字按钮（`.btn-ghost`）。
+/// 文字按钮（`.btn-ghost`）：信息区底部的**集数文案 + 剧详情入口**。
+///
+/// ⚠️ **左对齐**（产品口径 2026-10）：文字与上面的剧名/简介同一条左边界 ——
+/// 去掉左右对称的内边距（原来 `horizontal: roomy` 会把它往右推 10），只留右侧安全距离。
 class _GhostButton extends StatelessWidget {
   const _GhostButton({required this.label, required this.onTap});
 
@@ -1310,11 +1051,12 @@ class _GhostButton extends StatelessWidget {
     return GestureDetector(
       onTap: onTap,
       child: Container(
-        alignment: Alignment.center,
+        alignment: Alignment.centerLeft,
         constraints: const BoxConstraints(minHeight: 36),
-        padding: const EdgeInsets.symmetric(horizontal: YemeiSpacing.roomy),
+        padding: const EdgeInsets.only(right: YemeiSpacing.roomy),
         child: Text(
           label,
+          textAlign: TextAlign.left,
           style: const TextStyle(
             color: YemeiColors.silver,
             fontSize: YemeiTypography.captionSize,

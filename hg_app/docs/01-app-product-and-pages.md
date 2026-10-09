@@ -145,7 +145,7 @@
 |---|---|---|---|---|
 | C1 | 播放页 | 全屏 HLS；点赞/收藏/评论/选集入口；进度 5 秒节流上报；凭证过期重签（**举报入口在剧详情右上角**，2026-10 口径，见 B5） | `GET /play/episodes/:id`、`/playlist/:id`、`/key/:id`、`POST /play/history` | 可选 |
 | C2 | 选集面板 | 剧集宫格，锁标记来自 `canPlay`（**不是 `isFree`**） | 复用详情/凭证返回 | 可选 |
-| C3 | 付费墙面板 | 金币解锁 / 开通 VIP 两个选项；显示 `priceCoin` 与 `coinBalance`；余额不足引导充值 | 由 c05 `paywall` 字段驱动 | 需登录 |
+| C3 | 付费墙提醒卡 | 金币解锁 / 开通 VIP 两个选项；显示 `priceCoin` 与 `coinBalance`；余额不足引导充值 | 由 c05 `paywall` 字段驱动 | 需登录 |
 | C4 | 解锁确认 | 展示价格与余额，二次确认 | `POST /trade/unlock` | ✅ |
 | C5 | VIP 购买 | 套餐（名称/天数/价格，**分**）→ 下单 → mock 支付 | `GET /trade/vip-plans`、`POST /trade/vip-orders`、`POST /trade/orders/:no/mock-pay` | ✅ |
 | C6 | 金币充值 | 档位 → 下单 → mock 支付 | `GET /trade/coin-plans`、`POST /trade/coin-orders`（+ mock-pay） | ✅ |

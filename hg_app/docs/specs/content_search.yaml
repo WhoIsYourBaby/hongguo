@@ -88,7 +88,7 @@ page_structure:
     purpose: "搜索结果"
     visibility: "已提交搜索"
     required_content: ["结果计数（total）", "剧卡片列表"]
-    required_actions: ["点击进入剧详情", "上滑加载更多", "下拉刷新"]
+    required_actions: ["点击进入播放页（自动续播）", "上滑加载更多", "下拉刷新"]
   - id: "no_result"
     purpose: "空结果"
     visibility: "total 为 0"
@@ -152,7 +152,7 @@ interactions:
 
 navigation:
   - action: "点击结果项"
-    destination: "剧详情页"
+    destination: "播放页（**自动续播**；不再进剧详情 —— 产品口径 2026-10）"
     arguments: ["dramaId"]
     return_value: "返回后保留关键词与结果、滚动位置"
   - action: "未登录进入历史"

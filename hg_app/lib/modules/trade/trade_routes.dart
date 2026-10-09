@@ -6,8 +6,9 @@ import 'package:get/get.dart';
 /// 连注释都还没有 —— 而 `lib/core/**` 是 Lead 独占写域。所以先在模块内自持一份：
 /// 字符串与未来的 `AppRoutes.*` 完全一致，登记后**调用方一行都不用改**。
 ///
-/// ⚠️ **付费墙面板不是路由**：它是播放页内的 overlay（规格 `scope.route`：
-/// 「播放页内的付费墙面板（overlay），由播放凭证响应驱动」），所以这里没有它的常量。
+/// ⚠️ **付费墙不是路由**：它是播放页/推荐流内的**提醒卡**（overlay，规格
+/// `play_paywall_sheet` 的 `scope.route`：「播放页 / 推荐流内的付费墙提醒卡」，
+/// 由播放凭证响应驱动），所以这里没有它的常量。
 const String vipPlansRoute = '/vip';
 
 const String coinRechargeRoute = '/coins/recharge';

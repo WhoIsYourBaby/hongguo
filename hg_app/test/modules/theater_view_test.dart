@@ -250,4 +250,39 @@ void main() {
     expect(api.dramaCalls.length, before);
     expect(find.text('没有更多了'), findsOneWidget);
   });
+
+  // ────────────────────────── 导航：进入播放页（自动续播） ──────────────────────────
+
+  testWidgets('⚠️ 点剧卡片 → 播放页**自动续播**（不再进剧详情，只传 dramaId）', (tester) async {
+    usePhoneSurface(tester);
+    final api = FakeContentApi(
+      onDramas: (categoryId, tagId, sort, page, pageSize) async =>
+          ok(pageOf([cardFixture(id: 4485, title: '你好少年')])),
+    );
+    Get.put<ContentApi>(api);
+    await tester.pumpWidget(
+      GetMaterialApp(
+        home: const Scaffold(body: TheaterView()),
+        getPages: [
+          GetPage(
+            name: '/play/:dramaId',
+            page: () => const Scaffold(body: Text('play-resume')),
+          ),
+          GetPage(
+            name: '/drama/:id',
+            page: () => const Scaffold(body: Text('drama-detail')),
+          ),
+        ],
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('你好少年'));
+    await tester.pumpAndSettle();
+
+    // 产品口径 2026-10：只给剧 id 走自动续播，起播集/起播位由播放页解析
+    expect(Get.currentRoute, '/play/4485');
+    expect(find.text('play-resume'), findsOneWidget);
+    expect(find.text('drama-detail'), findsNothing, reason: '不再经剧详情中转');
+  });
 }

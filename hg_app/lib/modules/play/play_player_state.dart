@@ -54,6 +54,22 @@ class PlayPlayerState {
   /// 网络异常 / 5xx 的文案（保留进度，可重试）。
   final networkError = RxnString();
 
+  // ── 自动续播的整页兜底态（仅 `/play/:dramaId` 模式）──
+  //
+  // ⚠️ 与 [notPlayable]（20801：**某一集**不可播）不是一回事 ——
+  //    这里连「该播哪一集」都还没定，所以**不请求播放凭证**。
+  //    只有「只给 dramaId 的自动续播」入口（剧场 / 榜单 / 搜索 / 我的收藏）会出现。
+
+  /// 播不了（剧不存在/已下架、剧集信息拉取失败、剧在架但没有任何可播集）。
+  final blocked = false.obs;
+
+  /// 兜底态的标题与说明（文案由 logic 按原因给，视图只渲染）。
+  final blockedTitle = RxnString();
+  final blockedMessage = RxnString();
+
+  /// 兜底态是否可重试：详情拉取失败 → 可重试；剧不存在 / 无可播集 → 不可重试。
+  final blockedRetryable = false.obs;
+
   // ── 付费墙（业务状态，不弹 toast）──
 
   /// 待展示的付费墙数据；null 表示不展示。

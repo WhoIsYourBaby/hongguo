@@ -23,7 +23,7 @@ abstract class PlayApi {
   /// 取播放凭证（**付费闸门**）。`@OptionalAuth` —— 未登录也能看免费集。
   ///
   /// ⚠️ **付费墙返回 `code:0`**，不是错误码：拿到 `canPlay:false` + `paywall{}` 时
-  /// 要渲染付费面板，**绝不弹错误 toast**。
+  /// 要渲染**付费墙提醒卡**（`core/widgets/paywall/paywall_notice.dart`），**绝不弹错误 toast**。
   /// ⚠️ 未登录时 `paywall.coinBalance` 为 `0`。
   ///
   /// ⚠️ **点赞态 / 收藏态不在本响应里**（`EpisodeCredential` 没有这两个字段，服务端

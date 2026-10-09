@@ -403,8 +403,8 @@ class FeedLogic extends GetxController {
   ///   这里顺带填的 `state.synopsis` 只是**兜底产物**，供条目没带简介时兜一下。
   /// - 上一版曾在「有续播位」时也无条件 best-effort 打一次详情，于是每条剧仍有
   ///   1 次 c03 调用 —— 那等于没省。现在只要 `firstEpisodeId` 命中就**零 c03 调用**。
-  /// - **标签只在这里能拿到**（c04 刻意不带 `tags`，规格没要求），所以有
-  ///   `firstEpisodeId` 的条目上只见分类标签，没有额外标签行。
+  /// - 详情里的 `tags` **不再落到 state**：产品口径（2026-10）已把信息区的标签胶囊、
+  ///   眉标、免费集数提示整块移除，本页只剩剧名 + 一行简介（`feed_home.yaml` 的 `info_panel`）。
   Future<int?> _loadDramaMeta(int dramaId) async {
     if (_metaLoaded.contains(dramaId)) return _firstEpisode[dramaId];
     final content = _content;
@@ -422,12 +422,9 @@ class FeedLogic extends GetxController {
       if (description != null && description.isNotEmpty) {
         state.synopsis[dramaId] = description;
       }
-      if (detail.tags.isNotEmpty) {
-        state.tags[dramaId] = detail.tags.map((tag) => tag.name).toList();
-      }
       return first;
     } catch (_) {
-      // 详情只是补充信息（首集 id / 简介 / 标签）：失败**不弹错**，由凭证那条链路决定该条成败
+      // 详情只是补充信息（首集 id / 简介）：失败**不弹错**，由凭证那条链路决定该条成败
       return null;
     }
   }
@@ -579,22 +576,14 @@ class FeedLogic extends GetxController {
     );
   }
 
-  /// 关掉付费面板：**停在这一条**（不换剧、不自动播）。
+  /// 关掉付费墙：**停在这一条**（不换剧、不自动播）。
   ///
-  /// ⚠️ 目前**没有调用方**：完整付费面板（含关闭入口）是 B3 的
-  /// `play_paywall_sheet` 交付物，feed 这张只是如实说明卡（三个动作按钮）。
-  /// 留在 API 上供 B3 接线，别当死代码删掉。
+  /// ⚠️ 目前**没有调用方**：feed 的付费墙用的是公共提醒卡（`PaywallNotice`），
+  /// 本轮没给它传 `onClose`（形态是「压在画面上的说明卡」，不是可关闭的贴底面板），
+  /// 用户靠上滑换剧离开。留在 API 上备接线，别当死代码删掉。
   void dismissPaywall() {
     state.paywall.value = null;
     state.paused.value = true;
-  }
-
-  void toggleDesc(int dramaId) {
-    if (state.expanded.contains(dramaId)) {
-      state.expanded.remove(dramaId);
-    } else {
-      state.expanded.add(dramaId);
-    }
   }
 
   // ══════════════════════════ ③b 轻互动（c06）══════════════════════════

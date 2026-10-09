@@ -9,7 +9,8 @@ import '../../core/theme/yemei_colors.dart';
 import '../../core/theme/yemei_radius.dart';
 import '../../core/theme/yemei_spacing.dart';
 import '../../core/theme/yemei_typography.dart';
-import '../drama_detail/drama_detail_route.dart';
+import '../drama_detail/drama_detail_route.dart' show routeRegistered;
+import '../play/play_route.dart';
 import 'search_logic.dart';
 import 'search_state.dart';
 
@@ -137,12 +138,19 @@ class _SearchViewState extends State<SearchView> {
     );
   }
 
+  /// 点结果行 → **播放页自动续播**（产品口径 2026-10：不再经剧详情中转）。
+  ///
+  /// 只传 `dramaId`（`/play/:dramaId`）—— 起播集与起播位由播放页用 c03 详情的
+  /// `resumeEpisodeId` / `resumeProgressMs` 解析，本页**不查、也不传**观看记录。
   void _openDrama(int dramaId) {
-    if (routeRegistered(dramaDetailRoute)) {
-      Get.toNamed(dramaDetailPath(dramaId));
+    if (playPatternRegistered(playResumePattern)) {
+      Get.toNamed(
+        playResumePath(dramaId),
+        arguments: <String, dynamic>{'dramaId': dramaId},
+      );
       return;
     }
-    Get.snackbar('稍后可用', '剧详情页即将上线', snackPosition: SnackPosition.BOTTOM);
+    Get.snackbar('稍后可用', '播放页即将上线', snackPosition: SnackPosition.BOTTOM);
   }
 
   /// 未登录时用户**主动点**才跳登录（规格 `navigation`：不在本页阻塞）。

@@ -158,7 +158,9 @@ class PlayHistoryLogic extends GetxController {
 
   /// 点击条目：进播放页并从 `progressMs` 续播；返回后刷新进度。
   Future<void> openItem(PlayHistoryItem item) async {
-    if (!playRouteRegistered(playRoutePrefix)) {
+    // ⚠️ 本页跳的是**带集**模式，就查带集模式的登记（前缀判定在
+    //    「只登记了自动续播模式」时会误放行 → 实际落 `/notfound`）
+    if (!playPatternRegistered(playRoutePattern)) {
       Get.snackbar('提示', '播放页（B2 批次）尚未接入');
       return;
     }

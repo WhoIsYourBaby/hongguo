@@ -342,4 +342,44 @@ void main() {
     expect(api.clearCalls, 1);
     expect(find.byKey(const Key('search-history-block')), findsNothing);
   });
+
+  // ────────────────────────── 导航：进入播放页（自动续播） ──────────────────────────
+
+  testWidgets('⚠️ 点结果行 → 播放页**自动续播**（不再进剧详情）', (tester) async {
+    usePhoneSurface(tester);
+    final api = FakeSearchApi(
+      onSearch: (q, page, pageSize) async =>
+          ok(pageOf([cardFixture(id: 4485, title: '你好少年')])),
+    );
+    Get.put<SearchApi>(api);
+    await tester.pumpWidget(
+      GetMaterialApp(
+        home: const SearchView(),
+        getPages: [
+          GetPage(
+            name: '/play/:dramaId',
+            page: () => const Scaffold(body: Text('play-resume')),
+          ),
+          GetPage(
+            name: '/drama/:id',
+            page: () => const Scaffold(body: Text('drama-detail')),
+          ),
+        ],
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byKey(const Key('search-input')), '你好');
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('search-submit')));
+    await tester.pump();
+    await tester.pump();
+
+    await tester.tap(find.byKey(const Key('search-result-4485')));
+    await tester.pumpAndSettle();
+
+    expect(Get.currentRoute, '/play/4485');
+    expect(find.text('play-resume'), findsOneWidget);
+    expect(find.text('drama-detail'), findsNothing, reason: '不再经剧详情中转');
+  });
 }

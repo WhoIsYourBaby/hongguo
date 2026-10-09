@@ -33,7 +33,7 @@ user_goal:
 
 entry_and_context:
   entry_points:
-    - "付费墙面板的「余额不足，去充值」"
+    - "付费墙提醒卡的「余额不足，去充值」"
     - "金币钱包页的充值入口"
     - "个人中心的余额区"
   route_arguments:

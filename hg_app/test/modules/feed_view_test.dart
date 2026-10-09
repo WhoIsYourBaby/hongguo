@@ -417,13 +417,15 @@ void main() {
     // 进入即起播（第一条的凭证来自 c05，播放地址交给播放器）
     expect(player.loads, hasLength(1));
     expect(player.loads.first.path, contains('/ep7279/'));
-    // 剧名 / 眉标
+    // 剧名（产品口径 2026-10：信息区只剩剧名 + 一行简介）
     expect(find.text('你好少年'), findsOneWidget);
-    expect(find.text('夜魅独播 · 第 1 集 / 共 2 集'), findsOneWidget);
-    // ⚠️ 中间底部的「上滑换剧」提示已按产品口径（2026-10）移除 —— 手势仍在，提示不再出现
+    // ⚠️ 这几条是**正向锚点**：眉标 / 免费集提示 / 展开简介 都已从 lib 里删掉，
+    //    再写 `findsNothing` 是恒真断言（测不出任何回归）——改为断言**当前口径确实渲染了**。
+    //    信息区底部按钮 = 「第 N 集 / 共 M 集」（2026-10 前是「剧集详情」）。
+    //    （本条的简介来自 c03 详情，而本用例恰好断言「不请求 c03」→ 简介块不在，只锚定按钮。）
+    expect(find.text('第 1 集 / 共 2 集'), findsOneWidget);
+    // ⚠️ 中间底部的「上滑换剧」提示已按产品口径（2026-10）移除 —— 手势仍在（见上滑用例）
     expect(find.text('上滑换剧'), findsNothing);
-    // 无续播位 → 显示免费集数
-    expect(find.text('前 1 集免费'), findsOneWidget);
     // ⚠️ 起播用的是 c04 给的 firstEpisodeId → **一次 c03 详情都不打**
     //    （即使 ContentApi 就在手边，也不该被调用）
     expect(content.detailCalls, isEmpty);
@@ -602,18 +604,21 @@ void main() {
     expect(find.byKey(const Key('feed-synopsis')), findsOneWidget);
     expect(find.text('阿斌学习不好，很早就辍学了'), findsOneWidget);
     expect(find.text('c03 详情里那份简介（不该被用到）'), findsNothing);
-    // ③ 规格 `info_panel.required_actions`：必须有「展开简介」，且点击后能收起。
-    //    ⚠️ 这一条同时是**订阅回归守卫**：`PageView.builder` 的 itemBuilder 里读 Rx
-    //    不会建立订阅（layout 阶段收集代理已失效），曾导致「状态变了、按钮文案不动」。
-    expect(find.text('展开简介'), findsOneWidget);
-    await tester.tap(find.text('展开简介'));
-    await tester.pump();
-    expect(find.text('收起简介'), findsOneWidget);
-    expect(find.byKey(const Key('feed-synopsis')), findsOneWidget);
-    expect(find.byKey(const Key('feed-synopsis')), findsOneWidget);
+    // ③ 规格 `info_panel.required_content`（产品口径 2026-10）：简介固定**一行**、
+    //    超出末尾以「…」截断；「展开简介 / 收起简介」按钮已整块移除。
+    //    （原先充当「itemBuilder 里读 Rx 不建立订阅」的订阅回归守卫，改由互动计数那组用例承担
+    //      —— 信息区已无随状态变化的文字。）
+    final synopsisText = tester.widget<Text>(
+      find.byKey(const Key('feed-synopsis')),
+    );
+    expect(synopsisText.maxLines, 1);
+    expect(synopsisText.overflow, TextOverflow.ellipsis);
+    // 「展开简介 / 收起简介」已整块移除 —— 字符串都不在 lib 里，写 `findsNothing` 是恒真断言；
+    // 这里改为断言简介**正文确实在位**（正向锚点）。
+    expect(synopsisText.data, isNotEmpty);
   });
 
-  testWidgets('条目没带 description 时不摆空按钮（简介块与「展开简介」都不显示）', (tester) async {
+  testWidgets('条目没带 description 时简介块与展开按钮都不渲染（不摆空块）', (tester) async {
     final feed = _FakeFeedApi(
       (_, _) async => _ok(
         _page([_item(id: 4485, title: '你好少年', firstEpisodeId: 7279)]),
@@ -624,10 +629,18 @@ void main() {
     await pumpFeed(tester, feed: feed, play: play);
 
     expect(find.byKey(const Key('feed-synopsis')), findsNothing);
-    expect(find.text('展开简介'), findsNothing);
     // 主体信息照常在
     expect(find.text('你好少年'), findsOneWidget);
-    expect(find.text('剧集详情'), findsOneWidget);
+    // 信息区底部的按钮文案（产品口径 2026-10）：**当前集号 / 总集数**，不再是「剧集详情」。
+    // 这里凭证已到位（epNo 1）、条目 totalEpisodes 2 → 「第 1 集 / 共 2 集」。
+    expect(find.text('第 1 集 / 共 2 集'), findsOneWidget);
+    expect(find.text('剧集详情'), findsNothing);
+    // **左对齐**：集数文案与上面的剧名同一个左边界（按钮那对左右对称内边距已去掉，
+    // 否则它会被往右推 `YemeiSpacing.roomy`）。
+    expect(
+      tester.getTopLeft(find.text('第 1 集 / 共 2 集')).dx,
+      tester.getTopLeft(find.text('你好少年')).dx,
+    );
   });
 
   testWidgets('firstEpisodeId 缺失、详情也没有 ONLINE 集 → 20802「视频处理中」', (tester) async {
@@ -941,7 +954,11 @@ void main() {
     expect(player.loads.last.path, contains('/ep7280/'));
     // 仍停在这一条，没有换剧
     expect(find.text('你好少年'), findsOneWidget);
-    expect(find.text('夜魅独播 · 第 2 集 / 共 2 集'), findsOneWidget);
+    // **集号跟着连播走**：信息区底部的「第 N 集 / 共 M 集」由当前集凭证的 `epNo` 驱动
+    // （这条同时是「itemBuilder 里读快照值也必须建立订阅」的回归守卫：
+    //  集号在 Obx 闭包内被快照成 `_FeedStageVm.credential`，换集后界面必须刷新）
+    expect(find.text('第 2 集 / 共 2 集'), findsOneWidget);
+    expect(find.text('第 1 集 / 共 2 集'), findsNothing);
     // 全链路（首播 + 连播）起播位置恒为 0 —— 推荐流不消费观看记录
     expect(player.startAt, everyElement(Duration.zero));
   });
@@ -1223,8 +1240,9 @@ void main() {
     expect(play.credentialCalls, <int>[7279]);
     expect(content.detailCalls, isEmpty);
     expect(player.startAt.single, Duration.zero);
-    // 文案也不再是「上次看到第 N 集…」（那是消费观看记录才会显示的东西）
-    expect(find.text('前 1 集免费'), findsOneWidget);
+    // 文案也不再是「上次看到第 N 集…」（那是消费观看记录才会显示的东西），
+    // 免费集数提示同样按产品口径（2026-10）移出信息区。
+    expect(find.text('前 1 集免费'), findsNothing);
     expect(find.textContaining('上次看到'), findsNothing);
   });
 

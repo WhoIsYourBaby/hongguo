@@ -22,7 +22,7 @@ enum PaywallUnlockOutcome {
   failed,
 }
 
-/// 付费墙面板状态 —— 对应 `specs/play_paywall_sheet.yaml`。
+/// 付费墙提醒卡状态 —— 对应 `specs/play_paywall_sheet.yaml`。
 ///
 /// ⚠️ 面板的数据（`priceCoin` / `coinBalance` / `vipPlan`）来自**播放凭证响应的 `paywall`**，
 /// 不在本 state 里 —— 本 state 只管**解锁动作**的进行态与结果。

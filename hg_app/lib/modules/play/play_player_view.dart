@@ -9,24 +9,32 @@ import '../../core/theme/yemei_colors.dart';
 import '../../core/theme/yemei_radius.dart';
 import '../../core/theme/yemei_spacing.dart';
 import '../../core/theme/yemei_typography.dart';
+import '../../core/widgets/paywall/paywall_notice.dart';
 import 'play_episode_picker_sheet.dart';
 import 'play_format.dart';
-import 'play_paywall_panel.dart';
 import 'play_player_logic.dart';
 import 'play_player_state.dart';
 
 /// 播放页 —— 全屏沉浸，对应 `specs/play_player.yaml`，视觉按
 /// `design/od/play_player.html`。
 ///
-/// ## 结构（从上到下、从后到前）
-/// 全屏画面（引擎提供）→ 上下 scrim → 点击区 → 加载/缓冲指示 → 右侧互动栏
-/// → 控制层（返回 / 剧名 / 集号 / 进度条 / 播放暂停）→ D7 轻提示
-/// → 一集结束浮层 → 付费墙面板 / 错误态浮层 → 选集面板 → 互动登录拦截。
+/// ## 结构（从后到前 = Stack 子节点顺序）
+/// 全屏画面（引擎提供）→ 上下 scrim → 点击区 → 加载/缓冲指示 → **付费墙压暗层**
+/// → 右侧互动栏 → 控制层（返回 / 剧名 / 集号 / 进度条 / 播放暂停）→ D7 轻提示
+/// → 一集结束浮层 → 错误态浮层 → **付费墙提醒卡** → 选集面板 → 互动登录拦截。
+///
+/// ⚠️ 压暗层排在互动栏 / 控制层**之前**是硬要求，见 `build` 里那段注释：
+///    压暗只负责"压画面"，不许把别的出路压到看不见。
 ///
 /// ## 契约硬线
 /// - 播放地址**只来自凭证接口**；播放列表与密钥由播放器自己取，
 ///   **不注入任何 header、不预取密钥**（`docs/05` §4.1）；
-/// - **付费墙渲染成面板，绝不弹错误 toast**；
+/// - **付费墙渲染成提醒卡（`PaywallNotice`），绝不弹错误 toast**；
+///   版式与推荐流的付费卡是**同一个公共组件**，改动一处两边同时生效；
+/// - **付费墙期间卡片之外的交互不被吞掉**：压暗层用 `IgnorePointer`，右侧互动栏
+///   （选集、收藏、评论、点赞）与返回键照旧可点 —— 用户不解锁也有别的出路；
+/// - **解锁在途（`processing`）禁止误离**：物理返回键 / 侧滑被 `PopScope` 拦下，
+///   避免「钱扣了但没看到结果」；
 /// - 拖动进度可能触发重新拉播放列表而被闸门拦下 —— 由 logic 以
 ///   「重新取凭证」的结果判定成**付费墙**，不是崩溃/黑屏。
 class PlayPlayerView extends StatefulWidget {
@@ -104,9 +112,28 @@ class _PlayPlayerViewState extends State<PlayPlayerView>
       body: Obx(() {
         final state = _logic.state;
         final paywall = state.paywall.value;
+        // ⚠️ **解锁在途不许误离**（产品口径 2026-10）：点了解锁之后按 Android 物理返回键 /
+        //    iPhone 侧滑，请求仍在飞 —— 页面一 pop，用户就变成「钱扣了、没看到结果」。
+        //    在途期间拦下 pop（`canPop: false`）并给一句解释，否则用户以为 App 卡死。
+        //    注意：这里只拦「误离」；正常的「暂不解锁」关闭走 logic 的 `Get.back()`，不受影响。
+        //
+        //    写成 Stack 的**兄弟节点**而不是「包住整个 Stack」：`PopScope` 只要挂在本路由里
+        //    就会向 `ModalRoute` 注册 pop entry，不需要包住内容 —— 包一层会把 100+ 行子节点
+        //    整体缩进，纯噪声。`Positioned.fill` 是硬要求：非定位子节点会让 Stack 按它撑开、
+        //    整页塌成 0×0（与下面 `_buildBuffering` 那条警告同源）。
+        final unlocking = _logic.paywallState.processing.value;
         return Stack(
           key: const Key('play-frame'),
           children: [
+            Positioned.fill(
+              child: PopScope(
+                canPop: !unlocking,
+                onPopInvokedWithResult: (didPop, _) {
+                  if (!didPop) _logic.onLeaveBlocked();
+                },
+                child: const SizedBox.shrink(),
+              ),
+            ),
             Positioned.fill(
               child: ColoredBox(
                 color: YemeiColors.ink,
@@ -161,6 +188,26 @@ class _PlayPlayerViewState extends State<PlayPlayerView>
             //    tap 命不中、`getRect` 全是负坐标）。
             if (!state.loading.value && state.playback.value.buffering)
               _buildBuffering(state),
+
+            // ── 付费墙压暗层（**它在 Stack 里的位置是契约的一部分**）────────────
+            // ⚠️ 必须排在 rail / 控制层**之前**（= 画在它们**下面**）：付费墙弹出时，
+            //    右侧互动栏（选集 / 收藏 / 评论 / 点赞）与返回 / 播放暂停键要保持**亮的**，
+            //    用户一眼就能看出「不解锁也有别的出路」。反例就是它排在这两者之后 ——
+            //    黑纱（`scrim` = 84% 不透明）会把它们压到几乎看不见，看上去像被"盖住/禁用"了，
+            //    尽管 `IgnorePointer` 之下它们仍可点。`play_player_view_test.dart` 里有条
+            //    z 序用例钉住「压暗层 < rail/控制层 < 卡片」这个顺序。
+            //    它同时排在卡片之前：卡片照旧浮在最上层。
+            //    排在它下面的只有画面 / 上下 scrim / 点击区 / boot / 缓冲；其余整页模态态
+            //    （D7 轻提示 / 结束浮层 / 系统错误卡）与付费墙**互斥**（`_resetPerEpisode()`
+            //    会清干净，`openHintUnlock()` 也先关提示再弹墙），不参与这个叠放关系。
+            if (paywall != null)
+              Positioned.fill(
+                key: const Key('play-paywall-backdrop'),
+                child: IgnorePointer(
+                  child: ColoredBox(color: YemeiColors.scrim),
+                ),
+              ),
+
             _buildRail(state),
             if (state.controlsVisible.value) _buildControls(state),
             if (state.hintVisible.value) _buildHint(state),
@@ -170,20 +217,31 @@ class _PlayPlayerViewState extends State<PlayPlayerView>
             if (state.notReady.value) _buildProcessing(),
             if (state.ticketExpired.value) _buildTicketExpired(state),
             if (state.networkError.value != null) _buildNetwork(state),
+            // 自动续播专有：连「该播哪一集」都没定（剧不存在 / 无可播集 / 详情失败）
+            if (state.blocked.value) _buildBlocked(state),
 
             if (paywall != null)
-              PlayPaywallPanel(
-                paywall: paywall,
-                epNo: state.paywallEpNo.value,
-                onVip: _logic.requestVip,
-                onCoinUnlock: _logic.requestCoinUnlock,
-                onRecharge: _logic.requestRecharge,
-                onClose: _logic.closePaywall,
-                // ⚠️ 在同一个 Obx 闭包内读这几个 Rx：订阅才建立得起来
-                processing: _logic.paywallState.processing.value,
-                errorMessage: _logic.paywallState.error.value,
-                insufficient: _logic.paywallState.insufficient.value,
-                onRetryUnlock: _logic.retryCoinUnlock,
+              // 提醒卡本体（与推荐流同一个公共组件：`core/widgets/paywall/paywall_notice.dart`）。
+              // key 前缀保持 `play-paywall`，既有测试断点不漂。
+              // 压暗层在上面已经画过了（它排在 rail / 控制层之下），这里只剩卡片。
+              Positioned.fill(
+                child: Center(
+                  child: PaywallNotice(
+                    paywall: paywall,
+                    epNo: state.paywallEpNo.value,
+                    keyPrefix: 'play-paywall',
+                    unlockPromise: '本集需要付费观看；解锁后从本条继续播放，不用退出重进。',
+                    // ⚠️ 在同一个 Obx 闭包内读这几个 Rx：订阅才建立得起来
+                    busy: _logic.paywallState.processing.value,
+                    errorMessage: _logic.paywallState.error.value,
+                    insufficient: _logic.paywallState.insufficient.value,
+                    onVip: _logic.requestVip,
+                    onUnlock: _logic.requestCoinUnlock,
+                    onRecharge: _logic.requestRecharge,
+                    onRetryUnlock: _logic.retryCoinUnlock,
+                    onClose: _logic.closePaywall,
+                  ),
+                ),
               ),
 
             if (state.pickerOpen.value)
@@ -727,6 +785,25 @@ class _PlayPlayerViewState extends State<PlayPlayerView>
       message: state.networkError.value ?? '已保留当前进度，重试后从这里继续。',
       primaryLabel: '重试',
       onPrimary: () => unawaited(_logic.retry()),
+    );
+  }
+
+  /// **自动续播**入口（`/play/:dramaId`）的整页兜底态：剧不存在/已下架、无可播集、
+  /// 或剧集信息压根没拉到。**不展示播放器**，也不请求凭证。
+  ///
+  /// 可重试（详情网络失败）→「重试」；不可重试（剧不存在、无剧集）→「返回」。
+  Widget _buildBlocked(PlayPlayerState state) {
+    final retryable = state.blockedRetryable.value;
+    return _SystemCard(
+      cardKey: const Key('play-blocked'),
+      title: state.blockedTitle.value ?? (retryable ? '加载失败' : '暂无可播放的剧集'),
+      message:
+          state.blockedMessage.value ??
+          (retryable ? '请检查网络后重试。' : '稍后再来看看。'),
+      primaryLabel: retryable ? '重试' : '返回',
+      onPrimary: retryable
+          ? () => unawaited(_logic.retry())
+          : () => Get.back<void>(),
     );
   }
 

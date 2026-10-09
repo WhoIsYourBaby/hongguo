@@ -8,6 +8,7 @@ import '../../core/theme/yemei_radius.dart';
 import '../../core/theme/yemei_spacing.dart';
 import '../../core/theme/yemei_typography.dart';
 import '../drama_detail/drama_detail_route.dart';
+import '../play/play_route.dart';
 import 'theater_logic.dart';
 
 /// 剧场（剧库）—— 对应 `specs/content_drama_list.yaml`，视觉按
@@ -425,7 +426,7 @@ class _GridArea extends StatelessWidget {
           delegate: SliverChildBuilderDelegate(
             (context, index) => _DramaCardTile(
               card: items[index],
-              onTap: () => _openDetail(items[index].id),
+              onTap: () => _openPlay(items[index].id),
             ),
             childCount: items.length,
           ),
@@ -442,12 +443,19 @@ class _GridArea extends StatelessWidget {
     ];
   }
 
-  void _openDetail(int dramaId) {
-    if (routeRegistered(dramaDetailRoute)) {
-      Get.toNamed(dramaDetailPath(dramaId), arguments: {'dramaId': dramaId});
+  /// 点剧卡片 → **播放页自动续播**（产品口径 2026-10：不再经剧详情中转）。
+  ///
+  /// 只传 `dramaId`（`/play/:dramaId`）—— 起播集与起播位由播放页用 c03 详情的
+  /// `resumeEpisodeId` / `resumeProgressMs` 解析，本页**不查、也不传**观看记录。
+  void _openPlay(int dramaId) {
+    if (playPatternRegistered(playResumePattern)) {
+      Get.toNamed(
+        playResumePath(dramaId),
+        arguments: <String, dynamic>{'dramaId': dramaId},
+      );
       return;
     }
-    Get.snackbar('提示', '剧详情页路由尚未注册（等 Lead 注册后即可进入）');
+    Get.snackbar('提示', '播放页路由尚未注册（等 Lead 注册后即可进入）');
   }
 }
 

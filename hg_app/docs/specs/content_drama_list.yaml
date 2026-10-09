@@ -82,7 +82,7 @@ page_structure:
     purpose: "剧卡片列表"
     visibility: "数据非空"
     required_content: ["封面", "标题", "集数与免费集数说明", "连载状态", "播放量与收藏数"]
-    required_actions: ["点击进入剧详情", "上滑加载更多", "下拉刷新"]
+    required_actions: ["点击进入播放页（自动续播）", "上滑加载更多", "下拉刷新"]
   - id: "empty_state"
     purpose: "筛选结果为空"
     visibility: "total 为 0"
@@ -138,12 +138,12 @@ interactions:
     feedback: "刷新指示器"
   - trigger: "点击卡片"
     preconditions: []
-    behavior: "进入剧详情"
+    behavior: "进入播放页并**自动续播**（只携带 dramaId，起播集/起播位由播放页解析）"
     feedback: "页面跳转"
 
 navigation:
   - action: "点击剧卡片"
-    destination: "剧详情页"
+    destination: "播放页（**自动续播**；不再进剧详情 —— 产品口径 2026-10）"
     arguments: ["dramaId"]
     return_value: "返回后保留筛选与滚动位置"
   - action: "点击搜索入口"

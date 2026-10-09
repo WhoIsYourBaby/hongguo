@@ -1,7 +1,10 @@
 /// 个人中心用到的**纯函数**格式化（可单测、无副作用）。
 ///
 /// ⚠️ 刻意**不** import `trade/trade_format.dart`：那里是交易/钱包页的格式化，
-/// 跨模块 import 会把两个批次的 UI 绑在一起（同 `play_paywall_panel.dart` 里的取舍）。
+/// 跨模块 import 会把两个批次的 UI 绑在一起。
+/// 共用件（UI 与格式化）一律**下沉到 `core`** —— 例：付费墙版式收敛进
+/// `core/widgets/paywall/paywall_notice.dart`，让播放页与推荐流共用同一份实现，
+/// 而不是让其中一个模块去 import 另一个模块的私有实现。
 /// 这里只有两个函数，实现口径与 trade 保持一致（千分位 / `yyyy-MM-dd`）。
 library;
 

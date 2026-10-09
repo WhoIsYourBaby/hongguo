@@ -10,7 +10,7 @@ scope:
   product: "红果短剧"
   flavor: "C 端 App"
   platform: "mobile"
-  route: "/play/:dramaId/:episodeId（起始进度走 arguments.startPositionMs）"
+  route: "/play/:dramaId/:episodeId（显式选集；起始进度走 arguments.startPositionMs）｜/play/:dramaId（**自动续播**：只给剧，起播集与起播位由本页解析）"
   page_name: "播放页"
   design_system: "视觉表现由外部新设计系统决定；本规格只约束功能、信息、状态、交互与导航。"
 
@@ -42,16 +42,25 @@ entry_and_context:
   entry_points:
     - "剧详情页点击某集（携带 dramaId、episodeId，**不带起播位 → 从 0 开始**）"
     - "剧详情页主按钮「继续观看 第 N 集」（**显式续播**：arguments 里额外携带 `startPositionMs`，值来自 c03 的 `resumeProgressMs`）"
-    - "推荐流直接起播（若 D1 采用沉浸式；**不消费观看记录**，一律第 1 集 0 秒）"
+    - "推荐流信息区的集数文案按钮（「第 N 集 / 共 M 集」，2026-10 前文案为「剧集详情」）→ 剧详情（**本次跳转不携带集与起播位**）→ 播放"
     - "观看历史条目（**显式续播**：携带 startPositionMs = progressMs）"
-    - "收藏列表 / 搜索结果的剧卡片"
+    - "**剧场 / 榜单 / 搜索结果 / 我的收藏** 的剧卡片点击（**自动续播**：只给 `dramaId`，走 `/play/:dramaId`，起播集与起播位由本页解析，见 `auto_resume`）"
   route_arguments:
     - name: "episodeId"
-      meaning: "要播放的集 ID；必填"
+      meaning: "要播放的集 ID；`/play/:dramaId/:episodeId` 下**必填**；`/play/:dramaId`（自动续播）下**不传**"
     - name: "dramaId"
       meaning: "所属剧 ID；用于收藏（剧维度）与进度上报"
     - name: "startPositionMs"
-      meaning: "起始播放位置（arguments）；**只有「继续观看」与观看历史两个显式续播入口才携带**，缺省从 0 开始（本页**不自己查**观看记录，也不接受别的别名 key）"
+      meaning: "起始播放位置（arguments）；**只有「剧详情主按钮·继续观看」与「观看历史」两个显式续播入口才携带**。自动续播模式（`/play/:dramaId`）**不接受这个 key**，起播位由本页解析（见 `auto_resume`）；其它情况缺省从 0 开始。不接受别的别名 key"
+  auto_resume:
+    route: "/play/:dramaId（`episodeId` 缺省）"
+    scope: "**仅**剧场 / 榜单 / 搜索结果 / 我的收藏四个入口。剧详情宫格与主按钮、观看历史一律显式带集，**不自动续播**；推荐流**不进本路由**（它在页内用 c04 的 firstEpisodeId 直播，唯一路由出口是剧详情）"
+    source: "本页**自己**的 c03 详情响应（`resumeEpisodeId` / `resumeProgressMs`，与选集列表同一次请求），**不额外请求** c05 观看历史"
+    rules:
+      - "`resumeEpisodeId` 命中 `episodes[]`（数组只含已上线集）→ 用该集：`resumeProgressMs / durationMs > 0.9`（已看完）→ **重看该集（从 0 开始）**；否则 seek 到 `resumeProgressMs`"
+      - "无历史（含未登录 —— c03 不返回 resume 字段）或 `resumeEpisodeId` 已不在 `episodes[]`（该集下架/未过审）→ **第 1 集、从 0 开始**"
+      - "`episodes[]` 为空 → 整页兜底态「暂无可播放的剧集」，**不请求播放凭证**"
+      - "c03 返回 20601（剧不存在/已下架）→ 整页兜底态，**不请求播放凭证**；详情的网络/5xx 失败 → 同一兜底态但**可重试**"
   prerequisites:
     - "无（匿名可播免费集）；登录后才可上报进度、点赞、收藏、评论"
     - "集必须已上线且已过审，否则 20801；切片必须 READY，否则 20802"
@@ -60,7 +69,7 @@ data_model:
   inputs:
     - name: "episodeId"
       type: "number"
-      required: true
+      required: "仅 `/play/:dramaId/:episodeId` 必填；自动续播 `/play/:dramaId` **不传**"
     - name: "progressMs / durationMs"
       type: "number"
       required: true
@@ -140,7 +149,7 @@ page_structure:
 
 states:
   - id: "initial_loading"
-    trigger: "进入页面并请求播放凭证"
+    trigger: "进入页面并请求播放凭证（**自动续播模式先取 c03 详情解析起播集**：解析不出来时一次凭证都不请求）"
     required_behavior: ["展示封面或黑底 + loading", "此时不展示控制层之外的互动数据（计数可能尚未返回）"]
   - id: "ready"
     trigger: "凭证返回 canPlay == true 且 playUrl 非 null"
@@ -156,7 +165,12 @@ states:
     required_behavior: ["暂停播放", "切后台时停止上报（避免无效请求）"]
   - id: "paywall"
     trigger: "凭证返回 canPlay == false"
-    required_behavior: ["播放器不初始化或不继续，直接展示付费墙面板", "**不得把付费墙当错误弹 toast**"]
+    required_behavior:
+      - "播放器不初始化或不继续，直接展示付费墙提醒卡"
+      - "**不得把付费墙当错误弹 toast**"
+      - "**一次点击即解锁**（产品口径 2026-10：无二次确认；防重复扣费靠 processing 期间按钮禁用 + 服务端幂等）"
+      - "**付费墙期间卡片之外的手势不被吞掉**：右侧互动栏（选集 / 收藏 / 评论 / 点赞）与顶部返回键必须仍可点 —— 压暗层用 `IgnorePointer`，用户不解锁也能换集或返回"
+      - "**解锁/下单在途（processing）禁止误离**：Android 物理返回键与 iOS 侧滑被拦下（`PopScope(canPop: false)`）并给一句「解锁处理中」提示 —— 否则用户会变成「钱扣了、没看到结果」"
   - id: "pre_paywall_hint"
     trigger: "当前集接近播完，且下一集需要付费（nextEpisodeId 对应的集 canPlay 为 false）"
     required_behavior:
@@ -180,9 +194,20 @@ states:
   - id: "error_network"
     trigger: "网络异常或 5xx"
     required_behavior: ["保留当前进度", "提供重试", "重试成功后从上次进度继续"]
+  - id: "auto_resume_blocked"
+    trigger: "自动续播模式（`/play/:dramaId`）连「该播哪一集」都定不下来：`episodes[]` 为空、剧不存在（20601）、dramaId 非法，或 c03 详情网络失败"
+    required_behavior:
+      - "展示**整页兜底态**（`play-blocked`），**不初始化播放器**、**不请求播放凭证**"
+      - "可重试（详情拉取失败）→ 给「重试」；不可重试（剧不存在 / 无可播集 / dramaId 非法）→ 给「返回」"
+      - "与 20801 的 `error_not_playable`（**某一集**不可播）不是一回事：这里连集都没定"
+      - "迟到响应不得覆盖已经正常起播的页面（`boot()` 的 `seq` 守卫在写兜底态之前）"
   - id: "ended"
     trigger: "进度比 > 0.9 或播放器到达结尾"
-    required_behavior: ["标记本集已看完", "nextEpisodeId 非 null 时进入 episode_end_overlay 的自动连播", "nextEpisodeId 为 null 时展示已看完并停止请求"]
+    required_behavior:
+      - "标记本集已看完"
+      - "nextEpisodeId 非 null 时进入 episode_end_overlay 的自动连播"
+      - "nextEpisodeId 为 null 时展示已看完并停止请求"
+      - "⚠️ **时长取不到时不判完播**（产品决策 2026-10）：判定只认播放器给出的 `completed` / `ratio`，引擎与凭证的 `durationMs` 都为 0 时**维持「未看完」**——宁可这一小撮异常片源不自动连播，也不能让「初始化前的 0 时长」把**所有**用户误判成完播（会直接跳到结尾、不恢复续播位）。这是**上游数据缺陷**（c05 契约要求 `durationMs > 0`），客户端不改判定兜底"
   - id: "app_backgrounded"
     trigger: "应用切后台"
     required_behavior: ["按平台策略暂停或继续音频", "暂停进度上报"]
@@ -215,7 +240,7 @@ interactions:
   - trigger: "播放到结尾"
     preconditions: ["nextEpisodeId 非 null"]
     behavior: "倒计时后自动请求下一集凭证并播放；下一集需要付费时展示付费墙"
-    feedback: "倒计时与自动切换；付费墙面板"
+    feedback: "倒计时与自动切换；付费墙提醒卡"
   - trigger: "接近本集结尾且下一集需要付费"
     preconditions: ["已预取到下一集凭证且其 canPlay 为 false"]
     behavior: "展示一次轻提示（D7 配套）说明下一集需要付费，并给会员/金币解锁两个去向"
@@ -231,9 +256,9 @@ interactions:
 
 navigation:
   - action: "返回"
-    destination: "上一页（剧详情 / 信息流 / 历史）"
+    destination: "上一页（剧场 / 榜单 / 搜索结果 / 我的收藏 列表、剧详情、信息流、历史）"
     arguments: []
-    return_value: "返回后上一页应刷新续播位置与收藏态"
+    return_value: "返回后上一页应刷新续播位置与收藏态（**我的收藏**：本页可取消收藏，返回后该剧必须从列表移除）"
   - action: "打开评论"
     destination: "评论面板（本页内的浮层）"
     arguments: ["episodeId"]
@@ -262,6 +287,11 @@ acceptance_criteria:
   - "下一集需要付费时，在撞墙之前出现过一次轻提示，且该提示不产生任何扣费"
   - "同一集只出现一次付费轻提示"
   - "页面不出现清晰度、倍速、下载、弹幕、投屏入口"
+  - "从剧场 / 榜单 / 搜索结果 / 我的收藏进本页（`/play/:dramaId`）时自动接着该剧观看记录播放；未登录或无历史 → 第 1 集 0 秒"
+  - "自动续播时若历史落在**已看完**的集（进度比 > 0.9），从该集 0 秒重看，而不是 seek 到结尾"
+  - "自动续播时若历史集已不在 `episodes[]`（下架/未过审），退回第 1 集 0 秒，不报错"
+  - "自动续播模式下 `episodes[]` 为空或剧不存在（20601）时展示整页兜底态，且**不发起凭证请求**"
+  - "显式带集进入本页（剧详情宫格/主按钮、观看历史）时行为不变 —— **不**消费观看记录，也不接受自动续播"
 
 assumptions:
   - "进程内保留最近一次凭证，用于同一次的续播与重签，但不写磁盘"
@@ -269,6 +299,7 @@ assumptions:
   - "自动连播默认开启，倒计时时长由设计系统决定"
   - "视频按 `contain` **完整显示**（不裁切、不拉伸，比例不符时上下留黑边）：与推荐流同口径——`VideoPlayer` 的 `Texture` 自身没有宽高比，不给 fit 会被拉满整屏（`BoxFit.fill`），必须由播放引擎显式指定"
   - "互动栏只有 收藏 / 评论 / 点赞 / 选集（2026-10 产品口径）：原第 5 颗「更多（举报）」整颗移除 —— **以本规格为准**。举报入口现在只在剧详情右上角，且是**剧维度**（`ReportTargetType.drama`），本页不再报单集"
+  - "余额与价格一律以服务端为准（产品决策 2026-10）：余额不足（21001）时**不额外重取凭证/余额**，卡片改为不显示算不出来的差额（「以服务端为准」），扣费与放行永远走服务端判定"
 
 open_questions:
   - "D1 未定：是否支持上下滑切换「下一部剧」（沉浸式信息流的核心手势）"

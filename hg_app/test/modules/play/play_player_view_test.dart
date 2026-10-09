@@ -5,7 +5,7 @@
 //    `MissingPluginException`）。
 //
 // 覆盖规格最容易写错的那几条：
-//   ① 付费墙是 `code:0` 的业务状态 → 渲染面板、**不初始化播放器**、不弹错误 toast；
+//   ① 付费墙是 `code:0` 的业务状态 → 渲染**公共提醒卡**、**不初始化播放器**、不弹错误 toast；
 //   ② 5 秒进度上报 + 暂停/退出补报 + 未登录不上报；
 //   ③ D7：连播撞墙**之前**给一次轻提示，且**只给一次**、不自动扣费；
 //   ④ 连播：`nextEpisodeId == null` 时**不请求下一集**；
@@ -13,7 +13,7 @@
 //   ⑥ seek 触发的重新拉播放列表被闸门拦下 → **付费墙**，不是崩溃/黑屏；
 //   ⑦ 20801 / 20802 的两种语义不同的错误态；
 //   ⑧ 互动栏顺序 = 收藏 / 评论 / 点赞 / 选集，且**没有「更多」**（2026-10 产品口径）；
-//   ⑨ 付费墙面板最高 66% 屏高（超出部分面板内滚动，底部按钮仍够得到）。
+//   ⑨ 付费墙提醒卡最高 66% 屏高（超出部分卡内滚动），**动作行与「暂不解锁」常驻**；
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -36,9 +36,9 @@ void main() {
     addTearDown(tester.view.reset);
   }
 
-  /// 面板**限高 66% 屏高**（产品口径 2026-10）→ 靠下的元素（金币卡按钮 / 脚注 /
-  /// 「暂不解锁」）落在视口外，直接 `tap` 会打空（只留一条 warnIfMissed 警告）。
-  /// 所以点之前先把目标滚进可视区。
+  /// 卡片**限高 66% 屏高**（产品口径 2026-10）→ 信息区可能滚动，
+  /// 但动作行与「暂不解锁」常驻；用 `ensureVisible` 兜住极端小屏下的命中问题。
+  /// 所以点之前先把目标滚进可视区（对常驻元素是 no-op）。
   Future<void> scrollPanelTo(WidgetTester tester, Key key) async {
     await tester.ensureVisible(find.byKey(key));
     await tester.pumpAndSettle();
@@ -103,7 +103,7 @@ void main() {
     expect(find.byKey(const Key('play-controls')), findsOneWidget);
     expect(find.text('你好少年'), findsOneWidget);
     expect(find.text('第 1 集'), findsOneWidget);
-    expect(find.byKey(const Key('play-paywall')), findsNothing);
+    expect(find.byKey(const Key('play-paywall-notice')), findsNothing);
   });
 
   testWidgets('⚠️ 互动栏顺序固定为 收藏 / 评论 / 点赞 / 选集，且**没有「更多」**', (tester) async {
@@ -157,7 +157,7 @@ void main() {
     expect(engine.loadedUrls, ['http://api.test/playlist/7279?token=t']);
   });
 
-  testWidgets('⚠️ 付费集：渲染付费墙面板、**不初始化播放器**、不弹错误 toast', (tester) async {
+  testWidgets('⚠️ 付费集：渲染付费墙提醒卡、**不初始化播放器**、不弹错误 toast', (tester) async {
     final engine = FakePlaybackEngine();
     final api = FakePlayApi(
       onCredential: (_) async => ok(credentialFixture(canPlay: false)),
@@ -165,43 +165,31 @@ void main() {
 
     await pumpPlayer(tester, playApi: api, engine: engine);
 
-    expect(find.byKey(const Key('play-paywall')), findsOneWidget);
-    // 新版式（`play_paywall_sheet.html`）：集号是头部 pill，说明句单独一行
+    // 付费墙 = **公共提醒卡**（core/widgets/paywall/paywall_notice.dart）
+    expect(find.byKey(const Key('play-paywall-notice')), findsOneWidget);
+    // 卡上给出上下文：剧名 · 第 N 集
     expect(
-      find.descendant(
-        of: find.byKey(const Key('play-paywall')),
-        matching: find.text('第 1 集'),
-      ),
-      findsOneWidget,
+      tester.widget<Text>(find.byKey(const Key('play-paywall-context'))).data,
+      '你好少年 · 第 1 集',
     );
     expect(find.textContaining('本集需要付费观看'), findsOneWidget);
-    // 价格与余额都来自服务端 paywall（新版式：`本集价格` / `当前余额` 两行 kv）
-    expect(find.text('本集价格'), findsOneWidget);
-    expect(find.text('当前余额'), findsOneWidget);
+    // 价格与余额都来自服务端 paywall（一行金额，客户端不改价）
     expect(
-      tester.widget<Text>(find.byKey(const Key('play-paywall-price-coin'))).data,
-      '38',
+      tester.widget<Text>(find.byKey(const Key('play-paywall-amount'))).data,
+      '单集 38 金币 · 当前余额 0 金币',
     );
-    expect(
-      tester
-          .widget<Text>(find.byKey(const Key('play-paywall-balance-coin')))
-          .data,
-      '0',
-    );
-    // 主推会员路径 + 金币解锁路径都在
+    // 主推会员路径 + 金币解锁路径都在（余额 0 不够 → 解锁按钮变充值引导，
+    // 但按钮本身与 key 不变，别在这里断言语义之外的东西）
     expect(find.byKey(const Key('play-paywall-vip')), findsOneWidget);
-    expect(find.byKey(const Key('play-paywall-coin')), findsOneWidget);
-    // 会员价按「分 → 元」展示（稿子：数字 + 「元」，不再带 ¥ 前缀）
-    expect(
-      tester.widget<Text>(find.byKey(const Key('play-paywall-vip-price'))).data,
-      '100.00',
-    );
-    expect(find.text('元'), findsOneWidget);
+    expect(find.byKey(const Key('play-paywall-unlock')), findsOneWidget);
+    expect(find.byKey(const Key('play-paywall-vip-line')), findsOneWidget);
+    // 会员价按「分 → 元」展示（数字 + 元，不带 ¥）
+    expect(find.textContaining('100.00 元'), findsOneWidget);
     // ⚠️ 付费集**不初始化播放器**
     expect(engine.loadedUrls, isEmpty);
   });
 
-  testWidgets('⚠️ 付费墙面板最高 66% 屏高，超出部分在面板内滚动', (tester) async {
+  testWidgets('⚠️ 付费墙提醒卡不超过 66% 屏高，且「暂不解锁」可关掉卡片', (tester) async {
     final engine = FakePlaybackEngine();
     final api = FakePlayApi(
       onCredential: (_) async => ok(
@@ -211,30 +199,163 @@ void main() {
 
     await pumpPlayer(tester, playApi: api, engine: engine);
 
-    // 测试面 = 1200×2400 @3 → 400×800 逻辑像素
-    final screenHeight = tester.view.physicalSize.height / tester.view.devicePixelRatio;
+    // 小屏（320×480）：内容会被撑过 66% 上限 —— 这样「≤ cap」才不是恒真断言
+    // （400×800 时卡高只有 ~370、根本没到 528 的限高，删掉限高也照样绿）。
+    tester.view.physicalSize = const Size(960, 1440);
+    await tester.pumpAndSettle();
+
+    final screenHeight = 480.0;
+    final screenWidth = 320.0;
     final cap = screenHeight * 0.66;
 
-    // ① 内容本身比上限高（否则这条断言是空的 —— 面板本来就没撑满）
-    expect(
-      tester.getSize(find.byKey(const Key('play-paywall'))).height,
-      greaterThan(cap),
-      reason: '面板内容本就超过 66% 屏高，正是「查看解锁方式」被顶满屏的原因',
-    );
-    // ② 可见高度被限制在 66%
+    // ① 可见高度被限制在 66% 屏高
     expect(
       tester.getSize(find.byKey(const Key('play-paywall-limit'))).height,
       lessThanOrEqualTo(cap + 0.5),
-      reason: '面板可见高度不得超过 66% 屏高',
+      reason: '提醒卡可见高度不得超过 66% 屏高',
     );
+    // ② 内容**确实**超限并被做成可滚（①有意义的前提）
+    final scrollable = tester.state<ScrollableState>(
+      find.descendant(
+        of: find.byKey(const Key('play-paywall-notice')),
+        matching: find.byType(Scrollable),
+      ),
+    );
+    expect(
+      scrollable.position.maxScrollExtent,
+      greaterThan(0),
+      reason: '超出部分必须在卡内可滚，而不是被裁掉',
+    );
+    // ③ 卡居中且四边都在屏内（横向留白由组件自己给，调用方不再管）
+    final card = tester.getRect(find.byKey(const Key('play-paywall-notice')));
+    expect(card.top, greaterThanOrEqualTo(0));
+    expect(card.bottom, lessThanOrEqualTo(screenHeight + 0.5));
+    expect(card.left, greaterThanOrEqualTo(0));
+    expect(card.right, lessThanOrEqualTo(screenWidth + 0.5));
 
-    // ③ 超出部分没有被裁掉：把最底部的「暂不解锁」滚进来仍点得到
-    await scrollPanelTo(tester, const Key('play-paywall-not-now'));
+    // ④ 「暂不解锁」**不需要滚动**就够得到（内容超限时它必须常驻，否则唯一出口要先滚出来）
     final notNow = tester.getRect(find.byKey(const Key('play-paywall-not-now')));
     expect(notNow.bottom, lessThanOrEqualTo(screenHeight + 0.5));
     await tester.tap(find.byKey(const Key('play-paywall-not-now')));
     await tester.pumpAndSettle();
-    expect(find.byKey(const Key('play-paywall')), findsNothing, reason: '面板内可滚动且关闭按钮可用');
+    expect(
+      find.byKey(const Key('play-paywall-notice')),
+      findsNothing,
+      reason: '「暂不解锁」是可用的关闭出口',
+    );
+  });
+
+  testWidgets('⚠️ 付费墙期间右侧互动栏仍可点（压暗层不吃点击）→ 选集能打开', (tester) async {
+    final engine = FakePlaybackEngine();
+    final api = FakePlayApi(
+      onCredential: (_) async => ok(credentialFixture(canPlay: false)),
+    );
+
+    await pumpPlayer(tester, playApi: api, engine: engine);
+
+    expect(find.byKey(const Key('play-paywall-notice')), findsOneWidget);
+
+    // ⚠️ 压暗层是 `IgnorePointer`：付费墙弹出时，rail 的点击必须照旧落到 rail 上。
+    //    否则「不想付费」的用户只剩「离开播放页」一条路（正是本次要修的行为）。
+    await tester.tap(find.byKey(const Key('play-rail-picker')));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.byKey(const Key('play-picker')),
+      findsOneWidget,
+      reason: '付费墙期间选集面板必须打得开（用户的另一条出路）',
+    );
+    // 付费墙本身还在（选集是叠加层，不吞掉付费墙状态）
+    expect(find.byKey(const Key('play-paywall-notice')), findsOneWidget);
+  });
+
+  testWidgets('⚠️ z 序：压暗层 < 互动栏/控制层 < 提醒卡（别的出路不被压暗）', (tester) async {
+    final engine = FakePlaybackEngine();
+    final api = FakePlayApi(
+      onCredential: (_) async => ok(credentialFixture(canPlay: false)),
+    );
+
+    await pumpPlayer(tester, playApi: api, engine: engine);
+    expect(find.byKey(const Key('play-paywall-notice')), findsOneWidget);
+
+    // `play-frame` 这个 Stack 的直接子节点顺序 = 绘制顺序（越靠后越在上层）。
+    // 每个浮层都是带 key 的 `Positioned`，但提醒卡包在**无 key** 的 `Positioned.fill`
+    // 里 —— 所以从目标 widget 往上找「它在 Stack 里属于哪一层」，取那一层的下标。
+    final frame = tester.element(find.byKey(const Key('play-frame')));
+    final layers = <Element>[];
+    frame.visitChildren(layers.add);
+    int layerOf(Key key) {
+      final target = tester.element(find.byKey(key));
+      // key 直接挂在 Stack 的子节点上（压暗层 / rail / 控制层）
+      final direct = layers.indexOf(target);
+      if (direct >= 0) return direct;
+      // key 在更深的子树里（提醒卡）：往上找到 Stack 的直接子节点
+      var index = -1;
+      target.visitAncestorElements((ancestor) {
+        final hit = layers.indexOf(ancestor);
+        if (hit < 0) return true;
+        index = hit;
+        return false;
+      });
+      return index;
+    }
+
+    final backdrop = layerOf(const Key('play-paywall-backdrop'));
+    final rail = layerOf(const Key('play-rail'));
+    final controls = layerOf(const Key('play-controls'));
+    final card = layerOf(const Key('play-paywall-notice'));
+
+    // 四个都得在 Stack 里（`indexWhere` 找不到返回 -1，不先钉住会让下面的比较假绿）
+    expect(backdrop, isNonNegative, reason: '压暗层必须在 Stack 里');
+    expect(rail, isNonNegative, reason: '互动栏必须在 Stack 里');
+    expect(controls, isNonNegative, reason: '控制层必须在 Stack 里');
+    expect(card, isNonNegative, reason: '提醒卡必须在 Stack 里');
+
+    // ⚠️ 付费墙期间 rail / 返回键 / 播放暂停键**画在压暗层之上**：
+    //    压暗层是 84% 不透明的 `scrim`，排到它们上面就会把它们压到几乎看不见
+    //    （虽然 `IgnorePointer` 之下仍可点）—— 用户会以为这些出路被"盖住/禁用"。
+    expect(
+      rail,
+      greaterThan(backdrop),
+      reason: '互动栏必须画在压暗层之上，否则付费墙一来它就"消失"了',
+    );
+    expect(
+      controls,
+      greaterThan(backdrop),
+      reason: '返回 / 播放暂停键同理',
+    );
+    // 卡片照旧在最上层（rail / 控制层之上）
+    expect(card, greaterThan(rail), reason: '提醒卡不能被互动栏压住');
+    expect(card, greaterThan(controls), reason: '提醒卡不能被控制层压住');
+  });
+
+  testWidgets('⚠️ 起播即被拦：点「暂不解锁」= 放弃本集，**离开播放页**回到上一页', (tester) async {
+    final engine = FakePlaybackEngine();
+    final api = FakePlayApi(
+      onCredential: (_) async => ok(credentialFixture(canPlay: false)),
+    );
+
+    // `arguments` 非空 → 先落 `/boot`，再 push 播放页，这样 `Get.back()` 有上一页可回
+    await pumpPlayer(
+      tester,
+      playApi: api,
+      engine: engine,
+      arguments: const <String, dynamic>{},
+    );
+
+    expect(find.byKey(const Key('play-paywall-notice')), findsOneWidget);
+
+    await scrollPanelTo(tester, const Key('play-paywall-not-now'));
+    await tester.tap(find.byKey(const Key('play-paywall-not-now')));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('play-paywall-notice')), findsNothing);
+    expect(
+      find.byKey(const Key('play-frame')),
+      findsNothing,
+      reason: 'blocking 语义：起播即被拦时关闭 = 离开播放页（无画面可停留）',
+    );
+    expect(find.text('boot'), findsOneWidget, reason: '回到上一页');
   });
 
   testWidgets('付费墙：`vipPlan == null` 时不留空会员区块', (tester) async {
@@ -246,9 +367,13 @@ void main() {
 
     await pumpPlayer(tester, playApi: api, engine: engine);
 
-    expect(find.byKey(const Key('play-paywall')), findsOneWidget);
+    expect(find.byKey(const Key('play-paywall-notice')), findsOneWidget);
+    // 会员行与「开通会员」按钮**整块不出现**（不留空块）
     expect(find.byKey(const Key('play-paywall-vip')), findsNothing);
-    expect(find.byKey(const Key('play-paywall-coin')), findsOneWidget);
+    expect(find.byKey(const Key('play-paywall-vip-line')), findsNothing);
+    expect(find.textContaining('期内通看'), findsNothing);
+    // 金币解锁路径仍在
+    expect(find.byKey(const Key('play-paywall-unlock')), findsOneWidget);
   });
 
   testWidgets('余额不足时解锁按钮变成充值引导（不产生任何扣费）', (tester) async {
@@ -261,12 +386,12 @@ void main() {
     await pumpPlayer(tester, playApi: api, engine: engine);
 
     expect(find.text('去充值'), findsWidgets);
-    // 点它只提示接口未接入（c07 / B3），**不假装成功**
-    await scrollPanelTo(tester, const Key('play-paywall-coin-btn'));
-    await tester.tap(find.byKey(const Key('play-paywall-coin-btn')));
+    // 余额不够 → 解锁按钮本身就是充值引导（未登录时先进登录拦截，**不假装成功**）
+    await scrollPanelTo(tester, const Key('play-paywall-unlock'));
+    await tester.tap(find.byKey(const Key('play-paywall-unlock')));
     await tester.pump();
     expect(find.byKey(const Key('play-login-dialog')), findsOneWidget);
-    expect(find.byKey(const Key('play-paywall')), findsOneWidget);
+    expect(find.byKey(const Key('play-paywall-notice')), findsOneWidget);
   });
 
   testWidgets('未登录点赞 → 登录拦截弹窗；已登录 → 不弹登录（c06 未接入）', (tester) async {
@@ -366,14 +491,17 @@ void main() {
     // 提示里给出「查看解锁方式」→ 展示**下一集**的付费墙（不自动解锁）
     await tester.tap(find.byKey(const Key('play-hint-open')));
     await tester.pump();
-    expect(find.byKey(const Key('play-paywall')), findsOneWidget);
-    // 新版式：集号在头部 pill 上（这里必须是**第 2 集**，证明是下一集的付费墙）
+    expect(find.byKey(const Key('play-paywall-notice')), findsOneWidget);
+    // ⚠️ D7 硬线「不打断播放」：从轻提示打开付费墙**不得 unload 本集**
     expect(
-      find.descendant(
-        of: find.byKey(const Key('play-paywall')),
-        matching: find.text('第 2 集'),
-      ),
-      findsOneWidget,
+      engine.unloadCalls,
+      0,
+      reason: '轻提示里的「查看解锁方式」只是看一眼，本集必须继续播完',
+    );
+    // 上下文行必须是**第 2 集**，证明展示的是下一集的付费墙（不是当前集）
+    expect(
+      tester.widget<Text>(find.byKey(const Key('play-paywall-context'))).data,
+      '你好少年 · 第 2 集',
     );
   });
 
@@ -517,7 +645,7 @@ void main() {
     await tester.pump();
     await tester.pump();
 
-    expect(find.byKey(const Key('play-paywall')), findsOneWidget);
+    expect(find.byKey(const Key('play-paywall-notice')), findsOneWidget);
     expect(find.byKey(const Key('play-network')), findsNothing);
   });
 
@@ -601,7 +729,7 @@ void main() {
     await tester.pump();
     expect(api.credentialCalls, contains(7280));
     expect(
-      find.byKey(const Key('play-paywall')),
+      find.byKey(const Key('play-paywall-notice')),
       findsOneWidget,
       reason: '该集 canPlay=false → 由付费墙承接',
     );

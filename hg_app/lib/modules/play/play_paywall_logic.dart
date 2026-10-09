@@ -6,15 +6,17 @@ import '../../core/network/dio_client.dart';
 import '../../core/network/trade_api.dart';
 import 'play_paywall_state.dart';
 
-/// 付费墙面板逻辑 —— 对应 `specs/play_paywall_sheet.yaml`，接真实 c07 解锁接口。
+/// 付费墙提醒卡逻辑 —— 对应 `specs/play_paywall_sheet.yaml`，接真实 c07 解锁接口。
 ///
 /// ## 规格硬线
 /// 1. **价格永远以服务端为准**：请求体**只带 `episodeId`**，绝不塞价格字段。
 /// 2. **解锁幂等**：已解锁过再调 → `unlocked:true` + `coinCost:0`（不再扣费）→ 同样算成功。
 /// 3. **余额不足是 21001**（HTTP 200 的业务失败）→ 引导充值，**不是通用错误**。
 /// 4. **21002 并发重复解锁** → 视为已解锁（刷新凭证继续播），不报错。
-/// 5. **21005 内容不可播** → 提示并关闭面板，**不得扣费**。
+/// 5. **21005 内容不可播** → 提示并关闭卡片，**不得扣费**。
 /// 6. **连点防线在 logic（`processing`），不靠 view 的防抖**：一旦在途直接返回。
+///    ⚠️ 产品口径 2026-10 去掉二次确认后，这里是**唯一**的客户端防重复扣费手段
+///    （另一半依赖服务端幂等）—— 别把它简化成「反正服务端幂等」。
 /// 7. ⚠️ 解锁成功后**必须重新取播放凭证**才算放行（c05 闸门会立刻放行）——
 ///    这一步在播放页 logic 里做（`_refreshCredential`），本 logic 只负责解锁动作。
 class PlayPaywallLogic extends GetxController {

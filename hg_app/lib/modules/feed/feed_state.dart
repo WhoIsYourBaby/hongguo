@@ -127,9 +127,6 @@ class FeedState {
   /// 付费墙：**当前集不可播时**挂上的凭证（`canPlay:false` + `paywall{}`）。
   final paywall = Rxn<EpisodeCredential>();
 
-  /// 简介是否展开（按 dramaId）。
-  final expanded = <int>{}.obs;
-
   /// dramaId → 剧简介（**兜底来源**）。
   ///
   /// ⚠️ 简介的**主来源是条目自带的 `FeedItem.description`**（服务端 c04 条目已带该字段，
@@ -137,9 +134,6 @@ class FeedState {
   /// c03 兜底顺带拿到的简介」，供条目没带简介时兜一下 —— view 的优先级是
   /// `item.description ?? state.synopsis[id]`。
   final synopsis = <int, String>{}.obs;
-
-  /// dramaId → 标签名。**只有走了 c03 兜底的条目才有**（c04 刻意不带 `tags`，规格没要求）。
-  final tags = <int, List<String>>{}.obs;
 
   /// 「已看完，上滑可换下一部」之类的居中徽标文案（空串 = 不显示）。
   final stageBadge = ''.obs;
@@ -153,8 +147,6 @@ class FeedState {
   }
 
   FeedItemRuntime? runtimeOf(int dramaId) => runtime[dramaId];
-
-  bool isExpanded(int dramaId) => expanded.contains(dramaId);
 
   // ── 互动（c06）────────────────────────────────────────────────────────
 

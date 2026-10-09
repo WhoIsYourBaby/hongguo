@@ -8,7 +8,8 @@ import '../../core/network/dio_client.dart';
 import '../../core/network/interaction_api.dart';
 import '../../core/network/models/content_models.dart';
 import '../../core/session/session_controller.dart';
-import '../drama_detail/drama_detail_route.dart' show dramaDetailPath, dramaDetailRoute;
+import '../play/play_route.dart'
+    show playPatternRegistered, playResumePath, playResumePattern;
 import '../shell/shell_view.dart';
 import 'favorites_state.dart';
 import 'interaction_routes.dart';
@@ -23,7 +24,7 @@ import 'interaction_routes.dart';
 /// 4. **已下架的剧不展示但记录保留** —— 服务端已过滤，客户端**只做移除，
 ///    绝不因为看不到就本地删收藏**（规格 immutable；重新上架后服务端会再给回来）；
 /// 5. **需登录**：未登录**不请求接口**，先走登录（redirect 回本页）；
-/// 6. 从剧详情返回后**重拉第一页**：详情页里取消过收藏的剧不能不出现
+/// 6. 从**播放页**返回后**重拉第一页**：播放页里取消过收藏（剧维度）的剧不能不出现
 ///    （规格 acceptance：「不被本地缓存复活」）。
 class FavoritesLogic extends GetxController {
   FavoritesLogic({InteractionApi? api, bool Function()? isLoggedIn})
@@ -41,7 +42,7 @@ class FavoritesLogic extends GetxController {
   /// 请求序号：只允许最新一次「第一页」请求写回（防迟到响应覆盖新数据）。
   int _seq = 0;
 
-  /// 是否需要在从详情页返回后重拉（见类注释第 6 条）。
+  /// 是否需要在从**播放页**返回后重拉（见类注释第 6 条）。
   bool _needsReloadAfterReturn = false;
 
   @override
@@ -59,7 +60,7 @@ class FavoritesLogic extends GetxController {
   /// 加载第一页（页码重置；同时用作「下拉刷新」）。
   Future<void> loadFirst({bool refreshing = false}) async {
     // ⚠️ 未登录一律不请求（规格 guest 态）—— 放在这里而不是只在 onInit：
-    //    登出后重试、或从详情页返回触发的重拉都要走同一道闸。
+    //    登出后重试、或从播放页返回触发的重拉都要走同一道闸。
     if (!_isLoggedIn()) {
       state.guest.value = true;
       state.loading.value = false;
@@ -182,15 +183,25 @@ class FavoritesLogic extends GetxController {
     }
   }
 
-  /// 点击卡片 → 剧详情；**返回后重拉第一页**（否则详情页里取消的收藏会「复活」）。
-  Future<void> openDetail(int dramaId) async {
-    if (!routeRegistered(dramaDetailRoute)) {
-      _toast('提示', '剧详情页尚未接入');
+  /// 点击卡片 → **播放页自动续播**（产品口径 2026-10：不再经剧详情中转）。
+  ///
+  /// 只传 `dramaId`（`/play/:dramaId`）—— 起播集与起播位由播放页解析 c03 详情的
+  /// `resumeEpisodeId` / `resumeProgressMs`，本页不查观看记录。
+  ///
+  /// ⚠️ **返回后必须重拉第一页**：播放页里能**取消收藏**（剧维度、与「我的收藏」
+  /// 是同一份记录），不重拉就会「在播放器里取消了收藏，退回列表还在」。
+  ///
+  /// ⚠️ 重拉**不看登录态**：登录可能在播放页里失效（20003 只清本地会话），
+  /// 那种情况下更要重拉 —— `loadFirst` 自己会走未登录闸门并把页面切到 guest 态。
+  Future<void> openPlay(int dramaId) async {
+    // 本页跳的是**自动续播**模式，就查该模式的登记（前缀判定会误放行 → 落 /notfound）
+    if (!playPatternRegistered(playResumePattern)) {
+      _toast('提示', '播放页尚未接入');
       return;
     }
     _needsReloadAfterReturn = true;
-    await Get.toNamed(dramaDetailPath(dramaId), arguments: {'dramaId': dramaId});
-    if (_needsReloadAfterReturn && _isLoggedIn()) {
+    await Get.toNamed(playResumePath(dramaId), arguments: {'dramaId': dramaId});
+    if (_needsReloadAfterReturn) {
       _needsReloadAfterReturn = false;
       await loadFirst(refreshing: true);
     }

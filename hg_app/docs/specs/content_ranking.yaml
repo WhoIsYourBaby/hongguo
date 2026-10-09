@@ -71,7 +71,7 @@ page_structure:
     purpose: "榜单内容"
     visibility: "数据非空"
     required_content: ["名次", "封面", "标题", "集数与连载状态", "播放量"]
-    required_actions: ["点击进入剧详情", "下拉刷新"]
+    required_actions: ["点击进入播放页（自动续播）", "下拉刷新"]
   - id: "empty_state"
     purpose: "榜单为空"
     visibility: "返回空数组"
@@ -109,12 +109,12 @@ interactions:
     feedback: "刷新指示器"
   - trigger: "点击榜单项"
     preconditions: []
-    behavior: "进入剧详情"
+    behavior: "进入播放页并**自动续播**（只携带 dramaId，起播集/起播位由播放页解析）"
     feedback: "页面跳转"
 
 navigation:
   - action: "点击榜单剧卡片"
-    destination: "剧详情页"
+    destination: "播放页（**自动续播**；不再进剧详情 —— 产品口径 2026-10）"
     arguments: ["dramaId"]
     return_value: "返回后保留当前榜单 Tab"
 

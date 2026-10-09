@@ -8,6 +8,8 @@
 /// 合并必然让至少两页违背自己的稿子（视觉稿是视觉的事实来源）。
 library;
 
+import '../../core/format/money.dart' as money;
+
 /// 毫秒 → `mm:ss`（超过 1 小时给 `h:mm:ss`）。
 String formatClock(int milliseconds) {
   if (milliseconds <= 0) return '00:00';
@@ -39,14 +41,9 @@ String formatCount(int count) {
 }
 
 /// 分 → `¥29.00`（**金额字段单位是分**，`play_paywall_sheet` 明确要求除以 100）。
-String formatYuan(int cents) {
-  final sign = cents < 0 ? '-' : '';
-  final abs = cents.abs();
-  final yuan = abs ~/ 100;
-  final fen = abs % 100;
-  final fenText = fen < 10 ? '0$fen' : '$fen';
-  return '$sign¥$yuan.$fenText';
-}
+///
+/// ⚠️ 实现**下沉到 `core/format/money.dart`**（唯一实现），本函数只保留口吻注释。
+String formatYuan(int cents) => money.formatYuan(cents);
 
 /// 进度比 → `42%`（0–100 取整）。
 String formatPercent(double ratio) {

@@ -372,4 +372,92 @@ void main() {
       expect(find.byKey(const Key('favorites-load-more')), findsNothing);
     });
   });
+
+  // ────────────────────────── 导航：进入播放页（自动续播） ──────────────────────────
+
+  testWidgets('⚠️ 点卡片 → 播放页**自动续播**（不再进剧详情）', (tester) async {
+    usePhoneSurface(tester);
+    final api = FakeInteractionApi(
+      onFavorites: (page, pageSize) async =>
+          ok(favoritesPage([cardFixture(id: 4485, title: '你好少年')], total: 1)),
+    );
+    await tester.pumpWidget(
+      GetMaterialApp(
+        home: FavoritesView(),
+        getPages: [
+          GetPage(
+            name: '/play/:dramaId',
+            page: () => const Scaffold(body: Text('play-resume')),
+          ),
+          GetPage(
+            name: '/drama/:id',
+            page: () => const Scaffold(body: Text('drama-detail')),
+          ),
+        ],
+        initialBinding: BindingsBuilder(() {
+          Get.put<FavoritesLogic>(
+            FavoritesLogic(api: api, isLoggedIn: () => true),
+          );
+        }),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('favorite-item-4485')));
+    await tester.pumpAndSettle();
+
+    expect(Get.currentRoute, '/play/4485');
+    expect(find.text('play-resume'), findsOneWidget);
+    expect(find.text('drama-detail'), findsNothing, reason: '不再经剧详情中转');
+  });
+
+  testWidgets('⚠️ 播放页返回后重拉第一页：在播放器里取消收藏的剧必须从列表消失', (tester) async {
+    usePhoneSurface(tester);
+    var calls = 0;
+    final api = FakeInteractionApi(
+      onFavorites: (page, pageSize) async {
+        calls += 1;
+        // 第 1 次（首屏）有一条；第 2 次（从播放页返回）该剧已被取消收藏 → 空列表
+        return ok(
+          favoritesPage(
+            calls == 1 ? [cardFixture(id: 4485, title: '你好少年')] : const [],
+            total: calls == 1 ? 1 : 0,
+          ),
+        );
+      },
+    );
+    await tester.pumpWidget(
+      GetMaterialApp(
+        home: FavoritesView(),
+        getPages: [
+          GetPage(
+            name: '/play/:dramaId',
+            page: () => const Scaffold(body: Text('play-resume')),
+          ),
+        ],
+        initialBinding: BindingsBuilder(() {
+          Get.put<FavoritesLogic>(
+            FavoritesLogic(api: api, isLoggedIn: () => true),
+          );
+        }),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('favorite-item-4485')), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('favorite-item-4485')));
+    await tester.pumpAndSettle();
+    expect(Get.currentRoute, '/play/4485');
+
+    // 播放页里取消收藏（体现在第 2 次响应）后返回列表
+    Get.back();
+    await tester.pumpAndSettle();
+
+    expect(calls, greaterThanOrEqualTo(2), reason: '返回后必须重拉第一页');
+    expect(
+      find.byKey(const ValueKey('favorite-item-4485')),
+      findsNothing,
+      reason: '在播放页取消了收藏，退回列表必须已经消失',
+    );
+  });
 }

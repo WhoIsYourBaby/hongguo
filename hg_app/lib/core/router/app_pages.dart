@@ -40,6 +40,25 @@ import '../network/trade_api.dart';
 import '../session/session_controller.dart';
 import 'app_routes.dart';
 
+/// 播放页的两个路由模式（`/play/:dramaId/:episodeId` 与 `/play/:dramaId`）共用这一份
+/// 工厂：**同一个页面 + 同一份 binding**，唯一差别是 `GetPage.name`。
+///
+/// ⚠️ 别把这两段复制成两份 —— binding 将来多一个依赖时，只改一处会让两条模式行为不一致。
+/// 两个模式都必须在 [AppPages.pages] 里登记，否则列表入口会落 `/notfound`
+/// （`test/core/play_route_contract_test.dart` 守住这条）。
+GetPage _playPage(String name) => GetPage(
+  name: name,
+  page: () => const PageTagFrame(child: PlayPlayerView()),
+  binding: BindingsBuilder(() {
+    Get.lazyPut<PlayPlayerLogic>(
+      () => PlayPlayerLogic(
+        api: Get.find<PlayApi>(),
+        contentApi: Get.find<ContentApi>(),
+      ),
+    );
+  }),
+);
+
 /// 路由表 + 每页的依赖绑定（GetX）。
 ///
 /// 纪律：**一页一 Binding**，页面用到的 logic 在这里装配，视图里不 `Get.put` 业务对象。
@@ -114,18 +133,15 @@ class AppPages {
     // ── B2（S2）──
     // 播放页：`dramaId` / `episodeId` 由 logic 自己读 `Get.parameters`，binding 不传参。
     // `engine` / `isLoggedIn` 走生产默认值（`VideoPlaybackEngine` + `SessionController`）。
-    GetPage(
-      name: AppRoutes.play,
-      page: () => const PageTagFrame(child: PlayPlayerView()),
-      binding: BindingsBuilder(() {
-        Get.lazyPut<PlayPlayerLogic>(
-          () => PlayPlayerLogic(
-            api: Get.find<PlayApi>(),
-            contentApi: Get.find<ContentApi>(),
-          ),
-        );
-      }),
-    ),
+    //
+    // ⚠️ 两个模式（显式带集 / 自动续播）是**同一个页面 + 同一份 binding**，所以用同一个
+    //    工厂函数生成 —— 复制两份的话，将来 binding 多一个依赖只改一处，两条模式行为就会不一致。
+    _playPage(AppRoutes.play),
+    // 播放页（**自动续播**）：`/play/:dramaId` —— 剧场 / 榜单 / 搜索 / 我的收藏四入口。
+    //    两个模式互斥（`/play/4485` 匹配不到带集的模式，反之亦然），顺序无关。
+    //    起播集与起播位由 `PlayPlayerLogic` 用 c03 详情的 resume 字段解析。
+    //    契约（字面量一致 + 两条都登记）由 `test/core/play_route_contract_test.dart` 守住。
+    _playPage(AppRoutes.playResume),
     GetPage(
       name: AppRoutes.history,
       page: () => const PageTagFrame(child: PlayHistoryView()),

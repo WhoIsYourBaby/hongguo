@@ -35,7 +35,7 @@ user_goal:
 entry_and_context:
   entry_points:
     - "个人中心的会员入口"
-    - "付费墙面板的「开通会员」"
+    - "付费墙提醒卡的「开通会员」"
     - "播放页撞击付费集后的引导"
   route_arguments:
     - name: "from"

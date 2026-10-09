@@ -29,6 +29,16 @@ class AppRoutes {
   /// ⚠️ 绝不能登记成裸 `/play` —— 那样 `/play/4485/7279` 匹配不上、会落到 `/notfound`。
   static const play = '/play/:dramaId/:episodeId';
 
+  /// 播放页（**自动续播**）：`/play/:dramaId` —— 剧场 / 榜单 / 搜索结果 / 我的收藏
+  /// 四个入口点击后走这里（它们只有 `dramaId`）。
+  ///
+  /// 起播集与起播位由播放页解析 c03 详情的 `resumeEpisodeId` / `resumeProgressMs`：
+  /// 有历史 → 该集（已看完则重看）；无历史或历史集已下线 → 第 1 集从 0。
+  ///
+  /// ⚠️ 与 [play] 是**同一个页面**的两个模式（`episodeId` 可选），不是两个页面：
+  /// [play] 用于显式选集（剧详情宫格/主按钮、观看历史），**行为不变**。
+  static const playResume = '/play/:dramaId';
+
   /// 观看历史（`specs/play_watch_history.yaml`）。从「我的」压栈进入。
   static const history = '/history';
 

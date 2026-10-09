@@ -4,25 +4,17 @@
 /// `coinAmount` / `balance` / `change` / `coinCost` 是**金币**（`formatCoin`）。
 library;
 
+import '../../core/format/money.dart' as money;
 import '../../core/network/models/trade_models.dart';
 
 /// 分 → `¥100.00`（金额字段单位是分，展示必须除以 100）。
-String formatYuan(int cents) {
-  final sign = cents < 0 ? '-' : '';
-  final abs = cents.abs();
-  final yuan = abs ~/ 100;
-  final fen = abs % 100;
-  final fenText = fen < 10 ? '0$fen' : '$fen';
-  return '$sign¥$yuan.$fenText';
-}
+///
+/// ⚠️ 实现**下沉到 `core/format/money.dart`**（唯一实现）：以前本文件、播放页的
+/// `play_format.dart` 与付费墙组件各写一份同义函数，口径只能靠人肉对齐。
+String formatYuan(int cents) => money.formatYuan(cents);
 
 /// 分 → `100.00`（不带符号，用于设计稿里 `¥` 与数字分开排版的场合）。
-String formatYuanPlain(int cents) {
-  final abs = cents.abs();
-  final yuan = abs ~/ 100;
-  final fen = abs % 100;
-  return '$yuan.${fen < 10 ? '0$fen' : '$fen'}';
-}
+String formatYuanPlain(int cents) => money.formatYuanPlain(cents);
 
 /// 金币（整数）→ 千分位：`1240` → `1,240`。
 String formatCoin(int coins) {

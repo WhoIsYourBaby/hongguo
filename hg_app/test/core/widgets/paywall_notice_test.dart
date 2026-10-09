@@ -1,0 +1,253 @@
+// 付费墙**公共提醒卡**的组件测试 —— 播放页与推荐流共用同一份实现，
+// 所以这里守的是"两个调用方都会踩"的那几条：
+//   ① key 全部由 `keyPrefix` 派生（调用方靠前缀保住既有测试断点）；
+//   ② **一次点击即解锁**（产品口径 2026-10：去掉二次确认）—— 点一下必须真的发解锁；
+//   ③ 余额不足（价格 > 余额，或服务端 21001）→ 解锁按钮变充值引导 + 说明，**不产生扣费**；
+//   ④ `vipPlan == null` → 会员行与开通按钮**整块不出现**（不留空块）；
+//   ⑤ `busy`（processing）→ 动作与关闭都禁用 + 进度指示。
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:get/get.dart';
+import 'package:hg_app/core/format/money.dart';
+import 'package:hg_app/core/network/models/play_models.dart';
+import 'package:hg_app/core/widgets/paywall/paywall_notice.dart';
+
+void main() {
+  tearDown(Get.reset);
+
+  final paywall = Paywall(
+    dramaId: 4485,
+    dramaTitle: '你好少年',
+    priceCoin: 38,
+    coinBalance: 100,
+    vipPlan: const VipPlanBrief(
+      id: 1,
+      name: '会员月卡',
+      days: 30,
+      priceCents: 10000,
+    ),
+  );
+
+  Future<void> pumpNotice(
+    WidgetTester tester,
+    Widget notice, {
+    Size surface = const Size(400, 800),
+  }) async {
+    tester.view.physicalSize = surface * 3;
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      GetMaterialApp(
+        home: Scaffold(backgroundColor: Colors.black, body: Center(child: notice)),
+      ),
+    );
+  }
+
+  test('formatYuanPlain：分 → 元，固定两位小数（不带 ¥）', () {
+    expect(formatYuanPlain(0), '0.00');
+    expect(formatYuanPlain(1), '0.01');
+    expect(formatYuanPlain(99), '0.99');
+    expect(formatYuanPlain(100), '1.00');
+    expect(formatYuanPlain(10000), '100.00');
+  });
+
+  testWidgets('key 全部由 keyPrefix 派生；价格/余额来自服务端', (tester) async {
+    await pumpNotice(
+      tester,
+      PaywallNotice(
+        paywall: paywall,
+        epNo: 2,
+        keyPrefix: 'demo-paywall',
+        onUnlock: () {},
+        onVip: () {},
+        onRecharge: () {},
+        onClose: () {},
+      ),
+    );
+
+    expect(find.byKey(const Key('demo-paywall-notice')), findsOneWidget);
+    expect(find.byKey(const Key('demo-paywall-vip')), findsOneWidget);
+    expect(find.byKey(const Key('demo-paywall-unlock')), findsOneWidget);
+    expect(find.byKey(const Key('demo-paywall-recharge')), findsOneWidget);
+    expect(find.byKey(const Key('demo-paywall-not-now')), findsOneWidget);
+    // 上下文与金额都是**服务端字段**直出，客户端不改价
+    expect(
+      tester.widget<Text>(find.byKey(const Key('demo-paywall-context'))).data,
+      '你好少年 · 第 2 集',
+    );
+    expect(
+      tester.widget<Text>(find.byKey(const Key('demo-paywall-amount'))).data,
+      '单集 38 金币 · 当前余额 100 金币',
+    );
+    expect(find.textContaining('100.00 元'), findsOneWidget);
+    // 会员权益件：规格 `redesign_principle.immutable` 要求「期内通看、不消耗金币」，
+    // 压成一行也不能省（旧面板的权益列表里就有）
+    expect(find.textContaining('观看不消耗金币'), findsOneWidget);
+    expect(find.textContaining('不用一集集解锁'), findsOneWidget);
+  });
+
+  testWidgets('⚠️ **一次点击即解锁**（产品口径 2026-10：不弹二次确认）', (tester) async {
+    var unlocks = 0;
+    await pumpNotice(
+      tester,
+      PaywallNotice(
+        paywall: paywall,
+        keyPrefix: 'demo-paywall',
+        onUnlock: () => unlocks += 1,
+      ),
+    );
+
+    await tester.tap(find.byKey(const Key('demo-paywall-unlock')));
+    await tester.pumpAndSettle();
+
+    // 点一次就真的发解锁：不许再出现确认弹层（组件里已无 confirm 相关代码）
+    expect(unlocks, 1);
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(find.text('确认解锁'), findsNothing);
+  });
+
+  testWidgets('⚠️ 余额不足：解锁按钮变充值引导，且**不产生扣费**', (tester) async {
+    var unlocks = 0;
+    var recharges = 0;
+    await pumpNotice(
+      tester,
+      PaywallNotice(
+        paywall: Paywall(
+          dramaId: 4485,
+          dramaTitle: '你好少年',
+          priceCoin: 38,
+          coinBalance: 5,
+        ),
+        keyPrefix: 'demo-paywall',
+        onUnlock: () => unlocks += 1,
+        onRecharge: () => recharges += 1,
+      ),
+    );
+
+    expect(find.byKey(const Key('demo-paywall-short-note')), findsOneWidget);
+    expect(find.textContaining('还差 33 金币'), findsOneWidget);
+    // 会员套餐为空 → 会员行与开通按钮都不出现
+    expect(find.byKey(const Key('demo-paywall-vip')), findsNothing);
+    expect(find.byKey(const Key('demo-paywall-vip-line')), findsNothing);
+
+    await tester.tap(find.byKey(const Key('demo-paywall-unlock')));
+    await tester.pumpAndSettle();
+    expect(unlocks, 0, reason: '余额不足时不许走解锁');
+    expect(recharges, 1);
+  });
+
+  testWidgets('processing：动作与关闭都禁用 + 进度指示', (tester) async {
+    var unlocks = 0;
+    var closes = 0;
+    await pumpNotice(
+      tester,
+      PaywallNotice(
+        paywall: paywall,
+        keyPrefix: 'demo-paywall',
+        busy: true,
+        onUnlock: () => unlocks += 1,
+        onClose: () => closes += 1,
+      ),
+    );
+
+    expect(find.byKey(const Key('demo-paywall-processing')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('demo-paywall-unlock')));
+    await tester.tap(
+      find.byKey(const Key('demo-paywall-not-now')),
+      warnIfMissed: false,
+    );
+    // ⚠️ 这里不能 `pumpAndSettle`：在途时进度指示是**无限动画**，永远 settle 不了
+    await tester.pump();
+    expect(unlocks, 0, reason: '在途期间不得重复下单/重复扣费');
+    expect(closes, 0, reason: '在途期间面板不可被误关');
+  });
+
+  testWidgets('失败态：卡片保留 + 「重试解锁」可用', (tester) async {
+    var retries = 0;
+    await pumpNotice(
+      tester,
+      PaywallNotice(
+        paywall: paywall,
+        keyPrefix: 'demo-paywall',
+        errorMessage: '解锁失败，请稍后重试',
+        onUnlock: () {},
+        onRetryUnlock: () => retries += 1,
+      ),
+    );
+
+    expect(find.byKey(const Key('demo-paywall-error')), findsOneWidget);
+    expect(find.text('解锁失败，请稍后重试'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('demo-paywall-retry')));
+    await tester.pumpAndSettle();
+    expect(retries, 1);
+  });
+
+  testWidgets('⚠️ 内容超限：卡高被限制在 66% 屏高、信息区在卡内滚动，但动作与关闭**常驻**', (tester) async {
+    // ⚠️ 必须真的把内容撑过上限，否则这条断言是空的（内容没到限高时
+    //    「≤ cap + 0.5」恒真，删掉 ConstrainedBox 也照样绿）。
+    //    小屏 + 会员行 + 余额不足 + 长失败说明 → 实测内容高 > cap。
+    var closes = 0;
+    await pumpNotice(
+      tester,
+      PaywallNotice(
+        paywall: paywall,
+        keyPrefix: 'demo-paywall',
+        insufficient: true,
+        errorMessage: '很长的失败说明文案' * 8,
+        onUnlock: () {},
+        onRecharge: () {},
+        onRetryUnlock: () {},
+        onClose: () => closes += 1,
+      ),
+      surface: const Size(320, 480),
+    );
+
+    final cap = 480 * 0.66;
+    // ① 可见高度被限制在 66% 屏高
+    final limit = tester.getSize(find.byKey(const Key('demo-paywall-limit')));
+    expect(limit.height, lessThanOrEqualTo(cap + 0.5), reason: '卡高不得超过 66% 屏高');
+    // ② 内容**确实**超过上限并被做成可滚（这条是①有意义的前提：
+    //    内容没到限高时「≤ cap」恒真，删掉 ConstrainedBox 也照样绿）
+    final scrollable = tester.state<ScrollableState>(
+      find.descendant(
+        of: find.byKey(const Key('demo-paywall-notice')),
+        matching: find.byType(Scrollable),
+      ),
+    );
+    expect(
+      scrollable.position.maxScrollExtent,
+      greaterThan(0),
+      reason: '超出部分必须在卡内可滚，不是被裁掉',
+    );
+    // ③ 动作与唯一出口**常驻**：不需要滚动就能点到（旧结构把「暂不解锁」放在滚动内容最底部）
+    final close = tester.getRect(find.byKey(const Key('demo-paywall-not-now')));
+    expect(close.bottom, lessThanOrEqualTo(480 + 0.5), reason: '关闭出口必须在屏内');
+    await tester.tap(find.byKey(const Key('demo-paywall-not-now')));
+    await tester.pump();
+    expect(closes, 1, reason: '常驻的关闭出口可点（卡片显隐由调用方决定）');
+  });
+
+  testWidgets('⚠️ 服务端说余额不足但本地余额够：文案与按钮**不得自相矛盾**', (tester) async {
+    var unlocks = 0;
+    var recharges = 0;
+    await pumpNotice(
+      tester,
+      PaywallNotice(
+        paywall: paywall, // priceCoin 38 / coinBalance 100 → 本地「够付」
+        keyPrefix: 'demo-paywall',
+        insufficient: true, // 服务端 21001
+        onUnlock: () => unlocks += 1,
+        onRecharge: () => recharges += 1,
+      ),
+    );
+
+    // ① 不许出现「还差 0 金币」这种算不出来的差额
+    expect(find.textContaining('还差 0 金币'), findsNothing);
+    expect(find.byKey(const Key('demo-paywall-short-note')), findsOneWidget);
+    // ② 按钮与说明同源：一律走充值，不发解锁
+    await tester.tap(find.byKey(const Key('demo-paywall-unlock')));
+    await tester.pumpAndSettle();
+    expect(unlocks, 0);
+    expect(recharges, 1);
+  });
+}
