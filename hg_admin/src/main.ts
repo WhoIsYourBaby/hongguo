@@ -17,9 +17,16 @@ import PureDescriptions from "@pureadmin/descriptions";
 import "./style/reset.scss";
 // 导入公共样式
 import "./style/index.scss";
+// ⚠️⚠️ element-plus 的样式必须排在 tailwind.css **之前**，别调换。
+//    `element-plus/dist/index.css` 是**未分层**的 CSS，而工具的 utilities 也**故意**
+//    保持未分层（原因写在 src/style/tailwind.css 顶部）—— 同为未分层时**后导入者胜**。
+//    EP 给每个表单控件都写了 `width: 100%`，一旦它排在后面，
+//    `class="w-[130px]"` 这类工具类就会**静默失效**：el-select 退回内容固有宽度
+//    （44px，只剩一个箭头），选中的值被 `overflow: hidden` 裁掉，
+//    表现为「选了状态但框里看不到」。
+import "element-plus/dist/index.css";
 // 一定要在main.ts中导入tailwind.css，防止vite每次hmr都会请求src/style/index.scss整体css文件导致热更新慢的问题
 import "./style/tailwind.css";
-import "element-plus/dist/index.css";
 // 导入字体图标
 import "./assets/iconfont/iconfont.js";
 import "./assets/iconfont/iconfont.css";

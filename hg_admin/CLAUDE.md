@@ -161,3 +161,4 @@ husky + lint-staged 在 pre-commit 跑 prettier/eslint/stylelint；commit-msg �
 - 全局配置来自 `public/platform-config.json`（经 `src/config/index.ts` 的 `getPlatformConfig` 注入），不是 import 进来的 —— 改配置要找那个 json。
 - 业务页面共用件在 `src/views/<模块>/_shared/`（如审核的 `review.ts`、内容的 `dict.ts` / `useDramaOps.ts`）。审核的**审核单元是「集」不是「剧」**，剧状态由服务端派生。
 - 时间紧的风险点：`POST /audit/recompute` **可能会把剧推上线并写 `publishedAt`（永久锁死定价）** —— 页面文案必须给确认框，且不要说反。
+- ⚠️ **Tailwind 工具类必须「未分层」且排在 element-plus 之后**（`src/style/tailwind.css` 顶部 + `src/main.ts` 的导入顺序，两处注释都写了原因）。CSS 级联里**未分层声明一律压过 `@layer` 里的声明，比较时跳过优先级**；EP 样式未分层，所以一旦把 utilities 写回 `@import "tailwindcss/utilities.css" layer(utilities)`，`class="w-[130px]"` 会**静默失效** —— `el-select` 退回 44px（只剩箭头），选中的值被裁掉，表现为「选了但框里不显示」，全站筛选栏都是。改这两行不会报错、typecheck 也过；`tests/unit/tailwind-layer.test.ts` 钉住了它。
