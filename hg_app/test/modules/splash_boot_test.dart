@@ -22,6 +22,7 @@ import 'package:hg_app/core/router/app_routes.dart';
 import 'package:hg_app/core/session/session_controller.dart';
 import 'package:hg_app/core/storage/local_store.dart';
 import 'package:hg_app/modules/feed/feed_view.dart';
+import 'package:hg_app/modules/shell/shell_view.dart' show ShellLogic;
 import 'package:hg_app/modules/splash/splash_view.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -78,12 +79,12 @@ Future<(_FakeAccountApi, SessionController)> _pumpColdStart(
   WidgetTester tester, {
   String? savedToken,
   _FakeAccountApi? api,
+  Map<String, Object> extraPrefs = const <String, Object>{},
 }) async {
-  SharedPreferences.setMockInitialValues(
-    savedToken == null
-        ? <String, Object>{}
-        : <String, Object>{_tokenKey: savedToken},
-  );
+  SharedPreferences.setMockInitialValues(<String, Object>{
+    _tokenKey: ?savedToken,
+    ...extraPrefs,
+  });
   await LocalStore.init();
 
   final client = DioClient.create();
@@ -118,6 +119,21 @@ void main() {
     expect(api.profileCalls, 0, reason: '本地无 token 时不得发任何请求');
     expect(find.byType(SplashView), findsNothing, reason: '不应卡在启动页');
     expect(find.byType(FeedView), findsOneWidget, reason: '应进入主壳的推荐 Tab');
+  });
+
+  testWidgets('冷启动一律落「推荐」：磁盘残留的 last_tab_index 不再生效', (tester) async {
+    // 旧版本把「上次所在 Tab = 剧场」写进磁盘；冷启动不得再被它带去剧场。
+    await _pumpColdStart(
+      tester,
+      extraPrefs: <String, Object>{'last_tab_index': 1},
+    );
+
+    expect(
+      Get.find<ShellLogic>().index.value,
+      0,
+      reason: '启动应选中第 0 个 Tab（推荐流），不恢复上次所在 Tab',
+    );
+    expect(find.byType(FeedView), findsOneWidget);
   });
 
   testWidgets('有 token 但接口 404：保留 token 并进主壳', (tester) async {

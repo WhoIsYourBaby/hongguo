@@ -65,7 +65,7 @@ page_structure:
 states:
   - id: "initial"
     trigger: "首帧渲染"
-    required_behavior: ["立即展示本地品牌图（不需要网络）", "读本地 token 与上次所在 Tab"]
+    required_behavior: ["立即展示本地品牌图（不需要网络）", "读本地 token"]
   - id: "anonymous"
     trigger: "本地无 token"
     required_behavior: ["**不发起任何网络请求**", "直接进入首页推荐流（匿名态）"]
@@ -74,7 +74,7 @@ states:
     required_behavior: ["保持品牌图展示", "等待上限内不打断；超过上限按 network_timeout 处理"]
   - id: "restored"
     trigger: "profile 返回 code == 0"
-    required_behavior: ["写入用户态（昵称/isVip/金币余额等）", "进入上次所在 Tab 或首页"]
+    required_behavior: ["写入用户态（昵称/isVip/金币余额等）", "进入首页推荐流"]
   - id: "token_invalid"
     trigger: "profile 返回 20003 / 20004"
     required_behavior: ["**静默清 token**", "进入匿名态首页", "不弹错误、不强制跳登录"]
@@ -97,7 +97,7 @@ navigation:
     arguments: ["intent"]
     return_value: "无"
   - action: "无 redirect（正常冷启动）"
-    destination: "上次所在 Tab；无记录时为首页推荐流"
+    destination: "首页推荐流（主壳的「推荐」Tab）"
     arguments: []
     return_value: "无"
 
@@ -113,7 +113,9 @@ acceptance_criteria:
 
 assumptions:
   - "启动页只是本地 splash，不承载业务；首屏内容由首页（feed_home）负责加载"
-  - "「上次所在 Tab」由本地存储维护"
+  - "主壳的「当前 Tab」只在**进程内**记忆（服务于登录/注册成功、设置页返回等 `offAllNamed(shell)` 的回壳）；
+    **冷启动一律落「推荐」Tab，不恢复上次所在 Tab**（产品口径 2026-10-10：推荐流即首页，
+    不允许一开屏就是剧场/榜单/我的）"
   - "等待上限取一个短阈值（具体数值在实现时结合性能预算定）"
 
 open_questions:

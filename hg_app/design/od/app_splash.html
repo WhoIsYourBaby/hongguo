@@ -391,13 +391,12 @@ img { display:block; max-width:100%; }
     var LOADER_HOLD_MS = 4000;      // 加载指示收起时刻（自首帧计）
     var TOAST_HOLD_MS = 5000;       // 轻提示停留时长
 
-    /* ── 本地键（本地态：token / 上次所在 Tab / 用户态缓存） ── */
+    /* ── 本地键（本地态：token / 用户态缓存）──
+       ⚠️ 不再存「上次所在 Tab」（产品口径 2026-10-10）：冷启动一律落「推荐」Tab。 */
     var KEY_TOKEN = "yemei.token";
-    var KEY_TAB = "yemei.lastTab";
     var KEY_USER = "yemei.user";
     var KEY_SESSION_FLAG = "yemei.demoSessionSeeded";
     var TOKEN_PREFIX = "demo-session-";
-    var DEFAULT_TAB = "推荐";
 
     var doc = document;
     var screenEl = doc.getElementById("splashScreen");
@@ -426,7 +425,7 @@ img { display:block; max-width:100%; }
       } catch (err) { /* 同上 */ }
     }
 
-    /* 读本地 token（initial：读本地 token 与上次所在 Tab，不请求接口）。
+    /* 读本地 token（initial：读本地 token，不请求接口）。
        演示本地态：首次渲染若无 token，写入一个演示 token（等价于「上次登录留下的登录态」）；
        在同一预览会话里清掉 yemei.token 再刷新 → 不写回，走 anonymous（真正无 token 分支）。 */
     function readLocalToken() {
@@ -504,7 +503,6 @@ img { display:block; max-width:100%; }
       }, WAIT_BUDGET_MS);
 
       var token = readLocalToken();
-      var lastTab = read("localStorage", KEY_TAB) || DEFAULT_TAB;
 
       if (!token) {
         /* anonymous：本地无 token → 不发起任何网络请求，直接进入首页推荐流（匿名态） */
@@ -542,9 +540,8 @@ img { display:block; max-width:100%; }
           return;
         }
 
-        /* restored：写入用户态（昵称 / isVip / 金币），进入上次所在 Tab（本页不跳转，只播报去向） */
+        /* restored：写入用户态（昵称 / isVip / 金币），进入首页推荐流（本页不跳转，只播报去向） */
         write("localStorage", KEY_USER, JSON.stringify(result.profile));
-        write("localStorage", KEY_TAB, lastTab);
         settle("restored", "已恢复登录态，进入推荐流", "正在进入推荐流…");
       });
     }

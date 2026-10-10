@@ -184,7 +184,7 @@ class _ProfileViewState extends State<ProfileView> {
   /// ⚠️ **不传 `redirect`**：规格写的是 `redirect = profile`，但本页是**底部 Tab**
   /// （不是路由，D2），没有 `/profile` 这样的路径可回跳。登录页在没有 redirect 时
   /// 走 `Get.offAllNamed(AppRoutes.shell)`，而「我的」正是当前 Tab（切换时已由
-  /// `ShellLogic.switchTo` 持久化 `lastTabIndex`）→ 回到同一个 Tab，
+  /// `ShellLogic.switchTo` 记进 `lastTabIndex`，**进程内**有效）→ 回到同一个 Tab，
   /// 登录态变化又会让本页立刻拉取资料。结果与规格意图一致，且不引入不存在的路由。
   void _openLogin() => Get.toNamed(AppRoutes.login);
 

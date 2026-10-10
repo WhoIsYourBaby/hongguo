@@ -69,13 +69,22 @@ class MainShellView extends StatelessWidget {
   }
 }
 
-/// 记住所在 Tab：`specs/app_splash.yaml` 要求冷启动回到「上次所在 Tab」。
+/// 主壳当前 Tab。
+///
+/// ⚠️ **冷启动一律落在「推荐」（index 0）** —— 产品口径（2026-10-10）：推荐流就是首页；
+/// 原来「记住上次所在 Tab」是落盘的（`SharedPreferences.last_tab_index`），
+/// 结果用户停在「剧场」再打开 App，首屏直接是剧场。现在 `lastTabIndex` 只在**进程内**
+/// 记忆（见 `LocalStore`），进程一重启自然回到 0。
+///
+/// 进程内的记忆不能丢：登录 / 注册成功、设置页返回等 `Get.offAllNamed(AppRoutes.shell)`
+/// 会重新装配主壳 —— 那时要回到用户刚才所在的 Tab，而不是甩回推荐流。
 class ShellLogic extends GetxController {
   final index = 0.obs;
 
   @override
   void onInit() {
     super.onInit();
+    // 冷启动（新进程）时 `lastTabIndex` 恒为 0 = 推荐；同一次运行内回壳时才可能非 0。
     index.value = LocalStore.instance.lastTabIndex.clamp(0, 3);
   }
 

@@ -1188,10 +1188,10 @@ void main() {
     expect(logic.state.playing.value, isTrue);
   });
 
-  testWidgets('冷启动就落在别的 Tab：凭证已就位但不出声，切回推荐才开始播', (tester) async {
+  testWidgets('本页不可见（切到别的 Tab）时：凭证已就位但不出声，切回推荐才开始播', (tester) async {
     SharedPreferences.setMockInitialValues(<String, Object>{});
     await LocalStore.init();
-    // 模拟 `ShellLogic` 恢复「上次所在 Tab = 剧场」
+    // 模拟用户先切到剧场 Tab（本页在 `IndexedStack` 里仍活着）
     Get.put(ShellLogic()).switchTo(1);
 
     final player = await pumpOnePlayingItem(tester);

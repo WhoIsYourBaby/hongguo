@@ -466,7 +466,7 @@ class FeedLogic extends GetxController {
     //    「播放中」（播放器里装的是别人，进度条/暂停态会和画面说两套话）。
     //    真正属于当前条目的那次 `_startPlayback` 由它自己收尾。
     if (_currentDramaId != dramaId) return;
-    // ⚠️ 冷启动就落在别的 Tab 时（`ShellLogic` 会恢复「上次所在 Tab」），本页从一开始就不可见：
+    // ⚠️ 本页不可见时（用户在 `load()` 期间切到了别的 Tab，而 `IndexedStack` 里本页仍活着）：
     //    只把凭证交给播放器**加载**（位置/画面就位），**不自动出声** ——
     //    否则用户还没打开推荐流，声音先响了。切回本 Tab 时由 `onPageShown()` 接着播。
     if (!_pageVisible) {
