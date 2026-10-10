@@ -7,7 +7,7 @@
 //   · `_FakePlayer`    —— 播放器（`video_player` 在 widget 测试里没有平台实现）
 //
 // 覆盖的关键态：加载 / 空库 / 首屏错误 / token 失效 / 起播 / 预取窗口 /
-// 预取失败静默 / 单条失败（20802 文案）/ 付费墙不换剧 / 剧内连播 / 切后台 /
+// 预取失败静默 / 单条失败（20802 文案）/ 付费墙不换剧 / 一集播完单集循环（不换剧、不连播）/ 切后台 /
 // 离开本页（push 整页路由 / 切 Tab）暂停与回来续播 /
 // 未登录不上报 + 登录后 5 秒节流。
 import 'dart:async';
@@ -215,6 +215,13 @@ class _FakePlayer implements FeedPlayer {
   int pauseCalls = 0;
   int disposeCalls = 0;
 
+  /// 当前循环开关 + 设置历史（单集循环靠它断言「起播就开了循环」）。
+  bool looping = false;
+  final loopingCalls = <bool>[];
+
+  /// 跳到过哪些位置（循环重启 = `seekTo(Duration.zero)`）。
+  final seeks = <Duration>[];
+
   @override
   ValueListenable<FeedPlayback> get playback => _playback;
 
@@ -251,6 +258,26 @@ class _FakePlayer implements FeedPlayer {
       duration: value.duration,
       isInitialized: value.isInitialized,
       isPlaying: false,
+    );
+  }
+
+  @override
+  Future<void> setLooping(bool value) async {
+    looping = value;
+    loopingCalls.add(value);
+  }
+
+  @override
+  Future<void> seekTo(Duration position) async {
+    seeks.add(position);
+    final value = _playback.value;
+    // 真播放器 `seekTo` 会把 `isCompleted` 归位（`video_player` 的 `_updatePosition`）——
+    // 假实现照做，否则「循环重启后 completed 还挂着」会让 logic 反复重启。
+    _playback.value = FeedPlayback(
+      position: position,
+      duration: value.duration,
+      isInitialized: value.isInitialized,
+      isPlaying: value.isPlaying,
     );
   }
 
@@ -914,10 +941,17 @@ void main() {
     expect(player.loads, isEmpty);
   });
 
-  testWidgets('剧内连播：nextEpisodeId 非空 → 取下一集继续播，不换剧', (tester) async {
+  testWidgets('⚠️ 一集播完 → 单集循环（不换剧、不连播下一集）', (tester) async {
     final feed = _FakeFeedApi(
-      (_, _) async => _ok(_page([_item(id: 4485, title: '你好少年', firstEpisodeId: 7279)])),
+      (_, _) async => _ok(
+        _page([
+          _item(id: 4485, title: '你好少年', firstEpisodeId: 7279),
+          _item(id: 4486, title: '下一部', firstEpisodeId: 7281),
+        ]),
+      ),
     );
+    // ⚠️ 第 1 集的凭证**故意带着 `nextEpisodeId: 7280`**（更早的实现会连播它）——
+    //    新口径必须**忽略**它，既不换集也不换剧。
     final play = _FakePlayApi(
       (id) async => _ok(
         _credential(
@@ -933,6 +967,11 @@ void main() {
         title: '你好少年',
         episodes: const [EpisodeItem(id: 7279, epNo: 1, isFree: true, canPlay: true)],
       ),
+      4486: _detail(
+        id: 4486,
+        title: '下一部',
+        episodes: const [EpisodeItem(id: 7281, epNo: 1, isFree: true, canPlay: true)],
+      ),
     });
 
     final player = await pumpFeed(
@@ -941,29 +980,38 @@ void main() {
       play: play,
       content: content,
     );
+    final logic = Get.find<FeedLogic>();
     expect(player.loads, hasLength(1));
     expect(player.loads.first.path, contains('/ep7279/'));
+    // 起播就打开循环（原生无缝循环是主路径，见 `FeedLogic._startPlayback`）
+    expect(player.looping, isTrue, reason: '起播必须开单集循环');
+    final loadsBefore = player.loads.length;
+    final seeksBefore = player.seeks.length;
+    final credentialCallsBefore = play.credentialCalls.length;
 
-    // 第 1 集播完 → 自动取 7280 并继续播（同一部剧）
+    // 第 1 集播完 → **就地循环本集**（等价于从头再播，画面上不换条）
     player.finishEpisode();
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 20));
 
-    expect(play.credentialCalls, contains(7280));
-    expect(player.loads, hasLength(2));
-    expect(player.loads.last.path, contains('/ep7280/'));
-    // 仍停在这一条，没有换剧
+    // ① 没有换条：还是这一条，也没有任何新的 load
     expect(find.text('你好少年'), findsOneWidget);
-    // **集号跟着连播走**：信息区底部的「第 N 集 / 共 M 集」由当前集凭证的 `epNo` 驱动
-    // （这条同时是「itemBuilder 里读快照值也必须建立订阅」的回归守卫：
-    //  集号在 Obx 闭包内被快照成 `_FeedStageVm.credential`，换集后界面必须刷新）
-    expect(find.text('第 2 集 / 共 2 集'), findsOneWidget);
-    expect(find.text('第 1 集 / 共 2 集'), findsNothing);
-    // 全链路（首播 + 连播）起播位置恒为 0 —— 推荐流不消费观看记录
-    expect(player.startAt, everyElement(Duration.zero));
+    expect(find.text('下一部'), findsNothing);
+    expect(player.loads, hasLength(loadsBefore));
+    expect(logic.state.index.value, 0);
+    // ② 循环落地：位置被拉回 0 并继续播，不闪暂停、不提示已看完
+    expect(player.seeks.length, greaterThan(seeksBefore));
+    expect(player.seeks.last, Duration.zero);
+    expect(logic.state.playing.value, isTrue);
+    expect(logic.state.paused.value, isFalse);
+    expect(find.text('已看完'), findsNothing);
+    // ③ 回归守卫：本剧的「下一集」7280 一次都不该被请求；播完也**没有再取任何凭证**
+    //    （下一条剧的首集 7281 是**预取窗口**取的，与「播完」无关，所以只看增量）
+    expect(play.credentialCalls, isNot(contains(7280)));
+    expect(play.credentialCalls, hasLength(credentialCallsBefore));
   });
 
-  testWidgets('剧集播完且无下一集：提示「上滑可换下一部」，不自动换剧', (tester) async {
+  testWidgets('最后一条播完：照旧循环本集（不跳「没有更多了」占位页、不提示已看完）', (tester) async {
     final feed = _FakeFeedApi(
       (_, _) async => _ok(
         _page([
@@ -978,7 +1026,7 @@ void main() {
         i: _detail(
           id: i,
           title: '剧$i',
-          episodes: [EpisodeItem(id: i * 10 + 1, epNo: 1, isFree: true, canPlay: true)],
+          episodes: [EpisodeItem(id: i * 100 + 1, epNo: 1, isFree: true, canPlay: true)],
         ),
     });
 
@@ -988,16 +1036,32 @@ void main() {
       play: play,
       content: content,
     );
+    final logic = Get.find<FeedLogic>();
+
+    // 第 1 条播完 → 循环本身（不换条）
+    player.finishEpisode();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 20));
+    expect(find.text('剧二'), findsNothing);
+    expect(logic.state.index.value, 0);
+
+    // 手动上滑到最后一条，再播完 —— 到底了也**不跳占位页、不提示已看完**
     final loadsBefore = player.loads.length;
+    await tester.drag(find.byType(PageView), const Offset(0, -600));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 20));
+    expect(find.text('剧二'), findsOneWidget);
 
     player.finishEpisode();
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 20));
 
-    expect(find.text('已看完，上滑可换下一部'), findsOneWidget);
-    // 没有自动换剧（没有新的 load），也没有跳到下一条
-    expect(player.loads, hasLength(loadsBefore));
-    expect(find.text('剧一'), findsOneWidget);
+    expect(player.loads, hasLength(loadsBefore + 1)); // 只有上滑那一次换条，播完不再 load
+    expect(find.text('剧二'), findsOneWidget);
+    expect(find.text('已看完'), findsNothing);
+    expect(find.byKey(const Key('feed-end-state')), findsNothing);
+    expect(logic.state.playing.value, isTrue);
+    expect(player.seeks.last, Duration.zero);
   });
 
   testWidgets('切后台暂停、回前台继续，且不自动跳下一条', (tester) async {
@@ -1246,14 +1310,13 @@ void main() {
     expect(find.textContaining('上次看到'), findsNothing);
   });
 
-  testWidgets('播完后再点画面 = 从 0 重播（不是原地 play() 卡在结尾）', (tester) async {
+  testWidgets('循环兜底：用户暂停在片尾后再点画面 = 从 0 重播本集（不卡在最后一帧）', (tester) async {
     final feed = _FakeFeedApi(
       (_, _) async => _ok(
         _page([_item(id: 1, title: '剧一', firstEpisodeId: 101)]),
       ),
     );
     final play = _FakePlayApi(
-      // 只有一集：播完就是「已看完」
       (id) async => _ok(_credential(episodeId: id, nextEpisodeId: null)),
     );
     final content = _FakeContentApi({
@@ -1275,13 +1338,16 @@ void main() {
     final logic = Get.find<FeedLogic>();
     final loadsBefore = player.loads.length;
 
-    player.finishEpisode();
+    // 播放位置停在片尾（`isCompleted` 没打上：某些平台既不报 completed、也不认循环）
+    player.playingAt(const Duration(seconds: 60));
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 20));
+    // 第 1 次点画面 = **暂停**（没有「播完」事件 → 不触发循环）
+    await tester.tap(find.byKey(const Key('feed-stage-toggle')).first);
+    await tester.pump();
     expect(logic.state.playing.value, isFalse);
-    expect(player.loads, hasLength(loadsBefore)); // 没有下一集，不自动换
+    expect(find.text('已暂停 · 点击画面继续'), findsOneWidget);
 
-    // 点画面 → 重新 load（= 从 0 重播），而不是对停在结尾的播放器 play()
+    // 第 2 次点画面 = **从 0 重播本集**（而不是对停在结尾的播放器 play() 一下就算完）
     await tester.tap(find.byKey(const Key('feed-stage-toggle')).first);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 20));
@@ -1293,19 +1359,19 @@ void main() {
     expect(logic.state.playing.value, isTrue);
   });
 
-  testWidgets('⚠️ 片尾点画面重播的是**当前集**（凭证过期时也不能退回第 1 集）', (tester) async {
+  testWidgets('⚠️ 片尾点画面重播：钉住**服务端给的当前集**，不退回 firstEpisodeId', (tester) async {
     final feed = _FakeFeedApi(
       (_, _) async => _ok(
         _page([_item(id: 1, title: '剧一', firstEpisodeId: 101)]),
       ),
     );
     final play = _FakePlayApi(
-      // 两集连播，且**两个凭证都已过期** → 重播必然走「重取凭证」分支
+      // 请求 101，服务端实际给的却是第 2 集（102，例：首集刚下架时换集）——
+      // 这才是 runtime 里的「当前集」；两个凭证都已过期 → 重播必然重取凭证
       (id) async => _ok(
         _credential(
-          episodeId: id,
-          epNo: id == 101 ? 1 : 2,
-          nextEpisodeId: id == 101 ? 102 : null,
+          episodeId: id == 101 ? 102 : id,
+          epNo: 2,
           expired: true,
         ),
       ),
@@ -1328,31 +1394,24 @@ void main() {
       content: content,
     );
     final logic = Get.find<FeedLogic>();
+    expect(player.loads.single.path, contains('/ep102/'));
 
-    // 第 1 集播完 → 连播第 2 集
-    player.finishEpisode();
+    // 用户手动暂停在片尾（循环兜底没生效那种情况）
+    player.playingAt(const Duration(seconds: 60));
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 20));
-    expect(player.loads.last.path, contains('/ep102/'));
-    expect(logic.state.playing.value, isTrue);
-
-    // 第 2 集播完（已看完）→ 点画面重播
-    player.finishEpisode();
+    await tester.tap(find.byKey(const Key('feed-stage-toggle')).first);
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 20));
     expect(logic.state.playing.value, isFalse);
 
+    // 再点画面 → 从 0 重播**当前集 102**
     await tester.tap(find.byKey(const Key('feed-stage-toggle')).first);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 20));
 
-    // ⚠️ 回归守卫：重播必须还是**第 2 集**（曾经会因重取凭证而退回 firstEpisodeId=第 1 集）
-    expect(
-      player.loads.last.path,
-      contains('/ep102/'),
-      reason: '重播当前集，不得退回第 1 集',
-    );
+    // ⚠️ 回归守卫：重取的是 **102 的凭证**（若丢了 `episodeIdOverride` 就会退回 101）
     expect(play.credentialCalls.last, 102, reason: '重取的是当前集的凭证');
+    expect(player.loads, hasLength(2));
+    expect(player.loads.last.path, contains('/ep102/'));
     expect(logic.state.playing.value, isTrue);
   });
 

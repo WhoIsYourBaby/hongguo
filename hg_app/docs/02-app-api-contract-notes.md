@@ -123,7 +123,8 @@ c06/c07 接口表**没有鉴权列**，按 s00 默认口径（未标 P/O 即需�
 
 ### c04-feed
 - `GET /feed?cursor=&limit=` → `{list:[{id,title,cover,categoryName,totalEpisodes,freeEpisodeCount,finishStatus,description,firstEpisodeId,resumeEpisodeId,resumeProgressMs,reason,favoriteCount,likeCount,commentCount,isFavorite,isLiked}],nextCursor,hasMore}`。
-- **返回「剧」不是「集」**；剧内连播由客户端做。
+- **返回「剧」不是「集」**；客户端**一集播完即本集循环**（2026-10 二次口径：推荐流既不剧内连播、也不自动换剧，
+  换剧只由手动上滑触发），剧内连播只在播放页链路使用 `nextEpisodeId`。
 - ⚠️ **起播集是 `firstEpisodeId`**（缺失才降级 c03 详情）；`resumeEpisodeId`/`resumeProgressMs` 是服务端的续播位，
   **推荐流不消费**（2026-10 产品口径，续播只由剧详情「继续观看」/观看历史触发）—— 见 `docs/specs/feed_home.yaml` 的 `states.ready_playing`。
 - **不含播放地址**：文档建议对「当前可视 + 后 2 条」并发预取 `c05` 凭证（不是 20 条）。

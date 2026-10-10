@@ -21,7 +21,10 @@ import 'feed_state.dart';
 /// 推荐流（沉浸式首页）逻辑 —— 对应 `specs/feed_home.yaml`，数据接真实 c04 + c05。
 ///
 /// ## 硬规则（照规格实现，别"顺手简化"）
-/// 1. **一屏一剧 / 进入即起播 / 上滑换剧**；**剧内连播不换剧**，换剧只由上滑触发。
+/// 1. **一屏一剧 / 进入即起播 / 上滑换剧**；**一集播完即单集循环**
+///    （产品口径 2026-10 二次变更：原「剧内连播」→「自动上滑换下一部剧」→ 现改为「本集循环」，
+///    见 [_loopCurrentEpisode]）—— **既不连播同一部剧的下一集，也不自动换下一部剧**，
+///    换剧只由用户手动上滑触发。
 /// 2. **预取窗口 = 当前 + 后 2 条**（`_prefetchWindowSize`）；**预取失败静默**，不影响当前播放、不弹错。
 /// 3. **`hasMore:false` 就是到底了** —— 展示「没有更多了」，**不再发任何 feed 请求**（不循环推荐）。
 /// 4. **空库返回空列表就展示空态**，不造任何占位剧（后端也是这么答的：池空返回 `[]`）。
@@ -102,6 +105,9 @@ class FeedLogic extends GetxController {
 
   /// 当前播放器实际承载的是哪部剧（换剧时必须重新 `load`，否则会继续放上一条）。
   int? _playingDramaId;
+
+  /// 一次「播完 → 就地循环」是否正在处理中（同一次播完可能连着来几个事件）。
+  bool _loopRestarting = false;
 
   bool _wasPlayingBeforeBackground = false;
 
@@ -268,11 +274,9 @@ class FeedLogic extends GetxController {
 
   /// 单条重试。
   ///
-  /// ⚠️ 与重播同根：**钉住当前集**，别让重取凭证退回 `firstEpisodeId`
-  /// （否则「剧内连播到第 N 集时下一次取凭证失败 → 点重试」会跳回第 1 集）。
-  /// 已知残留：连播失败时 runtime 里记的是**上一集**（失败的那一集 id 没被留下），
-  /// 所以这种情形下重试等于重播上一集，而不是重试失败的那一集 —— 要彻底修需要
-  /// 在 runtime 里额外记「本次尝试的集」，属另一件事。
+  /// ⚠️ 与重播同根：**钉住当前集**（`runtime.episodeId`），别让重取凭证退回 `firstEpisodeId`。
+  /// 本页已不再剧内连播，但**当前集仍可能不是 `firstEpisodeId`** —— c05 返回的
+  /// `episodeId` 才是事实（首集下架时服务端会换一集），所以这个覆盖不能省。
   Future<void> retryItem() async {
     final dramaId = _currentDramaId;
     if (dramaId == null) return;
@@ -453,6 +457,15 @@ class FeedLogic extends GetxController {
     //    旧实现在这里传 `_startOffsetFor(...)`，于是「条目里那份永不刷新的续播位」
     //    会被套用到每一次起播上 —— 位置已停在片尾时，重播就变成"一打开就到结尾"。
     await player.load(Uri.parse(playUrl));
+    // ⚠️ **每次 load 之后都要重设循环**：`load()` 会新建 controller，而循环是 controller
+    //    的属性（新 controller 上默认关）—— 漏掉这一句，换剧/重播后的第一遍播到片尾就停住了。
+    //    单集循环的口径见 [_loopCurrentEpisode]。
+    await player.setLooping(true);
+    // ⚠️ `load()` 是异步的（慢网下 initialize 要等平台回调）：这期间用户可能已经上滑、
+    //    或自动换剧又推了一次，**当前条目已经不是这一条了** —— 那时绝不能把状态改成
+    //    「播放中」（播放器里装的是别人，进度条/暂停态会和画面说两套话）。
+    //    真正属于当前条目的那次 `_startPlayback` 由它自己收尾。
+    if (_currentDramaId != dramaId) return;
     // ⚠️ 冷启动就落在别的 Tab 时（`ShellLogic` 会恢复「上次所在 Tab」），本页从一开始就不可见：
     //    只把凭证交给播放器**加载**（位置/画面就位），**不自动出声** ——
     //    否则用户还没打开推荐流，声音先响了。切回本 Tab 时由 `onPageShown()` 接着播。
@@ -499,10 +512,16 @@ class FeedLogic extends GetxController {
     //    表现为"点了没反应/还是结尾"。与播放页 `_restartCurrent`
     //    （用 `state.credential.value` = **当前集**）同口径。
     //
+    // ⚠️ 单集循环（2026-10 二次变更）之后，这条路**正常流程里走不到**：播完由
+    //    `_loopCurrentEpisode` 就地重启（见那里）。它留着是给「循环与 completed 事件
+    //    双双失灵」的平台兜底 —— 用户手动暂停在片尾后再点画面，仍然能从 0 重播本集，
+    //    不至于卡在最后一帧。因此下面这条「钉住当前集」的规矩一个字都不能去掉。
+    //
     // ⚠️ **必须把当前集 id 钉住传下去**：`_ensureCredential` 的重取分支会走
-    //    `_resolveEpisodeId`（= `firstEpisodeId`），不传 override 就会出现
-    //    「第 2 集播完点一下，重新从第 1 集开始」——凭证过期（TTL 2h）或上一次取凭证
-    //    失败后（runtime 的 credential 被清掉）都会走到那条分支。
+    //    `_resolveEpisodeId`（= `firstEpisodeId`），而**当前集不一定等于首集**
+    //    （c05 返回的 `episodeId` 才是事实：首集下架时服务端会换一集）——
+    //    不传 override 就会「重播一下跳回另一集」。凭证过期（TTL 2h）或上一次
+    //    取凭证失败（runtime 的 credential 被清掉）都会走到那条分支。
     final value = _player!.playback.value;
     if (value.error != null) return; // 播放器出错：由错误卡的「重试该条」承接，别谎报在播
     final atEnd =
@@ -522,41 +541,49 @@ class FeedLogic extends GetxController {
     state.stageBadge.value = '';
   }
 
-  /// 剧集播完 → **剧内连播**（不换剧）。
+  /// 当前集播完 → **就地把本集从头再播**（产品口径 2026-10 二次变更：
+  /// 原「自动上滑换下一部剧」作废，见 `specs/feed_home.yaml` 的 `episode_loop`）。
   ///
-  /// - `nextEpisodeId` 非空：取下一集凭证继续放（下一集要付费 → 付费墙态）
-  /// - `nextEpisodeId` 为 `null`：该剧看完，**提示后可上滑换剧，不自动换**
-  Future<void> _onEpisodeEnd() async {
+  /// ⚠️ **不换剧、不换集、不调任何接口**：换剧只由用户手动上滑触发（`onPageChanged` 那条路），
+  ///    同一部剧的下一集只在播放页 / 剧详情链路里连播（那条链路仍保留，两处口径刻意不同）。
+  ///
+  /// 主力是播放器侧的**原生无缝循环**（起播时 `setLooping(true)`，见 [_startPlayback]）；
+  /// 这里是**兜底**：`FeedPlayback.isCompleted` 是「平台 completed 事件 + 位置到末尾」的或，
+  /// 万一某个平台既不认循环、也不发事件，这一下就把停在片尾的播放器拉回 0 继续播，
+  /// 不留一帧卡死的画面。
+  Future<void> _loopCurrentEpisode() async {
+    if (_loopRestarting) return; // 同一次播完连着来几个事件 → 只处理一次
     final dramaId = _playingDramaId;
     if (dramaId == null) return;
-    final runtime = state.runtime[dramaId];
-    final credential = runtime?.credential;
-    if (credential == null) return;
+    // 该条连凭证都没有（错误态 / 已被换走）→ 这不是「播完」，不重启
+    if (state.runtime[dramaId]?.credential == null) return;
+    final player = _player;
+    if (player == null) return;
 
-    final nextEpisodeId = credential.nextEpisodeId;
-    if (nextEpisodeId == null) {
-      state.playing.value = false;
-      state.paused.value = true;
-      state.stageBadge.value = '已看完，上滑可换下一部';
-      return;
-    }
-
+    _loopRestarting = true;
     try {
-      final next = (await _play!.episodeCredential(nextEpisodeId)).unwrap();
-      state.runtime[dramaId] = FeedItemRuntime(
-        episodeId: next.episodeId,
-        epNo: next.epNo,
-        credential: next,
-      );
-      await _startPlayback(dramaId); // 同一部剧内换集，不换剧
-    } catch (e) {
-      state.runtime[dramaId] = FeedItemRuntime(
-        episodeId: runtime?.episodeId,
-        epNo: runtime?.epNo,
-        error: _itemErrorMessage(e),
-      );
-      state.playing.value = false;
-      state.paused.value = true;
+      // 片尾这一次进度**强制**上报：循环会把位置打回 0，漏掉这一次，
+      // 服务端就永远收不到「这一集看到了片尾」（「已看完」强降权依赖它）。
+      await _reportProgress(force: true);
+      await player.seekTo(Duration.zero);
+      await player.play();
+      // 重启期间用户可能已经上滑换剧 → 不抢当前条目的状态
+      if (_playingDramaId != dramaId) return;
+      // 或者已经切走（切 Tab / 被整页路由盖住）：**别出声**，等回到本页由
+      // `onPageShown()` 接着播（与 `_startPlayback` 的冷启动分支同一口径）。
+      if (!_pageVisible) {
+        _resumeWhenVisible = true;
+        await player.pause();
+        state.playing.value = false;
+        state.paused.value = true;
+        state.stageBadge.value = '';
+        return;
+      }
+      state.playing.value = true;
+      state.paused.value = false;
+      state.stageBadge.value = '';
+    } finally {
+      _loopRestarting = false;
     }
   }
 
@@ -574,16 +601,6 @@ class FeedLogic extends GetxController {
       force: true,
       episodeIdOverride: state.runtime[dramaId]?.episodeId,
     );
-  }
-
-  /// 关掉付费墙：**停在这一条**（不换剧、不自动播）。
-  ///
-  /// ⚠️ 目前**没有调用方**：feed 的付费墙用的是公共提醒卡（`PaywallNotice`），
-  /// 本轮没给它传 `onClose`（形态是「压在画面上的说明卡」，不是可关闭的贴底面板），
-  /// 用户靠上滑换剧离开。留在 API 上备接线，别当死代码删掉。
-  void dismissPaywall() {
-    state.paywall.value = null;
-    state.paused.value = true;
   }
 
   // ══════════════════════════ ③b 轻互动（c06）══════════════════════════
@@ -686,12 +703,10 @@ class FeedLogic extends GetxController {
   }
 
   // ══════════════════════════ ③c 付费墙（c07 解锁）══════════════════════════
-
-  /// 当前条目是否卡在付费墙（有 `canPlay:false` 的凭证）。
-  ///
-  /// ⚠️ 目前**没有调用方**（view 直接读 `state.paywall`）：留给 B3 的
-  /// `play_paywall_sheet` 接线用，别当死代码删掉。
-  bool get paywallBlocking => state.paywall.value != null;
+  //
+  // ⚠️ 卡片**没有任何关闭出口**（产品口径 2026-10：原「暂不解锁，返回播放」已整体移除），
+  //    所以本页也**没有** `dismissPaywall()` 一类的关闭动作：
+  //    不想付费时的出路是**上滑换剧**（或点画面/剧详情），付费墙随当前条目的切换自然清掉。
 
   /// 金币解锁**当前集**：走与播放页同一套 `PlayPaywallLogic`，
   /// 成功后 `continueCurrentEpisode()`（重取凭证 → 在本条继续播，不换剧）。
@@ -876,8 +891,10 @@ class FeedLogic extends GetxController {
     }
 
     if (value.isCompleted && state.playing.value) {
-      state.playing.value = false;
-      unawaited(_onEpisodeEnd());
+      // 单集循环：**不换剧、不换集**，就地把本集从头再播。
+      // ⚠️ 这里**故意不把 `state.playing` 打成 false**（旧口径是「播完即停，再去换剧」招的闩）——
+      //    循环是「同一集接着播」，UI 上不该闪一下暂停；防重入由 `_loopRestarting` 负责。
+      unawaited(_loopCurrentEpisode());
     }
   }
 

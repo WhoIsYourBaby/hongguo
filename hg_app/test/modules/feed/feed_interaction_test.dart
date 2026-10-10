@@ -101,6 +101,12 @@ class FakeFeedPlayer implements FeedPlayer {
   Future<void> pause() async {}
 
   @override
+  Future<void> setLooping(bool value) async {}
+
+  @override
+  Future<void> seekTo(Duration position) async {}
+
+  @override
   Future<void> dispose() async {}
 
   @override

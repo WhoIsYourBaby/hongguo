@@ -135,7 +135,11 @@ class FeedState {
   /// `item.description ?? state.synopsis[id]`。
   final synopsis = <int, String>{}.obs;
 
-  /// 「已看完，上滑可换下一部」之类的居中徽标文案（空串 = 不显示）。
+  /// 「已暂停 · 点击画面继续」之类的居中徽标文案（空串 = 不显示）。
+  ///
+  /// ⚠️ 一集播完是**单集循环**（产品口径 2026-10 二次变更，见
+  /// `FeedLogic._loopCurrentEpisode`）：播完就地从头再播，不停在片尾，
+  /// 因此这里**不再有「已看完」**这类文案（原来只在「到底、无下一条剧」时出现）。
   final stageBadge = ''.obs;
 
   /// 当前条目（越界/空库时为 null）。

@@ -35,7 +35,7 @@ import 'feed_player.dart';
 /// 顶部搜索入口 → 纵向分页容器（一屏一剧：画面层 / 点击层 / 信息区 / 右侧互动栏 / 进度条）
 /// → 末页「正在加载下一条…」或「没有更多了」→ 空态 / 错误态 / 网络横幅。
 ///
-/// ## ⚠️ 六处与稿子/规格的取舍（已上报，未自行隐藏）
+/// ## ⚠️ 七处与稿子/规格的取舍（已上报，未自行隐藏）
 /// 1. **稿子的底部 Tab 栏不在本页**：稿子把 `.tabbar.is-overlay` 画进了页面，
 ///    但 App 里它是 shell 的 `bottomNavigationBar`（D2）。所以稿子里所有
 ///    `bottom: calc(var(--tabbar-h) + X)` 的偏移在本页都**减掉 64**
@@ -59,8 +59,15 @@ import 'feed_player.dart';
 ///    （剩下的浮层只有评论面板）。已同步 `feed_home.yaml` 的 assumptions。
 /// 6. **不显示「上滑换剧」提示（产品口径，2026-10）**：稿子首条有一条 `.hint-swipe`
 ///    （上箭头 + 「上滑换剧」，`bob infinite`），产品要求移除这块**中间底部**的提示 UI。
-///    ⚠️ 只删提示，**手势与行为一条没动**：上滑换剧、剧内连播、到底「没有更多了」都照旧；
+///    ⚠️ 只删提示，**手势照旧**：手动上滑换剧、到底「没有更多了」都不变；
 ///    `FeedState.showSwipeHint` 这个只服务该提示的状态也一并删掉了。已同步规格 assumptions。
+/// 7. **一集播完即单集循环（产品口径，2026-10 二次变更）**：原「剧内连播不换剧」→
+///    「一集播完自动上滑换下一部剧」→ 现改为**本集播完就地把本集从头再播**
+///    （`feed_logic._loopCurrentEpisode` + 播放器侧 `setLooping(true)` 原生无缝循环）——
+///    **既不自动连播下一集、也不自动换下一部剧**，用户不用管，画面自己接着放。
+///    ⚠️ 本页因此**不再监听任何「换条」信号**（`FeedState.advanceTick` 已删除），
+///    翻页只由用户手势触发；剧内连播只在播放页 / 剧详情那条链路保留
+///    （两处口径不同是刻意的，别互相「对齐」）。已同步规格 `episode_loop`。
 ///
 /// ## 离开本页要暂停（本页不是路由，不会被 dispose）
 /// `IndexedStack` 常驻 4 个 Tab，push 到别的页面 / 切到别的 Tab 时本页**都还活着** ——
@@ -629,7 +636,7 @@ class _FeedStage extends StatelessWidget {
         // ③ 上下渐隐（压住画面，保证文字可读）
         const Positioned.fill(child: _StageScrim()),
 
-        // ④ 居中徽标：该条错误 / 付费墙 / 缓冲 / 暂停 / 已看完
+        // ④ 居中徽标：该条错误 / 付费墙 / 缓冲 / 暂停
         if (isCurrent && itemError != null)
           Center(
             child: _ItemErrorCard(message: itemError!, onRetry: onRetryItem),
@@ -655,8 +662,7 @@ class _FeedStage extends StatelessWidget {
           )
         // ⚠️ 纯展示的徽标/提示必须 `IgnorePointer`：它们正压在画面中心，
         //    `RenderParagraph.hitTestSelf` 为 true（文字会吃掉点击），
-        //    不忽略指针就会出现「点画面没反应」——尤其是播完后那句
-        //    「已看完，上滑可换下一部」，正好挡住"点画面重播"。
+        //    不忽略指针就会出现「点画面没反应」—— 徽标正压在「点画面暂停」的热区上。
         //    错误卡与付费卡**不包**：里面有「重试该条 / 金币解锁」按钮。
         else if (isCurrent && buffering)
           const IgnorePointer(
@@ -676,8 +682,9 @@ class _FeedStage extends StatelessWidget {
           child: _FeedInfo(
             item: item,
             synopsis: synopsis,
-            // 集号取**当前集凭证**的 `epNo`（剧内连播换集时快照会跟着变，见 `feed_logic` 的
-            // `_onEpisodeEnd`）—— 凭证还没到时为 null，由 `_FeedInfo` 按第 1 集兜底。
+            // 集号取**当前集凭证**的 `epNo`。⚠️ 它**恒等于第 1 集**：推荐流从
+            // `firstEpisodeId` 起播，且一集播完就循环本集（不换集、也不换剧）——
+            // 这里仍读凭证而不是写死 1，是为了「服务端换了集」时如实展示。
             epNo: credential?.epNo,
             onDetail: onDetail,
           ),
@@ -962,7 +969,8 @@ class _FeedInfo extends StatelessWidget {
   final FeedItem item;
   final String? synopsis;
 
-  /// 当前集号（`c05` 凭证的 `epNo`）—— 剧内连播换集会更新；凭证尚未拿到 → `null`。
+  /// 当前集号（`c05` 凭证的 `epNo`）；凭证尚未拿到 → `null`。
+  /// 本页一集播完即循环本集（不换集、不换剧），所以正常工作流里它恒为 1。
   final int? epNo;
   final VoidCallback onDetail;
 
@@ -971,8 +979,9 @@ class _FeedInfo extends StatelessWidget {
     final desc = synopsis;
     final hasDesc = desc != null && desc.isNotEmpty;
     // 「第 {当前集} 集 / 共 {总集数} 集」。
-    // - 集号优先用**当前集凭证**的 `epNo`（剧内连播到第 N 集时它是 N）；凭证还没到 →
-    //   按**第 1 集**兜底：推荐流恒从 `firstEpisodeId` 起播（`startEpisodeId`），这是事实不是编造。
+    // - 集号优先用**当前集凭证**的 `epNo`（服务端首集下架时会把集换掉，以凭证为准）；
+    //   凭证还没到 → 按**第 1 集**兜底：推荐流恒从 `firstEpisodeId` 起播（`startEpisodeId`），
+    //   这是事实不是编造。
     // - `totalEpisodes` 缺失/为 0 时**不写「共 0 集」**（那是对用户撒谎），只留集号。
     final totalEpisodes = item.totalEpisodes;
     final currentEpNo = epNo ?? 1;
