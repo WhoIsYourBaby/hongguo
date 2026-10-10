@@ -400,7 +400,11 @@ class PlayPlayerLogic extends GetxController {
     state.playback.value = _engine.snapshot;
   }
 
-  /// 点击画面：显隐控制层，**不切换播放状态**。
+  /// **沉浸播放**开关：显隐控制层（`false` = 沉浸态），**不切换播放状态**。
+  ///
+  /// ⚠️ 触发者是底部那颗常驻按钮（`play-immersive`），**不是**点击画面 ——
+  /// 单击画面走 [togglePlay]（产品口径 2026-10）。「沉浸态连互动栏与上下渐隐一起收起」
+  /// 是视图层的表达，这里只管这一个布尔。
   void toggleControls() {
     state.controlsVisible.value = !state.controlsVisible.value;
   }

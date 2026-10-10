@@ -8,7 +8,6 @@ import '../../core/network/play_api.dart';
 import '../../core/theme/yemei_colors.dart';
 import '../../core/theme/yemei_radius.dart';
 import '../../core/theme/yemei_spacing.dart';
-import '../../core/theme/yemei_typography.dart';
 import '../../core/widgets/paywall/paywall_notice.dart';
 import 'play_episode_picker_sheet.dart';
 import 'play_format.dart';
@@ -20,11 +19,26 @@ import 'play_player_state.dart';
 ///
 /// ## 结构（从后到前 = Stack 子节点顺序）
 /// 全屏画面（引擎提供）→ 上下 scrim → 点击区 → 加载/缓冲指示 → **付费墙压暗层**
-/// → 右侧互动栏 → 控制层（返回 / 剧名 / 集号 / 进度条 / 播放暂停）
+/// → 右侧互动栏 → 控制层（返回 / 剧名 / 集号）
+/// → **底部条（进度条 + 合集胶囊 + 沉浸播放按钮）**
 /// → 错误态浮层 → **付费墙提醒卡** → 选集面板 → 互动登录拦截。
 ///
 /// ⚠️ 压暗层排在互动栏 / 控制层**之前**是硬要求，见 `build` 里那段注释：
 ///    压暗只负责"压画面"，不许把别的出路压到看不见。
+///
+/// ## 手势与底栏口径（产品口径 2026-10，按新稿 `design/od/play_player.html` 重做底栏）
+/// - **单击画面 = 播放/暂停**（原「单击显隐控制层」已废）：控制层显隐不再挂在这个手势上；
+/// - 控制层**默认常显** —— 原「播放中 4 秒无操作自动隐藏」的定时器已移除，
+///   显隐只由右下角常驻的**沉浸播放**按钮负责。沉浸态 = 控制层 + 右侧互动栏 + 上下渐隐
+///   一起收起，**只剩画面与那颗按钮**；再点按钮恢复；
+/// - **进度条不再有两侧时间**（`play-position` / `play-duration` 已删），
+///   大号播放/暂停键与「进度每 5 秒上报一次」文案整行移除 —— 暂停入口只剩「单击画面」，
+///   暂停时 logic 照旧立即补报一次进度；
+/// - **底栏胶囊条**（`[剧集图标] 第 N 集 / 共 M 集 ^`）整条可点 = 打开选集面板 ——
+///   它是本页**唯一**的选集入口（原互动栏那颗 `play-rail-picker` 已移除）；
+///   `共 M 集` 用 `episodes.length`（已上线集数），与选集面板同一条硬线（不用 `totalEpisodes` 补位）；
+/// - ⚠️ **付费墙期间互动栏强制显示**（即使处于沉浸态）：用户不解锁也得有换集/收藏的出路，
+///   这条由 `play_paywall_sheet` 的契约与本文件测试的 z 序用例钉住。
 ///
 /// ## 契约硬线
 /// - 播放地址**只来自凭证接口**；播放列表与密钥由播放器自己取，
@@ -32,7 +46,7 @@ import 'play_player_state.dart';
 /// - **付费墙渲染成提醒卡（`PaywallNotice`），绝不弹错误 toast**；
 ///   版式与推荐流的付费卡是**同一个公共组件**，改动一处两边同时生效；
 /// - **付费墙期间卡片之外的交互不被吞掉**：压暗层用 `IgnorePointer`，右侧互动栏
-///   （选集、收藏、评论、点赞）与返回键照旧可点 —— 用户不解锁也有别的出路；
+///   （收藏、评论、点赞）与返回键、底栏照旧可点 —— 用户不解锁也有别的出路；
 /// - **解锁在途（`processing`）禁止误离**：物理返回键 / 侧滑被 `PopScope` 拦下，
 ///   避免「钱扣了但没看到结果」；
 /// - 拖动进度可能触发重新拉播放列表而被闸门拦下 —— 由 logic 以
@@ -48,8 +62,10 @@ class _PlayPlayerViewState extends State<PlayPlayerView>
     with WidgetsBindingObserver {
   late final PlayPlayerLogic _logic;
 
-  /// 控制层自动隐藏（设计稿：播放中数秒无操作自动隐藏）。
-  Timer? _autoHide;
+  /// 底栏两行共用的尺寸（照新稿实测：胶囊条高 44、左右内边距 20）。
+  static const double _bottomRowHeight = 44;
+  static const double _bottomRowPadding = 20;
+
   bool _dragging = false;
   double _dragValue = 0;
 
@@ -70,12 +86,10 @@ class _PlayPlayerViewState extends State<PlayPlayerView>
         ),
       );
     }
-    _scheduleAutoHide();
   }
 
   @override
   void dispose() {
-    _autoHide?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -86,20 +100,12 @@ class _PlayPlayerViewState extends State<PlayPlayerView>
     if (state != AppLifecycleState.resumed) _logic.onAppPaused();
   }
 
-  /// 控制层显示后 4 秒无操作自动隐藏（播放中才隐藏）。
-  void _scheduleAutoHide() {
-    _autoHide?.cancel();
-    if (!_logic.state.controlsVisible.value) return;
-    if (!_logic.state.playback.value.playing) return;
-    _autoHide = Timer(const Duration(seconds: 4), () {
-      if (!mounted) return;
-      _logic.state.controlsVisible.value = false;
-    });
-  }
-
+  /// 单击画面 = **播放 / 暂停**（产品口径 2026-10）。
+  ///
+  /// 控制层显隐**不再**挂在这个手势上 —— 那是右下角「沉浸播放」按钮的职责
+  /// （见 [_buildImmersiveToggle]）。暂停时 logic 会立即补报一次进度。
   void _onTapSurface() {
-    _logic.toggleControls();
-    _scheduleAutoHide();
+    unawaited(_logic.togglePlay());
   }
 
   @override
@@ -136,41 +142,43 @@ class _PlayPlayerViewState extends State<PlayPlayerView>
             Positioned.fill(
               child: ColoredBox(
                 color: YemeiColors.ink,
-                child: Center(
-                  child: _logic.engine.buildSurface(context),
-                ),
+                child: Center(child: _logic.engine.buildSurface(context)),
               ),
             ),
-            Positioned.fill(
-              child: IgnorePointer(
-                child: Column(
-                  children: [
-                    Container(
-                      height: MediaQuery.sizeOf(context).height * 0.28,
-                      decoration: const BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                          colors: [Color(0xC70B0A0E), Color(0x000B0A0E)],
+            // 上下渐隐：**沉浸态一起收起**（产品口径 2026-10：沉浸 = 只剩画面）
+            if (state.controlsVisible.value)
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: Column(
+                    children: [
+                      Container(
+                        height: MediaQuery.sizeOf(context).height * 0.28,
+                        decoration: const BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [Color(0xC70B0A0E), Color(0x000B0A0E)],
+                          ),
                         ),
                       ),
-                    ),
-                    const Spacer(),
-                    Container(
-                      height: MediaQuery.sizeOf(context).height * 0.4,
-                      decoration: const BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.bottomCenter,
-                          end: Alignment.topCenter,
-                          colors: [YemeiColors.ink, Color(0x000B0A0E)],
+                      const Spacer(),
+                      Container(
+                        height: MediaQuery.sizeOf(context).height * 0.4,
+                        decoration: const BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.bottomCenter,
+                            end: Alignment.topCenter,
+                            colors: [YemeiColors.ink, Color(0x000B0A0E)],
+                          ),
                         ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
-            ),
-            // 点击区：显隐控制层，不做播放状态切换
+            // 点击区：**播放 / 暂停**（产品口径 2026-10），不再显隐控制层。
+            // ⚠️ 它排在中途：底栏（胶囊 / 沉浸按钮）与互动栏都画在它**之上**，
+            //    所以点这些控件不会被这里吞掉（Stack 越靠后越优先命中）。
             Positioned.fill(
               child: GestureDetector(
                 key: const Key('play-tap-zone'),
@@ -189,9 +197,9 @@ class _PlayPlayerViewState extends State<PlayPlayerView>
               _buildBuffering(state),
 
             // ── 付费墙压暗层（**它在 Stack 里的位置是契约的一部分**）────────────
-            // ⚠️ 必须排在 rail / 控制层**之前**（= 画在它们**下面**）：付费墙弹出时，
-            //    右侧互动栏（选集 / 收藏 / 评论 / 点赞）与返回 / 播放暂停键要保持**亮的**，
-            //    用户一眼就能看出「不解锁也有别的出路」。反例就是它排在这两者之后 ——
+            // ⚠️ 必须排在 rail / 控制层 / 底栏**之前**（= 画在它们**下面**）：付费墙弹出时，
+            //    右侧互动栏（收藏 / 评论 / 点赞）、返回键与底栏要保持**亮的**，
+            //    用户一眼就能看出「不解锁也有别的出路」。反例就是它排在这几者之后 ——
             //    黑纱（`scrim` = 84% 不透明）会把它们压到几乎看不见，看上去像被"盖住/禁用"了，
             //    尽管 `IgnorePointer` 之下它们仍可点。`play_player_view_test.dart` 里有条
             //    z 序用例钉住「压暗层 < rail/控制层 < 卡片」这个顺序。
@@ -207,8 +215,15 @@ class _PlayPlayerViewState extends State<PlayPlayerView>
                 ),
               ),
 
-            _buildRail(state),
+            // 右侧互动栏：控制层显示时可见；**付费墙期间强制可见**（沉浸态撞墙也不例外）——
+            // 契约要求「不解锁也有别的出路」（换集 / 收藏 / 评论 / 点赞）。
+            if (state.controlsVisible.value || paywall != null)
+              _buildRail(state),
             if (state.controlsVisible.value) _buildControls(state),
+
+            // 底部条**常驻**（不随控制层条件加入）：沉浸态下控制层整体隐藏，
+            // 但沉浸按钮必须仍在屏幕上 —— 它是唯一的退出出口。见 `_buildBottomBar`。
+            _buildBottomBar(state),
 
             if (state.notPlayable.value) _buildGone(state),
             if (state.notReady.value) _buildProcessing(),
@@ -222,14 +237,16 @@ class _PlayPlayerViewState extends State<PlayPlayerView>
               // key 前缀保持 `play-paywall`，既有测试断点不漂。
               // 压暗层在上面已经画过了（它排在 rail / 控制层之下），这里只剩卡片。
               // ⚠️ 卡内**没有关闭出口**（2026-10 移除「暂不解锁，返回播放」）：
-              //    不解锁时的出路是压暗层之上的返回键与互动栏（选集换集）。
+              //    不解锁时的出路是压暗层之上的返回键、底栏（换集）与互动栏（收藏等）。
               Positioned.fill(
                 child: Center(
                   child: PaywallNotice(
                     paywall: paywall,
                     epNo: state.paywallEpNo.value,
                     keyPrefix: 'play-paywall',
-                    unlockPromise: '本集需要付费观看；解锁后从本条继续播放，不用退出重进。',
+                    // ⚠️ 不再传 `unlockPromise`（2026-10 组件口径）：卡内那句承诺已从
+                    //    `PaywallNotice` 里移除，入参还在但**不渲染** —— 继续传等于让调用方
+                    //    假装卡上有这句话。要恢复这句承诺就改组件 + 它的测试，别在调用方"补"。
                     // ⚠️ 在同一个 Obx 闭包内读这几个 Rx：订阅才建立得起来
                     busy: _logic.paywallState.processing.value,
                     errorMessage: _logic.paywallState.error.value,
@@ -334,10 +351,13 @@ class _PlayPlayerViewState extends State<PlayPlayerView>
 
   // ══════════════════════════ 右侧互动栏 ══════════════════════════
 
-  /// 右侧互动栏：**收藏 / 评论 / 点赞 / 选集**（产品口径 2026-10）。
+  /// 右侧互动栏：**收藏 / 评论 / 点赞**（产品口径 2026-10）。
   ///
-  /// ⚠️ 原第 5 颗「更多」已移除（它只挂 `tapMore` 一个动作）—— 举报入口现在只在
-  /// **剧详情右上角**，且是**剧维度**（`ReportTargetType.drama`），本页不再有举报入口。
+  /// ⚠️ 两颗粒子已被移除，别再加回来：
+  /// - 原第 5 颗「更多」—— 举报入口现在只在**剧详情右上角**，且是**剧维度**
+  ///   （`ReportTargetType.drama`），本页不再有举报入口；
+  /// - 原第 4 颗「选集」—— 选集入口收敛到**底栏集号胶囊**（`play-episode-bar`，
+  ///   它本身就是"第 N 集 / 共 M 集"+ 上箭头），同一个动作没必要挂两个按钮。
   Widget _buildRail(PlayPlayerState state) {
     final episode = state.currentEpisode;
     return Positioned(
@@ -367,33 +387,28 @@ class _PlayPlayerViewState extends State<PlayPlayerView>
           // 计数同理：动作后用 c06 的变更后计数，动作前用该集的 `likeCount`（不编数）。
           _RailButton(
             buttonKey: const Key('play-rail-like'),
-            icon: state.isLiked == true ? Icons.favorite : Icons.favorite_border,
+            icon: state.isLiked == true
+                ? Icons.favorite
+                : Icons.favorite_border,
             selected: state.isLiked == true,
-            label: state.likeCount == null ? null : formatCount(state.likeCount!),
+            label: state.likeCount == null
+                ? null
+                : formatCount(state.likeCount!),
             onTap: _logic.tapLike,
-          ),
-          _RailButton(
-            buttonKey: const Key('play-rail-picker'),
-            icon: Icons.grid_view_outlined,
-            label: '选集',
-            onTap: _logic.openPicker,
           ),
         ],
       ),
     );
   }
 
-  // ══════════════════════════ 控制层 ══════════════════════════
+  // ══════════════════════════ 控制层（顶部） ══════════════════════════
 
+  /// 控制层**只剩顶部一行**（返回 + 剧名 + 集号）。
+  ///
+  /// 底栏（进度条 / 合集胶囊 / 沉浸按钮）搬到了 [_buildBottomBar] —— 它必须比控制层
+  /// **活得更久**（沉浸态下控制层整块隐藏，沉浸按钮还得留在屏幕上），
+  /// 所以不能继续挂在这里的条件子节点里。
   Widget _buildControls(PlayPlayerState state) {
-    final snapshot = state.playback.value;
-    final durationMs = state.effectiveDurationMs;
-    final positionMs = _dragging
-        ? (_dragValue * durationMs)
-        : snapshot.position.inMilliseconds.toDouble();
-    final maxMs = durationMs > 0 ? durationMs.toDouble() : 1.0;
-    final value = positionMs.clamp(0.0, maxMs);
-
     return Positioned.fill(
       key: const Key('play-controls'),
       child: Column(
@@ -433,53 +448,33 @@ class _PlayPlayerViewState extends State<PlayPlayerView>
                               color: YemeiColors.text,
                             ),
                           ),
-                          const SizedBox(height: YemeiSpacing.snug),
-                          Row(
-                            children: [
-                              Text(
-                                '第 ${state.currentEpNo} 集',
-                                key: const Key('play-ep-no'),
-                                style: const TextStyle(
-                                  color: YemeiColors.muted,
-                                  fontSize: 12,
+                          // ⚠️ 顶部**不再显示集号 / 总集数**（2026-10 产品口径）：底栏胶囊已经写着
+                          //    「第 N 集 / 共 M 集」，顶部再来一行「第 N 集 · 全 M 集」是重复信息，
+                          //    而且同一个数字要在两处维护。这里只留条件性的「已看完」标记 ——
+                          //    规格 `states.episode_end` 要求它**只由这一颗胶囊**表达。
+                          if (state.finished.value) ...[
+                            const SizedBox(height: YemeiSpacing.snug),
+                            Container(
+                              key: const Key('play-finished-pill'),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: YemeiSpacing.unit,
+                                vertical: YemeiSpacing.hair,
+                              ),
+                              decoration: BoxDecoration(
+                                color: YemeiColors.accentSoft,
+                                borderRadius: BorderRadius.circular(
+                                  YemeiRadius.pill,
                                 ),
                               ),
-                              if (state.episodes.isNotEmpty) ...[
-                                const SizedBox(width: YemeiSpacing.unit),
-                                Text(
-                                  // ⚠️ 集数用数组长度（不用 totalEpisodes 补位）
-                                  '全 ${state.episodes.length} 集',
-                                  style: const TextStyle(
-                                    color: YemeiColors.muted,
-                                    fontSize: 12,
-                                  ),
+                              child: const Text(
+                                '已看完',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  color: YemeiColors.accentHover,
                                 ),
-                              ],
-                              if (state.finished.value) ...[
-                                const SizedBox(width: YemeiSpacing.unit),
-                                Container(
-                                  key: const Key('play-finished-pill'),
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: YemeiSpacing.unit,
-                                    vertical: YemeiSpacing.hair,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: YemeiColors.accentSoft,
-                                    borderRadius: BorderRadius.circular(
-                                      YemeiRadius.pill,
-                                    ),
-                                  ),
-                                  child: const Text(
-                                    '已看完',
-                                    style: TextStyle(
-                                      fontSize: 11,
-                                      color: YemeiColors.accentHover,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ],
-                          ),
+                              ),
+                            ),
+                          ],
                         ],
                       ),
                     ),
@@ -489,89 +484,178 @@ class _PlayPlayerViewState extends State<PlayPlayerView>
             ),
           ),
           const Spacer(),
-          // ── 底部：进度条 + 播放暂停 ──
-          SafeArea(
-            top: false,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(
-                YemeiSpacing.md,
-                YemeiSpacing.unit,
-                YemeiSpacing.md,
-                YemeiSpacing.cozy,
-              ),
-              child: Column(
+        ],
+      ),
+    );
+  }
+
+  // ══════════════════════════ 底部条 ══════════════════════════
+
+  /// 底部条：**进度条 + 合集胶囊 + 沉浸播放按钮**（2026-10 新稿的底栏）。
+  ///
+  /// ⚠️ 它**不进 `_buildControls`**，而是常驻的 Stack 子节点：沉浸态下控制层整块隐藏，
+  ///    但沉浸按钮必须留在屏幕上（它是唯一的退出出口）。
+  ///    两行都锚在底边（`Column` 在底定位里 `mainAxisSize.min`），所以进度条 / 胶囊
+  ///    消失时**沉浸按钮的位置不跳** —— 这正是「右下角只留它一颗」该有的观感。
+  ///
+  /// 显隐：进度条与胶囊跟着控制层（`controlsVisible`），按钮恒显。
+  Widget _buildBottomBar(PlayPlayerState state) {
+    // ⚠️ 在 Obx 闭包里读 Rx：订阅才建立得起来（否则沉浸切换不会重绘）
+    final controlsVisible = state.controlsVisible.value;
+    return Positioned(
+      key: const Key('play-bottom-bar'),
+      left: 0,
+      right: 0,
+      bottom: 0,
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(
+            YemeiSpacing.md,
+            0,
+            YemeiSpacing.md,
+            YemeiSpacing.cozy,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (controlsVisible) _buildSeekBar(state),
+              Row(
                 children: [
-                  Row(
-                    children: [
-                      Text(
-                        formatClock(positionMs.round()),
-                        key: const Key('play-position'),
-                        style: YemeiTypography.monoOf(fontSize: 12),
-                      ),
-                      Expanded(
-                        child: SliderTheme(
-                          data: SliderTheme.of(context).copyWith(
-                            activeTrackColor: YemeiColors.accent,
-                            inactiveTrackColor: YemeiColors.line,
-                            thumbColor: YemeiColors.text,
-                            trackHeight: 2,
-                          ),
-                          child: Slider(
-                            key: const Key('play-seek'),
-                            value: value,
-                            max: maxMs,
-                            onChangeStart: (_) => setState(() => _dragging = true),
-                            onChanged: (next) =>
-                                setState(() => _dragValue = next / maxMs),
-                            onChangeEnd: (next) {
-                              setState(() => _dragging = false);
-                              unawaited(
-                                _logic.seekTo(Duration(milliseconds: next.round())),
-                              );
-                            },
-                          ),
-                        ),
-                      ),
-                      Text(
-                        formatClock(durationMs),
-                        key: const Key('play-duration'),
-                        style: YemeiTypography.monoOf(
-                          fontSize: 12,
-                          color: YemeiColors.muted,
-                        ),
-                      ),
-                    ],
+                  Expanded(
+                    child: controlsVisible
+                        ? _buildEpisodeBar(state)
+                        : const SizedBox.shrink(),
                   ),
-                  Row(
-                    children: [
-                      _IconAction(
-                        buttonKey: const Key('play-toggle'),
-                        icon: snapshot.playing
-                            ? Icons.pause
-                            : Icons.play_arrow,
-                        large: true,
-                        onTap: () {
-                          unawaited(_logic.togglePlay());
-                          _scheduleAutoHide();
-                        },
-                      ),
-                      const SizedBox(width: YemeiSpacing.compact),
-                      const Expanded(
-                        child: Text(
-                          '进度每 5 秒上报一次',
-                          style: TextStyle(
-                            color: YemeiColors.muted,
-                            fontSize: 12,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
+                  const SizedBox(width: YemeiSpacing.unit),
+                  _buildImmersiveToggle(controlsVisible),
                 ],
               ),
-            ),
+            ],
           ),
-        ],
+        ),
+      ),
+    );
+  }
+
+  /// 进度条：**只有轨道**，两侧时间已按 2026-10 新稿删除
+  /// （`play-position` / `play-duration` 两个文案没有了；时长仍由 logic 用于进度比与看完判定）。
+  ///
+  /// - 轨道 2pt、已播段 accent 主色（产品口径：保留主色，不跟稿子的灰白）、
+  ///   未播段白 10%（实测 `(50,49,47)` over `(27,26,22)` 视频 ≈ 白 10%）；
+  /// - 滑块改成**小圆点**（稿子上直径约 4.5pt，这里取 6 折中，拖动热区仍是整行宽度）；
+  /// - ⚠️ 高度写死 22：稿子上轨道与下面的胶囊只隔约 10pt，而 `Slider` 默认高度 48
+  ///   会把这段距离撑到 24pt 以上，底栏就散了。
+  Widget _buildSeekBar(PlayPlayerState state) {
+    final snapshot = state.playback.value;
+    final durationMs = state.effectiveDurationMs;
+    final positionMs = _dragging
+        ? (_dragValue * durationMs)
+        : snapshot.position.inMilliseconds.toDouble();
+    final maxMs = durationMs > 0 ? durationMs.toDouble() : 1.0;
+    final value = positionMs.clamp(0.0, maxMs);
+
+    return SizedBox(
+      height: 22,
+      child: SliderTheme(
+        data: SliderTheme.of(context).copyWith(
+          activeTrackColor: YemeiColors.accent,
+          inactiveTrackColor: const Color(0x1AFFFFFF),
+          thumbColor: YemeiColors.text,
+          trackHeight: 2,
+          // 去掉默认的圆形光晕（稿子上没有），滑块本身就是那个白点
+          overlayShape: SliderComponentShape.noOverlay,
+          thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 3),
+        ),
+        child: Slider(
+          key: const Key('play-seek'),
+          value: value,
+          max: maxMs,
+          onChangeStart: (_) => setState(() => _dragging = true),
+          onChanged: (next) => setState(() => _dragValue = next / maxMs),
+          onChangeEnd: (next) {
+            setState(() => _dragging = false);
+            unawaited(_logic.seekTo(Duration(milliseconds: next.round())));
+          },
+        ),
+      ),
+    );
+  }
+
+  /// 底栏胶囊条：`[剧集图标] 第 N 集 / 共 M 集 ^`
+  ///
+  /// - **整条可点 = 打开选集面板**（`openPicker`）—— 本页**唯一**的选集入口；
+  /// - 文案口径（产品 2026-10）：显示**当前集号 / 已上线集数**，不再是「合集 · 《剧名》」
+  ///   （剧名在顶部控制层已经有了，底栏留给"我在第几集"这条更常看的信息）；
+  /// - ⚠️ `共 M 集` 的 M 必须用 `episodes.length`（**绝不用 `totalEpisodes` 补位**，
+  ///   数组只含已上线集，集号可能不连续 —— 与选集面板同一条硬线）；
+  ///   列表还没到（空数组）时**只显示集号**，不编造总数；
+  /// - 尺寸照稿实测：高 44、内边距左右各 20、圆角 ≈9（取阶梯上的
+  ///   [YemeiRadius.thumbnail]、底色白 10%（与未播轨道同色）。
+  Widget _buildEpisodeBar(PlayPlayerState state) {
+    final epNo = state.currentEpNo;
+    final total = state.episodes.length;
+    final label = total == 0 ? '第 $epNo 集' : '第 $epNo 集 / 共 $total 集';
+    return InkWell(
+      key: const Key('play-episode-bar'),
+      onTap: _logic.openPicker,
+      borderRadius: BorderRadius.circular(YemeiRadius.thumbnail),
+      child: Container(
+        height: _bottomRowHeight,
+        padding: const EdgeInsets.symmetric(horizontal: _bottomRowPadding),
+        decoration: BoxDecoration(
+          color: const Color(0x1AFFFFFF),
+          borderRadius: BorderRadius.circular(YemeiRadius.thumbnail),
+        ),
+        child: Row(
+          children: [
+            const Icon(Icons.layers, size: 18, color: YemeiColors.text),
+            const SizedBox(width: YemeiSpacing.snug),
+            Expanded(
+              child: Text(
+                label,
+                key: const Key('play-episode-bar-label'),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                  color: YemeiColors.text,
+                ),
+              ),
+            ),
+            const SizedBox(width: YemeiSpacing.lg),
+            const Icon(
+              Icons.keyboard_arrow_up,
+              size: 20,
+              color: YemeiColors.text,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// **沉浸播放**按钮 —— 控制层显隐的唯一开关，**任何模式下都留在右下角**。
+  ///
+  /// - 图标照新稿：圆角方框里嵌两个折角（`Icons.aspect_ratio`），按钮**无底色**、
+  ///   热区仍是 44×44；
+  /// - 语义会随状态切换（进入 / 退出沉浸播放），给读屏与测试一个稳定断点。
+  Widget _buildImmersiveToggle(bool controlsVisible) {
+    return Semantics(
+      button: true,
+      label: controlsVisible ? '进入沉浸播放' : '退出沉浸播放',
+      child: InkWell(
+        key: const Key('play-immersive'),
+        onTap: _logic.toggleControls,
+        customBorder: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(YemeiRadius.thumbnail),
+        ),
+        child: const SizedBox(
+          width: 44,
+          height: 44,
+          child: Icon(Icons.aspect_ratio, size: 19, color: YemeiColors.text),
+        ),
       ),
     );
   }
@@ -630,8 +714,7 @@ class _PlayPlayerViewState extends State<PlayPlayerView>
       cardKey: const Key('play-blocked'),
       title: state.blockedTitle.value ?? (retryable ? '加载失败' : '暂无可播放的剧集'),
       message:
-          state.blockedMessage.value ??
-          (retryable ? '请检查网络后重试。' : '稍后再来看看。'),
+          state.blockedMessage.value ?? (retryable ? '请检查网络后重试。' : '稍后再来看看。'),
       primaryLabel: retryable ? '重试' : '返回',
       onPrimary: retryable
           ? () => unawaited(_logic.retry())
@@ -687,8 +770,9 @@ class _PlayPlayerViewState extends State<PlayPlayerView>
                       style: FilledButton.styleFrom(
                         backgroundColor: YemeiColors.accent,
                         shape: RoundedRectangleBorder(
-                          borderRadius:
-                              BorderRadius.circular(YemeiRadius.control),
+                          borderRadius: BorderRadius.circular(
+                            YemeiRadius.control,
+                          ),
                         ),
                       ),
                       child: const Text('去登录'),
@@ -736,10 +820,14 @@ class _RailButton extends StatelessWidget {
               width: 44,
               height: 44,
               decoration: BoxDecoration(
-                color: selected ? YemeiColors.accentSoft : const Color(0x940B0A0E),
+                color: selected
+                    ? YemeiColors.accentSoft
+                    : const Color(0x940B0A0E),
                 shape: BoxShape.circle,
                 border: Border.all(
-                  color: selected ? YemeiColors.accentHover : const Color(0x29F5F0ED),
+                  color: selected
+                      ? YemeiColors.accentHover
+                      : const Color(0x29F5F0ED),
                 ),
               ),
               child: Icon(
@@ -765,39 +853,35 @@ class _RailButton extends StatelessWidget {
   }
 }
 
-/// 控制层里的圆形图标按钮。
+/// 控制层里的圆形图标按钮（返回键）。
+///
+/// ⚠️ 原 `large`（56 的大号播放/暂停键）随 2026-10 底栏改版一起删了 ——
+/// 那一行整行移除，本组件只剩 44 这一档。
 class _IconAction extends StatelessWidget {
   const _IconAction({
     required this.buttonKey,
     required this.icon,
     required this.onTap,
-    this.large = false,
   });
 
   final Key buttonKey;
   final IconData icon;
   final VoidCallback onTap;
-  final bool large;
 
   @override
   Widget build(BuildContext context) {
-    final size = large ? 56.0 : 44.0;
     return InkWell(
       key: buttonKey,
       onTap: onTap,
       customBorder: const CircleBorder(),
       child: Container(
-        width: size,
-        height: size,
+        width: 44,
+        height: 44,
         decoration: const BoxDecoration(
           color: Color(0x660B0A0E),
           shape: BoxShape.circle,
         ),
-        child: Icon(
-          icon,
-          size: large ? 28 : 20,
-          color: YemeiColors.text,
-        ),
+        child: Icon(icon, size: 20, color: YemeiColors.text),
       ),
     );
   }

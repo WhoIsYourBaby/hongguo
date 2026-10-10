@@ -57,7 +57,8 @@ flutter build ios --release            # iOS（需 Xcode；真机安装还要签
 - ⚠️ 本机 `flutter`/`dart` 需要写 `~/flutter/bin/cache`（工作区外），在受限沙箱下需授权才能运行。
 - ⚠️ **举报入口的位置（2026-10 产品口径，已同步到 specs：`docs/specs/feed_home.yaml`、
   `play_player.yaml`、`content_drama_detail.yaml`）**：推荐流右侧互动栏**只有收藏 / 评论 / 点赞**，
-  播放页互动栏**只有收藏 / 评论 / 点赞 / 选集**（两页的「更多（举报）」都已移除）；
+  播放页互动栏**只有收藏 / 评论 / 点赞**（2026-10：原「选集」也整颗移除，选集入口收敛到底栏集号胶囊
+  「第 N 集 / 共 M 集」，见 `docs/specs/play_player.yaml` 的 `episode_bar`；两页的「更多（举报）」都已移除）；
   举报入口有**两处**：**评论行**（`ReportTargetType.comment`，仅他人评论）+
   **剧详情右上角**（`ReportTargetType.drama`，剧维度）。
   `EPISODE` 目标类型仍合法但客户端已无入口 —— 别再往推荐流/播放页加举报按钮。

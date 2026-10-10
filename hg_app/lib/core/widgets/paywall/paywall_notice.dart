@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 
-import '../../format/money.dart';
 import '../../network/models/play_models.dart';
 import '../../theme/yemei_colors.dart';
 import '../../theme/yemei_radius.dart';

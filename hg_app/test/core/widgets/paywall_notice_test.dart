@@ -3,9 +3,17 @@
 //   ① key 全部由 `keyPrefix` 派生（调用方靠前缀保住既有测试断点）；
 //   ② **一次点击即解锁**（产品口径 2026-10：去掉二次确认）—— 点一下必须真的发解锁；
 //   ③ 余额不足（价格 > 余额，或服务端 21001）→ 解锁按钮变充值引导 + 说明，**不产生扣费**；
-//   ④ `vipPlan == null` → 会员行与开通按钮**整块不出现**（不留空块）；
+//   ④ `vipPlan == null` → 开通按钮**整块不出现**（不留空块）；
 //   ⑤ `busy`（processing）→ 动作禁用 + 进度指示；
 //   ⑥ **卡片没有关闭出口**（产品口径 2026-10：「暂不解锁，返回播放」已整体移除）。
+//
+// ⚠️ **卡片里没有「会员行」，也没有「承诺一句话」**（2026-10 产品口径，组件已无这两块）：
+//    - 原 `-vip-line`（`会员 X 元 / N 天 · 期内通看…`）与 `Text(unlockPromise)` 都已移除，
+//      `vipPlan` 现在**只**决定「开通VIP」按钮出不出现；`unlockPromise` 入参**卡内不渲染**。
+//    - 因此这里**不再**断言会员价格 / 会员权益 / 承诺文案 —— 那三条是**恒真或必假**的死断言
+//      （组件里根本没有对应节点，`findsNothing` 测不出任何回归）。
+//    - ⚠️ 规格 `specs/play_paywall_sheet.yaml` 的卡内顺序里仍列着这两项，**以组件为准**；
+//      要对齐请改规格，别把这两块再加回组件。
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
@@ -90,11 +98,10 @@ void main() {
       tester.widget<Text>(find.byKey(const Key('demo-paywall-amount'))).data,
       '单集 38 金币 · 当前余额 100 金币',
     );
-    expect(find.textContaining('100.00 元'), findsOneWidget);
-    // 会员权益件：规格 `redesign_principle.immutable` 要求「期内通看、不消耗金币」，
-    // 压成一行也不能省（旧面板的权益列表里就有）
-    expect(find.textContaining('观看不消耗金币'), findsOneWidget);
-    expect(find.textContaining('不用一集集解锁'), findsOneWidget);
+    // ⚠️ 2026-10：卡内**已无会员行**（`会员 100.00 元 / 30 天 · 期内通看…` 整行移除），
+    //    所以这里不再断言 `100.00 元` / 「观看不消耗金币」/「不用一集集解锁」——
+    //    那三条已随会员行一起消失，断言它们只会在「把会员行加回来」时才变绿，
+    //    对当前实现是恒假的死断言。`vipPlan` 的作用只剩「开通VIP」按钮出不出现（见上面那枚 key）。
   });
 
   testWidgets('⚠️ **一次点击即解锁**（产品口径 2026-10：不弹二次确认）', (tester) async {
@@ -137,9 +144,9 @@ void main() {
 
     expect(find.byKey(const Key('demo-paywall-short-note')), findsOneWidget);
     expect(find.textContaining('还差 33 金币'), findsOneWidget);
-    // 会员套餐为空 → 会员行与开通按钮都不出现
+    // 会员套餐为空 → 开通按钮不出现
+    // （⚠️ 卡内已无会员行，故不再断言 `-vip-line` —— 那是恒真的死断言）
     expect(find.byKey(const Key('demo-paywall-vip')), findsNothing);
-    expect(find.byKey(const Key('demo-paywall-vip-line')), findsNothing);
     // ⚠️ 余额不足**不再出现两枚「去充值」**：只有金币动作那一枚（挂在 `-unlock` 上）
     expect(find.byKey(const Key('demo-paywall-recharge')), findsNothing);
     expect(find.text('去充值'), findsOneWidget);
@@ -194,15 +201,23 @@ void main() {
   testWidgets('⚠️ 内容超限：卡高被限制在 66% 屏高、信息区在卡内滚动，但动作行**常驻**', (tester) async {
     // ⚠️ 必须真的把内容撑过上限，否则这条断言是空的（内容没到限高时
     //    「≤ cap + 0.5」恒真，删掉 ConstrainedBox 也照样绿）。
-    //    小屏 + 会员行 + 余额不足 + 长失败说明 → 实测内容高 > cap。
+    //    ⚠️ 2026-10 改法：撑高的主力原来是「会员行 + 承诺一句话」，那两块已从卡内移除，
+    //       现改为**很长的失败说明**（卡内唯一不设行数上限的一块）。
+    //       注意 `insufficient: true` 会**整块吞掉失败说明**（`showError = errorMessage != null && !insufficient`）
+    //       —— 那正是上一版调长 `errorMessage` 却毫无变化的原因；这里改用「本地余额不足」
+    //       （`coinBalance < priceCoin` → `cannotAfford`）来同时拿到失败说明与充值引导。
     var recharges = 0;
     await pumpNotice(
       tester,
       PaywallNotice(
-        paywall: paywall,
+        paywall: Paywall(
+          dramaId: 4485,
+          dramaTitle: '你好少年',
+          priceCoin: 38,
+          coinBalance: 5,
+        ),
         keyPrefix: 'demo-paywall',
-        insufficient: true,
-        errorMessage: '很长的失败说明文案' * 8,
+        errorMessage: '很长的失败说明文案' * 20,
         onUnlock: () {},
         onRecharge: () => recharges += 1,
         onRetryUnlock: () {},

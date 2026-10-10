@@ -302,26 +302,43 @@ img { display:block; max-width:100%; }
 .buffer { position:absolute; inset:0; z-index:6; display:grid; place-items:center; pointer-events:none; }
 .buffer-inner { display:grid; justify-items:center; gap:10px; padding:12px 18px; border-radius:14px; background:color-mix(in oklch, var(--ink) 62%, transparent); color:var(--text); font-size:13px; }
 .buffer-inner .spinner { width:22px; height:22px; }
-/* 控制层：点画面显隐，播放中 3 秒无操作自动隐藏 */
+/* 控制层：**默认常显**（2026-10 改版：单击画面 = 播放/暂停，不再用它显隐控制层；
+   显隐只由右下角的「沉浸播放」按钮负责，也没有「数秒无操作自动隐藏」的定时器）。 */
 .ctl { position:absolute; inset:0; z-index:5; display:grid; grid-template-rows:auto minmax(0,1fr) auto; opacity:0; pointer-events:none; transition:opacity .22s ease; }
 .ctl.is-visible { opacity:1; }
 .ctl.is-visible .ctl-top, .ctl.is-visible .ctl-bottom { pointer-events:auto; }
+/* 沉浸态：控制层 + 右侧互动栏 + 上下渐隐层一起收起，屏幕上只剩画面与那颗常驻按钮 */
+.player.is-immersive .ctl,
+.player.is-immersive .rail,
+.player.is-immersive .media-scrim-top,
+.player.is-immersive .media-scrim-bottom { opacity:0; pointer-events:none; }
 .ctl-top { display:flex; align-items:flex-start; gap:4px; padding:calc(6px + var(--safe-t)) 8px 8px; pointer-events:none; }
 .ctl-copy { display:grid; gap:6px; min-width:0; padding-top:9px; }
 .ctl-title { font-size:16px; line-height:1.3; letter-spacing:.02em; text-wrap:balance; overflow-wrap:anywhere; }
 .ctl-sub { display:flex; align-items:center; gap:8px; color:var(--muted); font-size:12px; line-height:1.2; }
-.ctl-bottom { display:grid; gap:10px; padding:8px 16px calc(14px + var(--safe-b)); pointer-events:none; }
-.seek-row { display:flex; align-items:center; gap:10px; }
-.seek { flex:1 1 auto; min-width:0; height:44px; margin:0; appearance:none; -webkit-appearance:none; background:transparent; }
-.seek::-webkit-slider-runnable-track { height:4px; border-radius:2px; background:linear-gradient(90deg, var(--accent-hover) 0 var(--p,0%), color-mix(in oklch, var(--text) 30%, transparent) var(--p,0%) 100%); }
-.seek::-webkit-slider-thumb { -webkit-appearance:none; width:14px; height:14px; margin-top:-5px; border:0; border-radius:50%; background:var(--text); }
-.seek::-moz-range-track { height:4px; border-radius:2px; background:color-mix(in oklch, var(--text) 30%, transparent); }
-.seek::-moz-range-progress { height:4px; border-radius:2px; background:var(--accent-hover); }
-.seek::-moz-range-thumb { width:14px; height:14px; border:0; border-radius:50%; background:var(--text); }
-.tstamp { color:var(--text); font-size:12px; } .ctl-actions { display:flex; align-items:center; gap:12px; }
-.icon-btn.is-lg { width:52px; height:52px; border-radius:50%; background:color-mix(in oklch, var(--ink) 52%, transparent); border:1px solid color-mix(in oklch, var(--text) 18%, transparent); }
-.icon-btn.is-lg svg { width:24px; height:24px; }
-.ctl-note { color:var(--muted); font-size:12px; line-height:1.3; }
+/* 底栏（2026-10 改版）：第一行只有进度条（**两侧没有时间**），第二行是「合集胶囊 + 沉浸播放按钮」。
+   两行都锚在底边，所以进度条收起时按钮位置不跳。 */
+.ctl-bottom { display:grid; grid-template-columns:minmax(0,1fr); gap:0; padding:0 16px calc(14px + var(--safe-b)); pointer-events:none; }
+.seek-row { display:flex; align-items:center; }
+.seek { flex:1 1 auto; min-width:0; height:22px; margin:0; appearance:none; -webkit-appearance:none; background:transparent; }
+.seek::-webkit-slider-runnable-track { height:2px; border-radius:1px; background:linear-gradient(90deg, var(--accent-hover) 0 var(--p,0%), color-mix(in oklch, var(--text) 10%, transparent) var(--p,0%) 100%); }
+.seek::-webkit-slider-thumb { -webkit-appearance:none; width:6px; height:6px; margin-top:-2px; border:0; border-radius:50%; background:var(--text); }
+.seek::-moz-range-track { height:2px; border-radius:1px; background:color-mix(in oklch, var(--text) 10%, transparent); }
+.seek::-moz-range-progress { height:2px; border-radius:1px; background:var(--accent-hover); }
+.seek::-moz-range-thumb { width:6px; height:6px; border:0; border-radius:50%; background:var(--text); }
+/* 底栏第二行：集号胶囊（整条可点 = 打开选集，**本页唯一的选集入口**）+ 沉浸播放按钮（常显，无底色） */
+.epbar-row { display:flex; align-items:center; gap:8px; min-width:0; }
+.epbar { flex:1 1 auto; min-width:0; overflow:hidden; display:flex; align-items:center; gap:6px; height:44px; padding:0 20px; border:0; border-radius:10px; background:color-mix(in oklch, var(--text) 10%, transparent); color:var(--text); text-align:left; transition:background .18s ease; }
+.epbar:hover { background:color-mix(in oklch, var(--text) 16%, transparent); }
+.epbar-ico { flex:none; display:grid; place-items:center; }
+.epbar-ico svg { width:18px; height:18px; fill:currentColor; }
+.epbar-title { flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:15px; font-weight:600; letter-spacing:.01em; }
+.epbar-caret { flex:none; display:grid; place-items:center; margin-left:18px; }
+.epbar-caret svg { width:20px; height:20px; fill:none; stroke:var(--text); stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
+.immersive { flex:none; display:grid; place-items:center; width:44px; height:44px; padding:0; border:0; background:transparent; color:var(--text); }
+.immersive svg { width:19px; height:19px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+/* 报读区：只给读屏用（底栏上的「进度每 5 秒上报一次」文案已按 2026-10 改版移除） */
+.ctl-note { position:absolute; width:1px; height:1px; margin:-1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
 /* 右侧互动栏：常驻，压在底部 scrim 上 */
 .rail { position:absolute; right:8px; bottom:calc(122px + var(--safe-b)); z-index:5; display:grid; gap:10px; }
 .rail-btn { display:grid; justify-items:center; gap:5px; min-width:48px; min-height:48px; padding:2px; border-radius:14px; }
@@ -377,7 +394,7 @@ img { display:block; max-width:100%; }
           <div class="media-scrim-top" aria-hidden="true"></div>
           <div class="media-scrim-bottom" aria-hidden="true"></div>
         </div>
-        <button class="tapzone" type="button" id="tapZone" aria-label="显示或隐藏播放控制"></button>
+        <button class="tapzone" type="button" id="tapZone" aria-label="播放或暂停"></button>
 
         <!-- 初始加载（spec state: initial_loading） -->
         <div class="boot" id="boot" data-od-id="player-boot">
@@ -391,42 +408,48 @@ img { display:block; max-width:100%; }
 
         <!-- 右侧互动栏（spec page_structure: side_actions） -->
         <aside class="rail" data-od-id="player-side-actions" aria-label="互动">
-          <!-- 口径 2026-10：互动栏只有 4 颗，**顺序即视觉顺序 = 收藏 → 评论 → 点赞 → 选集**；
-               原第 5 颗「更多（举报）」整颗移除（举报入口只在剧详情右上角，剧维度）。 -->
+          <!-- 口径 2026-10：互动栏只有 3 颗，**顺序即视觉顺序 = 收藏 → 评论 → 点赞**；
+               原第 5 颗「更多（举报）」整颗移除（举报入口只在剧详情右上角，剧维度）；
+               原第 4 颗「选集」也整颗移除 —— 选集入口收敛到底栏集号胶囊（`#epBar`）。 -->
           <button class="rail-btn" type="button" id="favBtn" aria-pressed="false" aria-label="收藏整部剧" data-od-id="rail-favorite">
             <span class="rail-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m12 4.6 2.5 4.9 5.4.8-3.9 3.8.9 5.4-4.9-2.6-4.9 2.6.9-5.4L4.1 10.3l5.4-.8z"/></svg></span><span class="rail-txt num" id="favCount">3.4万</span></button>
           <button class="rail-btn" type="button" id="cmtBtn" aria-label="打开评论" data-od-id="rail-comment">
             <span class="rail-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M20 12.4c0 3.7-3.6 6.6-8 6.6a9.6 9.6 0 0 1-2.5-.3L5.2 20l.6-3.1A6.2 6.2 0 0 1 4 12.4C4 8.7 7.6 5.8 12 5.8s8 2.9 8 6.6z"/></svg></span><span class="rail-txt num" id="cmtCount">892</span></button>
           <button class="rail-btn" type="button" id="likeBtn" aria-pressed="false" aria-label="点赞本集" data-od-id="rail-like">
             <span class="rail-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 20s-7.4-4.6-7.4-9.7A4.3 4.3 0 0 1 12 7.4a4.3 4.3 0 0 1 7.4 2.9C19.4 15.4 12 20 12 20z"/></svg></span><span class="rail-txt num" id="likeCount">1.2万</span></button>
-          <button class="rail-btn" type="button" id="pickBtn" aria-label="打开选集" data-od-id="rail-episodes">
-            <span class="rail-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="3"/><path d="M3.5 9h17M9.5 9v10.5"/></svg></span><span class="rail-txt">选集</span></button>
         </aside>
 
         <!-- 控制层（spec page_structure: control_layer） -->
-        <div class="ctl" id="ctl" data-od-id="player-control-layer">
+        <div class="ctl is-visible" id="ctl" data-od-id="player-control-layer">
           <div class="ctl-top">
             <button class="icon-btn" type="button" id="backBtn" aria-label="返回上一页">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14.6 5-7 7 7 7"/></svg></button>
             <div class="ctl-copy">
-              <h1 class="ctl-title">你中状元上殿，但皇位上是你老婆·第二季</h1>
-              <p class="ctl-sub"><span class="num" id="epLabel">第 12 集</span><span>全 62 集 · 连载中</span><span class="pill is-done" id="donePill" hidden>已看完</span></p>
+              <h1 class="ctl-title" id="ctlTitle">你中状元上殿，但皇位上是你老婆·第二季</h1>
+              <!-- 2026-10：顶栏**不再显示集号/总集数**（底栏胶囊已经写着「第 N 集 / 共 M 集」），
+                   这里只留条件性的「已看完」标记。 -->
+              <p class="ctl-sub"><span class="pill is-done" id="donePill" hidden>已看完</span></p>
             </div>
           </div>
           <div></div>
+          <!-- 底栏（2026-10 改版）：第一行进度条**没有两侧时间**；第二行「合集胶囊 + 沉浸播放」。
+               大号播放/暂停键与「进度每 5 秒上报一次」整行移除 —— 单击画面即播放/暂停。 -->
           <div class="ctl-bottom">
             <div class="seek-row">
-              <span class="tstamp num" id="tCur">00:00</span>
               <input class="seek" id="seek" type="range" min="0" max="186" step="1" value="0" aria-label="播放进度">
-              <span class="tstamp num" id="tTotal">03:06</span>
             </div>
-            <div class="ctl-actions">
-              <button class="icon-btn is-lg" type="button" id="playBtn" aria-pressed="true" aria-label="暂停">
-                <svg viewBox="0 0 24 24" id="icoPlay" aria-hidden="true" hidden><path d="M8.5 5.6 18 12l-9.5 6.4z"/></svg>
-                <svg viewBox="0 0 24 24" id="icoPause" aria-hidden="true"><path d="M9.2 5.5v13M14.8 5.5v13"/></svg></button>
-              <span class="ctl-note" id="ctlNote" role="status" aria-live="polite">进度每 5 秒上报一次</span>
+            <div class="epbar-row">
+              <button class="epbar" type="button" id="epBar" aria-label="打开选集" data-od-id="player-episode-bar">
+                <span class="epbar-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3 2.5 7.4 12 11.8l9.5-4.4z"/><path d="m5.3 10.6-2.8 1.3 9.5 4.4 9.5-4.4-2.8-1.3L12 13.9z"/><path d="m5.3 15-2.8 1.3 9.5 4.4 9.5-4.4L18.7 15 12 18.1z"/></svg></span>
+                <span class="epbar-title" id="epBarTitle">第 12 集 / 共 62 集</span>
+                <span class="epbar-caret" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></svg></span>
+              </button>
+              <button class="immersive" type="button" id="immersiveBtn" aria-pressed="false" aria-label="进入沉浸播放" data-od-id="player-immersive">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.2" y="3.2" width="17.6" height="17.6" rx="4.4"/><path d="M12.4 8.6h3.2v3.2M11.6 15.4H8.4v-3.2"/></svg>
+              </button>
             </div>
           </div>
+          <span class="ctl-note" id="ctlNote" role="status" aria-live="polite"></span>
         </div>
 
         <!-- 撞墙前轻提示（spec state: pre_paywall_hint）：不遮挡主体、不打断播放、不自动扣费 -->
@@ -574,10 +597,11 @@ img { display:block; max-width:100%; }
     }
     function fmtCount(n) { return n >= 10000 ? (n / 10000).toFixed(1) + "万" : String(n); }
 
-    var frame = $("frame"), seek = $("seek"), tCur = $("tCur"), epLabel = $("epLabel"),
+    var frame = $("frame"), seek = $("seek"),
         donePill = $("donePill"), ctl = $("ctl"), ctlNote = $("ctlNote"), boot = $("boot"),
         bootText = $("bootText"), buffer = $("buffer"), hint = $("hint"), hintCopy = $("hintCopy"),
-        playBtn = $("playBtn"), icoPlay = $("icoPlay"), icoPause = $("icoPause"),
+        tapZone = $("tapZone"), epBar = $("epBar"), epBarTitle = $("epBarTitle"),
+        immersiveBtn = $("immersiveBtn"), playerRoot = document.querySelector(".player"),
         toastEl = $("toast");
     var toastTimer;
     function toast(msg) {
@@ -587,33 +611,38 @@ img { display:block; max-width:100%; }
     }
     function note(msg) { ctlNote.textContent = msg; }
 
-    /* ── 控制层收放：点画面显隐，播放中 3 秒无操作自动隐藏 ── */
-    var hideTimer = null;
-    function showCtl(auto) {
-      ctl.classList.add("is-visible"); window.clearTimeout(hideTimer);
-      if (auto && playing && !buffering) hideTimer = window.setTimeout(hideCtl, 3000);
+    /* ── 控制层显隐：**只由右下角的「沉浸播放」按钮切换**（2026-10 改版）──
+       单击画面 = 播放/暂停，不再管显隐；控制层默认常显，也没有自动隐藏定时器。
+       沉浸态 = 控制层 + 右侧互动栏 + 上下渐隐一起收起（CSS `.player.is-immersive`），
+       那颗按钮**常显**（它是唯一的退出出口，位置也不跳）。 */
+    var immersive = false;
+    function setImmersive(on) {
+      immersive = on;
+      playerRoot.classList.toggle("is-immersive", on);
+      immersiveBtn.setAttribute("aria-pressed", on ? "true" : "false");
+      immersiveBtn.setAttribute("aria-label", on ? "退出沉浸播放" : "进入沉浸播放");
+      note(on ? "已进入沉浸播放" : "已退出沉浸播放");
     }
-    function hideCtl() { window.clearTimeout(hideTimer); ctl.classList.remove("is-visible"); }
-    $("tapZone").addEventListener("click", function () {
-      if (ctl.classList.contains("is-visible")) { hideCtl(); } else { showCtl(true); }
-    });
+    /* 兼容旧调用点：showCtl/hideCtl 现在就是「退出/进入沉浸态」 */
+    function showCtl() { setImmersive(false); }
+    function hideCtl() { setImmersive(true); }
+    /* 单击画面 = 播放 / 暂停（暂停时补报一次进度） */
+    tapZone.addEventListener("click", function () { setPlaying(!playing); });
+    immersiveBtn.addEventListener("click", function () { setImmersive(!immersive); });
 
     /* ── 播放状态与媒体时钟 ── */
+    /* 播放/暂停键已移除 → 播放态只反映在点击区的读屏文案上 */
     function paintPlay() {
-      playBtn.setAttribute("aria-pressed", playing ? "true" : "false");
-      playBtn.setAttribute("aria-label", playing ? "暂停" : "播放");
-      icoPlay.hidden = playing; icoPause.hidden = !playing;
+      tapZone.setAttribute("aria-label", playing ? "暂停" : "播放");
     }
     function paint() {
       var pct = Math.min(100, (pos / EP_MS) * 100);
       seek.value = String(Math.round(pos / 1000)); seek.style.setProperty("--p", pct.toFixed(2) + "%");
-      tCur.textContent = fmt(pos);
     }
     function setPlaying(v) {
       playing = v; paintPlay();
-      if (v) { startClock(); showCtl(true); } else { hideCtl(); report(true); }
+      if (v) { startClock(); } else { report(true); }
     }
-    playBtn.addEventListener("click", function () { setPlaying(!playing); });
     var clock = null, lastTick = 0, lastReport = 0;
     function startClock() {
       if (clock) return;
@@ -682,7 +711,8 @@ img { display:block; max-width:100%; }
     function syncEp() {
       /* 播放列表与密钥由播放器按 playUrl / m3u8 的 URI 自行请求：客户端不缓存列表、不预取密钥 */
       frame.src = (cur % 2 === 0) ? "assets/player-frames/zhuangyuan-frame-1.jpg" : "assets/player-frames/zhuangyuan-frame-2.jpg";
-      epLabel.textContent = "第 " + cur + " 集"; donePill.hidden = !watched[cur];
+      donePill.hidden = !watched[cur];   /* 集号只在底栏胶囊上显示（见 paintEpBar） */
+      if (typeof paintEpBar === "function") paintEpBar();
       paint(); paintPlay(); refreshGrid();
     }
     function loadEpisode(n, auto) {
@@ -698,11 +728,9 @@ img { display:block; max-width:100%; }
       buffering = true; buffer.hidden = false; window.clearTimeout(bufTimer);
       bufTimer = window.setTimeout(function () {
         buffering = false; buffer.hidden = true;
-        if (playing) showCtl(true);
         maybeHint(); maybeReport();
       }, 800);
     }
-    seek.addEventListener("pointerdown", function () { window.clearTimeout(hideTimer); });
     seek.addEventListener("input", function () { pos = Number(seek.value) * 1000; paint(); });
     seek.addEventListener("pointerup", settleBuffer);
     seek.addEventListener("change", settleBuffer);
@@ -842,10 +870,14 @@ img { display:block; max-width:100%; }
     $("backBtn").addEventListener("click", function () {   /* 退出：停止播放并补报最终进度 */
       playing = false; paintPlay(); report(true); toast("返回上一页");
     });
-    $("pickBtn").addEventListener("click", function () { refreshGrid(); openSheet($("pickBackdrop")); });
+    function openPicker() { refreshGrid(); openSheet($("pickBackdrop")); }
+    /* 2026-10：胶囊条是**唯一**的选集入口（互动栏那颗 `pickBtn` 已移除）。
+       文案是**当前集号 / 共 M 集**（剧名在顶部控制层已有，底栏留给"我在第几集"）。 */
+    function paintEpBar() { epBarTitle.textContent = "第 " + cur + " 集 / 共 " + DRAMA.total + " 集"; }
+    epBar.addEventListener("click", openPicker);
     $("pickClose").addEventListener("click", function () { closeSheet($("pickBackdrop")); });
     document.addEventListener("visibilitychange", function () {   /* app_backgrounded：暂停并停止上报 */
-      if (document.hidden && playing) { setPlaying(false); showCtl(false); toast("已切到后台，暂停播放并停止进度上报"); }
+      if (document.hidden && playing) { setPlaying(false); toast("已切到后台，暂停播放并停止进度上报"); }
     });
 
     /* ── 起播：?state= 决定服务端态（不是设计者开关） ── */
@@ -859,12 +891,13 @@ img { display:block; max-width:100%; }
       },
       paywall: function () { cur = DRAMA.free + 1; syncEp(); openPaywall(cur); },
       ended: function () { pos = EP_MS; paint(); onEnded(); },
-      paused: function () { pos = 46000; paint(); playing = false; paintPlay(); showCtl(false); note("已暂停 · 已补报一次进度 " + fmt(pos)); },
+      paused: function () { pos = 46000; paint(); playing = false; paintPlay(); note("已暂停 · 已补报一次进度 " + fmt(pos)); },
       buffering: function () { pos = 24000; paint(); setPlaying(true); buffering = true; buffer.hidden = false; }
     };
     $("tTotal").textContent = fmt(EP_MS);
     seek.max = String(Math.round(EP_MS / 1000));
     $("coinBal").textContent = String(coins);
+    paintEpBar();
     if (guest) note("未登录 · 进度不上报");
     syncEp();
     bootText.textContent = "正在加载播放凭证…";

@@ -563,8 +563,8 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      // ⚠️ 「第 N 集」在页面上不止一处（播放器自己也有一块），所以先数一遍基线，
-      //    再断言面板打开后**多了一块** —— 直接 `findsOneWidget` 会误判。
+      // ⚠️ 2026-10 起「第 N 集」在播放页**只有底栏胶囊那一处**，但面板头部也会渲染一份，
+      //    所以先数一遍基线、再断言面板打开后**多了一块** —— 直接 `findsOneWidget` 会误判。
       final chipBefore = find.text('第 1 集').evaluate().length;
 
       await tester.tap(find.byKey(const Key('play-rail-comment')));

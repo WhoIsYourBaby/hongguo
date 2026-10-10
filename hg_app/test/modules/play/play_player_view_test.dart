@@ -14,8 +14,14 @@
 //   ⑤ 凭证过期 → 销毁重建 controller 并 seek 回原进度续播；
 //   ⑥ seek 触发的重新拉播放列表被闸门拦下 → **付费墙**，不是崩溃/黑屏；
 //   ⑦ 20801 / 20802 的两种语义不同的错误态；
-//   ⑧ 互动栏顺序 = 收藏 / 评论 / 点赞 / 选集，且**没有「更多」**（2026-10 产品口径）；
+//   ⑧ 互动栏**只剩 3 颗**（收藏 / 评论 / 点赞）：「更多（举报）」与「选集」都已移除
+//      （2026-10 产品口径；选集入口收敛到底栏集号胶囊）；
 //   ⑨ 付费墙提醒卡最高 66% 屏高（超出部分卡内滚动），**动作行常驻**，卡内**没有关闭出口**；
+//   ⑩ 底栏改版（产品口径 2026-10，按新稿）：**单击画面 = 播放/暂停**、控制层**默认常显**
+//      （无自动隐藏定时器）、进度条**无两侧时间**、大号播放/暂停键与「进度每 5 秒上报一次」
+//      整行移除、**底栏集号胶囊**（`第 N 集 / 共 M 集`，M = 已上线集数）整条可点 = 打开选集、
+//      右下角**沉浸按钮**收起控制层 + 互动栏 + 上下渐隐，且它自己**在沉浸态仍在屏幕上**
+//      （唯一退出出口）；付费墙期间互动栏强制显示。
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -95,7 +101,7 @@ void main() {
     return logic;
   }
 
-  testWidgets('免费集：用凭证里的 playUrl 起播，控制层显示剧名与集号', (tester) async {
+  testWidgets('免费集：用凭证里的 playUrl 起播，控制层只剩剧名（集号在底栏胶囊）', (tester) async {
     final engine = FakePlaybackEngine();
     final api = FakePlayApi();
 
@@ -104,18 +110,27 @@ void main() {
     expect(engine.loadedUrls, ['http://api.test/playlist/7279?token=t']);
     expect(find.byKey(const Key('play-controls')), findsOneWidget);
     expect(find.text('你好少年'), findsOneWidget);
-    expect(find.text('第 1 集'), findsOneWidget);
+    // ⚠️ 2026-10：顶部**不再有集号行**（`play-ep-no` 已删），集号只在底栏胶囊里
+    expect(
+      find.byKey(const Key('play-ep-no')),
+      findsNothing,
+      reason: '集号与底栏胶囊重复，顶部那行已移除',
+    );
+    expect(find.text('全 2 集'), findsNothing);
+    expect(
+      tester.widget<Text>(find.byKey(const Key('play-episode-bar-label'))).data,
+      '第 1 集 / 共 2 集',
+    );
     expect(find.byKey(const Key('play-paywall-notice')), findsNothing);
   });
 
-  testWidgets('⚠️ 互动栏顺序固定为 收藏 / 评论 / 点赞 / 选集，且**没有「更多」**', (tester) async {
+  testWidgets('⚠️ 互动栏只剩 收藏 / 评论 / 点赞（「更多」「选集」都已移除）', (tester) async {
     await pumpPlayer(tester, playApi: FakePlayApi(), engine: FakePlaybackEngine());
 
     const order = [
       'play-rail-favorite',
       'play-rail-comment',
       'play-rail-like',
-      'play-rail-picker',
     ];
     for (final key in order) {
       expect(find.byKey(Key(key)), findsOneWidget, reason: '$key 必须在互动栏里');
@@ -126,6 +141,16 @@ void main() {
       reason: '「更多（举报）」已按产品口径 2026-10 移除 —— 举报入口只在剧详情右上角',
     );
     expect(find.text('更多'), findsNothing);
+    expect(
+      find.byKey(const Key('play-rail-picker')),
+      findsNothing,
+      reason: '选集入口收敛到底栏集号胶囊（2026-10），互动栏不再挂第二颗',
+    );
+    expect(
+      find.text('选集'),
+      findsNothing,
+      reason: '互动栏里不该再有「选集」文案（底栏胶囊用「第 N 集 / 共 M 集」表达）',
+    );
 
     // 同一 Column → 视觉顺序 = y 坐标递增（改回点赞在前的写法会在这里断）
     final tops = [for (final key in order) tester.getTopLeft(find.byKey(Key(key))).dy];
@@ -174,7 +199,10 @@ void main() {
       tester.widget<Text>(find.byKey(const Key('play-paywall-context'))).data,
       '你好少年 · 第 1 集',
     );
-    expect(find.textContaining('本集需要付费观看'), findsOneWidget);
+    // ⚠️ 卡内**没有**「承诺一句话」与「会员行」（2026-10 组件口径：`unlockPromise` 入参
+    //    已不渲染、`-vip-line` 整行移除，见 `test/core/widgets/paywall_notice_test.dart` 的说明）。
+    //    以前这里断言「本集需要付费观看」/「100.00 元」，属于**恒假的死断言**。
+    expect(find.text('本集需解锁'), findsOneWidget);
     // 价格与余额都来自服务端 paywall（一行金额，客户端不改价）
     expect(
       tester.widget<Text>(find.byKey(const Key('play-paywall-amount'))).data,
@@ -184,9 +212,6 @@ void main() {
     // 但按钮本身与 key 不变，别在这里断言语义之外的东西）
     expect(find.byKey(const Key('play-paywall-vip')), findsOneWidget);
     expect(find.byKey(const Key('play-paywall-unlock')), findsOneWidget);
-    expect(find.byKey(const Key('play-paywall-vip-line')), findsOneWidget);
-    // 会员价按「分 → 元」展示（数字 + 元，不带 ¥）
-    expect(find.textContaining('100.00 元'), findsOneWidget);
     // ⚠️ 付费集**不初始化播放器**
     expect(engine.loadedUrls, isEmpty);
   });
@@ -201,16 +226,26 @@ void main() {
 
     await pumpPlayer(tester, playApi: api, engine: engine);
 
-    // 小屏（320×480）：内容会被撑过 66% 上限 —— 这样「≤ cap」才不是恒真断言
-    // （400×800 时卡高只有 ~370、根本没到 528 的限高，删掉限高也照样绿）。
-    tester.view.physicalSize = const Size(960, 1440);
+    // ⚠️ 必须让卡内容**真的**超过 66% 上限，否则「≤ cap」是恒真断言（删掉限高也照样绿）。
+    // 2026-10 组件收敛后卡内只剩「标题 / 上下文 / 金额 / 说明 / 动作行」，
+    // 自然高实测 **236**（旧版有会员行 + 承诺句时明显更高）→ 取 320×300 屏，
+    // cap = 198 < 236，内容必然超限（实测 maxScrollExtent ≈ 38）。
+    tester.view.physicalSize = const Size(960, 900);
     await tester.pumpAndSettle();
 
-    final screenHeight = 480.0;
+    final screenHeight = 300.0;
     final screenWidth = 320.0;
     final cap = screenHeight * 0.66;
 
-    // ① 可见高度被限制在 66% 屏高
+    // ① 限高**就挂在 66% 屏高上**（直接钉约束本身，不依赖"内容恰好够高"）
+    expect(
+      tester
+          .widget<ConstrainedBox>(find.byKey(const Key('play-paywall-limit')))
+          .constraints
+          .maxHeight,
+      closeTo(cap, 0.5),
+      reason: '限高必须是屏高 × 0.66',
+    );
     expect(
       tester.getSize(find.byKey(const Key('play-paywall-limit'))).height,
       lessThanOrEqualTo(cap + 0.5),
@@ -247,7 +282,7 @@ void main() {
     expect(find.byKey(const Key('play-paywall-notice')), findsOneWidget);
   });
 
-  testWidgets('⚠️ 付费墙期间右侧互动栏仍可点（压暗层不吃点击）→ 选集能打开', (tester) async {
+  testWidgets('⚠️ 付费墙期间底栏仍可点（压暗层不吃点击）→ 选集能打开', (tester) async {
     final engine = FakePlaybackEngine();
     final api = FakePlayApi(
       onCredential: (_) async => ok(credentialFixture(canPlay: false)),
@@ -257,9 +292,10 @@ void main() {
 
     expect(find.byKey(const Key('play-paywall-notice')), findsOneWidget);
 
-    // ⚠️ 压暗层是 `IgnorePointer`：付费墙弹出时，rail 的点击必须照旧落到 rail 上。
+    // ⚠️ 压暗层是 `IgnorePointer`：付费墙弹出时，rail 与底栏的点击必须照旧落到它们身上。
     //    否则「不想付费」的用户只剩「离开播放页」一条路（正是本次要修的行为）。
-    await tester.tap(find.byKey(const Key('play-rail-picker')));
+    //    ⚠️ 2026-10：选集入口只剩底栏集号胶囊（互动栏那颗已移除）。
+    await tester.tap(find.byKey(const Key('play-episode-bar')));
     await tester.pumpAndSettle();
 
     expect(
@@ -419,16 +455,210 @@ void main() {
     expect(engine.loadedUrls, isNotEmpty, reason: '未登录也能看免费集');
   });
 
-  testWidgets('暂停时补报一次进度', (tester) async {
+  testWidgets('暂停时补报一次进度（2026-10 起暂停入口 = 单击画面）', (tester) async {
     final engine = FakePlaybackEngine();
     final api = FakePlayApi();
 
     await pumpPlayer(tester, playApi: api, engine: engine, loggedIn: true);
-    await tester.tap(find.byKey(const Key('play-toggle')));
+    // 大号播放/暂停键已按新稿移除 → 暂停只能由「单击画面」触发
+    await tester.tap(find.byKey(const Key('play-tap-zone')));
     await tester.pump();
 
     expect(engine.pauseCalls, 1);
     expect(api.reportCalls, isNotEmpty);
+  });
+
+  testWidgets('⚠️ 单击画面 = 播放/暂停（不再显隐控制层）', (tester) async {
+    final engine = FakePlaybackEngine();
+
+    await pumpPlayer(tester, playApi: FakePlayApi(), engine: engine);
+    expect(find.byKey(const Key('play-controls')), findsOneWidget);
+
+    // 第一下：停
+    await tester.tap(find.byKey(const Key('play-tap-zone')));
+    await tester.pump();
+    expect(engine.pauseCalls, 1);
+
+    // ⚠️ 控制层照旧**在**（旧口径下这一下会把它藏起来）
+    expect(
+      find.byKey(const Key('play-controls')),
+      findsOneWidget,
+      reason: '2026-10 口径：单击画面只切播放状态，控制层显隐归「沉浸播放」按钮',
+    );
+    expect(find.byKey(const Key('play-rail')), findsOneWidget);
+
+    // 第二下：接着播
+    await tester.tap(find.byKey(const Key('play-tap-zone')));
+    await tester.pump();
+    expect(engine.playCalls, greaterThanOrEqualTo(1));
+  });
+
+  testWidgets('⚠️ 底栏改版：进度条无两侧时间、无播放/暂停键、无「进度每 5 秒上报一次」', (tester) async {
+    await pumpPlayer(tester, playApi: FakePlayApi(), engine: FakePlaybackEngine());
+
+    // 保留：进度条本体（拖动 seek 不变）
+    expect(find.byKey(const Key('play-seek')), findsOneWidget);
+
+    // 删掉：两侧时间文案 + 大号播放/暂停键 + 上报说明
+    expect(
+      find.byKey(const Key('play-position')),
+      findsNothing,
+      reason: '新稿进度条两侧没有时间',
+    );
+    expect(find.byKey(const Key('play-duration')), findsNothing);
+    expect(
+      find.byKey(const Key('play-toggle')),
+      findsNothing,
+      reason: '播放/暂停键已整行移除，暂停入口改为单击画面',
+    );
+    expect(find.text('进度每 5 秒上报一次'), findsNothing);
+    expect(find.text('00:00'), findsNothing);
+  });
+
+  testWidgets('⚠️ 底栏几何照稿：胶囊高 44 / 边距 16 / 与沉浸按钮间距 8 / 进度条紧贴胶囊', (tester) async {
+    await pumpPlayer(tester, playApi: FakePlayApi(), engine: FakePlaybackEngine());
+
+    // 测试面 = 400×800（`usePhoneSurface`），无安全区 inset
+    const screenW = 400.0;
+    const screenH = 800.0;
+
+    final pill = tester.getRect(find.byKey(const Key('play-episode-bar')));
+    final toggle = tester.getRect(find.byKey(const Key('play-immersive')));
+    final seek = tester.getRect(find.byKey(const Key('play-seek')));
+
+    // 胶囊：高 44、左右各 16 屏边距（稿子实测 43~44 / 16）
+    expect(pill.height, closeTo(44, 0.5));
+    expect(pill.left, closeTo(16, 0.5));
+    // 沉浸按钮：44×44 热区、右边距 16、与胶囊间距 8
+    expect(toggle.width, closeTo(44, 0.5));
+    expect(toggle.height, closeTo(44, 0.5));
+    expect(toggle.right, closeTo(screenW - 16, 0.5));
+    expect(toggle.left - pill.right, closeTo(8, 0.5));
+    // 两者同一行（垂直居中对齐）
+    expect(toggle.center.dy, closeTo(pill.center.dy, 0.5));
+    // 底边 = 屏底 − cozy(14)
+    expect(pill.bottom, closeTo(screenH - 14, 0.5));
+
+    // 进度条：整行宽（左右各 16）、矮条（稿子上轨道与胶囊只隔约 10pt）、底边贴着胶囊顶
+    expect(seek.left, closeTo(16, 0.5));
+    expect(seek.right, closeTo(screenW - 16, 0.5));
+    expect(seek.height, lessThanOrEqualTo(24));
+    expect(seek.bottom, closeTo(pill.top, 0.5));
+  });
+
+  testWidgets('⚠️ 底栏集号胶囊：整条可点 = 打开选集面板，且不触发播放/暂停', (tester) async {
+    final engine = FakePlaybackEngine();
+
+    await pumpPlayer(tester, playApi: FakePlayApi(), engine: engine);
+
+    expect(find.byKey(const Key('play-episode-bar')), findsOneWidget);
+    // 文案 = 当前集号 / **已上线集数**（fixture 只有 2 集，totalEpisodes=81 不得拿来补位）
+    expect(
+      tester.widget<Text>(find.byKey(const Key('play-episode-bar-label'))).data,
+      '第 1 集 / 共 2 集',
+      reason: '共 M 集用 episodes.length，不是 c03 的 totalEpisodes',
+    );
+    expect(find.text('···'), findsNothing, reason: '装饰省略号已随文案改版移除');
+
+    await tester.tap(find.byKey(const Key('play-episode-bar')));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.byKey(const Key('play-picker')),
+      findsOneWidget,
+      reason: '胶囊条与互动栏「选集」是同一个动作',
+    );
+    expect(
+      engine.pauseCalls,
+      0,
+      reason: '胶囊画在点击区**之上**，点它不能被「单击画面」吞成暂停',
+    );
+  });
+
+  testWidgets('⚠️ 底栏集号胶囊：剧集列表为空时只显示集号（不编造「共 0 集」）', (tester) async {
+    final content = FakeContentApi(
+      onDetail: (_) async => ok(dramaDetailFixture(episodes: [])),
+    );
+
+    await pumpPlayer(
+      tester,
+      playApi: FakePlayApi(),
+      contentApi: content,
+      engine: FakePlaybackEngine(),
+    );
+
+    expect(
+      tester.widget<Text>(find.byKey(const Key('play-episode-bar-label'))).data,
+      '第 1 集',
+    );
+    expect(find.text('共 0 集'), findsNothing);
+  });
+
+  testWidgets('⚠️ 沉浸播放：收起控制层 + 互动栏 + 上下渐隐，按钮自己仍在屏幕上', (tester) async {
+    await pumpPlayer(tester, playApi: FakePlayApi(), engine: FakePlaybackEngine());
+
+    final toggle = find.byKey(const Key('play-immersive'));
+    expect(toggle, findsOneWidget);
+    final restingY = tester.getRect(toggle).center.dy;
+
+    await tester.tap(toggle);
+    await tester.pump();
+
+    // 沉浸态：控制层（含进度条与胶囊）/ 互动栏一起收起
+    expect(find.byKey(const Key('play-controls')), findsNothing);
+    expect(find.byKey(const Key('play-rail')), findsNothing);
+    expect(find.byKey(const Key('play-seek')), findsNothing);
+    expect(find.byKey(const Key('play-episode-bar')), findsNothing);
+    // ⚠️ 但退出出口必须还在，而且不能跳位置（否则「右下角只留它一颗」就名不副实）
+    expect(
+      toggle,
+      findsOneWidget,
+      reason: '沉浸态下它是唯一的退出出口，不许跟着控制层一起消失',
+    );
+    expect(tester.getRect(toggle).center.dy, closeTo(restingY, 1.0));
+
+    // 再点一次 → 恢复
+    await tester.tap(toggle);
+    await tester.pump();
+    expect(find.byKey(const Key('play-controls')), findsOneWidget);
+    expect(find.byKey(const Key('play-rail')), findsOneWidget);
+    expect(find.byKey(const Key('play-episode-bar')), findsOneWidget);
+  });
+
+  testWidgets('⚠️ 沉浸态撞到付费墙：互动栏被强制显示（不解锁也有别的出路）', (tester) async {
+    final engine = FakePlaybackEngine();
+    final api = FakePlayApi(
+      onCredential: (id) async => id == 7280
+          ? ok(credentialFixture(episodeId: 7280, epNo: 2, canPlay: false))
+          : ok(credentialFixture()),
+    );
+
+    await pumpPlayer(tester, playApi: api, engine: engine, loggedIn: true);
+
+    // 先进入沉浸态（控制层与互动栏都收起）
+    await tester.tap(find.byKey(const Key('play-immersive')));
+    await tester.pump();
+    expect(find.byKey(const Key('play-rail')), findsNothing);
+
+    // 播到结尾 → 自动连播下一集 → 该集 canPlay=false → 付费墙
+    engine.emitCompleted();
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump();
+    await tester.pump();
+    await tester.pump();
+    expect(find.byKey(const Key('play-paywall-notice')), findsOneWidget);
+
+    expect(
+      find.byKey(const Key('play-rail')),
+      findsOneWidget,
+      reason: '付费墙期间互动栏必须可见可点 —— 沉浸态也不能把「别的出路」藏起来',
+    );
+    // 沉浸态下底栏胶囊是收起的 → 集合入口要在**退出沉浸**后点（这也是唯一的选集入口）
+    await tester.tap(find.byKey(const Key('play-immersive')));
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('play-episode-bar')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('play-picker')), findsOneWidget);
   });
 
   testWidgets('⚠️ 撞墙前**不再有任何轻提示**（2026-10 移除「下一集需要解锁才能继续观看」）', (tester) async {
@@ -486,7 +716,12 @@ void main() {
 
     expect(engine.loadedUrls.length, 2);
     expect(engine.loadedUrls[1], contains('/playlist/7280'));
-    expect(find.text('第 2 集'), findsOneWidget);
+    // 集号只有一个显示处（底栏胶囊）—— 切换后它必须跟着变
+    expect(
+      tester.widget<Text>(find.byKey(const Key('play-episode-bar-label'))).data,
+      '第 2 集 / 共 2 集',
+    );
+    expect(find.text('第 2 集'), findsNothing, reason: '顶部不再单独显示集号');
   });
 
   testWidgets('⚠️ `nextEpisodeId == null`：不弹浮层、不请求下一集，停在结尾', (tester) async {
@@ -671,7 +906,8 @@ void main() {
       engine: engine,
       loggedIn: true,
     );
-    await tester.tap(find.byKey(const Key('play-rail-picker')));
+    // 选集入口 = 底栏集号胶囊（互动栏那颗已按 2026-10 口径移除）
+    await tester.tap(find.byKey(const Key('play-episode-bar')));
     await tester.pump();
 
     expect(find.byKey(const Key('play-picker')), findsOneWidget);
