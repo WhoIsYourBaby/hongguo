@@ -168,6 +168,54 @@ try {
     JSON.stringify(toast)
   );
 
+  // ══════════ 四、左上角「返回」的落点 ══════════
+  /**
+   * ⚠️ 这一段守的是一个**用户报的「返回点了没反应」**。
+   *
+   * 走到这里时页面**正是被登录处理器带过来的**（`push` 到
+   * `/account-settings?tab=password`）—— 也就是说历史里的上一条是
+   * `/login`，而守卫会把「已登录却要进登录页」原样弹回来：
+   * 旧代码 `router.go(-1)` 的结果是**地址栏一动不动**。
+   *
+   * 这条**只能在这里测**：它依赖真实的浏览器历史与真实的登录跳转，
+   * 单元测试（`tests/unit/back.test.ts`）只测得到判断本身。
+   * 也正因为要真登录，注入登录态的 `browser.visit()` 不行 ——
+   * 那条路压根不经过登录处理器，`history.state.back` 不会是 `/login`。
+   */
+  console.log("\n═══ 四、左上角「返回」的落点 ═══");
+  const histBefore = await browser.evaluate(
+    `JSON.stringify({ back: history.state?.back ?? null, hash: location.hash })`
+  );
+  console.log("   点击前:", histBefore);
+  /** ⚠️ `evaluate` 出错时回的是 `{__error}`，别让 `JSON.parse` 把失败变成「抛异常」 */
+  const hist = typeof histBefore === "string" ? JSON.parse(histBefore) : {};
+  check(
+    "⚠️ 前置成立：历史里上一条**就是登录页**（这正是 bug 的触发条件）",
+    hist.back === "/login",
+    histBefore
+  );
+
+  const backHit = await browser.evaluate(`(()=>{
+    const box=document.querySelector(".pure-account-settings-menu");
+    if(!box) return "no-menu";
+    const el=[...box.querySelectorAll("div")].find(
+      d=>String(d.className).includes("cursor-pointer") && d.innerText.trim()==="返回"
+    );
+    if(!el) return "not-found";
+    el.click(); return "ok";
+  })()`);
+  check("找到并点到了左上角「返回」", backHit === "ok", String(backHit));
+  await browser.sleep(2500);
+
+  const afterBack = await browser.evaluate("location.hash");
+  console.log("   点击后 hash:", afterBack);
+  check(
+    "⚠️ 点「返回」落到**首页**（旧代码在这里一动不动）",
+    String(afterBack).includes("/welcome") &&
+      !String(afterBack).includes("account-settings"),
+    afterBack
+  );
+
   const errs = [...new Set(browser.consoleErrors)];
   check("页面无控制台错误", errs.length === 0, errs.slice(0, 3).join(" | "));
 } catch (e) {

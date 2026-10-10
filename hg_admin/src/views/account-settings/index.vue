@@ -11,6 +11,7 @@ import AccountManagement from "./components/AccountManagement.vue";
 import ChangePassword from "./components/ChangePassword.vue";
 import { useDataThemeChange } from "@/layout/hooks/useDataThemeChange";
 import LaySidebarTopCollapse from "@/layout/components/lay-sidebar/components/SidebarTopCollapse.vue";
+import { resolveBack } from "@/utils/back";
 
 import leftLine from "~icons/ri/arrow-left-s-line";
 import ProfileIcon from "~icons/ri/user-3-line";
@@ -103,6 +104,25 @@ watch(
   () => (witchPane.value = paneFromQuery())
 );
 
+/**
+ * 左上角「返回」。
+ *
+ * ⚠️ **不能只写 `router.go(-1)`** —— 登录后被 `mustChangePassword`
+ * 带到本页时，历史里的上一条正是 `/login`，而守卫会把「已登录却要进
+ * 登录页」**原样弹回来**，表现就是**点了完全没反应**；新标签页直达 /
+ * 刷新后则压根没有上一条。两种情况的正确落点都是**首页**。
+ *
+ * 判据与理由见 `@/utils/back` 的 `resolveBack`（纯函数，有单元测试）。
+ */
+function onBack() {
+  const decision = resolveBack(router.options.history.state.back);
+  if (decision.type === "push") {
+    router.push(decision.path);
+  } else {
+    router.go(-1);
+  }
+}
+
 getMine().then(res => {
   userInfo.value = res.data;
 });
@@ -118,7 +138,7 @@ getMine().then(res => {
       <el-menu :default-active="witchPane" class="pure-account-settings-menu">
         <div
           class="h-[50px]! text-[var(--pure-theme-menu-text)] cursor-pointer text-sm transition-all duration-300 ease-in-out hover:scale-105 will-change-transform transform-gpu origin-center hover:text-base! hover:text-[var(--pure-theme-menu-title-hover)]!"
-          @click="router.go(-1)"
+          @click="onBack"
         >
           <div
             class="h-full flex items-center px-[var(--el-menu-base-level-padding)]"
