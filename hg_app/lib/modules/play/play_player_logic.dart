@@ -35,9 +35,8 @@ import 'video_playback_engine.dart';
 ///    —— 所以"没落库"不是失败，客户端不据此做任何 UI 反应。
 /// 5. **「已看完」由客户端判定**：`position / duration > 0.9`，与上报共用同一份数据。
 /// 6. `nextEpisodeId == null` = 已看完 → **不得再请求下一集**。
-/// 7. **D7 配套**：连播撞到付费集**之前**给一次轻提示（不打断播放、不自动扣费、同一集只提示一次）。
-/// 8. **付费墙是 `code:0` 的业务状态** → 渲染面板，**绝不弹错误 toast**。
-/// 9. **两种进入模式**（`specs/play_player.yaml` 的 `route_arguments` / `first_episode`）：
+/// 7. **付费墙是 `code:0` 的业务状态** → 渲染面板，**绝不弹错误 toast**。
+/// 8. **两种进入模式**（`specs/play_player.yaml` 的 `route_arguments` / `first_episode`）：
 ///    - `/play/:dramaId/:episodeId` —— **显式选集**。起播位只认 `arguments.startPositionMs`
 ///      （剧详情主按钮「继续观看」与观看历史两个入口才携带），缺省从 0 开始；
 ///    - `/play/:dramaId` —— **首集起播**。**只有**剧场 / 榜单 / 搜索 / 我的收藏四个入口走它：
@@ -98,9 +97,6 @@ class PlayPlayerLogic extends GetxController {
   /// 进度上报间隔（`play_player`：每 5 秒一次）。
   static const int progressIntervalSeconds = 5;
 
-  /// D7 轻提示的提前量：距结尾还差 15 秒时给一次。
-  static const int hintLeadMs = 15000;
-
   /// 「已看完」阈值（与服务端同口径：> 0.9）。
   static const double finishedRatio = 0.9;
 
@@ -143,19 +139,11 @@ class PlayPlayerLogic extends GetxController {
   bool _recovering = false;
   String? _lastHandledError;
 
-  /// D7 轻提示：同一集只提示一次。
-  bool _hintShown = false;
-
   /// 本集的「播完 → 自动连播」是否已经触发过（一集只处理一次）。
   ///
   /// 播放器停在结尾（`completed == true`）时 `_checkEnd` 每秒都会被调到，
   /// 没有这道闩就会每秒重复请求一次下一集凭证。拖回未看完区间后自动复位。
   bool _endHandled = false;
-
-  /// 预取到的下一集是否可播（null = 未知 → **不提示**，宁可不提示也不误报）。
-  bool? _nextCanPlay;
-  Paywall? _nextPaywall;
-  int? _nextEpNo;
 
   @override
   void onInit() {
@@ -236,7 +224,6 @@ class PlayPlayerLogic extends GetxController {
           credential.paywall,
           episodeId: credential.episodeId,
           epNo: credential.epNo,
-          blocking: true,
         );
         await _engine.unload();
       }
@@ -444,16 +431,7 @@ class PlayPlayerLogic extends GetxController {
     unawaited(switchToEpisode(episode.id));
   }
 
-  // ══════════════════════════ D7 轻提示 / 连播 ══════════════════════════
-
-  /// 「查看解锁方式」：展示**下一集**的付费墙数据（不自动扣费、不打断本集）。
-  void openHintUnlock() {
-    state.hintVisible.value = false;
-    _showPaywall(_nextPaywall, episodeId: null, epNo: _nextEpNo, blocking: false);
-  }
-
-  /// 「稍后再说」：本集继续播，播完仍会正常进入付费墙态。
-  void dismissHint() => state.hintVisible.value = false;
+  // ══════════════════════════ 连播 / 返回 ══════════════════════════
 
   /// 「返回剧详情」。
   void backToDrama() {
@@ -466,21 +444,11 @@ class PlayPlayerLogic extends GetxController {
   }
 
   // ══════════════════════════ 付费墙提醒卡 ══════════════════════════
-
-  /// 关闭付费墙提醒卡。
-  ///
-  /// ⚠️ 卡片没有固定的 X 按钮（常驻底部的「暂不解锁」是唯一出口），所以 blocking 语义仍由这里决定。
-  ///
-  /// - 卡住当前集（`blocking`）→ 等同「暂不观看」，离开播放页；
-  /// - 只是 D7 提示里查看解锁方式 → 关掉面板，本集继续播。
-  void closePaywall() {
-    final blocking = state.paywallBlocking.value;
-    state.paywall.value = null;
-    state.paywallBlocking.value = false;
-    if (blocking) {
-      Get.back();
-    }
-  }
+  //
+  // ⚠️ 卡片**没有关闭出口**（产品口径 2026-10：原「暂不解锁，返回播放」已整体移除）——
+  //    不想付费时的出路由页面本身提供：顶部返回键与右侧互动栏（选集换集），
+  //    压暗层是 `IgnorePointer`，这两处照旧可点（见 view 的 z 序注释）。
+  //    因此本页**没有** `closePaywall()` 一类的关闭动作。
 
   /// 金币解锁本集（**B3 已接真实 c07**）。
   ///
@@ -502,9 +470,8 @@ class PlayPlayerLogic extends GetxController {
       case PaywallUnlockOutcome.unlocked:
       case PaywallUnlockOutcome.alreadyPlayable:
       case PaywallUnlockOutcome.conflict:
-        // 成功：关闭面板并**重新取凭证**（规格 navigation：留播放页并重取凭证）
+        // 成功：关闭卡片并**重新取凭证**（规格 navigation：留播放页并重取凭证）
         state.paywall.value = null;
-        state.paywallBlocking.value = false;
         await _refreshCredential();
       case PaywallUnlockOutcome.insufficient:
         // 余额不足：保留面板（面板内展示文案 + 充值引导），余额展示保持服务端值
@@ -512,7 +479,6 @@ class PlayPlayerLogic extends GetxController {
       case PaywallUnlockOutcome.notPlayable:
         // 内容不可播：提示并关闭面板（**未扣费**）
         state.paywall.value = null;
-        state.paywallBlocking.value = false;
         state.notPlayable.value = true;
         state.notPlayableMessage.value =
             _paywallLogic.state.error.value ?? '本集暂不可播放';
@@ -756,7 +722,6 @@ class PlayPlayerLogic extends GetxController {
     if (url == null || url.isEmpty) return;
 
     state.paywall.value = null;
-    state.paywallBlocking.value = false;
     state.notPlayable.value = false;
     state.notReady.value = false;
     state.ticketExpired.value = false;
@@ -790,7 +755,6 @@ class PlayPlayerLogic extends GetxController {
     state.playback.value = _engine.snapshot;
     _lastHandledError = null;
     _startTicker();
-    unawaited(_prefetchNext());
   }
 
   void _onEngineChanged() {
@@ -851,7 +815,6 @@ class PlayPlayerLogic extends GetxController {
         fresh.paywall,
         episodeId: fresh.episodeId,
         epNo: fresh.epNo,
-        blocking: true,
       );
       await _engine.pause();
       _stopTicker();
@@ -887,7 +850,6 @@ class PlayPlayerLogic extends GetxController {
     Paywall? paywall, {
     required int? episodeId,
     required int? epNo,
-    required bool blocking,
   }) {
     if (paywall == null) {
       // 没有付费数据却又不能播：只能按"内容不可用"处理，绝不弹付费墙骗用户
@@ -898,12 +860,11 @@ class PlayPlayerLogic extends GetxController {
     state.paywall.value = paywall;
     state.paywallEpisodeId.value = episodeId;
     state.paywallEpNo.value = epNo;
-    state.paywallBlocking.value = blocking;
-    // 新面板/换集：清掉上一集的解锁动作态（错误、余额不足标记、最后一次结果）
+    // 新卡片/换集：清掉上一集的解锁动作态（错误、余额不足标记、最后一次结果）
     _paywallLogic.state.reset();
   }
 
-  // ══════════════════════════ 内部：定时器（上报 / 重签 / 提示 / 连播）══
+  // ══════════════════════════ 内部：定时器（上报 / 重签 / 连播）══
 
   void _startTicker() {
     _ticker ??= Timer.periodic(const Duration(seconds: 1), (_) => _onTick());
@@ -934,25 +895,8 @@ class PlayPlayerLogic extends GetxController {
       unawaited(_refreshCredential());
     }
 
-    // ③ D7 轻提示（一次）
-    _checkPrePaywallHint(snapshot);
-
-    // ④ 已看完 / 自动连播（播完即切下一集：无浮层、无倒计时）
+    // ③ 已看完 / 自动连播（播完即切下一集：无浮层、无倒计时、无撞墙前提示）
     _checkEnd(snapshot);
-  }
-
-  void _checkPrePaywallHint(PlaybackSnapshot snapshot) {
-    if (_hintShown || state.hintVisible.value) return;
-    if (_nextCanPlay != false) return; // 未知或可播 → 不提示
-    if (!snapshot.initialized || state.paywall.value != null) return;
-    final totalMs = state.effectiveDurationMs;
-    if (totalMs <= 0) return;
-    final remainMs = totalMs - snapshot.position.inMilliseconds;
-    if (remainMs <= hintLeadMs && remainMs > 0) {
-      // 在撞墙**之前**给一次轻提示：不遮挡主体、不打断播放、不自动扣费
-      _hintShown = true;
-      state.hintVisible.value = true;
-    }
   }
 
   /// 完播检查：**播完直接连播下一集，全程不弹任何浮层**（产品口径 2026-10）。
@@ -1013,7 +957,7 @@ class PlayPlayerLogic extends GetxController {
     }
   }
 
-  // ══════════════════════════ 内部：剧集列表 / 下一集预取 ══════════════════════════
+  // ══════════════════════════ 内部：剧集列表 ══════════════════════════
 
   /// 换集：清掉**上一集**的点赞态与计数（**剧维度**的收藏绝不动 —— 收藏是整部剧）。
   ///
@@ -1076,26 +1020,6 @@ class PlayPlayerLogic extends GetxController {
     }
   }
 
-  /// 预取下一集凭证 —— **只为 D7 轻提示**判断"下一集是否需要付费"。
-  ///
-  /// 自动连播会**重新取一次凭证**（闸门要重跑），不复用这里的预取结果。
-  Future<void> _prefetchNext() async {
-    final api = _api;
-    final nextId = state.credential.value?.nextEpisodeId;
-    _nextCanPlay = null;
-    _nextPaywall = null;
-    _nextEpNo = null;
-    if (api == null || nextId == null) return; // null = 已看完，不请求下一集
-    try {
-      final next = (await api.episodeCredential(nextId)).unwrap();
-      _nextCanPlay = next.canPlay;
-      _nextPaywall = next.paywall;
-      _nextEpNo = next.epNo;
-    } catch (_) {
-      // 预取失败 → 保持"未知"：不提示（宁可不提示，也不误报下一集要付费）
-    }
-  }
-
   // ══════════════════════════ 内部：路由参数 / 重置 ══════════════════════════
 
   Duration? _initialPosition() {
@@ -1107,10 +1031,8 @@ class PlayPlayerLogic extends GetxController {
     state.credential.value = null;
     state.playback.value = PlaybackSnapshot.idle;
     state.paywall.value = null;
-    state.paywallBlocking.value = false;
     state.paywallEpisodeId.value = null;
     state.paywallEpNo.value = null;
-    state.hintVisible.value = false;
     state.finished.value = false;
     state.notPlayable.value = false;
     state.notPlayableMessage.value = null;
@@ -1121,11 +1043,7 @@ class PlayPlayerLogic extends GetxController {
     //    （`blockedRetryable` 除了 `_block()` 没有别的**置 true** 的写入点，复位只在
     //    `_clearBlocked()` —— 这里必须显式调一次，最容易漏）
     _clearBlocked();
-    _hintShown = false;
     _endHandled = false;
-    _nextCanPlay = null;
-    _nextPaywall = null;
-    _nextEpNo = null;
     _lastHandledError = null;
     _resumePositionMs = 0;
   }

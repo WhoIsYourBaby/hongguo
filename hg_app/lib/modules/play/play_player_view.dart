@@ -20,7 +20,7 @@ import 'play_player_state.dart';
 ///
 /// ## 结构（从后到前 = Stack 子节点顺序）
 /// 全屏画面（引擎提供）→ 上下 scrim → 点击区 → 加载/缓冲指示 → **付费墙压暗层**
-/// → 右侧互动栏 → 控制层（返回 / 剧名 / 集号 / 进度条 / 播放暂停）→ D7 轻提示
+/// → 右侧互动栏 → 控制层（返回 / 剧名 / 集号 / 进度条 / 播放暂停）
 /// → 错误态浮层 → **付费墙提醒卡** → 选集面板 → 互动登录拦截。
 ///
 /// ⚠️ 压暗层排在互动栏 / 控制层**之前**是硬要求，见 `build` 里那段注释：
@@ -115,7 +115,6 @@ class _PlayPlayerViewState extends State<PlayPlayerView>
         // ⚠️ **解锁在途不许误离**（产品口径 2026-10）：点了解锁之后按 Android 物理返回键 /
         //    iPhone 侧滑，请求仍在飞 —— 页面一 pop，用户就变成「钱扣了、没看到结果」。
         //    在途期间拦下 pop（`canPop: false`）并给一句解释，否则用户以为 App 卡死。
-        //    注意：这里只拦「误离」；正常的「暂不解锁」关闭走 logic 的 `Get.back()`，不受影响。
         //
         //    写成 Stack 的**兄弟节点**而不是「包住整个 Stack」：`PopScope` 只要挂在本路由里
         //    就会向 `ModalRoute` 注册 pop entry，不需要包住内容 —— 包一层会把 100+ 行子节点
@@ -198,8 +197,8 @@ class _PlayPlayerViewState extends State<PlayPlayerView>
             //    z 序用例钉住「压暗层 < rail/控制层 < 卡片」这个顺序。
             //    它同时排在卡片之前：卡片照旧浮在最上层。
             //    排在它下面的只有画面 / 上下 scrim / 点击区 / boot / 缓冲；其余整页模态态
-            //    （D7 轻提示 / 系统错误卡）与付费墙**互斥**（`_resetPerEpisode()`
-            //    会清干净，`openHintUnlock()` 也先关提示再弹墙），不参与这个叠放关系。
+            //    （系统错误卡）与付费墙**互斥**（`_resetPerEpisode()` 会清干净），
+            //    不参与这个叠放关系。
             if (paywall != null)
               Positioned.fill(
                 key: const Key('play-paywall-backdrop'),
@@ -210,7 +209,6 @@ class _PlayPlayerViewState extends State<PlayPlayerView>
 
             _buildRail(state),
             if (state.controlsVisible.value) _buildControls(state),
-            if (state.hintVisible.value) _buildHint(state),
 
             if (state.notPlayable.value) _buildGone(state),
             if (state.notReady.value) _buildProcessing(),
@@ -223,6 +221,8 @@ class _PlayPlayerViewState extends State<PlayPlayerView>
               // 提醒卡本体（与推荐流同一个公共组件：`core/widgets/paywall/paywall_notice.dart`）。
               // key 前缀保持 `play-paywall`，既有测试断点不漂。
               // 压暗层在上面已经画过了（它排在 rail / 控制层之下），这里只剩卡片。
+              // ⚠️ 卡内**没有关闭出口**（2026-10 移除「暂不解锁，返回播放」）：
+              //    不解锁时的出路是压暗层之上的返回键与互动栏（选集换集）。
               Positioned.fill(
                 child: Center(
                   child: PaywallNotice(
@@ -238,7 +238,6 @@ class _PlayPlayerViewState extends State<PlayPlayerView>
                     onUnlock: _logic.requestCoinUnlock,
                     onRecharge: _logic.requestRecharge,
                     onRetryUnlock: _logic.retryCoinUnlock,
-                    onClose: _logic.closePaywall,
                   ),
                 ),
               ),
@@ -573,68 +572,6 @@ class _PlayPlayerViewState extends State<PlayPlayerView>
             ),
           ),
         ],
-      ),
-    );
-  }
-
-  // ══════════════════════════ D7 轻提示 ══════════════════════════
-
-  Widget _buildHint(PlayPlayerState state) {
-    return Positioned(
-      key: const Key('play-hint'),
-      left: YemeiSpacing.md,
-      right: 96,
-      bottom: 126,
-      child: Container(
-        padding: const EdgeInsets.symmetric(
-          horizontal: YemeiSpacing.cozy,
-          vertical: YemeiSpacing.compact,
-        ),
-        decoration: BoxDecoration(
-          color: YemeiColors.raised,
-          border: Border.all(color: YemeiColors.line),
-          borderRadius: BorderRadius.circular(YemeiRadius.medium),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              '下一集需要解锁才能继续观看',
-              style: TextStyle(color: YemeiColors.text, fontSize: 13),
-            ),
-            const SizedBox(height: YemeiSpacing.snug),
-            const Text(
-              '不会自动扣费，本集可以正常播完',
-              style: TextStyle(color: YemeiColors.muted, fontSize: 11),
-            ),
-            const SizedBox(height: YemeiSpacing.unit),
-            Row(
-              children: [
-                FilledButton(
-                  key: const Key('play-hint-open'),
-                  onPressed: _logic.openHintUnlock,
-                  style: FilledButton.styleFrom(
-                    backgroundColor: YemeiColors.accent,
-                    minimumSize: const Size(0, 44),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: YemeiSpacing.cozy,
-                    ),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(YemeiRadius.control),
-                    ),
-                  ),
-                  child: const Text('查看解锁方式', style: TextStyle(fontSize: 13)),
-                ),
-                const SizedBox(width: YemeiSpacing.unit),
-                TextButton(
-                  key: const Key('play-hint-later'),
-                  onPressed: _logic.dismissHint,
-                  child: const Text('稍后再说'),
-                ),
-              ],
-            ),
-          ],
-        ),
       ),
     );
   }

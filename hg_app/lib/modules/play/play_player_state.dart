@@ -75,12 +75,12 @@ class PlayPlayerState {
   /// 待展示的付费墙数据；null 表示不展示。
   final paywall = Rxn<Paywall>();
 
-  /// 付费墙针对的集（可能是**下一集** —— D7 轻提示里的「查看解锁方式」）。
+  /// 付费墙针对的集（卡片上下文行「剧名 · 第 N 集」用）。
+  ///
+  /// ⚠️ 一律是**当前集**：2026-10 移除「撞墙前轻提示」后，卡片只可能由当前集的凭证
+  ///    （`canPlay == false`）驱动，不再有「展示下一集付费墙」的路径。
   final paywallEpisodeId = RxnInt();
   final paywallEpNo = RxnInt();
-
-  /// 该付费墙是否**卡住了当前集**（true：面板关闭意味着离开页面）。
-  final paywallBlocking = false.obs;
 
   // ── 轻互动（c06 写接口）──
   //
@@ -130,9 +130,6 @@ class PlayPlayerState {
 
   /// 控制层是否可见（点击画面切换，数秒无操作由视图自动隐藏）。
   final controlsVisible = true.obs;
-
-  /// D7 轻提示：连播撞到付费集**之前**给一次。
-  final hintVisible = false.obs;
 
   /// 本集是否已判定看完（进度比 > 0.9，客户端判定）。
   final finished = false.obs;

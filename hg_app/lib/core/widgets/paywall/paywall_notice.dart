@@ -20,13 +20,13 @@ import '../../theme/yemei_typography.dart';
 /// 3. **一次点击即解锁**（产品口径 2026-10：**去掉二次确认**）——
 ///    扣费动作只靠「按钮在途禁用 + 服务端幂等」兜底，不再弹确认弹层；
 /// 4. `vipPlan == null` 时**不出现会员相关行与按钮**（不留空块）；
-/// 5. `busy`（processing）期间按钮禁用、卡片不可被误关闭（防重复下单/重复扣费）；
+/// 5. `busy`（processing）期间按钮禁用（防重复下单/重复扣费）；
 /// 6. 余额不足（差额由 `priceCoin - coinBalance` 算出，或服务端 21001 置 `insufficient`）
 ///    → 给充值引导，**不产生任何扣费**。
 ///
 /// ## Key 约定
 /// 所有交互 key 由 [keyPrefix] 派生（`'$keyPrefix-notice'` / `-unlock` / `-vip` /
-/// `-recharge` / `-not-now` / `-error` / `-retry` / `-short-note` /
+/// `-recharge` / `-error` / `-retry` / `-short-note` /
 /// `-processing` / `-limit`），调用方传自己的前缀即可保住既有测试断点
 /// （播放页 `play-paywall`、推荐流 `feed-paywall`）。
 ///
@@ -36,6 +36,12 @@ import '../../theme/yemei_typography.dart';
 /// 完全相同的「去充值」（2026-10 修正，规格见 `specs/play_paywall_sheet.yaml` 的 `states.initial`）。
 /// `-recharge` 只在 **`paywall == null`** 时出现 —— 那时价格与解锁都拿不到，
 /// 它是卡片唯一的去向按钮（对应本类 `paywall` 字段文档的「只保留标题与去向按钮」）。
+///
+/// ## 卡片本身**没有关闭出口**（产品口径 2026-10）
+/// 原卡内「暂不解锁，返回播放」按钮**已整体移除** —— 卡片只留解锁 / 开通会员 / 充值
+/// 三条付费去向，不再提供「不付费也能关掉卡片」的动作。
+/// 因此「不想付费时的出路」**全部由调用方提供**：播放页是顶部返回键与右侧互动栏
+/// （选集 / 收藏 / 评论 / 点赞），推荐流是上滑换剧与画面点击。
 ///
 /// ## 调用方负责「不吃掉别人的点击」
 /// 卡片自己只管自身区域。压暗层 / 遮罩**必须由调用方**用 `IgnorePointer` 包住 ——
@@ -53,19 +59,17 @@ class PaywallNotice extends StatelessWidget {
     this.showContext = true,
     this.title = '本集需解锁',
     this.unlockPromise = '解锁后会在本条继续播放，不会跳走。',
-    this.closeLabel = '暂不解锁，返回播放',
     this.onUnlock,
     this.onVip,
     this.onRecharge,
     this.onRetryUnlock,
-    this.onClose,
   });
 
   /// 服务端下发的付费墙数据。**为 null 时不显示价格/余额与解锁按钮**
   /// （推荐流的凭证理论上可能没带 `paywall`），只保留标题与去向按钮。
   final Paywall? paywall;
 
-  /// 被拦的集号（可能是**下一集** —— D7 轻提示里的「查看解锁方式」）。
+  /// 被拦的集号（卡片上下文行「剧名 · 第 N 集」用）。
   final int? epNo;
 
   /// 交互 key 前缀，见类文档。
@@ -88,13 +92,10 @@ class PaywallNotice extends StatelessWidget {
   /// 一句承诺文案（各页可改写口吻，但语义必须是"解锁后原地继续"）。
   final String unlockPromise;
 
-  final String closeLabel;
-
   final VoidCallback? onUnlock;
   final VoidCallback? onVip;
   final VoidCallback? onRecharge;
   final VoidCallback? onRetryUnlock;
-  final VoidCallback? onClose;
 
   /// 余额还差多少金币（余额 ≥ 价格时为 0）。
   int get _shortfall {
@@ -145,9 +146,10 @@ class PaywallNotice extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             // ⚠️ **信息区可滚、动作区常驻**：内容的滚动上限由外层 `-limit`（66% 屏高）决定，
-            //    但动作行（开通会员 / 金币动作）与唯一出口「暂不解锁」放在滚动区**之外** ——
-            //    否则内容一超限，唯一的关闭出口要先滚动才看得见（旧贴底面板把 X 放在固定头部，
-            //    这正是不能退化的那条）。
+            //    但动作行（开通会员 / 金币动作）放在滚动区**之外** ——
+            //    否则内容一超限，按钮要先滚动才看得见（卡内唯一能做的事就是付费去向，
+            //    它们不许被滚出视野）。
+            //    2026-10：原「暂不解锁，返回播放」出口已移除，常驻的只剩动作行。
             Flexible(
               child: SingleChildScrollView(
                 child: Column(
@@ -165,7 +167,9 @@ class PaywallNotice extends StatelessWidget {
                     if (showContext && p != null) ...[
                       const SizedBox(height: YemeiSpacing.xs),
                       Text(
-                        epNo == null ? p.dramaTitle : '${p.dramaTitle} · 第 $epNo 集',
+                        epNo == null
+                            ? p.dramaTitle
+                            : '${p.dramaTitle} · 第 $epNo 集',
                         key: Key('$keyPrefix-context'),
                         textAlign: TextAlign.center,
                         maxLines: 2,
@@ -190,33 +194,6 @@ class PaywallNotice extends StatelessWidget {
                         ),
                       ),
                     ],
-                    // 会员行（`vipPlan == null` 时**整行不出现**，不留空块）
-                    if (plan != null) ...[
-                      const SizedBox(height: YemeiSpacing.snug),
-                      Text(
-                        '会员 ${formatYuanPlain(plan.priceCents)} 元 / ${plan.days} 天'
-                        // ⚠️ 「不消耗金币」是规格 `redesign_principle.immutable` 明写的会员权益要件，
-                        //    别为了压成一行把它省掉（旧面板的权益列表里就有这一条）。
-                        ' · 期内通看全站付费剧集，观看不消耗金币，不用一集集解锁',
-                        key: Key('$keyPrefix-vip-line'),
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(
-                          color: YemeiColors.muted,
-                          fontSize: YemeiTypography.captionSize,
-                          height: 1.5,
-                        ),
-                      ),
-                    ],
-                    const SizedBox(height: YemeiSpacing.compact),
-                    Text(
-                      unlockPromise,
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(
-                        color: YemeiColors.muted,
-                        fontSize: YemeiTypography.captionSize,
-                        height: 1.5,
-                      ),
-                    ),
 
                     // 余额不足说明：**与解锁按钮同源**（`cannotAfford`）——
                     // 以前只按 `insufficient || !canAfford` 显示说明、按钮却只看 `canAfford`，
@@ -305,7 +282,7 @@ class PaywallNotice extends StatelessWidget {
                 if (plan != null)
                   _PaywallAction(
                     buttonKey: Key('$keyPrefix-vip'),
-                    label: '开通会员',
+                    label: '开通VIP',
                     onTap: busy ? null : onVip,
                   ),
                 if (p != null)
@@ -331,7 +308,7 @@ class PaywallNotice extends StatelessWidget {
               ],
             ),
 
-            // 解锁/下单在途（processing）：卡片不可被误关（见下方 close 的禁用）
+            // 解锁/下单在途（processing）：按钮禁用 + 进度指示（防重复下单/重复扣费）
             if (busy) ...[
               const SizedBox(height: YemeiSpacing.compact),
               Center(
@@ -345,19 +322,6 @@ class PaywallNotice extends StatelessWidget {
                     backgroundColor: YemeiColors.quiet,
                   ),
                 ),
-              ),
-            ],
-
-            if (onClose != null) ...[
-              const SizedBox(height: YemeiSpacing.unit),
-              TextButton(
-                key: Key('$keyPrefix-not-now'),
-                onPressed: busy ? null : onClose,
-                style: TextButton.styleFrom(
-                  minimumSize: const Size(0, 44),
-                  foregroundColor: YemeiColors.silver,
-                ),
-                child: Text(closeLabel),
               ),
             ],
           ],

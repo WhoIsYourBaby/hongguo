@@ -83,8 +83,8 @@ void main() {
 
   /// 凭证按**请求到的集**回放（否则 `currentEpisode` 对不上集号）。
   ///
-  /// ⚠️ `credentialCalls` 里可能有**第二次**调用：D7 轻提示会预取 `nextEpisodeId`
-  /// （`_prefetchNext`），断言一律只看 `first` —— 那才是真正起播的那一集。
+  /// ⚠️ 现在的凭证请求只有「起播那一集」一次（2026-10 移除撞墙前轻提示后，
+  /// 已不再预取 `nextEpisodeId`）；保守起见断言仍写 `first`。
   FakePlayApi credentialEchoApi() => FakePlayApi(
     onCredential: (id) async => ok(
       credentialFixture(episodeId: id, epNo: id == 7280 ? 2 : 1),

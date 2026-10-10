@@ -33,7 +33,7 @@ void main() {
   }
 
   /// 付费墙 = **公共提醒卡**（`core/widgets/paywall/paywall_notice.dart`），
-  /// 卡内最高 66% 屏高、超出部分卡内滚动 → 靠下的元素（金额行 / 脚注 /「暂不解锁」）
+  /// 卡内最高 66% 屏高、超出部分卡内滚动 → 靠下的元素（金额行 / 脚注 / 动作行）
   /// 可能落在视口外，直接 `tap` 会打空（只留一条 warnIfMissed 警告）。
   /// 所以点之前先把目标滚进可视区。
   Future<void> scrollPanelTo(WidgetTester tester, Key key) async {

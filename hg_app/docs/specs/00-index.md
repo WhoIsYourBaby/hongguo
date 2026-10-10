@@ -34,8 +34,8 @@
 | [user_profile_home](user_profile_home.yaml) | 个人中心 | E1 | 8 | 7 | 匿名可进；头像用预设；`isVip` 只信服务端 |
 | [content_drama_detail](content_drama_detail.yaml) | 剧详情 | B5 | 7 | 12 | **无评论区**；选集用 `episodes` 数组；`totalEpisodes` 仅供参考 |
 | [play_episode_picker](play_episode_picker.yaml) | 选集面板 | C2 | 6 | 6 | 集号可能不连续；锁标记只信 `canPlay` |
-| [play_player](play_player.yaml) | 播放页 | C1 | 15 | 20 | 播放列表不可缓存；凭证过期自动重签；已看完判定在客户端；**D7 配套：撞墙前轻提示**；**首集起播（只给 dramaId，不消费观看记录）+ 整页兜底态** |
-| [play_paywall_sheet](play_paywall_sheet.yaml) | 付费墙提醒卡（播放页/推荐流**公共组件**） | C3 + C4 | 11 | 11 | 付费墙是 `code:0` 的业务状态；**D7 已定：主推会员、不做批量解锁**；**一次点击即解锁（无二次确认）** |
+| [play_player](play_player.yaml) | 播放页 | C1 | 14 | 19 | 播放列表不可缓存；凭证过期自动重签；已看完判定在客户端；**D7 配套：撞墙前不给任何轻提示（2026-10 移除）**；**首集起播（只给 dramaId，不消费观看记录）+ 整页兜底态** |
+| [play_paywall_sheet](play_paywall_sheet.yaml) | 付费墙提醒卡（播放页/推荐流**公共组件**） | C3 + C4 | 11 | 12 | 付费墙是 `code:0` 的业务状态；**D7 已定：主推会员、不做批量解锁**；**一次点击即解锁（无二次确认）**；**卡内无关闭出口** |
 | [trade_vip_plans](trade_vip_plans.yaml) | 开通会员 | C5 + C7 | 10 | 8 | mock 支付仍走完整状态机；续费是**叠加** |
 | [trade_coin_recharge](trade_coin_recharge.yaml) | 金币充值 | C6 + C7 | 9 | 8 | 到账含赠送；失败重试**复用同一订单号** |
 
@@ -101,7 +101,8 @@
 支付结果并入 VIP 与充值两条流程）。
 
 **已取消，不再产出**：`play_batch_unlock` —— **D7 已定（2026-10-05）：不做批量解锁**，
-批量语义由 VIP 承担（付费墙主推会员 + 连播撞墙前轻提示）。
+批量语义由 VIP 承担（付费墙主推会员）。⚠️ 2026-10：撞墙前的「下一集需要解锁才能继续观看」轻提示
+与付费卡内的「暂不解锁，返回播放」出口均已移除。
 
 > 技术落地（目录分层、拦截器、播放器约束与风险）见 [05-技术选型与落地约定](../05-app-tech-decisions.md)。
 

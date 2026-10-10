@@ -7,14 +7,15 @@
 // 覆盖规格最容易写错的那几条：
 //   ① 付费墙是 `code:0` 的业务状态 → 渲染**公共提醒卡**、**不初始化播放器**、不弹错误 toast；
 //   ② 5 秒进度上报 + 暂停/退出补报 + 未登录不上报；
-//   ③ D7：连播撞墙**之前**给一次轻提示，且**只给一次**、不自动扣费；
+//   ③ 撞墙前**不再有任何轻提示**（产品口径 2026-10：「下一集需要解锁才能继续观看」整块移除）
+//      —— 连播撞到付费集直接由付费墙提醒卡承接；
 //   ④ 连播：`nextEpisodeId == null` 时**不请求下一集**；结束浮层已整体移除（2026-10 产品口径），
 //      播完直接连播下一集，不弹任何「本集已看完」弹窗；
 //   ⑤ 凭证过期 → 销毁重建 controller 并 seek 回原进度续播；
 //   ⑥ seek 触发的重新拉播放列表被闸门拦下 → **付费墙**，不是崩溃/黑屏；
 //   ⑦ 20801 / 20802 的两种语义不同的错误态；
 //   ⑧ 互动栏顺序 = 收藏 / 评论 / 点赞 / 选集，且**没有「更多」**（2026-10 产品口径）；
-//   ⑨ 付费墙提醒卡最高 66% 屏高（超出部分卡内滚动），**动作行与「暂不解锁」常驻**；
+//   ⑨ 付费墙提醒卡最高 66% 屏高（超出部分卡内滚动），**动作行常驻**，卡内**没有关闭出口**；
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -38,7 +39,7 @@ void main() {
   }
 
   /// 卡片**限高 66% 屏高**（产品口径 2026-10）→ 信息区可能滚动，
-  /// 但动作行与「暂不解锁」常驻；用 `ensureVisible` 兜住极端小屏下的命中问题。
+  /// 但动作行常驻；用 `ensureVisible` 兜住极端小屏下的命中问题。
   /// 所以点之前先把目标滚进可视区（对常驻元素是 no-op）。
   Future<void> scrollPanelTo(WidgetTester tester, Key key) async {
     await tester.ensureVisible(find.byKey(key));
@@ -190,7 +191,7 @@ void main() {
     expect(engine.loadedUrls, isEmpty);
   });
 
-  testWidgets('⚠️ 付费墙提醒卡不超过 66% 屏高，且「暂不解锁」可关掉卡片', (tester) async {
+  testWidgets('⚠️ 付费墙提醒卡不超过 66% 屏高，且卡内**没有关闭出口**', (tester) async {
     final engine = FakePlaybackEngine();
     final api = FakePlayApi(
       onCredential: (_) async => ok(
@@ -234,16 +235,16 @@ void main() {
     expect(card.left, greaterThanOrEqualTo(0));
     expect(card.right, lessThanOrEqualTo(screenWidth + 0.5));
 
-    // ④ 「暂不解锁」**不需要滚动**就够得到（内容超限时它必须常驻，否则唯一出口要先滚出来）
-    final notNow = tester.getRect(find.byKey(const Key('play-paywall-not-now')));
-    expect(notNow.bottom, lessThanOrEqualTo(screenHeight + 0.5));
-    await tester.tap(find.byKey(const Key('play-paywall-not-now')));
-    await tester.pumpAndSettle();
+    // ④ 动作行**常驻**（不需要滚动就够得到）；卡内**没有**「暂不解锁」关闭出口
+    final unlock = tester.getRect(find.byKey(const Key('play-paywall-unlock')));
+    expect(unlock.bottom, lessThanOrEqualTo(screenHeight + 0.5));
     expect(
-      find.byKey(const Key('play-paywall-notice')),
+      find.byKey(const Key('play-paywall-not-now')),
       findsNothing,
-      reason: '「暂不解锁」是可用的关闭出口',
+      reason: '2026-10 已移除「暂不解锁，返回播放」—— 付费卡不再有任何关闭出口',
     );
+    // 卡片仍在（没有出口可点，用户靠返回键 / 互动栏离开）
+    expect(find.byKey(const Key('play-paywall-notice')), findsOneWidget);
   });
 
   testWidgets('⚠️ 付费墙期间右侧互动栏仍可点（压暗层不吃点击）→ 选集能打开', (tester) async {
@@ -328,35 +329,6 @@ void main() {
     // 卡片照旧在最上层（rail / 控制层之上）
     expect(card, greaterThan(rail), reason: '提醒卡不能被互动栏压住');
     expect(card, greaterThan(controls), reason: '提醒卡不能被控制层压住');
-  });
-
-  testWidgets('⚠️ 起播即被拦：点「暂不解锁」= 放弃本集，**离开播放页**回到上一页', (tester) async {
-    final engine = FakePlaybackEngine();
-    final api = FakePlayApi(
-      onCredential: (_) async => ok(credentialFixture(canPlay: false)),
-    );
-
-    // `arguments` 非空 → 先落 `/boot`，再 push 播放页，这样 `Get.back()` 有上一页可回
-    await pumpPlayer(
-      tester,
-      playApi: api,
-      engine: engine,
-      arguments: const <String, dynamic>{},
-    );
-
-    expect(find.byKey(const Key('play-paywall-notice')), findsOneWidget);
-
-    await scrollPanelTo(tester, const Key('play-paywall-not-now'));
-    await tester.tap(find.byKey(const Key('play-paywall-not-now')));
-    await tester.pumpAndSettle();
-
-    expect(find.byKey(const Key('play-paywall-notice')), findsNothing);
-    expect(
-      find.byKey(const Key('play-frame')),
-      findsNothing,
-      reason: 'blocking 语义：起播即被拦时关闭 = 离开播放页（无画面可停留）',
-    );
-    expect(find.text('boot'), findsOneWidget, reason: '回到上一页');
   });
 
   testWidgets('付费墙：`vipPlan == null` 时不留空会员区块', (tester) async {
@@ -459,54 +431,7 @@ void main() {
     expect(api.reportCalls, isNotEmpty);
   });
 
-  testWidgets('⚠️ D7：连播撞付费集**之前**给一次轻提示，且只给一次、不自动扣费', (tester) async {
-    final engine = FakePlaybackEngine();
-    final api = FakePlayApi(
-      onCredential: (id) async => id == 7280
-          ? ok(
-              credentialFixture(
-                episodeId: 7280,
-                epNo: 2,
-                canPlay: false,
-              ),
-            )
-          : ok(credentialFixture()),
-    );
-
-    await pumpPlayer(tester, playApi: api, engine: engine, loggedIn: true);
-    // 预取下一集（unawaited）先跑完
-    await tester.pump();
-
-    // 距结尾 10 秒（< 15 秒提前量）
-    engine.emitPosition(const Duration(seconds: 50));
-    await tester.pump(const Duration(seconds: 1));
-
-    expect(find.byKey(const Key('play-hint')), findsOneWidget);
-    expect(find.text('下一集需要解锁才能继续观看'), findsOneWidget);
-    expect(find.text('不会自动扣费，本集可以正常播完'), findsOneWidget);
-
-    // 同一集只提示一次：继续播不重复打扰
-    await tester.pump(const Duration(seconds: 3));
-    expect(find.byKey(const Key('play-hint')), findsOneWidget);
-
-    // 提示里给出「查看解锁方式」→ 展示**下一集**的付费墙（不自动解锁）
-    await tester.tap(find.byKey(const Key('play-hint-open')));
-    await tester.pump();
-    expect(find.byKey(const Key('play-paywall-notice')), findsOneWidget);
-    // ⚠️ D7 硬线「不打断播放」：从轻提示打开付费墙**不得 unload 本集**
-    expect(
-      engine.unloadCalls,
-      0,
-      reason: '轻提示里的「查看解锁方式」只是看一眼，本集必须继续播完',
-    );
-    // 上下文行必须是**第 2 集**，证明展示的是下一集的付费墙（不是当前集）
-    expect(
-      tester.widget<Text>(find.byKey(const Key('play-paywall-context'))).data,
-      '你好少年 · 第 2 集',
-    );
-  });
-
-  testWidgets('D7：忽略提示后仍能正常播完本集（本集不被中断）', (tester) async {
+  testWidgets('⚠️ 撞墙前**不再有任何轻提示**（2026-10 移除「下一集需要解锁才能继续观看」）', (tester) async {
     final engine = FakePlaybackEngine();
     final api = FakePlayApi(
       onCredential: (id) async => id == 7280
@@ -515,19 +440,20 @@ void main() {
     );
 
     await pumpPlayer(tester, playApi: api, engine: engine, loggedIn: true);
-    await tester.pump();
+    // 距结尾 10 秒：原 D7 轻提示的提前量（15 秒）之内
     engine.emitPosition(const Duration(seconds: 50));
     await tester.pump(const Duration(seconds: 1));
-    expect(find.byKey(const Key('play-hint')), findsOneWidget);
+    await tester.pump(const Duration(seconds: 5));
 
-    await tester.tap(find.byKey(const Key('play-hint-later')));
-    await tester.pump();
-    await tester.pump(const Duration(seconds: 3));
-
+    // 轻提示整块下线：既不出现浮层，也不留下那两句文案/动作
     expect(find.byKey(const Key('play-hint')), findsNothing);
-    // 本集仍在播（引擎没有 pause）
+    expect(find.text('下一集需要解锁才能继续观看'), findsNothing);
+    expect(find.text('不会自动扣费，本集可以正常播完'), findsNothing);
+    expect(find.text('查看解锁方式'), findsNothing);
+    expect(find.text('稍后再说'), findsNothing);
+    // 也不许改成「提前弹付费墙」：本集仍在播、付费墙不出现（撞墙只在播完后由连播承接）
     expect(engine.pauseCalls, 0);
-    expect(engine.unloadCalls, 0);
+    expect(find.byKey(const Key('play-paywall-notice')), findsNothing);
   });
 
   testWidgets('⚠️ 连播：本集播完**不弹任何浮层**，直接自动播放下一集', (tester) async {
@@ -613,8 +539,8 @@ void main() {
     await tester.pump(const Duration(seconds: 5));
     expect(
       api.credentialCalls,
-      [7279, 7280],
-      reason: '只允许「起播 7279」+「D7 预取下一集 7280」两次，不得重复请求下一集',
+      [7279],
+      reason: '只允许「起播 7279」一次；切下一集要等上一次进度上报回来，不得重复请求',
     );
     expect(engine.loadedUrls.length, 1);
 
@@ -623,14 +549,14 @@ void main() {
     await tester.pump();
     await tester.pump();
     await tester.pump();
-    expect(api.credentialCalls, [7279, 7280, 7280]);
+    expect(api.credentialCalls, [7279, 7280]);
     expect(engine.loadedUrls.length, 2);
     expect(engine.loadedUrls[1], contains('/playlist/7280'));
   });
 
   testWidgets('⚠️ 凭证过期：自动重签并**从当前进度续播**（销毁重建 + seek）', (tester) async {
     final engine = FakePlaybackEngine();
-    // ⚠️ 只对「当前集 7279」计数：D7 的下一集预取也会调同一个接口
+    // ⚠️ 只对「当前集 7279」计数：重签也是同一个接口，按集分别回放才好断言
     var mainCalls = 0;
     final api = FakePlayApi(
       onCredential: (id) async {

@@ -4,7 +4,8 @@
 //   ② **一次点击即解锁**（产品口径 2026-10：去掉二次确认）—— 点一下必须真的发解锁；
 //   ③ 余额不足（价格 > 余额，或服务端 21001）→ 解锁按钮变充值引导 + 说明，**不产生扣费**；
 //   ④ `vipPlan == null` → 会员行与开通按钮**整块不出现**（不留空块）；
-//   ⑤ `busy`（processing）→ 动作与关闭都禁用 + 进度指示。
+//   ⑤ `busy`（processing）→ 动作禁用 + 进度指示；
+//   ⑥ **卡片没有关闭出口**（产品口径 2026-10：「暂不解锁，返回播放」已整体移除）。
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
@@ -61,14 +62,15 @@ void main() {
         onUnlock: () {},
         onVip: () {},
         onRecharge: () {},
-        onClose: () {},
       ),
     );
 
     expect(find.byKey(const Key('demo-paywall-notice')), findsOneWidget);
     expect(find.byKey(const Key('demo-paywall-vip')), findsOneWidget);
     expect(find.byKey(const Key('demo-paywall-unlock')), findsOneWidget);
-    expect(find.byKey(const Key('demo-paywall-not-now')), findsOneWidget);
+    // ⚠️ 卡内**没有**关闭出口（2026-10 移除「暂不解锁，返回播放」，组件已无 `onClose` 入参）
+    expect(find.byKey(const Key('demo-paywall-not-now')), findsNothing);
+    expect(find.textContaining('暂不解锁'), findsNothing);
     // ⚠️ 动作行最多两枚：**没有独立的「去充值」按钮**，金币动作就挂在 `-unlock` 上
     expect(find.byKey(const Key('demo-paywall-recharge')), findsNothing);
     expect(
@@ -148,9 +150,8 @@ void main() {
     expect(recharges, 1);
   });
 
-  testWidgets('processing：动作与关闭都禁用 + 进度指示', (tester) async {
+  testWidgets('processing：动作禁用 + 进度指示（卡内已无关闭出口）', (tester) async {
     var unlocks = 0;
-    var closes = 0;
     await pumpNotice(
       tester,
       PaywallNotice(
@@ -158,20 +159,16 @@ void main() {
         keyPrefix: 'demo-paywall',
         busy: true,
         onUnlock: () => unlocks += 1,
-        onClose: () => closes += 1,
       ),
     );
 
     expect(find.byKey(const Key('demo-paywall-processing')), findsOneWidget);
     await tester.tap(find.byKey(const Key('demo-paywall-unlock')));
-    await tester.tap(
-      find.byKey(const Key('demo-paywall-not-now')),
-      warnIfMissed: false,
-    );
     // ⚠️ 这里不能 `pumpAndSettle`：在途时进度指示是**无限动画**，永远 settle 不了
     await tester.pump();
     expect(unlocks, 0, reason: '在途期间不得重复下单/重复扣费');
-    expect(closes, 0, reason: '在途期间面板不可被误关');
+    // 卡内没有关闭出口 → 不存在「在途时能否关闭」这条路径
+    expect(find.byKey(const Key('demo-paywall-not-now')), findsNothing);
   });
 
   testWidgets('失败态：卡片保留 + 「重试解锁」可用', (tester) async {
@@ -194,11 +191,11 @@ void main() {
     expect(retries, 1);
   });
 
-  testWidgets('⚠️ 内容超限：卡高被限制在 66% 屏高、信息区在卡内滚动，但动作与关闭**常驻**', (tester) async {
+  testWidgets('⚠️ 内容超限：卡高被限制在 66% 屏高、信息区在卡内滚动，但动作行**常驻**', (tester) async {
     // ⚠️ 必须真的把内容撑过上限，否则这条断言是空的（内容没到限高时
     //    「≤ cap + 0.5」恒真，删掉 ConstrainedBox 也照样绿）。
     //    小屏 + 会员行 + 余额不足 + 长失败说明 → 实测内容高 > cap。
-    var closes = 0;
+    var recharges = 0;
     await pumpNotice(
       tester,
       PaywallNotice(
@@ -207,9 +204,8 @@ void main() {
         insufficient: true,
         errorMessage: '很长的失败说明文案' * 8,
         onUnlock: () {},
-        onRecharge: () {},
+        onRecharge: () => recharges += 1,
         onRetryUnlock: () {},
-        onClose: () => closes += 1,
       ),
       surface: const Size(320, 480),
     );
@@ -231,12 +227,12 @@ void main() {
       greaterThan(0),
       reason: '超出部分必须在卡内可滚，不是被裁掉',
     );
-    // ③ 动作与唯一出口**常驻**：不需要滚动就能点到（旧结构把「暂不解锁」放在滚动内容最底部）
-    final close = tester.getRect(find.byKey(const Key('demo-paywall-not-now')));
-    expect(close.bottom, lessThanOrEqualTo(480 + 0.5), reason: '关闭出口必须在屏内');
-    await tester.tap(find.byKey(const Key('demo-paywall-not-now')));
+    // ③ 动作行**常驻**：不需要滚动就能点到（卡内唯一的去向不许被滚出视野）
+    final action = tester.getRect(find.byKey(const Key('demo-paywall-unlock')));
+    expect(action.bottom, lessThanOrEqualTo(480 + 0.5), reason: '动作行必须在屏内');
+    await tester.tap(find.byKey(const Key('demo-paywall-unlock')));
     await tester.pump();
-    expect(closes, 1, reason: '常驻的关闭出口可点（卡片显隐由调用方决定）');
+    expect(recharges, 1, reason: '常驻的动作可点（卡片显隐由调用方决定）');
   });
 
   testWidgets('⚠️ 服务端说余额不足但本地余额够：文案与按钮**不得自相矛盾**', (tester) async {
@@ -301,8 +297,10 @@ void main() {
     expect(find.byKey(const Key('demo-paywall-amount')), findsNothing);
     expect(find.byKey(const Key('demo-paywall-vip')), findsNothing);
     expect(find.byKey(const Key('demo-paywall-unlock')), findsNothing);
-    // ⚠️ 但卡片**不能变成没有任何动作**：此时「去充值」是唯一出口，且只有一枚
+    // ⚠️ 但卡片**不能变成没有任何动作**：此时「去充值」是唯一去向，且只有一枚
     expect(find.byKey(const Key('demo-paywall-recharge')), findsOneWidget);
     expect(find.text('去充值'), findsOneWidget);
+    // 2026-10：卡内不再有任何形式的关闭出口
+    expect(find.byKey(const Key('demo-paywall-not-now')), findsNothing);
   });
 }
