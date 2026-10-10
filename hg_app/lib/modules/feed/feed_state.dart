@@ -121,7 +121,10 @@ class FeedState {
   final paused = false.obs;
   final buffering = false.obs;
 
-  /// 当前条目播放进度 0–1（进度条的 `i` 宽度）。
+  /// 当前条目播放进度 0–1（进度条的**已播宽度**）。
+  ///
+  /// 两个写入点：① `_onPlayback` —— 播放器每次位置更新（**时长未探明的那一拍不写**）；
+  /// ② `seekToFraction` —— 用户拖动松手后的**乐观值**，免得条先闪回旧比例再跳到新位置。
   final progress = 0.0.obs;
 
   /// 付费墙：**当前集不可播时**挂上的凭证（`canPlay:false` + `paywall{}`）。

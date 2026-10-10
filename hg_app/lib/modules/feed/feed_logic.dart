@@ -541,6 +541,41 @@ class FeedLogic extends GetxController {
     state.stageBadge.value = '';
   }
 
+  /// 拖动进度条松手 → **按比例跳转**（0–1，与进度条的 `i` 宽度同一口径）。
+  ///
+  /// ⚠️ **只在松手/点按时调一次**（`Slider.onChangeEnd` 口径，与播放页
+  /// `play_player_view.dart` 的 `Slider` 一致）：加密 HLS 每 seek 一次都要重新取切片，
+  /// 拖动过程中每帧都 seek 会连发几十次请求、画面反复花屏。拖动期间的**预览**由
+  /// `_FeedProgressBar` 自己的局部状态承担，**不走这里**。
+  ///
+  /// 下面五种情况**静默忽略**（不改状态、不 seek）：
+  /// 1. 付费墙态 —— 本集没有可播的源（与 [togglePlay] 同一口径）；
+  /// 2. 没有当前条目；
+  /// 3. 播放器还没建；
+  /// 4. `_playingDramaId` 与当前条目不一致 —— 播放器里装的是**别人**，跳它等于跳错片
+  ///    （`load()` 是异步的，换剧窗口期内这一条是真会命中的）；
+  /// 5. 时长未探明（`duration <= 0`：凭证明细还没到 / 首帧还没解析出来）——
+  ///    比例没有分母，`seekTo(0)` 反而是把用户拉回开头。
+  Future<void> seekToFraction(double fraction) async {
+    if (state.paywall.value != null) return;
+    final dramaId = _currentDramaId;
+    if (dramaId == null) return;
+    final player = _player;
+    if (player == null) return;
+    if (_playingDramaId != dramaId) return;
+    if (state.runtime[dramaId]?.credential == null) return;
+    final duration = player.playback.value.duration;
+    if (duration <= Duration.zero) return;
+
+    final target = fraction.clamp(0.0, 1.0);
+    // **乐观更新**：松手那一帧就把条画到手指位置。等播放器回调（真机上可能几十毫秒）
+    // 会先闪回旧比例再跳到新位置。下一拍 `_onPlayback` 会用播放器的真实位置覆盖它。
+    state.progress.value = target;
+    await player.seekTo(
+      Duration(milliseconds: (duration.inMilliseconds * target).round()),
+    );
+  }
+
   /// 当前集播完 → **就地把本集从头再播**（产品口径 2026-10 二次变更：
   /// 原「自动上滑换下一部剧」作废，见 `specs/feed_home.yaml` 的 `episode_loop`）。
   ///

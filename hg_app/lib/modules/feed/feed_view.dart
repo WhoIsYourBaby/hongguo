@@ -35,7 +35,7 @@ import 'feed_player.dart';
 /// 顶部搜索入口 → 纵向分页容器（一屏一剧：画面层 / 点击层 / 信息区 / 右侧互动栏 / 进度条）
 /// → 末页「正在加载下一条…」或「没有更多了」→ 空态 / 错误态 / 网络横幅。
 ///
-/// ## ⚠️ 七处与稿子/规格的取舍（已上报，未自行隐藏）
+/// ## ⚠️ 八处与稿子/规格的取舍（已上报，未自行隐藏）
 /// 1. **稿子的底部 Tab 栏不在本页**：稿子把 `.tabbar.is-overlay` 画进了页面，
 ///    但 App 里它是 shell 的 `bottomNavigationBar`（D2）。所以稿子里所有
 ///    `bottom: calc(var(--tabbar-h) + X)` 的偏移在本页都**减掉 64**
@@ -68,6 +68,25 @@ import 'feed_player.dart';
 ///    ⚠️ 本页因此**不再监听任何「换条」信号**（`FeedState.advanceTick` 已删除），
 ///    翻页只由用户手势触发；剧内连播只在播放页 / 剧详情那条链路保留
 ///    （两处口径不同是刻意的，别互相「对齐」）。已同步规格 `episode_loop`。
+/// 8. **进度条改成 2px 细线 + 26px 触摸区、可拖动跳转，集数文案叠在带上（产品口径，2026-10）**：
+///    稿子 `.watch .progress` 是 **3px、左右通栏、贴 body 底边**的只读条；现在是
+///    **画出来的线 2px**（贴 body 底边）、**左右各留 `YemeiSpacing.pageGutter`(16) 边距**、
+///    **触摸/命中区 26px**（⚠️ 视觉高度与触摸高度**解耦**：2px 的线用拇指点不准，
+///    所以 `Key('feed-progress')` 那个盒子不跟着缩。26 的来由见 [touchHeight]），
+///    并新增**拖动跳转**
+///    （拖动中只预览，**松手才 seek 一次**，见 `FeedLogic.seekToFraction`；
+///    理由：加密 HLS 每 seek 都要重取切片）。
+///    ⚠️ **信息区那颗「第 N 集 / 共 M 集」按钮整体搬到带上叠放**（透明底、
+///    与那条线之间留 `textGap`(6) 净空、左对齐到带的左边缘 = 剧名的同一左边界；
+///    `onDetail` 也随之搬过来），于是带上手势
+///    **按类型分工**：**点按整条 = 进剧详情**、**拖动 = 改进度** —— 没有「点哪跳哪」。
+///    剧详情仍是本页唯一的路由出口。
+///    ⚠️ 连带的两处布局后果：① 信息区底距由 `unit`(8) **上抬到 `xl`(32)**，否则会被
+///    26px 的触摸带压掉一截（32 ＝ 带高 26 + 6 缝，也和右侧互动栏的底距同档）；② 带上的指针不再穿透到
+///    「点画面暂停」，只剩左右那两条 16px 边距可点。规格 `page_structure.allowed`
+///    里已含「进度条样式」，属设计自由项；已同步 `feed_home.yaml` 的 assumptions。
+///    ⚠️ 触摸区 **26 不在 `YemeiSpacing` 刻度上**（刻度里最近的是 `lg` 24 / `xl` 32）——
+///    这是产品给的定值，如实实现，别再"顺手"收敛。
 ///
 /// ## 离开本页要暂停（本页不是路由，不会被 dispose）
 /// `IndexedStack` 常驻 4 个 Tab，push 到别的页面 / 切到别的 Tab 时本页**都还活着** ——
@@ -340,6 +359,8 @@ class _FeedViewState extends State<FeedView>
                     paywall: stage.isCurrent ? paywall : null,
                     player: player,
                     onTogglePlay: () => unawaited(_logic.togglePlay()),
+                    onSeek: (fraction) =>
+                        unawaited(_logic.seekToFraction(fraction)),
                     onRetryItem: () => unawaited(_logic.retryItem()),
                     onDetail: () => _openDetail(dramaId),
                     onLike: () => _onLike(stage.item),
@@ -549,6 +570,7 @@ class _FeedStage extends StatelessWidget {
     required this.paywall,
     required this.player,
     required this.onTogglePlay,
+    required this.onSeek,
     required this.onRetryItem,
     required this.onDetail,
     required this.onLike,
@@ -588,6 +610,9 @@ class _FeedStage extends StatelessWidget {
   final EpisodeCredential? paywall;
   final FeedPlayer? player;
   final VoidCallback onTogglePlay;
+
+  /// 进度条松手 / 点按后的跳转回调（0–1），由 `FeedLogic.seekToFraction` 承接。
+  final ValueChanged<double> onSeek;
   final VoidCallback onRetryItem;
   final VoidCallback onDetail;
   final VoidCallback onLike;
@@ -673,21 +698,18 @@ class _FeedStage extends StatelessWidget {
             child: Center(child: _StageBadge(label: stageBadge)),
           ),
 
-        // ⑤ 信息区（**产品口径 2026-10**：`bottom` 用刻度 `unit` ＝ 8，比稿子更贴底；
-        //    稿子 `bottom: tabbar(64)+36` → body 内 36、收敛值 32 只作历史记录，不改布局）
+        // ⑤ 信息区
+        // ⚠️ **底距必须让开进度条**（2026-10，底部进度条所在触摸带加高后调整）：
+        //    触摸带占 body 内 `0–26`，信息区留在原本的 `unit`(8) 会被它压掉一截，
+        //    故底距取刻度 `xl`(32) ＝ 触摸带 26 + 6 缝 —— 正好也是**右侧互动栏**的底距，
+        //    底部两块的基线就此对齐；这一档也恰是规格里记的「稿子收敛值 32」。
+        // ⚠️ 信息区**只剩剧名 + 一行简介**：原来那颗「第 N 集 / 共 M 集」（兼剧详情入口）
+        //    已按 2026-10 口径**迁到进度条上叠放**（见 ⑦），这里不再有按钮。
         Positioned(
           left: 0,
           right: 0,
-          bottom: YemeiSpacing.unit,
-          child: _FeedInfo(
-            item: item,
-            synopsis: synopsis,
-            // 集号取**当前集凭证**的 `epNo`。⚠️ 它**恒等于第 1 集**：推荐流从
-            // `firstEpisodeId` 起播，且一集播完就循环本集（不换集、也不换剧）——
-            // 这里仍读凭证而不是写死 1，是为了「服务端换了集」时如实展示。
-            epNo: credential?.epNo,
-            onDetail: onDetail,
-          ),
+          bottom: YemeiSpacing.xl,
+          child: _FeedInfo(item: item, synopsis: synopsis),
         ),
 
         // ⑥ 右侧互动栏（稿子 `bottom: tabbar(64)+42` → body 内 42，收敛到刻度 32）
@@ -707,12 +729,24 @@ class _FeedStage extends StatelessWidget {
           ),
         ),
 
-        // ⑦ 进度条：贴着 body 底边（稿子 `bottom: var(--tabbar-h)` → body 内 0）
+        // ⑦ 进度条：左右边距在组件内部（`_FeedProgressBar` 自带 `pageGutter` 的 padding），
+        //    所以这里仍是左右通栏的 `Positioned`；底边贴 body。
+        //    ⚠️ 它是 Stack 的**最后一个** child ＝ 最上层：条上的指针不会穿透到 ② 点击层，
+        //    只有左右那两条 16px 边距仍留给「点画面暂停」。
+        //    ⚠️ **整条**都是剧详情入口（点按）、**拖动**才是改进度 —— 分工见 `_FeedProgressBar`。
         Positioned(
           left: 0,
           right: 0,
           bottom: 0,
-          child: _FeedProgressBar(progress: isCurrent ? progress : 0),
+          child: _FeedProgressBar(
+            progress: isCurrent ? progress : 0,
+            // 集号取**当前集凭证**的 `epNo`。⚠️ 它**恒等于第 1 集**：推荐流从
+            // `firstEpisodeId` 起播，且一集播完就循环本集（不换集、也不换剧）——
+            // 这里仍读凭证而不是写死 1，是为了「服务端换了集」时如实展示。
+            label: _episodeLabelOf(credential?.epNo, item.totalEpisodes),
+            onSeek: onSeek,
+            onDetail: onDetail,
+          ),
         ),
       ],
     );
@@ -955,39 +989,20 @@ class _ItemErrorCard extends StatelessWidget {
 /// 集号/免费集数这些字段仍在 `FeedItem` / 凭证契约里解析。
 ///
 /// ⚠️ **产品口径（2026-10 二次收敛）**：底部那颗按钮的文案从「剧集详情」改为
-/// **「第 {当前集号} 集 / 共 {总集数} 集」**（当时口径里的「集号由播放页控制层承担」作废，
-/// 已同步 `docs/specs/feed_home.yaml` 的 `info_panel`）。**只改文案与对齐**：
-/// 它仍是**进剧详情的入口**（`onDetail`，本页通向剧详情的唯一入口），点击行为一条没动。
+/// **「第 {当前集号} 集 / 共 {总集数} 集」**；**2026-10 三次收敛**：这颗按钮连同
+/// `onDetail` / `epNo` 一起**搬到了进度条上叠放**（见 `_FeedProgressBar`，
+/// 左边界仍与这里的剧名对齐）—— 本块现在**只剩剧名 + 一行简介**，没有任何可点元素。
+/// 已同步 `docs/specs/feed_home.yaml` 的 `info_panel`。
 class _FeedInfo extends StatelessWidget {
-  const _FeedInfo({
-    required this.item,
-    required this.synopsis,
-    required this.epNo,
-    required this.onDetail,
-  });
+  const _FeedInfo({required this.item, required this.synopsis});
 
   final FeedItem item;
   final String? synopsis;
-
-  /// 当前集号（`c05` 凭证的 `epNo`）；凭证尚未拿到 → `null`。
-  /// 本页一集播完即循环本集（不换集、不换剧），所以正常工作流里它恒为 1。
-  final int? epNo;
-  final VoidCallback onDetail;
 
   @override
   Widget build(BuildContext context) {
     final desc = synopsis;
     final hasDesc = desc != null && desc.isNotEmpty;
-    // 「第 {当前集} 集 / 共 {总集数} 集」。
-    // - 集号优先用**当前集凭证**的 `epNo`（服务端首集下架时会把集换掉，以凭证为准）；
-    //   凭证还没到 → 按**第 1 集**兜底：推荐流恒从 `firstEpisodeId` 起播（`startEpisodeId`），
-    //   这是事实不是编造。
-    // - `totalEpisodes` 缺失/为 0 时**不写「共 0 集」**（那是对用户撒谎），只留集号。
-    final totalEpisodes = item.totalEpisodes;
-    final currentEpNo = epNo ?? 1;
-    final episodeLabel = totalEpisodes > 0
-        ? '第 $currentEpNo 集 / 共 $totalEpisodes 集'
-        : '第 $currentEpNo 集';
     return Padding(
       // 稿子 `padding: 0 84px 0 18px`（右侧给互动栏让位）→ 收敛到 64 / 16
       padding: const EdgeInsets.only(
@@ -1038,43 +1053,25 @@ class _FeedInfo extends StatelessWidget {
               ],
             ),
           ),
-          const SizedBox(height: YemeiSpacing.snug),
-          _GhostButton(label: episodeLabel, onTap: onDetail),
         ],
       ),
     );
   }
 }
 
-/// 文字按钮（`.btn-ghost`）：信息区底部的**集数文案 + 剧详情入口**。
+/// 「第 {当前集号} 集 / 共 {总集数} 集」——**叠在进度条上的那句文案**。
 ///
-/// ⚠️ **左对齐**（产品口径 2026-10）：文字与上面的剧名/简介同一条左边界 ——
-/// 去掉左右对称的内边距（原来 `horizontal: roomy` 会把它往右推 10），只留右侧安全距离。
-class _GhostButton extends StatelessWidget {
-  const _GhostButton({required this.label, required this.onTap});
-
-  final String label;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        alignment: Alignment.centerLeft,
-        constraints: const BoxConstraints(minHeight: 36),
-        padding: const EdgeInsets.only(right: YemeiSpacing.roomy),
-        child: Text(
-          label,
-          textAlign: TextAlign.left,
-          style: const TextStyle(
-            color: YemeiColors.silver,
-            fontSize: YemeiTypography.captionSize,
-          ),
-        ),
-      ),
-    );
-  }
+/// （它 2026-10 之前是信息区底部那颗 `_GhostButton`，现已搬到条上，见 `_FeedProgressBar`。）
+///
+/// - 集号优先用**当前集凭证**的 `epNo`（服务端首集下架时会把集换掉，以凭证为准）；
+///   凭证还没到 → 按**第 1 集**兜底：推荐流恒从 `firstEpisodeId` 起播（`startEpisodeId`），
+///   这是事实不是编造。
+/// - `totalEpisodes` 缺失 / 为 0 时**不写「共 0 集」**（那是对用户撒谎），只留集号。
+String _episodeLabelOf(int? epNo, int totalEpisodes) {
+  final currentEpNo = epNo ?? 1;
+  return totalEpisodes > 0
+      ? '第 $currentEpNo 集 / 共 $totalEpisodes 集'
+      : '第 $currentEpNo 集';
 }
 
 /// 右侧互动栏（`.rail`）：**收藏 / 评论 / 点赞**（产品口径 2026-10，见 `FeedView` 类注释第 5 条）。
@@ -1205,22 +1202,249 @@ class _RailButton extends StatelessWidget {
   }
 }
 
-/// 底部播放进度条（`.watch .progress`，3px）。
-class _FeedProgressBar extends StatelessWidget {
-  const _FeedProgressBar({required this.progress});
+/// 底部播放进度条：**视觉上是一条 2px 的线，但触摸区是 26px**；线上方叠「第 N 集 / 共 M 集」。
+///
+/// ## ⚠️ 视觉高度与触摸高度是**两个**量（别把它们合并成一个）
+/// | 量 | 值 | 常量 |
+/// |---|---|---|
+/// | 触摸 / 命中区（`GestureDetector` 与 `Key('feed-progress')` 那个盒子） | 26 | [touchHeight] |
+/// | 画出来的线（槽 + 已播部分） | **2** | [lineHeight] |
+///
+/// 26px 的带子**底部**固定占两段：**净空 [textGap](6) → 线 [lineHeight](2)**；
+/// 上面 18px 放集数文案的行盒（16px，**完全落在带内、不溢出**：
+/// `26 − 2 − 6 = 18 ≥ 16`，还余 2px 余量）。
+/// 线因此回到稿子「贴 body 底边」的位置，而手指要够的仍然是那 26px ——
+/// 2px 的线用拇指根本点不准，**触摸区不能跟着缩**，这是这几个数值分开存在的唯一理由。
+///
+/// ## 一条上两件事，按**手势**分工（不是按区域）
+/// - **拖动** → 改进度（松手才 seek 一次）；
+/// - **点按（整条任意位置，含文字上）** → **进剧详情**（`onDetail`）。
+///
+/// ⚠️ 所以条上**没有**「点哪跳哪」（旧的 `onTapUp` → seek 已按 2026-10 口径去掉）：
+///    点按是导航、拖动才是播放控制 —— 两者靠**手势类型**区分，用户不会误触。
+///    剧详情是**本页通向它的唯一入口**（原来那颗 `_GhostButton` 已搬到条上叠放）。
+///
+/// ## ⚠️ 已偏离视觉稿（2026-10 产品口径，登记在 `FeedView` 类注释第 8 条）
+/// 稿子 `.watch .progress` 是 **3px、左右通栏、贴 body 底边**的只读条；现在是
+/// **2px 的线 + 左右各 [YemeiSpacing.pageGutter] 边距 + 26px 触摸区**，带上叠一句
+/// 集数文案，并新增**拖动跳转**。规格 `feed_home.yaml` 的 `page_structure.allowed`
+/// 里已含「进度条样式」，属设计自由项。
+///
+/// ## 拖动为什么**不**在过程中 seek
+/// 拖动期间的预览是**本组件的局部状态**（[_dragFraction]），**只有松手才回调一次**
+/// [onSeek] —— 加密 HLS 每 seek 都要重取切片，拖动中每帧都 seek 会连发几十次请求、
+/// 画面反复花屏。与播放页 `play_player_view.dart` 的 `Slider.onChangeEnd` 同口径；
+/// 守卫与落库见 `FeedLogic.seekToFraction`。
+///
+/// ## 指针语义（三层都不冲突）
+/// - **只认横向拖动**：纵向留给 `PageView` 上滑换剧与 `RefreshIndicator` 下拉刷新；
+/// - `HitTestBehavior.opaque`：条自身吃掉指针，不再穿透到画面那层「点击暂停」
+///   （条压在 `_FeedStage` 的 ② 点击层之上）；左右那 16px 边距**不在**条内，
+///   点那里照旧是暂停/播放；
+/// - ⚠️ 叠在条上的文字**不包 `IgnorePointer`、也不挂自己的手势**：整个条只有这**一个**
+///   `GestureDetector`，文字只是它下面的绘制层 —— 所以在文字上拖动同样是改进度、
+///   点按同样进剧详情，不存在「文字吃掉手势」的缝（信息区那套 `IgnorePointer` 是因为
+///   它的文字底下压着**另一个**点击层，这里没有第二个手势竞争方）。
+class _FeedProgressBar extends StatefulWidget {
+  const _FeedProgressBar({
+    required this.progress,
+    required this.label,
+    required this.onSeek,
+    required this.onDetail,
+  });
 
+  /// 播放器给的 0–1 进度（非当前条目恒为 0，见 `FeedView.build`）。
   final double progress;
+
+  /// 叠在条上的**集数文案**（「第 N 集 / 共 M 集」，见 `_episodeLabelOf`）。
+  /// **左对齐到带的左边缘** —— 而带的左边缘就是 `pageGutter`，与信息区剧名的左边界同一条线；
+  /// 竖直方向**靠下对齐**，底边停在 `touchHeight − lineHeight − textGap`，
+  /// 也就是文字与线之间恒有 [textGap](2) 的净空。
+  final String label;
+
+  /// 松手后的跳转回调，参数是 0–1 的目标比例。
+  final ValueChanged<double> onSeek;
+
+  /// 点按整条 → 进剧详情。
+  final VoidCallback onDetail;
+
+  /// **触摸 / 命中区高度**（⚠️ 不是视觉高度）。产品定值 **26**，**不随线宽变**：
+  /// 线收到 2px 之后手指照样够得着，靠的就是这个盒子没缩。
+  ///
+  /// 26 的来由：带内自下而上是 `净空 [textGap](6) + 线 [lineHeight](2) = 8`，
+  /// 上面那 18px 要放得下文案的行盒（`captionSize × 1.2` ≈ 15.6 → 取整 16px）——
+  /// `16 + 8 = 24`，**26 再留 2px 余量**，于是文案不再向上溢出带子。
+  ///
+  /// ⚠️ 它**只影响命中区**，**不影响任何视觉**：文案与线的位置都锚在「距带底 8px」，
+  /// 与带子多高无关。反过来说，带子越高、点按误触「进剧详情」的面积越大 ——
+  /// 别在没有产品口径的情况下继续往上加。
+  ///
+  /// ⚠️ 26 **不在 `YemeiSpacing` 刻度上**（刻度里最近的是 `lg` 24 / `xl` 32）——
+  /// 如实实现，偏差记在 `specs/feed_home.yaml` 的 assumptions。
+  static const double touchHeight = 26;
+
+  /// **画出来的线高**（槽 + 已播部分），贴触摸区底边 = 贴 body 底边。
+  /// 产品口径 2026-10：视觉收细到 2px，**触摸区不变**（见 [touchHeight]）。
+  static const double lineHeight = 2;
+
+  /// **文案行盒与线之间的净间距**（产品口径 2026-10：先 2 → 后调到 **6**）。
+  ///
+  /// ⚠️ 它是**结构上预留**的：文案行盒（`captionSize × 1.2` ≈ 15.6px）的**底边**被钉在
+  /// `touchHeight − lineHeight − 本值`（＝ 26 − 2 − 6 = 18px），底下 8px 就是净空 + 线。
+  /// 行盒 16px < 18px，**完全落在带内**（余 2px）。
+  /// ⚠️ 但只要本值继续调大，行盒迟早会顶到带顶、再往上溢出（溢出的只是行内上空隙，
+  /// 见 [build] 里那段「只能锚 bottom」的说明）—— 真要调大时顺手把 [touchHeight] 一起加。
+  static const double textGap = 6;
+
+  @override
+  State<_FeedProgressBar> createState() => _FeedProgressBarState();
+}
+
+class _FeedProgressBarState extends State<_FeedProgressBar> {
+  /// 拖动中的预览比例（0–1）。`null` = 没在拖 → 显示 [widget.progress]。
+  ///
+  /// ⚠️ 它同时是「手指位置」与「松手前不回弹」的保证：拖动期间播放器仍在走，
+  /// 若直接显示 `widget.progress`，条会被播放进度拽回去、和手指打架。
+  double? _dragFraction;
+
+  /// 指针横坐标 → 0–1。`localPosition` 是相对**条自己**那个盒子的，
+  /// 分母取条宽（不含左右边距），所以边距多宽都不影响手感。
+  double _fractionAt(double dx, double width) {
+    if (width <= 0) return 0;
+    return (dx / width).clamp(0.0, 1.0);
+  }
+
+  void _preview(double dx, double width) =>
+      setState(() => _dragFraction = _fractionAt(dx, width));
+
+  /// 松手：先把预览交给逻辑（它会乐观写回 `state.progress`，同一帧就刷新，不回弹）。
+  void _commit() {
+    final target = _dragFraction;
+    if (target == null) return;
+    setState(() => _dragFraction = null);
+    widget.onSeek(target);
+  }
+
+  /// 手势被别的手势抢走（纵向翻页等）：**只丢弃预览，不跳转** —— 用户并没有说要跳。
+  void _cancel() {
+    if (_dragFraction == null) return;
+    setState(() => _dragFraction = null);
+  }
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      key: const Key('feed-progress'),
-      height: 3,
-      color: YemeiColors.silver.withValues(alpha: 0.24),
-      alignment: Alignment.centerLeft,
-      child: FractionallySizedBox(
-        widthFactor: progress.clamp(0.0, 1.0),
-        child: Container(color: YemeiColors.accentHover),
+    final fraction = (_dragFraction ?? widget.progress).clamp(0.0, 1.0);
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: YemeiSpacing.pageGutter),
+      child: SizedBox(
+        // ⚠️ 这个盒子是**触摸区**（[touchHeight] = 26），**不是**视觉高度：
+        //    视觉上只是一条 2px 的线贴在它底边（见下面那个 `Positioned`）。
+        key: const Key('feed-progress'),
+        height: _FeedProgressBar.touchHeight,
+        child: LayoutBuilder(
+          builder: (context, constraints) => GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            // 点按整条 → 剧详情（**不是** seek，见类注释的「按手势分工」）
+            onTap: widget.onDetail,
+            onHorizontalDragStart: (d) =>
+                _preview(d.localPosition.dx, constraints.maxWidth),
+            onHorizontalDragUpdate: (d) =>
+                _preview(d.localPosition.dx, constraints.maxWidth),
+            onHorizontalDragEnd: (_) => _commit(),
+            onHorizontalDragCancel: _cancel,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                // ① 集数文案：**透明底**、左对齐到带的左边缘，且**与线之间留 [textGap]**。
+                //    `Align` 在紧约束下铺满该区域，再把松约束交给 `Text` —— 所以文字的左边缘
+                //    就是带的左边缘（＝ `pageGutter` ＝ 信息区剧名的左边界），
+                //    ⚠️ **不要再给它套 `Padding`**：多一层内边距就把它往右推，
+                //    与「与剧名同一左边界」的契约（规格 assumptions + 两处测试）就断了
+                //    （旧 `_GhostButton` 的 `roomy` 就踩过这个坑）。
+                //
+                //    ⚠️ **间距是「预留」出来的，不是靠字号凑的**：文案的**行盒底边**被钉在
+                //    `touchHeight - lineHeight - textGap`（＝ 26 − 2 − 6 = 18px）上，
+                //    底下 8px 依次是 [textGap](6) 的净空与 [lineHeight](2) 的线。
+                //    行盒 16px 落在带内 [2, 18]，**不溢出**。
+                //
+                //    ⚠️⚠️ **这里只能锚 `bottom`，绝不能再加 `top:` 或包 `Align`**：
+                //    `Positioned` 一旦同时给了 `top` 与 `bottom`，行盒就会被**裁到区域高度**；
+                //    而段落永远从盒子**顶端**开始画 —— 裁小盒子只是把「声明的尺寸」改小，
+                //    字形一动不动。上一版正是这样：把 textGap 从 2 调到 6 时净空**纹丝不动**
+                //    （仍是 ~2.5px），只有断言变成假绿。只给 `bottom` 时高度约束是松的，
+                //    行盒才保得住自然高度（13 × 1.2 ≈ 15.6px，取整 16px）。
+                //    测试用「行盒高度没被压缩」+「底边距线恰好 [textGap]」两条一起守 ——
+                //    前者才是防假绿的那一条。
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom:
+                      _FeedProgressBar.lineHeight + _FeedProgressBar.textGap,
+                  child: Text(
+                    widget.label,
+                    key: const Key('feed-progress-label'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    // 压视频文字的阴影是本仓库既有口径（`YemeiColors.shade`，
+                    // 见 `yemei_colors.dart` 的用途边界）：带的底槽只有 24% 银，
+                    // 视频画面亮起来时没有阴影会读不清。
+                    style: const TextStyle(
+                      color: YemeiColors.silver,
+                      fontSize: YemeiTypography.captionSize,
+                      // ⚠️ **行高必须钉住**（取排版刻度的基准 1.2）：不带 `height` 时会继承
+                      //    环境 `DefaultTextStyle` 的 `1.43` → 行盒 13×1.43 ≈ 18.6px，
+                      //    比整条带子还高，字形被压到底、直接贴到线上。
+                      height: 1.2,
+                      shadows: [
+                        Shadow(
+                          color: YemeiColors.shade,
+                          blurRadius: 4,
+                          offset: Offset(0, 1),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                // ② 真正画出来的进度：**2px、贴触摸区底边**（＝ 贴 body 底边，回到稿子位置）。
+                //    高度与触摸区**解耦**，见 [lineHeight] / [touchHeight]。
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  height: _FeedProgressBar.lineHeight,
+                  child: ClipRRect(
+                    key: const Key('feed-progress-track'),
+                    // 圆角 2px（刻度 `YemeiRadius.progress`）—— 2px 高的线两端就是圆头
+                    // ⚠️ 已播部分用 `Positioned(width:)` **显式给宽**，不用 `FractionallySizedBox`：
+                    //    这里的外层是 `StackFit.expand`，子节点拿到的是**紧约束**，
+                    //    而 `FractionallySizedBox` 在紧约束下会把宽度夹回原值（夹到 maxWidth）。
+                    borderRadius: YemeiRadius.all(YemeiRadius.progress),
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        // 槽（底色沿用稿子的 silver@24%）
+                        ColoredBox(
+                          color: YemeiColors.silver.withValues(alpha: 0.24),
+                        ),
+                        // 已播部分
+                        Positioned(
+                          left: 0,
+                          top: 0,
+                          bottom: 0,
+                          width: constraints.maxWidth * fraction,
+                          child: const ColoredBox(
+                            key: Key('feed-progress-fill'),
+                            color: YemeiColors.accentHover,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }
