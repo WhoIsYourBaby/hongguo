@@ -15,6 +15,7 @@ class PlaybackSnapshot {
     this.duration = Duration.zero,
     this.errorDescription,
     this.permissionDenied = false,
+    this.speed = 1.0,
   });
 
   /// 尚未装载任何 playlist。
@@ -41,7 +42,28 @@ class PlaybackSnapshot {
   /// 只是**线索**，不是判据：真正的判据永远是「重新取凭证后 `canPlay` 是什么」。
   final bool permissionDenied;
 
+  /// 播放速度倍率（`1.0` = 原速）。
+  ///
+  /// ⚠️ 它是**用户设定**而不是播放器自报的瞬时值：引擎换地址要销毁重建 controller
+  /// （见 [PlaybackEngine.load]），重建 / 卸载 / 报错时这个字段也**必须继续是用户选的那档**，
+  /// 否则界面上 `Icon 1.0x` 会在每次切集、重签凭证后跳回原速。
+  /// 倍速是**纯客户端能力**：服务端没有任何倍速接口，也不上报、不落库。
+  final double speed;
+
   bool get hasError => errorDescription != null;
+
+  /// 复制一份、**只换倍速**（引擎在重建 controller / 卸载 / 报错时用它把用户选的倍速带上）。
+  PlaybackSnapshot withSpeed(double value) => PlaybackSnapshot(
+    initialized: initialized,
+    playing: playing,
+    buffering: buffering,
+    completed: completed,
+    position: position,
+    duration: duration,
+    errorDescription: errorDescription,
+    permissionDenied: permissionDenied,
+    speed: value,
+  );
 
   /// 播放进度比（0–1）。时长为 0 时返回 0，避免除零。
   double get ratio {
@@ -86,6 +108,16 @@ abstract class PlaybackEngine implements Listenable {
   Future<void> pause();
 
   Future<void> seekTo(Duration position);
+
+  /// 设置播放速度倍率（`1.0` = 原速；档位见 `play_format.dart` 的
+  /// `playbackSpeedOptions`）。
+  ///
+  /// ⚠️ 实现**必须把倍速记住**：`VideoPlayerController` 换地址只能销毁重建
+  /// （见 [load]），重建后不重新 apply 就会静默掉回 `1.0x` ——
+  /// 用户选了 `2.0x`，一次自动连播或凭证重签之后速度就丢了。
+  ///
+  /// 非正数 / 非有限值由实现忽略（平台层对越界倍速的行为不一致，不许把它传下去）。
+  Future<void> setSpeed(double speed);
 
   Future<void> dispose();
 

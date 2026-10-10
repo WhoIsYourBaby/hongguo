@@ -13,15 +13,19 @@ import 'play_episode_picker_sheet.dart';
 import 'play_format.dart';
 import 'play_player_logic.dart';
 import 'play_player_state.dart';
+import 'play_speed_sheet.dart';
 
 /// 播放页 —— 全屏沉浸，对应 `specs/play_player.yaml`，视觉按
 /// `design/od/play_player.html`。
 ///
 /// ## 结构（从后到前 = Stack 子节点顺序）
 /// 全屏画面（引擎提供）→ 上下 scrim → 点击区 → 加载/缓冲指示 → **付费墙压暗层**
-/// → 右侧互动栏 → 控制层（返回 / 剧名 / 集号）
+/// → 右侧互动栏 → 控制层（返回 / 剧名 / **倍速**）
 /// → **底部条（进度条 + 合集胶囊 + 沉浸播放按钮）**
-/// → 错误态浮层 → **付费墙提醒卡** → 选集面板 → 互动登录拦截。
+/// → 错误态浮层 → **付费墙提醒卡** → 选集面板 → **倍速面板** → 互动登录拦截。
+///
+/// ⚠️ 倍速面板排在错误卡与付费墙卡**之后**（= 画在它们上面）：撞到付费墙的用户
+///    点倍速时要能看见面板（与选集面板同一层级，见 `build` 里那段注释）。
 ///
 /// ⚠️ 压暗层排在互动栏 / 控制层**之前**是硬要求，见 `build` 里那段注释：
 ///    压暗只负责"压画面"，不许把别的出路压到看不见。
@@ -39,6 +43,9 @@ import 'play_player_state.dart';
 ///   `共 M 集` 用 `episodes.length`（已上线集数），与选集面板同一条硬线（不用 `totalEpisodes` 补位）；
 /// - ⚠️ **付费墙期间互动栏强制显示**（即使处于沉浸态）：用户不解锁也得有换集/收藏的出路，
 ///   这条由 `play_paywall_sheet` 的契约与本文件测试的 z 序用例钉住。
+/// - **倍速入口在控制层右上角**（`Icon 1.0x`，产品口径 2026-10）：点开倍速面板选
+///   `0.75x / 1.0x / 1.25x / 1.5x / 2.0x / 3.0x` 六档；倍速是**纯客户端设定**
+///   （无服务端接口、不上报），所以它**不挂登录门**，且沉浸态下随控制层一起收起。
 ///
 /// ## 契约硬线
 /// - 播放地址**只来自凭证接口**；播放列表与密钥由播放器自己取，
@@ -273,6 +280,16 @@ class _PlayPlayerViewState extends State<PlayPlayerView>
                 onRetry: () => unawaited(_logic.boot()),
               ),
 
+            // 倍速面板：与选集面板同一层级（**在上面的错误卡与付费墙卡之后**）——
+            // 它是控制层那颗 `Icon 1.0x` 的出口，弹出来时必须在最上层，否则
+            // 撞到付费墙的用户点倍速会看不到面板。
+            if (state.speedSheetOpen.value)
+              PlaySpeedSheet(
+                current: state.playbackSpeed,
+                onSelect: _logic.setSpeed,
+                onClose: _logic.closeSpeedSheet,
+              ),
+
             if (state.loginDialogVisible.value) _buildLoginDialog(),
           ],
         );
@@ -479,12 +496,64 @@ class _PlayPlayerViewState extends State<PlayPlayerView>
                       ),
                     ),
                   ),
+                  // 倍速入口（产品口径 2026-10）：`Icon 1.0x` —— **本页唯一的倍速入口**。
+                  // 与返回键同在顶部一行：左侧返回、中间剧名、右侧倍速。
+                  _buildSpeedButton(state),
                 ],
               ),
             ),
           ),
           const Spacer(),
         ],
+      ),
+    );
+  }
+
+  /// 倍速按钮：`Icon + 文字`（比如 `1.0x`），点击弹出倍速面板。
+  ///
+  /// - 文字是**当前档**，实时跟着引擎快照走（`state.playbackSpeed`）——
+  ///   选完档按钮上立刻是 `1.5x`，不需要等下一次 tick；
+  /// - 尺寸对齐同一行的返回键：返回键是 44 的圆形热区，这里是 36 高的胶囊 +
+  ///   上下各 4 的补白 = 44，两者在视觉上同一水平线（`crossAxisAlignment.start`）；
+  /// - 底色用返回键同一档的 `0x660B0A0E`（压视频的黑纱），不引入新颜色。
+  Widget _buildSpeedButton(PlayPlayerState state) {
+    final label = formatPlaybackSpeed(state.playbackSpeed);
+    return Padding(
+      padding: const EdgeInsets.only(top: YemeiSpacing.tight),
+      child: Semantics(
+        button: true,
+        label: '播放速度 $label',
+        child: InkWell(
+          key: const Key('play-speed'),
+          onTap: _logic.openSpeedSheet,
+          customBorder: const StadiumBorder(),
+          child: Container(
+            height: 36,
+            padding: const EdgeInsets.symmetric(
+              horizontal: YemeiSpacing.roomy,
+            ),
+            decoration: const BoxDecoration(
+              color: Color(0x660B0A0E),
+              borderRadius: YemeiRadius.circle,
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.speed, size: 16, color: YemeiColors.text),
+                const SizedBox(width: YemeiSpacing.tight),
+                Text(
+                  label,
+                  key: const Key('play-speed-label'),
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: YemeiColors.text,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }

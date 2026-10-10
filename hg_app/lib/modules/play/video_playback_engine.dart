@@ -20,6 +20,12 @@ class VideoPlaybackEngine extends ChangeNotifier implements PlaybackEngine {
   PlaybackSnapshot _snapshot = PlaybackSnapshot.idle;
   bool _disposed = false;
 
+  /// 用户设定的播放倍速（`1.0` = 原速）。
+  ///
+  /// ⚠️ 必须**独立于 controller** 存在：换地址时 [load] 会销毁重建 controller，
+  /// 新 controller 的倍速恒为 `1.0` —— 重建后用它重新 apply，用户选的速度才不会丢。
+  double _speed = 1.0;
+
   @override
   PlaybackSnapshot get snapshot => _snapshot;
 
@@ -54,6 +60,11 @@ class VideoPlaybackEngine extends ChangeNotifier implements PlaybackEngine {
     }
 
     controller.addListener(_onValueChanged);
+    // ⚠️ 重建后的 controller 倍速恒为 1.0 —— 用户此前选的倍速必须在这里补回来，
+    //    否则「自动连播下一集 / 凭证过期重签」都会静默掉回原速（`docs/05` §4.2）。
+    if (_speed != 1.0) {
+      await controller.setPlaybackSpeed(_speed);
+    }
     _emitFrom(controller.value);
   }
 
@@ -77,6 +88,23 @@ class VideoPlaybackEngine extends ChangeNotifier implements PlaybackEngine {
     if (controller == null || !controller.value.isInitialized) return;
     await controller.seekTo(position);
     _emitFrom(controller.value);
+  }
+
+  @override
+  Future<void> setSpeed(double speed) async {
+    // 非正数 / NaN / Infinity 一律忽略：平台层对越界倍速的行为不一致
+    // （有的抛错、有的静默），不许把它传下去。
+    if (!speed.isFinite || speed <= 0) return;
+    _speed = speed;
+    final controller = _controller;
+    if (controller != null && controller.value.isInitialized) {
+      await controller.setPlaybackSpeed(speed);
+      _emitFrom(controller.value);
+      return;
+    }
+    // controller 还没起来（加载中 / 已卸载）也要立刻反映到 snapshot：
+    // 面板上的选中态与那颗 `Icon 1.0x` 按钮读的就是它。
+    _emit(_snapshot);
   }
 
   @override
@@ -159,9 +187,13 @@ class VideoPlaybackEngine extends ChangeNotifier implements PlaybackEngine {
     );
   }
 
+  /// ⚠️ 出口**统一盖上当前倍速**：倍速是「用户设定」而不是「播放器自报的瞬时值」。
+  ///    `_emitFrom` 拿的是 `value.playbackSpeed` 那一瞬的值，而 `_errorSnapshot` /
+  ///    `unload()` 造的 snapshot 根本没有倍速字段 —— 不统一盖的话，
+  ///    切集、报错、进付费墙时界面上的 `Icon 1.0x` 会跳回原速。
   void _emit(PlaybackSnapshot next) {
     if (_disposed) return;
-    _snapshot = next;
+    _snapshot = next.speed == _speed ? next : next.withSpeed(_speed);
     notifyListeners();
   }
 

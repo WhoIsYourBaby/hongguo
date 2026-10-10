@@ -37,7 +37,22 @@ class PlayPlayerState {
   final episodePriceCoin = 0.obs;
 
   /// 播放事实（引擎快照）。
+  ///
+  /// ⚠️ 里面**既有每集事实**（进度 / 时长 / 播放中 / 缓冲 / 完播 / 错误），
+  /// **也有跨集设定**（`speed`，用户选的倍速）—— 复位时见 [resetPlaybackFacts]。
   final playback = PlaybackSnapshot.idle.obs;
+
+  /// 复位**每集**的播放事实（换集 / 自动连播都走它）。
+  ///
+  /// ⚠️ **倍速不是每集事实** —— 它是用户选的**跨集设定**（`PlaybackSnapshot.speed`）。
+  /// 用裸 `PlaybackSnapshot.idle` 覆盖（`idle.speed` 恒为 `1.0`），会让右上角倍速按钮在
+  /// 「本集播完 → 下一集凭证回来」这段**真实网络窗口**里显示成 `1.0x`、随后又跳回用户选的档
+  /// —— 就是 2026-10-10 用户报的「自动切到 1.0x 又自动切回 0.75x」。
+  ///
+  /// 所以**复位一律走本方法**，不要在任何地方直接写 `playback.value = PlaybackSnapshot.idle`。
+  void resetPlaybackFacts() {
+    playback.value = PlaybackSnapshot.idle.withSpeed(playback.value.speed);
+  }
 
   // ── 页面级错误态（互斥）──
 
@@ -142,6 +157,9 @@ class PlayPlayerState {
   /// 选集面板是否打开。
   final pickerOpen = false.obs;
 
+  /// 倍速面板是否打开（控制层右上角那颗 `Icon 1.0x` 的出口）。
+  final speedSheetOpen = false.obs;
+
   /// 未登录互动拦截弹窗（设计稿 `loginBackdrop`）。
   final loginDialogVisible = false.obs;
 
@@ -152,6 +170,11 @@ class PlayPlayerState {
     final cred = credential.value;
     return cred != null && cred.canPlay && (cred.playUrl?.isNotEmpty ?? false);
   }
+
+  /// 当前播放倍速（`1.0` = 原速）——**唯一事实来自引擎快照**：
+  /// 倍速是用户设定，引擎在重建 controller / 卸载 / 报错时也会把它带着
+  /// （见 `PlaybackSnapshot.speed`），所以这里不另存一份，避免两处走偏。
+  double get playbackSpeed => playback.value.speed;
 
   /// 当前集号（凭证为准；拿不到时回退到剧集数组）。
   int get currentEpNo =>

@@ -83,3 +83,21 @@ String formatRelativeTime(DateTime? at, {DateTime? now}) {
   final d = local.day.toString().padLeft(2, '0');
   return '$y-$m-$d';
 }
+
+/// 播放倍速档位（产品口径 2026-10）——**顺序即倍速面板里的显示顺序**。
+///
+/// ⚠️ 倍速是**纯客户端能力**：服务端没有任何倍速接口，倍速不上报、不落库、
+/// 不进观看记录（`docs/specs/play_player.yaml` 的 `speed_control`）。
+const List<double> playbackSpeedOptions = <double>[0.75, 1.0, 1.25, 1.5, 2.0, 3.0];
+
+/// 倍速标签：`0.75x` / `1.0x` / `1.25x` / `1.5x` / `2.0x` / `3.0x`。
+///
+/// 两位小数的档位保留两位（`0.75` / `1.25`），其余保留一位 —— 默认档的口径是
+/// **`1.0x`**（不是 `1x`）：按钮与面板上「当前档」的文字必须逐字一致。
+String formatPlaybackSpeed(double speed) {
+  final twoDecimals = speed.toStringAsFixed(2);
+  final label = twoDecimals.endsWith('0')
+      ? speed.toStringAsFixed(1)
+      : twoDecimals;
+  return '${label}x';
+}

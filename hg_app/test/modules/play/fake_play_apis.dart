@@ -210,6 +210,11 @@ class FakePlaybackEngine extends ChangeNotifier implements PlaybackEngine {
   int unloadCalls = 0;
   bool disposed = false;
 
+  /// 收到过的倍速设定（顺序即调用顺序）—— 生产实现必须「记住并在重建后重新 apply」，
+  /// 假实现同构（见 [_emit] 与 [setSpeed]）。
+  final speedCalls = <double>[];
+  double _speed = 1.0;
+
   @override
   PlaybackSnapshot get snapshot => _snapshot;
 
@@ -282,6 +287,15 @@ class FakePlaybackEngine extends ChangeNotifier implements PlaybackEngine {
     _emit(PlaybackSnapshot.idle);
   }
 
+  /// 倍速：与生产实现同口径 —— 非正数忽略，且**卸载 / 重新 load / 报错都不丢**。
+  @override
+  Future<void> setSpeed(double speed) async {
+    if (!speed.isFinite || speed <= 0) return;
+    _speed = speed;
+    speedCalls.add(speed);
+    _emit(_snapshot);
+  }
+
   @override
   Future<void> dispose() async {
     disposed = true;
@@ -330,7 +344,9 @@ class FakePlaybackEngine extends ChangeNotifier implements PlaybackEngine {
   }
 
   void _emit(PlaybackSnapshot next) {
-    _snapshot = next;
+    // ⚠️ 与生产实现同一条规则：出口统一盖上当前倍速 —— 换集 / 卸载 / 报错造的
+    //    snapshot 不自带倍速，不盖的话界面上的 `Icon 1.0x` 会跳回原速。
+    _snapshot = next.speed == _speed ? next : next.withSpeed(_speed);
     notifyListeners();
   }
 }

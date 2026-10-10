@@ -417,6 +417,32 @@ class PlayPlayerLogic extends GetxController {
     }
   }
 
+  // ══════════════════════════ 倍速（纯客户端） ══════════════════════════
+  //
+  // 产品口径 2026-10：控制层右上角一颗 `Icon 1.0x`，点开倍速面板选档。
+  // ⚠️ 倍速**没有服务端契约**：不请求接口、不上报进度、不写观看记录 ——
+  //    它只是引擎上的一个设定（`PlaybackEngine.setSpeed`）。因此这里**不碰登录门**，
+  //    匿名用户也能调（与「点赞/收藏先登录」那类动作不是一回事）。
+
+  /// 打开倍速面板。
+  void openSpeedSheet() => state.speedSheetOpen.value = true;
+
+  /// 关闭倍速面板（点遮罩 / 选完档）。
+  void closeSpeedSheet() => state.speedSheetOpen.value = false;
+
+  /// 选择播放倍速（档位见 `play_format.dart` 的 `playbackSpeedOptions`）。
+  ///
+  /// 写回 `state.playback` 而不是只改引擎：`state.playbackSpeed` 是
+  /// `playback.value.speed` 的派生值 —— 不同步这一步，按钮文案与面板选中态要等到
+  /// 下一次 tick（最长 1 秒）才更新。
+  Future<void> setSpeed(double speed) async {
+    // 选完即收起面板（与选集面板「点一集就关」同一口径）
+    state.speedSheetOpen.value = false;
+    if (!speed.isFinite || speed <= 0) return;
+    await _engine.setSpeed(speed);
+    state.playback.value = _engine.snapshot;
+  }
+
   // ══════════════════════════ 选集面板 ══════════════════════════
 
   void openPicker() {
@@ -1033,7 +1059,11 @@ class PlayPlayerLogic extends GetxController {
 
   void _resetPerEpisode() {
     state.credential.value = null;
-    state.playback.value = PlaybackSnapshot.idle;
+    // ⚠️ 走 state 的复位方法，**不要**直接写 `PlaybackSnapshot.idle` ——
+    //    idle 的 `speed` 恒为 1.0，直接覆盖会把用户的跨集倍速设定一起清掉，
+    //    换集窗口（本集播完 → 下一集凭证回来）里按钮就会闪回 `1.0x`。
+    //    见 `PlayPlayerState.resetPlaybackFacts`（2026-10-10 修的真实 bug）。
+    state.resetPlaybackFacts();
     state.paywall.value = null;
     state.paywallEpisodeId.value = null;
     state.paywallEpNo.value = null;
