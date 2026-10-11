@@ -106,7 +106,12 @@ class FeedView extends StatefulWidget {
 class _FeedViewState extends State<FeedView>
     with WidgetsBindingObserver, RouteAware {
   late final FeedLogic _logic;
-  final PageController _pageController = PageController();
+
+  /// ⚠️ **起始页必须对齐 `logic.state.index`**（2026-10-11，R1 的配套修复）：
+  /// 换壳（登录成功 / 退登 / 搜索兜底…）时本 State 会重建、而 `FeedLogic` 因
+  /// `permanent: true` 被复用 —— 它记得用户刚才在**第 N 条**，但默认的 `PageController()`
+  /// 从 page 0 开始。不对齐就会出现「显示第 1 条的海报、放的却是第 N 条的声」。
+  late final PageController _pageController;
 
   /// 推荐流是 shell 的**第 0 个 Tab**（`shell_view.dart` 的 `_tabs` 顺序即索引）。
   static const int _feedTabIndex = 0;
@@ -128,7 +133,18 @@ class _FeedViewState extends State<FeedView>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _logic = _assembleLogic();
+    _pageController = PageController(initialPage: _restoredPageIndex());
     _bindPageVisibility();
+  }
+
+  /// 新 State 的起始页：对齐 `logic.state.index`。
+  ///
+  /// 冷启动时它是 0；**换壳复用同一 `FeedLogic` 时是用户刚才所在的第 N 条**
+  /// （见 `_pageController` 的告示与 `feed_lifecycle_test.dart` 的 index>0 用例）。
+  int _restoredPageIndex() {
+    final int count = _logic.state.items.length;
+    if (count == 0) return 0;
+    return _logic.state.index.value.clamp(0, count - 1);
   }
 
   /// 把「本页是否可见」告诉 logic —— 两个来源：主壳 Tab 选中态 + 是否被整页路由盖住。
@@ -142,7 +158,14 @@ class _FeedViewState extends State<FeedView>
       _tabHidden = shell.index.value != _feedTabIndex;
       _tabWorker = ever<int>(shell.index, (index) => _onShellTabChanged(index));
     }
-    _syncPageVisibility();
+    // ⚠️ **首帧必须无条件对齐一次**（`force: true`）：本 State 的 `_pageHidden` 初值是
+    //    `false`，而**复用的 logic 可能停在「不可见」**（例如用户在第 N 条点了登录，
+    //    旧 view 收到 `didPushNext` 已把 logic 置为不可见）。若不强制通知，
+    //    `_syncPageVisibility` 会因 `hidden(false) == _pageHidden(false)` 提前 return，
+    //    logic 就永远收不到 `onPageShown()` —— 回来后不自动续播、且 `_startPlayback`
+    //    会在加载完直接 `pause()`。logic 侧自身幂等（`onPageShown` 首行 `if (_pageVisible) return`），
+    //    所以多通知一次是安全的。
+    _syncPageVisibility(force: true);
   }
 
   void _onShellTabChanged(int index) {
@@ -153,9 +176,11 @@ class _FeedViewState extends State<FeedView>
   }
 
   /// 两个来源合成后**只在结论变化时**通知 logic（logic 侧也幂等，双保险）。
-  void _syncPageVisibility() {
+  ///
+  /// `force` 只给「首帧对齐」用：跳过「结论没变就不通知」的短路，见 `_bindPageVisibility`。
+  void _syncPageVisibility({bool force = false}) {
     final hidden = _routeCovered || _tabHidden;
-    if (hidden == _pageHidden) return;
+    if (!force && hidden == _pageHidden) return;
     _pageHidden = hidden;
     unawaited(hidden ? _logic.onPageHidden() : _logic.onPageShown());
   }
@@ -213,8 +238,22 @@ class _FeedViewState extends State<FeedView>
     final FeedPlayerFactory? factory = Get.isRegistered<FeedPlayerFactory>()
         ? Get.find<FeedPlayerFactory>()
         : null;
+    // ⚠️ **必须 `permanent: true`**（R1，2026-10-11 修）：`Get.put` 会把实例挂到
+    //    「当时的 current route」上，路由 dispose 时 `RouterReportManager._removeDependencyByRoute`
+    //    会 `delete()` 它并调 `onClose()` → `player.dispose()`。而 `FeedView` 是主壳的
+    //    **Tab 子视图（不是路由）**，登录成功 / 注册成功 / 退出登录 / 搜索兜底等 8 处都走
+    //    `Get.offAllNamed(shell)`，于是踩到这条时序：
+    //      ① 新壳的 FeedView 先 build（旧路由还在栈上）→ 复用**旧实例**；
+    //      ② 旧路由随后 dispose → 把刚被复用的实例从 DI 删掉、并销毁它的播放器。
+    //    结果是新壳抱着一个 `isClosed` 的 logic：播放器没了、`Get.find<FeedLogic>()` 会抛。
+    //
+    //    标 `permanent: true` 后 `GetInstance.delete` 会跳过它（`permanent && !force` → return false），
+    //    实例与播放器活到进程结束；`Get.reset()` 走的是 `_singl.clear()`，**permanent 也会被清**，
+    //    所以 widget 测试的 `tearDown(Get.reset)` 隔离性不受影响。
+    //    回归用例：`test/modules/feed/feed_lifecycle_test.dart`。
     return Get.put(
       FeedLogic(api, play, content, session, playerFactory: factory),
+      permanent: true,
     );
   }
 
@@ -313,7 +352,9 @@ class _FeedViewState extends State<FeedView>
         return Stack(
           children: [
             RefreshIndicator(
-              // 规格 `refresh`：重新拉第一页（游标重置），**当前播放不中断**。
+              // 规格 `refresh`：重新拉第一页（游标重置）+ 换会话种子 → **换一批，并回到第 1 条重新起播**。
+              // ⚠️ 换一批后 `items[0]` 是另一部剧，所以不能再「不动播放」（会画面/声音错位）——
+              //    口径见 `feed_logic.dart` 的 `refreshFirstPage`。
               // PageView 自己会叠 `PageScrollPhysics`，所以这里给 clamping + always-scrollable：
               // 既保住分页吸附，又让首条下拉产生 overscroll 从而触发刷新。
               onRefresh: _logic.refreshFirstPage,
