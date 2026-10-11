@@ -49,11 +49,12 @@ function scored(overrides: Partial<ScoredDrama> = {}): ScoredDrama {
     ...candidate(),
     baseScore: 0,
     score: 0,
+    watchedPenalty: 0,
     ...overrides,
   };
 }
 
-describe('c04-feed 打分权重（照抄 docs/c04-feed.md:59-69，不得自创）', () => {
+describe('c04-feed 打分权重（照抄 docs/c04-feed.md §5.1，不得自创）', () => {
   it('w1..w5 与文档建议起点逐字一致', () => {
     expect(FEED_WEIGHTS).toEqual({
       w1: 0.3,
@@ -123,7 +124,7 @@ describe('新鲜度衰减 exp(-(now - publishedAt) / 30天)', () => {
   });
 });
 
-describe('已看过惩罚（降权不排除，docs/c04-feed.md:171-180）', () => {
+describe('已看过惩罚（降权不排除，docs/c04-feed.md §5.5）', () => {
   it('没看过 = 0；看完 = 强降权；看了一部分 = 轻降权', () => {
     expect(watchedPenalty(null)).toBe(0);
     expect(

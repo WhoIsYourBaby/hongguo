@@ -1,11 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import type { CurrentUserEntity } from '../../../common/auth/current-actor.js';
-import type { CursorQueryDto } from '../../../common/dto/pagination.dto.js';
 import { EC } from '../../../common/constants/error-code.js';
 import { BizException } from '../../../common/exceptions/biz.exception.js';
 import type { PrismaService } from '../../../prisma/prisma.service.js';
 import type { CosService } from '../../../common/storage/cos.service.js';
+import type { FeedQueryDto } from './dto/feed.dto.js';
+import { encodeFeedCursor } from './feed-page.js';
 import { FeedService } from './feed.service.js';
 import { FEED_POOL_TTL_MS } from './feed-score.js';
 
@@ -147,8 +148,8 @@ function makeService(
   };
 }
 
-function query(limit: number, cursor?: string): CursorQueryDto {
-  return { limit, cursor } as CursorQueryDto;
+function query(limit: number, cursor?: string, seed?: number): FeedQueryDto {
+  return { limit, cursor, seed } as FeedQueryDto;
 }
 
 describe('候选池构建（可见性口径与启动预构建）', () => {
@@ -337,7 +338,7 @@ describe('候选池构建（可见性口径与启动预构建）', () => {
     expect(poolCalls(dramaFindMany)).toBe(1);
   });
 
-  it('候选池 5 分钟后刷新（c04-feed.md:190）', async () => {
+  it('候选池 5 分钟后刷新（c04-feed.md §5.6）', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     try {
       const { service, dramaFindMany } = makeService([dramaRow()]);
@@ -355,7 +356,7 @@ describe('候选池构建（可见性口径与启动预构建）', () => {
 });
 
 describe('返回「剧」不是「集」', () => {
-  it('条目字段与 c04-feed.md:22-32 完全一致，且绝不含 videoUrl', async () => {
+  it('条目字段与 c04-feed.md §二 完全一致，且绝不含 videoUrl', async () => {
     const { service } = makeService([
       dramaRow({ id: 4485, category: { name: '逆袭' } }),
     ]);
@@ -647,5 +648,214 @@ describe('游标分页（内存候选池 + 如实 hasMore）', () => {
     expect(third.list.map((item) => item.id)).toEqual([5]);
     expect(third.nextCursor).toBeNull();
     expect(third.hasMore).toBe(false);
+  });
+});
+
+/**
+ * 会话打散（`c04-feed.md` §5.10）—— 修的是「每次启动推荐流一模一样」。
+ *
+ * 这些用例的共同前提：**打分公式一个字没改**（`w1..w5`），只是把已排好序的池
+ * 在层内换了一次顺序。所以「不传 seed = 打分顺序」与「传 seed = 同池换序」两条必须同时成立。
+ */
+describe('会话打散（§5.10「每次启动不同」）', () => {
+  /** 造一个「playCount 严格递减 → 分数严格递减」的池：**排名顺序 = id 升序** */
+  function rankedRows(count: number): DramaRow[] {
+    return Array.from({ length: count }, (_, i) =>
+      dramaRow({ id: i + 1, playCount: 500 - i * 10 }),
+    );
+  }
+
+  /** 用同一个 seed 把整池翻完，得到该 seed 下的完整序列 */
+  async function fullOrder(
+    service: FeedService,
+    seed: number | undefined,
+    limit: number,
+  ): Promise<number[]> {
+    const ids: number[] = [];
+    let cursor: string | undefined;
+    for (let guard = 0; guard < 50; guard++) {
+      const page = await service.getFeed(ANONYMOUS, query(limit, cursor, seed));
+      ids.push(...page.list.map((item) => item.id));
+      if (page.nextCursor === null) break;
+      cursor = page.nextCursor;
+    }
+    return ids;
+  }
+
+  it('⚠️ 不传 seed → 序列与打分顺序**逐项相同**（加参数之前的线上行为，兼容锚点）', async () => {
+    const { service } = makeService(rankedRows(30));
+
+    const order = await fullOrder(service, undefined, 30);
+
+    expect(order).toEqual(Array.from({ length: 30 }, (_, i) => i + 1));
+  });
+
+  it('传 seed → 同一批剧换了个顺序（成员一个不多一个不少）', async () => {
+    const { service } = makeService(rankedRows(30));
+
+    const plain = await fullOrder(service, undefined, 10);
+    const shuffled = await fullOrder(service, 1000, 10);
+
+    expect(shuffled).not.toEqual(plain);
+    expect(shuffled).toHaveLength(30);
+    expect(new Set(shuffled)).toEqual(new Set(plain));
+  });
+
+  it('同一个 seed 连打两次 → 完全相同的列表（会话内可复现）', async () => {
+    const { service } = makeService(rankedRows(20));
+
+    const first = await service.getFeed(ANONYMOUS, query(10, undefined, 1000));
+    const second = await service.getFeed(ANONYMOUS, query(10, undefined, 1000));
+
+    expect(second.list.map((item) => item.id)).toEqual(
+      first.list.map((item) => item.id),
+    );
+  });
+
+  it('不同 seed → 首屏首条不同（这就是「每次启动不一样」）', async () => {
+    const { service } = makeService(rankedRows(20));
+
+    const a = await service.getFeed(ANONYMOUS, query(10, undefined, 1000));
+    const b = await service.getFeed(ANONYMOUS, query(10, undefined, 1001));
+
+    expect(a.list[0]!.id).toBe(6);
+    expect(b.list[0]!.id).toBe(16);
+    expect(b.list[0]!.id).not.toBe(a.list[0]!.id);
+  });
+
+  it('⚠️ 变的是顺序、不是「谁被推荐」：任意 seed 下首屏仍在原 Top 20 内（质量下限）', async () => {
+    const { service } = makeService(rankedRows(200));
+    const top20 = new Set(Array.from({ length: 20 }, (_, i) => i + 1));
+
+    for (let seed = 1000; seed < 1032; seed++) {
+      const page = await service.getFeed(ANONYMOUS, query(10, undefined, seed));
+      for (const item of page.list) {
+        expect(top20.has(item.id), `seed=${seed} 把 id=${item.id} 推上了首屏`).toBe(
+          true,
+        );
+      }
+    }
+  });
+
+  it('⚠️ 游标内的 seed 优先于 query 的 seed（客户端漏传 / 传错都不会打乱翻页）', async () => {
+    const { service } = makeService(rankedRows(30));
+
+    const orderA = await fullOrder(service, 1000, 6);
+    const orderB = await fullOrder(service, 1001, 6);
+    expect(orderA).not.toEqual(orderB);
+
+    const first = await service.getFeed(ANONYMOUS, query(6, undefined, 1000));
+    // 翻页时**故意传另一个 seed** —— 必须以游标里的 1000 为准
+    const second = await service.getFeed(
+      ANONYMOUS,
+      query(6, first.nextCursor!, 1001),
+    );
+
+    expect([...first.list, ...second.list].map((item) => item.id)).toEqual(
+      orderA.slice(0, 12),
+    );
+  });
+
+  it('游标自洽：不带 seed 的游标是老格式 `{id}`，带 seed 的写 `{id,s}`', async () => {
+    const { service } = makeService(rankedRows(5));
+    const decode = (cursor: string) =>
+      JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')) as Record<
+        string,
+        unknown
+      >;
+
+    const plain = await service.getFeed(ANONYMOUS, query(2));
+    // 老客户端读到的是它认得的结构（不能多出 s:null）
+    expect(decode(plain.nextCursor!)).toEqual({ id: 2 });
+
+    const seeded = await service.getFeed(ANONYMOUS, query(2, undefined, 1000));
+    expect(decode(seeded.nextCursor!)).toEqual({
+      id: expect.any(Number),
+      s: 1000,
+    });
+  });
+
+  it('匿名与登录用户拿到同一套打散（打散与身份无关）', async () => {
+    const { service } = makeService(rankedRows(20));
+
+    const anon = await service.getFeed(ANONYMOUS, query(10, undefined, 1000));
+    const loggedIn = await service.getFeed(USER, query(10, undefined, 1000));
+
+    expect(loggedIn.list.map((item) => item.id)).toEqual(
+      anon.list.map((item) => item.id),
+    );
+  });
+
+  it('首屏 filler 也跟着 seed 换序（池只有 3 部剧时也一样）', async () => {
+    const { service } = makeService(rankedRows(3));
+
+    const plain = await service.getFeed(ANONYMOUS, query(10));
+    const seeded = await service.getFeed(ANONYMOUS, query(10, undefined, 1000));
+
+    expect(plain.list.slice(0, 3).map((item) => item.id)).toEqual([1, 2, 3]);
+    // seed=1000 下 hash 键的升序是 3 → 1 → 2
+    expect(seeded.list.slice(0, 3).map((item) => item.id)).toEqual([3, 1, 2]);
+    expect(seeded.list).toHaveLength(10);
+    // 填充项仍然只用于美化，绝不进游标
+    expect(seeded.nextCursor).toBeNull();
+    expect(seeded.hasMore).toBe(false);
+  });
+
+  it('⚠️ 老游标（内部只有 `{id}`，没有 `s`）+ query 带 seed → **必须不打散**', async () => {
+    // 契约：有游标时以**游标内的 s** 为准。滚动发版时「旧服务端签发的游标 +
+    // 新客户端带 seed 翻页」是真实存在的组合 —— 此时 `sessionSeed` 是 `null`，
+    // 不能退化成「用 query 的 seed 重新打散」（那会让翻页落在另一个置换上）。
+    const { service } = makeService(rankedRows(30));
+    const legacyCursor = encodeFeedCursor(6); // 不带 s 的老格式
+
+    const page = await service.getFeed(ANONYMOUS, query(6, legacyCursor, 1001));
+
+    // 分数序（= 不打散）的第 7..12 名；若错用了 query 的 1001 就会是另一串
+    expect(page.list.map((item) => item.id)).toEqual([7, 8, 9, 10, 11, 12]);
+  });
+
+  it('⚠️ `seed=0` 是**合法种子**（不是缺省）：仍然打散（防 `??` 被写成 `||`）', async () => {
+    const { service } = makeService(rankedRows(20));
+
+    const plain = await service.getFeed(ANONYMOUS, query(10));
+    const zero = await service.getFeed(ANONYMOUS, query(10, undefined, 0));
+
+    expect(zero.list.map((item) => item.id)).not.toEqual(
+      plain.list.map((item) => item.id),
+    );
+    // 游标里也要原样带上 0（0 与 null 是两个不同的语义）
+    expect(
+      JSON.parse(Buffer.from(zero.nextCursor!, 'base64url').toString('utf8')),
+    ).toEqual({ id: expect.any(Number), s: 0 });
+  });
+
+  it('⚠️ 传 seed 时，**已看完**的剧不会被排到首屏第 1 条（§5.5 降权不排除 × §七 验收）', async () => {
+    // 场景：第 1 名播放量遥遥领先，用户的 w4 惩罚（0.25）**不足以**把它挤出第 1 层 ——
+    // 这正是打散会咬人的地方：层内顺序被 hash 随机化，它就有 1/20 的概率成为首条。
+    const rows = [
+      dramaRow({ id: 1, playCount: 1000 }),
+      ...Array.from({ length: 29 }, (_, i) =>
+        dramaRow({ id: i + 2, playCount: 150 - i }),
+      ),
+    ];
+    // 看完（progress/duration = 0.95 > 0.9）→ 强降权
+    const history: HistoryRow[] = [
+      { dramaId: 1, episodeId: 101, progressMs: 95_000, durationMs: 100_000 },
+    ];
+    const { service } = makeService(rows, history);
+
+    // ① 打分口径没变：惩罚不足以把它挤下去时，分数序里它仍在首位
+    const plain = await service.getFeed(USER, query(10));
+    expect(plain.list[0]!.id).toBe(1);
+
+    // ② 但打了 seed 之后，它在本层内沉底 → 既不占首条，也不在首屏
+    for (let seed = 1000; seed < 1010; seed++) {
+      const page = await service.getFeed(USER, query(10, undefined, seed));
+      expect(page.list[0]!.id).not.toBe(1);
+      expect(page.list.map((item) => item.id)).not.toContain(1);
+      // 降权不是排除：翻到第 2 页还能刷到它（§5.5）
+      const second = await service.getFeed(USER, query(10, page.nextCursor!, seed));
+      expect(second.list.map((item) => item.id)).toContain(1);
+    }
   });
 });

@@ -34,6 +34,8 @@ function poolOf(ids: number[]): ScoredDrama[] {
     id,
     baseScore: ids.length - index,
     score: ids.length - index,
+    // 打散要靠它识别「被用户历史降权」的条目（必填；池里恒 0）
+    watchedPenalty: 0,
   }));
 }
 
@@ -48,17 +50,44 @@ function catchCode(fn: () => unknown): number {
 }
 
 describe('游标编解码（base64url 不透明串）', () => {
-  it('编码 → 解析 往返一致', () => {
-    expect(parseFeedCursor(encodeFeedCursor(40))).toBe(40);
-    expect(parseFeedCursor(encodeFeedCursor(4485))).toBe(4485);
+  it('编码 → 解析 往返一致（不带种子 = 不打散）', () => {
+    expect(parseFeedCursor(encodeFeedCursor(40))).toEqual({
+      id: 40,
+      sessionSeed: null,
+    });
+    expect(parseFeedCursor(encodeFeedCursor(4485))).toEqual({
+      id: 4485,
+      sessionSeed: null,
+    });
   });
 
-  it('与 c04-feed.md:31 的示例游标兼容（eyJpZCI6NDB9 → id 40）', () => {
-    expect(parseFeedCursor('eyJpZCI6NDB9')).toBe(40);
+  it('带会话种子的往返一致（§5.10）', () => {
+    expect(parseFeedCursor(encodeFeedCursor(40, 123456789))).toEqual({
+      id: 40,
+      sessionSeed: 123456789,
+    });
+    // 边界：uint32 两端都合法
+    expect(parseFeedCursor(encodeFeedCursor(1, 0))).toEqual({
+      id: 1,
+      sessionSeed: 0,
+    });
+    expect(parseFeedCursor(encodeFeedCursor(1, 0xffffffff))).toEqual({
+      id: 1,
+      sessionSeed: 0xffffffff,
+    });
+  });
+
+  it('不带种子时编码结果就是**老格式**（与 §二 的示例逐字相同）', () => {
+    // 不能写成 {"id":40,"s":null} —— 老客户端与新客户端要能互相读懂
+    expect(encodeFeedCursor(40)).toBe('eyJpZCI6NDB9');
+  });
+
+  it('与 §二 的示例游标兼容（eyJpZCI6NDB9 → id 40，无种子）', () => {
+    expect(parseFeedCursor('eyJpZCI6NDB9')).toEqual({ id: 40, sessionSeed: null });
   });
 
   it('缺省 / 空串 / 纯空白 → null（首页）', () => {
-    // ⚠️ App 首屏模板就是 `?cursor=&limit=`（feed_home.yaml:64），空串不能当 20701
+    // ⚠️ App 首屏模板就是 `?cursor=&limit=`（`feed_home.yaml` 的 `data_model.mutations`），空串不能当 20701
     expect(parseFeedCursor(undefined)).toBeNull();
     expect(parseFeedCursor(null)).toBeNull();
     expect(parseFeedCursor('')).toBeNull();
@@ -100,6 +129,31 @@ describe('游标编解码（base64url 不透明串）', () => {
       EC.FEED_CURSOR_INVALID,
     );
   });
+
+  it('⚠️ 种子存在但类型 / 范围不合法 → 20701（不宽容成「不打散」，否则坏游标会静默打乱翻页）', () => {
+    const encode = (value: unknown) =>
+      Buffer.from(JSON.stringify(value), 'utf8').toString('base64url');
+
+    for (const s of [-1, 1.5, '7', 0x1_0000_0000, {}, true]) {
+      expect(catchCode(() => parseFeedCursor(encode({ id: 40, s }))), String(s)).toBe(
+        EC.FEED_CURSOR_INVALID,
+      );
+    }
+  });
+
+  it('`s` 缺省（老游标）或显式 `null` → sessionSeed 为 null，走不打散', () => {
+    const encode = (value: unknown) =>
+      Buffer.from(JSON.stringify(value), 'utf8').toString('base64url');
+
+    // ⚠️ 显式 `null` 与「缺省」语义相同（都是「无种子」）：
+    //    JSON 里 `NaN` 也会被序列化成 `null`，两者无法区分，索性都按无种子处理。
+    for (const payload of [{ id: 40 }, { id: 40, s: null }]) {
+      expect(parseFeedCursor(encode(payload))).toEqual({
+        id: 40,
+        sessionSeed: null,
+      });
+    }
+  });
 });
 
 describe('池内截取（不是数据库游标）', () => {
@@ -111,7 +165,7 @@ describe('池内截取（不是数据库游标）', () => {
   });
 
   it('池比 limit 小（3 部剧 + limit=10）→ 首屏循环填充，但 nextCursor 为 null', () => {
-    // c04-feed.md:248 的验收用例
+    // §5.7 的验收用例
     const pool = poolOf([101, 102, 103]);
     const page = sliceFeedPage(pool, null, 10);
 

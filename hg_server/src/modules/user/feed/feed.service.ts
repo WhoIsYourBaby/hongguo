@@ -9,7 +9,6 @@ import type { CurrentUserEntity } from '../../../common/auth/current-actor.js';
 import {
   cursorResult,
   type CursorResult,
-  type CursorQueryDto,
 } from '../../../common/dto/pagination.dto.js';
 import { buildSliceSigner } from '../../../common/play/slice-url.js';
 import { CosService } from '../../../common/storage/cos.service.js';
@@ -19,6 +18,7 @@ import {
   type FinishStatus,
 } from '../../../generated/prisma/enums.js';
 import { PrismaService } from '../../../prisma/prisma.service.js';
+import type { FeedQueryDto } from './dto/feed.dto.js';
 import {
   buildCandidatePool,
   FEED_POOL_TTL_MS,
@@ -32,12 +32,13 @@ import {
   parseFeedCursor,
   sliceFeedPage,
 } from './feed-page.js';
+import { spreadBySession } from './feed-shuffle.js';
 
 /**
- * 推荐流条目（`docs/c04-feed.md:22-32` 的响应契约）。
+ * 推荐流条目（`docs/c04-feed.md` §二 的响应契约）。
  *
  * ⚠️ **绝不返回 `videoUrl`** —— feed 只下发剧的元信息，播放凭证由客户端
- * 对「当前可视 + 后 2 条」单独调 `c05-play`（`c04-feed.md:82-89`）。
+ * 对「当前可视 + 后 2 条」单独调 `c05-play`（`c04-feed.md` §5.3）。
  *
  * ⚠️ `cover` 是**带签名的绝对 URL**，不是桶内 key：桶是私有读写，
  * 直接吐 `cover/162/xxx.jpg` 客户端会全部裂图。口径与 `c05-play` 完全一致
@@ -52,7 +53,7 @@ export interface FeedItemVo {
   totalEpisodes: number;
   freeEpisodeCount: number;
   finishStatus: FinishStatus;
-  /** 看过 → 续播集 id；没看过 → null（`c04-feed.md:27`） */
+  /** 看过 → 续播集 id；没看过 → null（`c04-feed.md` §二） */
   resumeEpisodeId: number | null;
   /** 看过 → 该集进度毫秒；没看过 → null */
   resumeProgressMs: number | null;
@@ -85,7 +86,7 @@ export interface FeedItemVo {
    *    那个是「当前用户收没收藏」（有 `null` 语义）。
    *
    * ⚠️ 它**本来就在候选池那次 SELECT 里**（与 `playCount` 同批读出），所以**零额外查询** ——
-   *    只是原先没放进 VO。首页 rail 要显示收藏数（`feed_home.yaml:88`），这个是初值来源：
+   *    只是原先没放进 VO。首页 rail 要显示收藏数（`feed_home.yaml` 的 `page_structure.side_actions`），这个是初值来源：
    *    c06 的收藏接口只在**动作之后**才回计数，光靠它进页面永远没有数字。
    */
   favoriteCount: number;
@@ -96,7 +97,7 @@ export interface FeedItemVo {
   likeCount: number;
   /**
    * **首个集**的评论数 —— 集维度。首页 rail 的「评论入口与计数」用它
-   * （`feed_home.yaml:88`）。无首集时取 `0`。
+   * （`feed_home.yaml` 的 `page_structure.side_actions`）。无首集时取 `0`。
    */
   commentCount: number;
   /**
@@ -120,8 +121,8 @@ export interface FeedItemVo {
 
 /**
  * `reason` 的两个取值 —— 用文档里出现过的**字面量**，不另造枚举：
- * - `热门`：`c04-feed.md:29` 的响应示例
- * - `随机推荐`：`c04-feed.md:211` 的 filler
+ * - `热门`：`c04-feed.md` §二 的响应示例
+ * - `随机推荐`：`c04-feed.md` §5.7 的 filler
  */
 /**
  * 本页条目里「**看人而变**」的互动状态 —— 由 {@link FeedService.loadViewerState} 按页批查。
@@ -177,7 +178,7 @@ const REASON_HOT = '热门';const REASON_RANDOM = '随机推荐';
 export class FeedService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(FeedService.name);
 
-  /** 已按 `baseScore` 降序排好的候选池（进程内缓存，MVP 不引 Redis，`c04-feed.md:194`） */
+  /** 已按 `baseScore` 降序排好的候选池（进程内缓存，MVP 不引 Redis，`c04-feed.md` §5.6） */
   private pool: ScoredDrama[] = [];
 
   /** 池构建完成时刻；`0` = 从未构建成功 */
@@ -209,7 +210,7 @@ export class FeedService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * ⚠️ **必须在应用启动时先构建一次候选池**（`c04-feed.md:197`），
+   * ⚠️ **必须在应用启动时先构建一次候选池**（`c04-feed.md` §5.6），
    * 否则冷启动的头几个请求会全表扫描。
    *
    * 构建失败**不拒绝启动**：auth 等模块仍可用，且首个请求与下一次定时刷新都会重试
@@ -245,17 +246,26 @@ export class FeedService implements OnModuleInit, OnModuleDestroy {
    */
   async getFeed(
     user: CurrentUserEntity | null,
-    query: CursorQueryDto,
+    query: FeedQueryDto,
   ): Promise<CursorResult<FeedItemVo>> {
     // 先解析游标：非法输入直接 20701，不白查一次库
-    const cursorId = parseFeedCursor(query.cursor);
+    const cursor = parseFeedCursor(query.cursor);
+
+    // ⚠️ **会话种子的来源分两种，优先级不能反**（`c04-feed.md` §5.10）：
+    //    - 有游标 → 用**游标里的 `s`**：翻页必须落在同一个置换上，否则会重复 / 漏项。
+    //      客户端漏传或传错 `seed` 都不影响翻页。
+    //    - 首页（无游标）→ 才看 query 的 `seed`；**缺省为 `null` = 不打散**
+    //      （加这个参数之前的线上行为，也是回滚开关）。
+    const sessionSeed = cursor ? cursor.sessionSeed : (query.seed ?? null);
 
     const watchByDrama = await this.loadWatchState(user);
     const pool = await this.getPool();
 
     // 用户维惩罚只在内存里套用（共享池不能带某个用户的历史）
     const ranked = rankForUser(pool, watchByDrama);
-    const page = sliceFeedPage(ranked, cursorId, query.limit);
+    // 会话打散：**不改打分公式**，只在已排好序的池与分页之间换一次层内顺序（§5.10）
+    const spread = spreadBySession(ranked, sessionSeed);
+    const page = sliceFeedPage(spread, cursor?.id ?? null, query.limit);
 
     // 「看人而变」的互动状态按页查（见 `loadViewerState` 的说明）
     const viewer = await this.loadViewerState(user, page.items);
@@ -272,10 +282,14 @@ export class FeedService implements OnModuleInit, OnModuleDestroy {
       ),
     );
 
-    // `hasMore` 由游标唯一决定，不另算一套（`c04-feed.md:167`）
+    // `hasMore` 由游标唯一决定，不另算一套（`c04-feed.md` §5.4）
+    // ⚠️ 游标回写**本次生效的会话种子** —— 即使首页用的是 query 的 seed，
+    //    下一页也一定落在同一个置换上（§5.10）
     return cursorResult(
       list,
-      page.nextCursorId === null ? null : encodeFeedCursor(page.nextCursorId),
+      page.nextCursorId === null
+        ? null
+        : encodeFeedCursor(page.nextCursorId, sessionSeed),
     );
   }
 
@@ -372,7 +386,7 @@ export class FeedService implements OnModuleInit, OnModuleDestroy {
 
   /**
    * 该用户在各剧上的观看进度。未登录**不查库**，直接空表
-   * （`c04-feed.md:183`：未登录用户没有历史，走无个性化排序）。
+   * （`c04-feed.md` §5.5：未登录用户没有历史，走无个性化排序）。
    */
   private async loadWatchState(
     user: CurrentUserEntity | null,
@@ -450,7 +464,7 @@ export class FeedService implements OnModuleInit, OnModuleDestroy {
    *
    * ## 为什么必须在**响应阶段**按页查，而不是放进候选池
    *
-   * 候选池是**全局共享**的一份缓存（`c04-feed.md:190-192`：用户请求 → 从池取 →
+   * 候选池是**全局共享**的一份缓存（`c04-feed.md` §5.6：用户请求 → 从池取 →
    * 内存里做已看去重与分页）。把「这个用户收没收藏 / 赞没赞」写进池里，
    * **A 用户的状态会显示给 B 用户** —— 与 `rankForUser` 不把已看惩罚写进池是同一条理由。
    *
@@ -467,7 +481,7 @@ export class FeedService implements OnModuleInit, OnModuleDestroy {
       return { loggedIn: user !== null, favorites: new Set(), likedEpisodeIds: new Set() };
     }
     // ⚠️ **去重**：候选池里同一部剧可能重复出现（填充用的 filler 会复用剧，
-    //    见 `c04-feed.md:211`），一页里同一个 id 可能出现多次 ——
+    //    见 `c04-feed.md` §5.7），一页里同一个 id 可能出现多次 ——
     //    不去重会把 `IN (1,1,1,1,1,2,...)` 原样发给数据库。
     const dramaIds = [...new Set(items.map((it) => it.id))];
     const episodeIds = [

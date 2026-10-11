@@ -15,7 +15,7 @@ import { configureApp } from '../src/bootstrap.js';
  *   一旦崩溃/超时，它们会**留在线上 feed 里**（清理不执行），污染 App 联调样本；
  *   而唯一那部剧 4485 是「全库唯一有真实切片」的样本，**绝不能被下架**（09 §5.3）。
  * - 就算真插了，**本次进程也看不到**：候选池是「启动预构建 + 5 分钟缓存」
- *   （`c04-feed.md:185-197`），中途插入的剧进不了池。
+ *   （`c04-feed.md` §5.6），中途插入的剧进不了池。
  *
  * 所以本 spec **数据自适应**：现网只有 1 部可见剧（4485）时，多页分支自然退化为单页；
  * 真正的多页轮转、filler、池空、5 分钟刷新、20701 由单测在**可控候选池**上断言：
@@ -107,19 +107,25 @@ describe('UserFeed (e2e)', { timeout: 30_000 }, () => {
   /** 候选池里的剧 id（去重）—— 用 limit=100 扫一遍得到 */
   let poolIds: number[] = [];
 
-  function callFeed(limit: number, cursor?: string) {
+  function callFeed(limit: number, cursor?: string, seed?: string | number) {
     const query = new URLSearchParams({ limit: String(limit) });
     if (cursor !== undefined) query.set('cursor', cursor);
+    // `seed` 是 2026-10-10 加的会话种子（§5.10）；**不传 = 不打散 = 老行为**
+    if (seed !== undefined) query.set('seed', String(seed));
     return request(app.getHttpServer()).get(`${API}?${query.toString()}`);
   }
 
-  async function fetchPage(limit: number, cursor?: string): Promise<FeedPage> {
-    const res = await callFeed(limit, cursor);
+  async function fetchPage(
+    limit: number,
+    cursor?: string,
+    seed?: string | number,
+  ): Promise<FeedPage> {
+    const res = await callFeed(limit, cursor, seed);
     expect(res.status).toBe(200);
     expect(res.body.code).toBe(0);
     const data = res.body.data as FeedPage;
     expect(Array.isArray(data.list)).toBe(true);
-    // `hasMore` 由游标唯一决定（c04-feed.md:167）
+    // `hasMore` 由游标唯一决定（c04-feed.md §5.4）
     expect(data.hasMore).toBe(data.nextCursor !== null);
     return data;
   }
@@ -128,13 +134,13 @@ describe('UserFeed (e2e)', { timeout: 30_000 }, () => {
    * 用不透明游标一路翻到底。
    *
    * ⚠️ 现在能翻几页完全取决于**池里有几部剧** —— 契约本身不允许「循环推荐」
-   * （`c04-feed.md:222-228`），所以翻到 `nextCursor: null` 就必须停。
+   * （`c04-feed.md` §5.7），所以翻到 `nextCursor: null` 就必须停。
    */
   async function sweepPages(limit: number): Promise<FeedPage[]> {
     const pages: FeedPage[] = [];
     let cursor: string | null = null;
 
-    // 池上限 500（c04-feed.md:190），limit=1 最多 501 页；这里留足余量
+    // 池上限 500（c04-feed.md §5.6），limit=1 最多 501 页；这里留足余量
     for (let guard = 0; guard < 600; guard++) {
       const page = await fetchPage(limit, cursor ?? undefined);
       pages.push(page);
@@ -198,7 +204,7 @@ describe('UserFeed (e2e)', { timeout: 30_000 }, () => {
       expect(item.reason.length).toBeGreaterThan(0);
     }
 
-    // 整个响应体里都不许出现播放地址（feed 只下发剧的元信息，c04-feed.md:82-89）
+    // 整个响应体里都不许出现播放地址（feed 只下发剧的元信息，c04-feed.md §5.3）
     const raw = JSON.stringify(await callFeed(20).then((res) => res.body));
     expect(raw).not.toContain('videoUrl');
     expect(raw).not.toContain('playUrl');
@@ -243,9 +249,9 @@ describe('UserFeed (e2e)', { timeout: 30_000 }, () => {
 
     /**
      * 规则（两处契约合并后）：
-     * - 池空 → 空列表，**不造数据**（`c04-feed.md:219`）
+     * - 池空 → 空列表，**不造数据**（`c04-feed.md` §5.7）
      * - 池内 **1 部** → 如实 1 条（填充只会把同一部剧重复 limit 次 → 裁定 A）
-     * - 池内 ≥2 部 → 首屏补足到 limit（`c04-feed.md:199-215`）
+     * - 池内 ≥2 部 → 首屏补足到 limit（`c04-feed.md` §5.7）
      */
     const expectedLength = poolSize === 0 ? 0 : poolSize === 1 ? 1 : limit;
 
@@ -397,5 +403,80 @@ describe('UserFeed (e2e)', { timeout: 30_000 }, () => {
       list.map((item) => `${item.id}:${item.firstEpisodeId}`);
 
     expect(idsOf(second.list)).toEqual(idsOf(first.list));
+  });
+
+  // ═════════════ 会话打散（§5.10）：每次启动推荐流不同 ═════════════
+  //
+  // ⚠️ 这几条是**数据自适应**的：现网可见剧只有 1 部时无从打散，如实退化为
+  //    「与不打散逐项一致」而不是硬造数据（本 spec 全程只读，见文件头）。
+
+  it('⚠️ 不传 seed = 老行为：两次请求的首屏逐项一致', async () => {
+    const first = await fetchPage(20);
+    const second = await fetchPage(20);
+
+    expect(second.list.map((item) => item.id)).toEqual(
+      first.list.map((item) => item.id),
+    );
+  });
+
+  it('⚠️ 带 seed 与不带 seed 的首屏不同（池里有 ≥2 部可见剧时）', async () => {
+    const plain = await fetchPage(20);
+    const seeded = await fetchPage(20, undefined, 1000);
+
+    // 同一批剧（打散只换顺序，不换成员）
+    expect(seeded.list.map((i) => i.id).sort()).toEqual(
+      plain.list.map((i) => i.id).sort(),
+    );
+
+    if (poolIds.length < 2) {
+      // 只有 1 部剧：无处可打散 —— 如实断言「一样」，不当成失败
+      expect(seeded.list.map((i) => i.id)).toEqual(plain.list.map((i) => i.id));
+      return;
+    }
+    expect(seeded.list.map((i) => i.id)).not.toEqual(
+      plain.list.map((i) => i.id),
+    );
+  });
+
+  it('⚠️ 翻页以**游标内**的种子为准：翻页参数里传另一个 seed 也不会打乱顺序', async () => {
+    const first = await fetchPage(2, undefined, 1000);
+    if (first.nextCursor === null) return; // 池不足一页 → 没有翻页可言
+
+    const sameSeed = await fetchPage(2, first.nextCursor, 1000);
+    const otherSeed = await fetchPage(2, first.nextCursor, 987654321);
+
+    // 游标自洽：query 里的 seed 被忽略（客户端漏传 / 传错都不影响翻页）
+    expect(otherSeed.list.map((item) => item.id)).toEqual(
+      sameSeed.list.map((item) => item.id),
+    );
+  });
+
+  it('`seed` 非法值**夹取而不报错**（不返回 400 / 20701）', async () => {
+    for (const bad of ['', 'abc', '-1', '4294967296']) {
+      const res = await callFeed(10, undefined, bad);
+
+      expect(res.status, `seed=${bad}`).toBe(200);
+      expect(res.body.code, `seed=${bad}`).toBe(0);
+    }
+  });
+
+  it('同一 seed 连翻到底：无重复剧 id（打散不破坏游标语义）', async () => {
+    const seen: number[] = [];
+    let cursor: string | null = null;
+
+    // ⚠️ **必须 limit=1**：`limit` 大于池内剧数时首屏会被 filler 补足到 `limit`
+    //    （`feed-page.ts` 的 `padFirstPage` 从池内**循环取**，本身就是重复），
+    //    那样「连翻到底无重复」对 `2 ≤ 池内剧数 < limit` 恒不成立 —— 与同文件
+    //    「池内 ≥2 部时首页长度恰为 limit」那条既是姊妹也是对立面。
+    //    limit=1 时 filler 恒为 no-op，断言的才是**游标语义**本身（同既有 `sweepPages(1)`）。
+    for (let guard = 0; guard < 600; guard++) {
+      const page = await fetchPage(1, cursor ?? undefined, 1000);
+      seen.push(...page.list.map((item) => item.id));
+      cursor = page.nextCursor;
+      if (cursor === null) break;
+    }
+
+    expect(cursor).toBeNull();
+    expect(new Set(seen).size).toBe(seen.length);
   });
 });
