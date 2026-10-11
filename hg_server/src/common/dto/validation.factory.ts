@@ -66,3 +66,23 @@ export function validationExceptionFactory(
     fields: flatten(errors),
   });
 }
+
+/**
+ * 全局 `ValidationPipe` 的选项 —— **`app.module.ts` 与需要「真过管道」的用例共用这一份**。
+ *
+ * 抽出来的理由：`whitelist: true` 会**静默剥离没有校验装饰器的字段**，
+ * 于是「某个入参能不能活着走到 Service」是一条**只由管道决定**的契约；
+ * 只用 `plainToInstance` 的 DTO 单测**不过管道**，证不了它。
+ * 用例若自己再抄一份选项，就会与 `app.module.ts` 漂移 —— 那测的就不是线上的管道了。
+ *
+ * ⚠️ 改这个对象等于改**全站**的参数校验行为（别顺手打开 `forbidNonWhitelisted`）。
+ */
+export const VALIDATION_PIPE_OPTIONS = {
+  whitelist: true, // 剥离未声明的字段
+  forbidNonWhitelisted: false, // 不报错，静默剥离（对客户端更宽容）
+  transform: true, // query 的 "1" → 1
+  transformOptions: { enableImplicitConversion: true },
+  // 默认实现给的是没有字段名的一串文案，客户端只能整体弹 toast。
+  // 契约要求 data 带字段级明细，见 s00-common 5.3
+  exceptionFactory: validationExceptionFactory,
+} as const;

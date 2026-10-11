@@ -11,7 +11,7 @@ import { OperationLogInterceptor } from './common/interceptors/operation-log.int
 import { UserAuthGuard } from './common/guards/user-auth.guard.js';
 import { AdminAuthGuard } from './common/guards/admin-auth.guard.js';
 import { RolesGuard } from './common/guards/roles.guard.js';
-import { validationExceptionFactory } from './common/dto/validation.factory.js';
+import { VALIDATION_PIPE_OPTIONS } from './common/dto/validation.factory.js';
 
 // ── C 端模块 ──
 // ⚠️ 按 09 的分工：模块由 Lead 统一注册（各模块 owner 不得改本文件）。
@@ -78,15 +78,9 @@ import { AdminInteractionModule } from './modules/admin/interaction/admin-intera
     // ── 全局管道 ──
     {
       provide: APP_PIPE,
-      useValue: new ValidationPipe({
-        whitelist: true, // 剥离未声明的字段
-        forbidNonWhitelisted: false, // 不报错，静默剥离（对客户端更宽容）
-        transform: true, // query 的 "1" → 1
-        transformOptions: { enableImplicitConversion: true },
-        // 默认实现给的是没有字段名的一串文案，客户端只能整体弹 toast。
-        // 契约要求 data 带字段级明细，见 s00-common 5.3
-        exceptionFactory: validationExceptionFactory,
-      }),
+      // ⚠️ 选项抽在 `common/dto/validation.factory.ts` 的 `VALIDATION_PIPE_OPTIONS`，
+      //    与需要「真过管道」的用例**共用同一份** —— 见那里的说明（`whitelist` 会静默剥字段）。
+      useValue: new ValidationPipe(VALIDATION_PIPE_OPTIONS),
     },
 
     // ── 全局守卫 ──
