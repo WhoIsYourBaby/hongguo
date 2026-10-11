@@ -124,9 +124,20 @@ class _FakeFeedApi implements FeedApi {
   /// 调用记录（cursor 列表，`null` = 首页）。
   final cursorCalls = <String?>[];
 
+  /// 每次请求带的会话种子（c04 §5.10：同一会话内应恒为同一个值）。
+  ///
+  /// ⚠️ 回调签名**刻意不含 seed** —— 十几处既有用例的 lambda 都是 `(cursor, limit)`，
+  ///    加一个参数会让它们全都要改；种子断言走这个列表就够了。
+  final seedCalls = <int?>[];
+
   @override
-  Future<ApiEnvelope<FeedPageData>> feed({String? cursor, int? limit}) {
+  Future<ApiEnvelope<FeedPageData>> feed({
+    String? cursor,
+    int? limit,
+    int? seed,
+  }) {
     cursorCalls.add(cursor);
+    seedCalls.add(seed);
     return onFeed(cursor, limit);
   }
 }
@@ -1489,5 +1500,107 @@ void main() {
     });
     expect(both.resumeEpisodeId, 5, reason: '字段照样解析（契约不变）');
     expect(both.startEpisodeId, 9, reason: '但起播集只认 firstEpisodeId');
+  });
+
+  // ═════════════ 会话种子：每次启动不同（服务端 c04 §5.10） ═════════════
+
+  group('会话种子（c04 §5.10「每次启动不同」）', () {
+    /// 覆盖种子工厂 → 确定性断言；**用完必须还原**（静态状态会串到别的用例）
+    void useSeedFactory(int Function() factory) {
+      final original = FeedLogic.sessionSeedFactory;
+      addTearDown(() => FeedLogic.sessionSeedFactory = original);
+      FeedLogic.sessionSeedFactory = factory;
+    }
+
+    /// feed 一条 + 凭证 + 播放器（与 [pumpOnePlayingItem] 同形，但 feed fake 由调用方持有）
+    Future<void> pumpWithFeed(WidgetTester tester, _FakeFeedApi feed) async {
+      final play = _FakePlayApi((id) async => _ok(_credential(episodeId: id)));
+      await pumpFeed(tester, feed: feed, play: play);
+    }
+
+    testWidgets('冷启动首屏请求带会话种子，且是合法 uint32', (tester) async {
+      final feed = _FakeFeedApi(
+        (_, _) async =>
+            _ok(_page([_item(id: 1, title: '剧一', firstEpisodeId: 101)])),
+      );
+
+      await pumpWithFeed(tester, feed);
+
+      expect(feed.seedCalls, hasLength(1));
+      final seed = feed.seedCalls.single;
+      expect(seed, isNotNull, reason: '不带种子 = 服务端不打散 = 每次启动都一样');
+      expect(seed!, inInclusiveRange(0, 0xffffffff));
+    });
+
+    testWidgets('同一会话内翻页复用同一个种子（每次请求都换会让服务端翻页重复/漏项）', (tester) async {
+      // ⚠️ 用**计数**工厂而不是常量工厂：常量工厂下即使 `loadMore` 每次重新生成种子，
+      //    `seedCalls` 也仍是 `[4242, 4242]`，用例照样绿（恒真）。计数工厂让「重生成」
+      //    立刻暴露成 `[100, 101]`。
+      var next = 0;
+      useSeedFactory(() => 100 + next++);
+      final feed = _FakeFeedApi(
+        (cursor, _) async => cursor == null
+            ? _ok(
+                _page(
+                  [_item(id: 1, title: '剧一', firstEpisodeId: 101)],
+                  nextCursor: 'cursor-1',
+                  hasMore: true,
+                ),
+              )
+            : _ok(_page([_item(id: 2, title: '剧二', firstEpisodeId: 102)])),
+      );
+
+      await pumpWithFeed(tester, feed);
+      await Get.find<FeedLogic>().loadMore();
+
+      expect(feed.cursorCalls, <String?>[null, 'cursor-1']);
+      expect(feed.seedCalls, <int?>[100, 100]);
+    });
+
+    testWidgets('下拉刷新换一个会话种子（从「刷了个寂寞」变成「换一批」）', (tester) async {
+      var next = 0;
+      useSeedFactory(() => 100 + next++);
+      final feed = _FakeFeedApi(
+        (_, _) async =>
+            _ok(_page([_item(id: 1, title: '剧一', firstEpisodeId: 101)])),
+      );
+
+      await pumpWithFeed(tester, feed);
+      await Get.find<FeedLogic>().refreshFirstPage();
+
+      expect(feed.seedCalls, <int?>[100, 101]);
+      expect(feed.seedCalls.first, isNot(feed.seedCalls.last));
+      // 刷新仍然是「首页请求」（游标重置，不接着翻）
+      expect(feed.cursorCalls, <String?>[null, null]);
+    });
+
+    testWidgets('⚠️ 换一批后**回到新的第 1 条重新起播**（否则标题是 B、声音是 A）', (tester) async {
+      var next = 0;
+      useSeedFactory(() => 100 + next++);
+      late _FakeFeedApi feed;
+      final player = _FakePlayer();
+      // 冷启动（seed=100）：A 在前；刷新换了种子：B 在前 —— 两批的**成员相同、顺序不同**
+      feed = _FakeFeedApi((_, _) async {
+        final a = _item(id: 1, title: '剧一', firstEpisodeId: 101);
+        final b = _item(id: 2, title: '剧二', firstEpisodeId: 102);
+        return _ok(_page(feed.seedCalls.last == 100 ? [a, b] : [b, a]));
+      });
+      final play = _FakePlayApi((id) async => _ok(_credential(episodeId: id)));
+
+      await pumpFeed(tester, feed: feed, play: play, player: player);
+
+      expect(feed.seedCalls, <int?>[100]);
+      expect(player.loads.last.toString(), contains('ep101'), reason: '冷启动放 A');
+
+      await Get.find<FeedLogic>().refreshFirstPage();
+      await tester.pump();
+
+      expect(feed.seedCalls, <int?>[100, 101]);
+      // ⚠️ 这是本条用例的核心：列表换成 [B, A] 之后，**播放器也必须换成 B**
+      //    （只换列表不动播放 = 屏幕/文案是 B、声音还是 A）
+      expect(Get.find<FeedLogic>().state.index.value, 0);
+      expect(Get.find<FeedLogic>().state.items.first.id, 2);
+      expect(player.loads.last.toString(), contains('ep102'), reason: '刷新后应起播新的第 1 条');
+    });
   });
 }

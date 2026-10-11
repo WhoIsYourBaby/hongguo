@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:math';
 
+import 'package:flutter/foundation.dart';
 import 'package:get/get.dart';
 
 import '../../core/constants/error_code.dart';
@@ -67,7 +69,7 @@ class FeedLogic extends GetxController {
 
   final state = FeedState();
 
-  /// 单页条数。取 10 与 `feed_home.yaml:54` 的「默认按文档示例取 10」一致
+  /// 单页条数。取 10 与 `feed_home.yaml` 的 `data_model.inputs` 的「默认按文档示例取 10」一致
   /// （服务端上限 100，超出夹取）。
   static const int pageSize = 10;
 
@@ -127,6 +129,29 @@ class FeedLogic extends GetxController {
   /// 游标失效自愈只做一次，避免服务端持续异常时无限重取。
   bool _cursorResetDone = false;
 
+  /// 会话种子（服务端 c04 的 `seed`，见 `hg_server/docs/c04-feed.md` §5.10）。
+  ///
+  /// ## 为什么是「会话级」而不是「请求级」
+  ///
+  /// 服务端的候选池是按分数排好序的，**不传 seed 时每次启动都返回同一份**
+  /// （打分输入都是变化极慢的库列）—— 这就是「每次启动看到同一个剧集」的根因。
+  /// 传一个会话种子后，服务端在**同一分数层内**按 `hash(seed, id)` 换一次顺序：
+  /// 质量下限不变（首屏仍来自原 Top 20），但每次启动首条不同。
+  ///
+  /// ⚠️ **同一个会话内必须复用同一个值**（含翻页）。每次请求都换种子会让分页重复 / 漏项 ——
+  /// 服务端翻页是「在同一个置换上按 id 定位」的。
+  /// 冷启动生成一个、[refreshFirstPage] 换一个，就够了。
+  int _sessionSeed = FeedLogic.sessionSeedFactory();
+
+  /// 生成会话种子。**测试可覆盖**（`@visibleForTesting`）——
+  /// 「下拉刷新换一批」的用例要能确定性地断言新旧种子不同。
+  @visibleForTesting
+  static int Function() sessionSeedFactory = _randomSessionSeed;
+
+  /// uint32，与服务端 `MAX_FEED_SEED` 同域（`feed-shuffle.ts`）。
+  /// 服务端对越界值只夹取不报错，所以这里给足范围即可。
+  static int _randomSessionSeed() => Random().nextInt(1 << 32);
+
   /// feed 与播放凭证两个依赖就绪才谈得上刷流（ContentApi 只用于补首集 id 与简介，可选）。
   bool get ready => _api != null && _play != null;
 
@@ -157,8 +182,25 @@ class FeedLogic extends GetxController {
   /// 首屏（冷启动 / 整页重试）。
   Future<void> loadFirstPage() => _loadFirstPage(restart: true);
 
-  /// 下拉刷新：**重新拉第一页（游标重置），当前播放不中断**（规格 `refresh`）。
-  Future<void> refreshFirstPage() => _loadFirstPage(restart: false);
+  /// 下拉刷新 = **换一个会话种子 → 换一批 → 回到第 1 条重新起播**。
+  ///
+  /// ⚠️ **为什么必须 `restart: true`**（而不是最初的「只换列表、不动播放」）：
+  ///    换种子之后 `items[0]` 已经是**另一部剧**，而播放器还在放旧的那部 ——
+  ///    就会出现「画面/标题/集号是 B、声音是 A」的错位：轻则 B 没有凭证 → 屏幕是 B 的封面、
+  ///    A 的声音继续；重则 B 恰好预取过凭证 → 画面是 A 的视频、文案全是 B。
+  ///
+  ///    旧实现之所以自洽，是因为**旧排序确定、刷新回来的是同一批**，`items[index]` 恒是同一部剧。
+  ///    「换一批」打破了这个前提 —— 所以规格 `refresh` 的 feedback 也一并从
+  ///    「当前播放不中断」改成「刷新后回到第 1 条并重新起播」（`feed_home.yaml`）。
+  ///
+  /// 刷新按规格只发生在**第 1 条**（`preconditions: ["在第 1 条"]`），所以 `state.index`
+  /// 本来就是 0，不需要去搬视图的 `PageController`。
+  Future<void> refreshFirstPage() async {
+    _sessionSeed = FeedLogic.sessionSeedFactory();
+    // 离开当前条目照例上报一次进度（规格 `swiping` 的同一条口径：不吞进度）
+    await _reportProgress();
+    await _loadFirstPage(restart: true);
+  }
 
   Future<void> _loadFirstPage({required bool restart}) async {
     if (!ready) {
@@ -172,7 +214,8 @@ class FeedLogic extends GetxController {
     state.needLogin.value = false;
 
     try {
-      final page = (await _api!.feed(limit: pageSize)).unwrap();
+      // 首页带会话种子 → 服务端在分数分层内换序（§5.10）；服务端只用它的 `seed`
+      final page = (await _api!.feed(limit: pageSize, seed: _sessionSeed)).unwrap();
       if (seq != _seq) return; // 迟到响应：丢弃
       state.items.assignAll(page.list);
       state.hasMore.value = page.hasMore;
@@ -185,7 +228,10 @@ class FeedLogic extends GetxController {
           await _enterItem(0);
         }
       } else {
-        // 刷新只换列表，**不动当前播放**；列表变短时把下标夹回有效范围
+        // ⚠️ 这条分支**只剩「游标失效自愈」两个入口**（下方 20701 的 `_loadFirstPage(restart: false)`）。
+        //    下拉刷新已改走 `restart: true`（见 `refreshFirstPage` 的说明：换一批后 items[0] 已是
+        //    另一部剧，再「不动播放」就会画面/声音错位）。
+        //    自愈场景下只换列表、**不动当前播放**；列表变短时把下标夹回有效范围。
         if (state.items.isNotEmpty && state.index.value >= state.items.length) {
           state.index.value = state.items.length - 1;
         }
@@ -233,7 +279,12 @@ class FeedLogic extends GetxController {
     state.loadingMore.value = true;
     final seq = _seq;
     try {
-      final page = (await _api!.feed(cursor: cursor, limit: pageSize)).unwrap();
+      // 翻页也带上当前会话种子 —— 服务端以**游标内嵌的种子**为准，这里传只是保持语义一致
+      final page = (await _api!.feed(
+        cursor: cursor,
+        limit: pageSize,
+        seed: _sessionSeed,
+      )).unwrap();
       if (seq != _seq) return;
       // 只追加、不替换；按 id 去重（候选池刷新后服务端可能重复下发同一条）
       final known = state.items.map((e) => e.id).toSet();

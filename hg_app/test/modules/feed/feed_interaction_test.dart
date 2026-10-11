@@ -77,8 +77,15 @@ class FakeFeedApi implements FeedApi {
   final cursorCalls = <String?>[];
 
   @override
-  Future<ApiEnvelope<FeedPageData>> feed({String? cursor, int? limit}) async {
+  Future<ApiEnvelope<FeedPageData>> feed({
+    String? cursor,
+    int? limit,
+    int? seed,
+  }) async {
     cursorCalls.add(cursor);
+    // 本文件只关心互动（点赞/收藏/评论），种子的线格式与生命周期分别在
+    // `test/modules/feed/feed_api_test.dart`（真 HttpFeedApi）与 `feed_view_test.dart` 里断言 ——
+    // 这里**刻意不记录 seed**，免得留下没人断言的死记录。
     return ok(FeedPageData(list: items, hasMore: false));
   }
 }

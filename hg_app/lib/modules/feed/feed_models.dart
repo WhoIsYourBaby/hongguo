@@ -4,9 +4,9 @@
 //
 // 本页写域只有 `lib/modules/feed/**`，而契约明确**不许跑 `build_runner`**
 // （生成物 `*.g.dart` 一旦落到 `lib/modules/feed/` 之外就没人维护；`lib/core` 也不是本页写域）。
-// 所以这里手写解析，逐字段对照 `hg_server/docs/c04-feed.md:22-32` 的响应契约。
+// 所以这里手写解析，逐字段对照 `hg_server/docs/c04-feed.md` §二 的响应契约。
 //
-// ⚠️ **c04 返回的是「剧」不是「集」**（`c04-feed.md:71-80`）：剧内连播由客户端自己做。
+// ⚠️ **c04 返回的是「剧」不是「集」**（`c04-feed.md` §5.2）：剧内连播由客户端自己做。
 // c04 仍会下发 `resumeEpisodeId` / `resumeProgressMs`（契约不变，照旧解析），但
 // **推荐流不消费观看记录** —— 起播集只认 `firstEpisodeId`、位置恒为 0，续播只能由
 // 剧详情「继续观看」/ 观看历史显式触发（见 [FeedItem.startEpisodeId] 的注释）。

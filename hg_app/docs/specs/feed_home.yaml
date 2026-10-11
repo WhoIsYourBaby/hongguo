@@ -19,9 +19,9 @@ redesign_principle:
   immutable:
     - "**D1 已定：全屏沉浸式**（一屏一剧，进入即起播，上滑换剧）"
     - "feed 返回的是**剧不是集**；**一集播完即单集循环**（产品口径 2026-10 二次变更：原「剧内连播」→「自动上滑换下一部剧」→ 现为「本集循环」——既不连播下一集、也不自动换剧，见 states.episode_loop；剧内连播只在播放页 / 剧详情链路保留）"
-    - "feed **不含播放地址**：播放凭证必须对「当前可视 + 后 2 条」单独调 c05 预取（c04-feed.md:82-89）"
+    - "feed **不含播放地址**：播放凭证必须对「当前可视 + 后 2 条」单独调 c05 预取（c04-feed.md §5.3）"
     - "游标分页：`cursor` 是 base64 不透明串，**客户端不得构造**；`nextCursor` 为 null 表示到底"
-    - "`hasMore` 为 false 时如实展示「没有更多了」，**文档明确不做循环推荐**（c04-feed.md:222-228）"
+    - "`hasMore` 为 false 时如实展示「没有更多了」，**文档明确不做循环推荐**（c04-feed.md §5.7）"
     - "已看过的剧**降权而非排除**（progress/duration > 0.9 强降权）；未登录走无个性化排序"
     - "内容库为空时返回空列表，**客户端不得造数据填充**"
     - "可选登录（`@OptionalAuth`）；但**带了无效 token 一律 20003 拒绝、绝不降级匿名**"
@@ -52,6 +52,10 @@ data_model:
       type: "number"
       required: true
       validation: "默认按文档示例取 10；上限 100（以契约为准，见 open_questions）"
+    - name: "seed"
+      type: "number"
+      required: false
+      validation: "**会话种子**（uint32，c04 §5.10）：冷启动生成一个，**本会话所有请求复用**（含翻页）；下拉刷新换新值。⚠️ 服务端**只有首页看它** —— 翻页以游标内嵌的种子为准，客户端不解析游标。缺省 = 服务端不打散（老行为）"
   displayed_data:
     - name: "剧条目"
       fields: ["id", "title", "cover", "categoryName", "totalEpisodes", "freeEpisodeCount", "finishStatus", "description", "firstEpisodeId", "resumeEpisodeId", "resumeProgressMs", "reason", "favoriteCount", "likeCount", "commentCount", "isFavorite", "isLiked"]
@@ -61,7 +65,7 @@ data_model:
     - name: "播放凭证（逐条预取）"
       fields: ["episodeId", "epNo", "durationMs", "playUrl", "expiresAt", "canPlay", "nextEpisodeId", "paywall"]
   mutations:
-    - "GET /api/user/feed?cursor=&limit="
+    - "GET /api/user/feed?cursor=&limit=&seed=<uint32>（seed 见 data_model.inputs；缺省=服务端不打散）"
     - "GET /api/user/play/episodes/:id（对当前 + 后 2 条预取）"
     - "POST /api/user/play/history（5 秒节流上报，需登录）"
     - "POST /api/user/interaction/likes（集维度点赞）/ favorites（剧维度收藏）"
@@ -240,8 +244,8 @@ interactions:
     feedback: "无"
   - trigger: "下拉刷新"
     preconditions: ["在第 1 条"]
-    behavior: "重新拉取第一页（游标重置）"
-    feedback: "刷新指示器；当前播放不中断"
+    behavior: "重新拉取第一页（游标重置）**并更换会话种子 → 换一批**，随后**回到第 1 条并重新起播**（2026-10-10 产品口径：原先排序确定、刷回来的是同一批，见 `hg_server/docs/c04-feed.md` §5.10.1。⚠️ 换一批后 `items[0]` 已是另一部剧，若沿用旧的「不动播放」会出现「画面/标题是新的、声音是旧的」错位）"
+    feedback: "刷新指示器；**刷新后从新的第 1 条起播**"
 
 navigation:
   - action: "打开评论 / 付费墙"
@@ -270,6 +274,8 @@ acceptance_criteria:
   - "hasMore 为 false 时展示「没有更多了」，且不再发起任何 feed 请求"
   - "内容库为空时展示空态，不造任何占位内容"
   - "翻页时原样回传服务端 cursor，客户端未构造游标"
+  - "**每次启动看到的推荐流不同**：冷启动生成会话种子并随请求下发（c04 §5.10）；会话内翻页复用同一个种子；服务端在分数分层内换序，首屏仍来自原 Top 20（不由客户端决定推荐什么）"
+  - "**下拉刷新 = 换一批**：刷新后首条与刷新前不同（层大小 20 → 约 19/20 的会话首条会变），且刷新后**画面 / 信息 / 播放指向同一部剧**（回到新的第 1 条重新起播），不出现「标题是 B、声音是 A」"
   - "带无效 token 时走登录流程，而不是静默按匿名刷流"
   - "切后台不自动跳下一条，回前台从原位置继续"
   - "被整页路由盖住或切到别的 Tab 时暂停，回到本页原位续播（离开前手动暂停的不自动续播）"

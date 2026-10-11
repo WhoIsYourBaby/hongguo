@@ -356,7 +356,7 @@ GET /api/user/content/categories
 - ❌ 不要「顺手」把 `totalEpisodes` 补齐成实际可播集数（增量集未过审时二者本就不同）
 - ❌ 不要「顺手优化」keyinfo 的 `{KEY_URI}` 字面量占位符（hls_tool 与服务端的跨仓库契约）
 - ❌ 播放列表与密钥接口是 `@Public()`，**不能加 `Authorization` 头**（凭证走 query token）
-- ❌ 不要自创推荐打分公式（照抄 `c04-feed.md:59-69` 的 `w1..w5` 与 30 天半衰期）
+- ❌ 不要自创推荐打分公式（照抄 `c04-feed.md` §5.1 的 `w1..w5` 与 30 天半衰期）
 
 ---
 

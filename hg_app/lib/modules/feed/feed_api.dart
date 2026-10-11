@@ -18,7 +18,14 @@ import 'feed_models.dart';
 /// 删除本文件、把 view 里的装配换成 `Get.find<ContentApi>()` 即可，logic 一行不用改。
 abstract class FeedApi {
   /// 推荐流一页。`cursor` 是服务端给的不透明串，**原样回传**；不传 = 首页。
-  Future<ApiEnvelope<FeedPageData>> feed({String? cursor, int? limit});
+  ///
+  /// `seed` 是**会话种子**（c04 §5.10「会话打散」）：同一个 App 会话内**复用同一个值**
+  /// （含翻页），冷启动生成、下拉刷新换新值 —— 服务端据此在「分数分层内」换一次顺序，
+  /// 于是每次启动看到的推荐流不同。
+  ///
+  /// ⚠️ 服务端**只有首页看它**：翻页以游标里内嵌的种子为准（游标自洽）。
+  /// ⚠️ 不传 = 服务端不打散（加这个参数之前的线上行为）。
+  Future<ApiEnvelope<FeedPageData>> feed({String? cursor, int? limit, int? seed});
 }
 
 /// `Dio` 实现（手写解析，见类注释）。
@@ -28,7 +35,11 @@ class HttpFeedApi implements FeedApi {
   final Dio _dio;
 
   @override
-  Future<ApiEnvelope<FeedPageData>> feed({String? cursor, int? limit}) async {
+  Future<ApiEnvelope<FeedPageData>> feed({
+    String? cursor,
+    int? limit,
+    int? seed,
+  }) async {
     final response = await _dio.get<Map<String, dynamic>>(
       '/api/user/feed',
       queryParameters: <String, dynamic>{
@@ -37,6 +48,8 @@ class HttpFeedApi implements FeedApi {
         if (cursor != null && cursor.isNotEmpty) 'cursor': cursor,
         // lint `use_null_aware_elements` 要求用 `?` 标记而不是 if（等价语义）
         'limit': ?limit,
+        // 不传 = 服务端不打散（老行为）；传了才是「每次启动不同」
+        'seed': ?seed,
       },
     );
 

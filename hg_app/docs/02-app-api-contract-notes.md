@@ -122,7 +122,10 @@ c06/c07 接口表**没有鉴权列**，按 s00 默认口径（未标 P/O 即需�
   榜单是否分品类、列表默认排序也待确认（`c03-content.md:218-221`）。
 
 ### c04-feed
-- `GET /feed?cursor=&limit=` → `{list:[{id,title,cover,categoryName,totalEpisodes,freeEpisodeCount,finishStatus,description,firstEpisodeId,resumeEpisodeId,resumeProgressMs,reason,favoriteCount,likeCount,commentCount,isFavorite,isLiked}],nextCursor,hasMore}`。
+- `GET /feed?cursor=&limit=&seed=` → `{list:[{id,title,cover,categoryName,totalEpisodes,freeEpisodeCount,finishStatus,description,firstEpisodeId,resumeEpisodeId,resumeProgressMs,reason,favoriteCount,likeCount,commentCount,isFavorite,isLiked}],nextCursor,hasMore}`。
+- `seed`（可选，uint32）是 **2026-10-10 加的会话种子**：同一个 App 会话内复用同一个值（含翻页），
+  下拉刷新换新值 → 服务端在分数分层内换序，**每次启动看到的推荐流不同**（`hg_server/docs/c04-feed.md` §5.10）。
+  ⚠️ 服务端**只有首页看它**，翻页以游标内嵌的种子为准；不传 = 服务端不打散（老行为）。
 - **返回「剧」不是「集」**；客户端**一集播完即本集循环**（2026-10 二次口径：推荐流既不剧内连播、也不自动换剧，
   换剧只由手动上滑触发），剧内连播只在播放页链路使用 `nextEpisodeId`。
 - ⚠️ **起播集是 `firstEpisodeId`**（缺失才降级 c03 详情）；`resumeEpisodeId`/`resumeProgressMs` 是服务端的续播位，

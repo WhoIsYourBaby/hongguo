@@ -175,7 +175,7 @@ c03 需要的 20601–20603 已登记；⚠️ c05 的 20804–20807 属 S0-2、
 你是 hg_server 推荐流模块实现者，本轮只做 c04-feed（1 个接口）。
 
 【必读】
-1. hg_server/docs/c04-feed.md —— 契约；打分公式在 59-69 行
+1. hg_server/docs/c04-feed.md —— 契约；打分公式在 §5.1（**按章节号引用**，别写行号：文档会增删）
 2. hg_app/docs/09-agent-team-plan.md 第二.2.2、第三.S1、第四.S1-2、第七节
 
 【写域】只允许 src/modules/user/feed/** 与 test/feed.e2e-spec.ts
@@ -185,7 +185,7 @@ c03 需要的 20601–20603 已登记；⚠️ c05 的 20804–20807 属 S0-2、
 - 可见性：APPROVED + ONLINE（与 c03 同一口径）
 - 游标型分页：{list,nextCursor,hasMore}，游标是 base64 编码的**不透明串**（服务端口径见 `s00-common.md`）；客户端不得解析游标内容
 
-【任务】实现 GET /api/user/feed。必须照抄 c04-feed.md:59-69 的公式与
+【任务】实现 GET /api/user/feed。必须照抄 c04-feed.md §5.1 的公式与
 起点权重 w1..w5 与 30 天半衰期，不要自己设计推荐算法。
 四个关键点：返回「剧」不是「集」；游标在**内存候选池**上做而非数据库游标；
 已看过**降权不排除**；filler **绝不进游标**。
