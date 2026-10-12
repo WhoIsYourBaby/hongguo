@@ -15,7 +15,9 @@ import '../../theme/yemei_typography.dart';
 ///
 /// ## 语义硬线（从 `specs/play_paywall_sheet.yaml` 抄下来，别"顺手简化"）
 /// 1. **付费墙不是错误** —— 它是 `code:0` 的业务状态，渲染卡片，**绝不弹错误 toast**；
-/// 2. **价格只以服务端 `paywall.priceCoin` 为准**，客户端不传价、不改价；余额同理；
+/// 2. **价格只以服务端 `paywall.priceCoin` 为准**，客户端不传价、不改价；余额同理。
+///    ⚠️ `priceCoin` 是**当前用户实付价**（会员 = 折后价、非会员 = 原价）；`originalPriceCoin`
+///    / `vipPriceCoin` 只用于对比展示 —— 客户端**绝不自己乘折扣**（老服务端缺这两个字段时退回原文案）；
 /// 3. **一次点击即解锁**（产品口径 2026-10：**去掉二次确认**）——
 ///    扣费动作只靠「按钮在途禁用 + 服务端幂等」兜底，不再弹确认弹层；
 /// 4. `vipPlan == null` 时**不出现会员相关行与按钮**（不留空块）；
@@ -183,7 +185,15 @@ class PaywallNotice extends StatelessWidget {
                     if (p != null) ...[
                       const SizedBox(height: YemeiSpacing.xs),
                       Text(
-                        '单集 ${p.priceCoin} 金币 · 当前余额 ${p.coinBalance} 金币',
+                        // ⚠️ 价格全部来自服务端，客户端**不乘折扣**：
+                        //    · 会员（已享优惠）：`priceCoin` 就是折后价，配 `originalPriceCoin` 对比；
+                        //    · 非会员：`priceCoin` 是原价，用 `memberPriceHint` 做开通引导；
+                        //    · 老服务端 / 老缓存缺会员价字段 → 沿用原文案，不报错。
+                        p.hasMemberDiscount
+                            ? '会员价 ${p.priceCoin} 金币 · 原价 ${p.originalPriceCoin} 金币 · 余额 ${p.coinBalance} 金币'
+                            : (p.memberPriceHint != null
+                                ? '单集 ${p.priceCoin} 金币 · 会员价 ${p.memberPriceHint} 金币 · 余额 ${p.coinBalance} 金币'
+                                : '单集 ${p.priceCoin} 金币 · 当前余额 ${p.coinBalance} 金币'),
                         key: Key('$keyPrefix-amount'),
                         textAlign: TextAlign.center,
                         style: const TextStyle(

@@ -318,4 +318,97 @@ void main() {
     // 2026-10：卡内不再有任何形式的关闭出口
     expect(find.byKey(const Key('demo-paywall-not-now')), findsNothing);
   });
+
+  testWidgets('⚠️ 会员折后价：展示「会员价 13 金币 · 原价 15 金币」', (tester) async {
+    await pumpNotice(
+      tester,
+      PaywallNotice(
+        paywall: Paywall(
+          dramaId: 4485,
+          dramaTitle: '你好少年',
+          // `priceCoin` 是**当前用户实付价**：会员拿到的是折后 13，原价 15 只用于对比
+          priceCoin: 13,
+          originalPriceCoin: 15,
+          vipPriceCoin: 13,
+          vipDiscount: 9,
+          coinBalance: 100,
+          vipPlan: const VipPlanBrief(
+            id: 1,
+            name: '会员月卡',
+            days: 30,
+            priceCents: 10000,
+          ),
+        ),
+        epNo: 2,
+        keyPrefix: 'member-paywall',
+        onUnlock: () {},
+        onVip: () {},
+        onRecharge: () {},
+      ),
+    );
+
+    expect(find.textContaining('原价 15 金币'), findsOneWidget);
+    expect(find.textContaining('13 金币解锁'), findsOneWidget);
+    // ⚠️ 解锁按钮仍用服务端下发的**实付价** `priceCoin`，客户端不自己算折后价
+    expect(
+      tester.widget<Text>(find.byKey(const Key('member-paywall-amount'))).data,
+      '会员价 13 金币 · 原价 15 金币 · 余额 100 金币',
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('member-paywall-unlock')),
+        matching: find.text('13 金币解锁'),
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('⚠️ 非会员：展示「单集 X 金币 · 会员价 Y 金币」引导（服务端下发，不自己算）', (tester) async {
+    await pumpNotice(
+      tester,
+      PaywallNotice(
+        paywall: Paywall(
+          dramaId: 4485,
+          dramaTitle: '你好少年',
+          // 非会员实付 = 原价 15；`vipPriceCoin` 更便宜 → 会员价引导
+          priceCoin: 15,
+          originalPriceCoin: 15,
+          vipPriceCoin: 13,
+          vipDiscount: 9,
+          coinBalance: 100,
+        ),
+        keyPrefix: 'demo-paywall',
+        onUnlock: () {},
+      ),
+    );
+
+    expect(
+      tester.widget<Text>(find.byKey(const Key('demo-paywall-amount'))).data,
+      '单集 15 金币 · 会员价 13 金币 · 余额 100 金币',
+    );
+    expect(find.text('15 金币解锁'), findsOneWidget);
+  });
+
+  testWidgets('⚠️ 老服务端缺会员价字段（null）：退回原文案，不报错', (tester) async {
+    await pumpNotice(
+      tester,
+      PaywallNotice(
+        paywall: Paywall(
+          dramaId: 4485,
+          dramaTitle: '你好少年',
+          priceCoin: 15,
+          coinBalance: 100,
+        ),
+        keyPrefix: 'demo-paywall',
+        onUnlock: () {},
+      ),
+    );
+
+    expect(
+      tester.widget<Text>(find.byKey(const Key('demo-paywall-amount'))).data,
+      '单集 15 金币 · 当前余额 100 金币',
+    );
+    expect(find.textContaining('会员价'), findsNothing);
+    expect(find.textContaining('原价'), findsNothing);
+  });
 }

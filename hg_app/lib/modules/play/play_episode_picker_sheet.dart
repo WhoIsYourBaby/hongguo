@@ -24,6 +24,7 @@ class PlayEpisodePickerSheet extends StatefulWidget {
     required this.error,
     required this.freeEpisodeCount,
     required this.episodePriceCoin,
+    this.vipPriceCoin,
     required this.onSelect,
     required this.onClose,
     required this.onRetry,
@@ -38,6 +39,11 @@ class PlayEpisodePickerSheet extends StatefulWidget {
   /// 仅供「前 M 集免费 · 单集 X 金币」这类说明性文案。
   final int freeEpisodeCount;
   final int episodePriceCoin;
+
+  /// 会员折后单价（**金币，服务端已取整**，来自 c03 详情 —— 与 [episodePriceCoin] 同源）。
+  ///
+  /// ⚠️ 客户端**不自己乘折扣**；老服务端不返回 → `null`，说明行退回只显示原价。
+  final int? vipPriceCoin;
 
   final void Function(EpisodeItem episode) onSelect;
   final VoidCallback onClose;
@@ -192,7 +198,8 @@ class _PlayEpisodePickerSheetState extends State<PlayEpisodePickerSheet> {
         Text(
           widget.episodes.isEmpty
               ? '暂无剧集'
-              : '前 ${widget.freeEpisodeCount} 集免费 · 单集 ${widget.episodePriceCoin} 金币',
+              : '前 ${widget.freeEpisodeCount} 集免费 · 单集 ${widget.episodePriceCoin} 金币'
+                  '${widget.vipPriceCoin != null && widget.vipPriceCoin! < widget.episodePriceCoin ? ' · 会员 ${widget.vipPriceCoin} 金币' : ''}',
           style: const TextStyle(color: YemeiColors.muted, fontSize: 12.5),
         ),
         const SizedBox(height: YemeiSpacing.unit),

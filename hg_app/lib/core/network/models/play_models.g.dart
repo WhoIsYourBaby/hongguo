@@ -29,12 +29,18 @@ Paywall _$PaywallFromJson(Map<String, dynamic> json) => Paywall(
   vipPlan: json['vipPlan'] == null
       ? null
       : VipPlanBrief.fromJson(json['vipPlan'] as Map<String, dynamic>),
+  originalPriceCoin: (json['originalPriceCoin'] as num?)?.toInt(),
+  vipPriceCoin: (json['vipPriceCoin'] as num?)?.toInt(),
+  vipDiscount: (json['vipDiscount'] as num?)?.toInt(),
 );
 
 Map<String, dynamic> _$PaywallToJson(Paywall instance) => <String, dynamic>{
   'dramaId': instance.dramaId,
   'dramaTitle': instance.dramaTitle,
   'priceCoin': instance.priceCoin,
+  'originalPriceCoin': instance.originalPriceCoin,
+  'vipPriceCoin': instance.vipPriceCoin,
+  'vipDiscount': instance.vipDiscount,
   'coinBalance': instance.coinBalance,
   'vipPlan': instance.vipPlan,
 };

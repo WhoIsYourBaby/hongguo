@@ -115,6 +115,7 @@ DramaDetail _$DramaDetailFromJson(Map<String, dynamic> json) => DramaDetail(
   totalEpisodes: (json['totalEpisodes'] as num?)?.toInt() ?? 0,
   freeEpisodeCount: (json['freeEpisodeCount'] as num?)?.toInt() ?? 0,
   episodePriceCoin: (json['episodePriceCoin'] as num?)?.toInt() ?? 0,
+  vipPriceCoin: (json['vipPriceCoin'] as num?)?.toInt(),
   finishStatus: $enumDecodeNullable(
     _$FinishStatusEnumMap,
     json['finishStatus'],
@@ -144,6 +145,7 @@ Map<String, dynamic> _$DramaDetailToJson(DramaDetail instance) =>
       'totalEpisodes': instance.totalEpisodes,
       'freeEpisodeCount': instance.freeEpisodeCount,
       'episodePriceCoin': instance.episodePriceCoin,
+      'vipPriceCoin': instance.vipPriceCoin,
       'finishStatus': _$FinishStatusEnumMap[instance.finishStatus],
       'playCount': instance.playCount,
       'favoriteCount': instance.favoriteCount,

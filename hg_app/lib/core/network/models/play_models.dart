@@ -48,13 +48,29 @@ class Paywall {
     required this.priceCoin,
     required this.coinBalance,
     this.vipPlan,
+    this.originalPriceCoin,
+    this.vipPriceCoin,
+    this.vipDiscount,
   });
 
   final int dramaId;
   final String dramaTitle;
 
-  /// 单集售价（**金币**，不是分）。
+  /// **当前用户的实付单价**（金币，不是分）：会员 = 折后价，非会员 = 原价。
+  ///
+  /// ⚠️ 解锁按钮用它，**不要**再拿 `originalPriceCoin` 去扣费。
   final int priceCoin;
+
+  /// 剧的原价（金币）。老服务端不返回 → `null`，UI 退回只显示实付价。
+  final int? originalPriceCoin;
+
+  /// 会员折后单价（金币，**服务端已按折扣取整**）。非会员用它做「会员价」引导。
+  ///
+  /// ⚠️ 客户端**不自己乘折扣** —— 价格一律以服务端下发为准。
+  final int? vipPriceCoin;
+
+  /// 会员折扣（折，0–10）。当前 UI 不直接展示它，留着做诊断 / 后续文案。
+  final int? vipDiscount;
 
   /// 当前用户金币余额（未登录为 0）。**只用于展示与「余额不足」判断，不用于定价**。
   final int coinBalance;
@@ -62,6 +78,17 @@ class Paywall {
 
   /// 余额够不够 —— 只用来决定要不要引导充值；**价格永远以服务端为准**。
   bool get canAfford => coinBalance >= priceCoin;
+
+  /// 是否展示「原价 Y」对比 —— 只在**当前用户确实享到优惠**时展示。
+  bool get hasMemberDiscount =>
+      originalPriceCoin != null && originalPriceCoin! > priceCoin;
+
+  /// 非会员可看到的会员价（比实付价便宜时才有意义），否则为 `null`。
+  int? get memberPriceHint {
+    final v = vipPriceCoin;
+    if (v == null || v >= priceCoin) return null;
+    return v;
+  }
 
   factory Paywall.fromJson(Map<String, dynamic> json) =>
       _$PaywallFromJson(json);

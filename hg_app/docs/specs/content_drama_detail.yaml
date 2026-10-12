@@ -65,7 +65,12 @@ data_model:
     - name: "freeEpisodeCount"
       note: "免费试看集数，用于文案「前 N 集免费」"
     - name: "episodePriceCoin"
-      note: "整剧统一单集金币价，用于付费说明"
+      note: "整剧统一单集**原价**（金币），用于付费说明"
+    - name: "vipPriceCoin"
+      note: >
+        会员折后单价（**金币，服务端已按 `vipDiscount` 向下取整**）。
+        ⚠️ 客户端**不自己乘折扣** —— 价格一律以服务端下发为准；
+        老服务端 / 老缓存不返回 → `null`，付费单元格退回只显示原价。
     - name: "finishStatus"
       note: "ONGOING 连载中 / FINISHED 已完结"
     - name: "playCount"
@@ -119,7 +124,7 @@ page_structure:
   - id: "drama_meta"
     purpose: "剧情与商业化说明"
     visibility: "始终"
-    required_content: ["简介（可展开/收起）", "共 N 集（用数组长度）", "免费试看前 M 集", "单集价格 P 金币"]
+    required_content: ["简介（可展开/收起）", "共 N 集（用数组长度）", "免费试看前 M 集", "单集价格 P 金币（「单集解锁」单元格）", "⚠️ 会员价更便宜时在单元格追加「· 会员 K 金币」（`vipPriceCoin` 来自服务端，客户端不算价；缺失或 ≥ 原价时不追加）"]
     required_actions: ["展开/收起简介"]
   - id: "episode_grid"
     purpose: "选集"

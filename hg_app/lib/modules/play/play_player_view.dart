@@ -275,6 +275,8 @@ class _PlayPlayerViewState extends State<PlayPlayerView>
                 error: state.episodesError.value,
                 freeEpisodeCount: state.freeEpisodeCount.value,
                 episodePriceCoin: state.episodePriceCoin.value,
+                // ⚠️ 在同一个 Obx 闭包内读 Rx，订阅才建立得起来（与上面几个值同理）
+                vipPriceCoin: state.vipPriceCoin.value,
                 onSelect: _logic.selectEpisode,
                 onClose: _logic.closePicker,
                 onRetry: () => unawaited(_logic.boot()),

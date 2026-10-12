@@ -24,6 +24,7 @@ redesign_principle:
     - "**D7 已定（2026-10-05）：不做批量解锁**；批量语义由会员承担 → vip_option 是主推路径，coin_unlock_option 是次要路径"
     - "付费墙不是错误：播放凭证接口返回 code 0 + canPlay false + paywall 对象（c05-play.md:142-143）"
     - "单集价格只以服务端 paywall.priceCoin 为准，客户端不得传价或改价（c07-trade.md:284-288）"
+    - "**`priceCoin` 是当前用户的实付单价**（2026-10 剧级会员折扣）：会员 = `floor(原价 × vipDiscount / 10)` 折后价、非会员 = 原价。`originalPriceCoin`（剧原价）与 `vipPriceCoin`（会员折后价）**只用于对比展示**；客户端**绝不自己乘折扣**（价格只由服务端算），两个新字段在老服务端 / 老缓存里缺失 → `null`，价格行退回只显示 `priceCoin` 与余额"
     - "余额以 paywall.coinBalance 为准，扣费结果以 unlock 响应的 balance 为准"
     - "解锁成功后必须重新获取播放凭证再续播，不得本地直接放行"
     - "会员权益是「期内通看、不消耗金币」，且 VIP 观看不产生永久解锁记录（00-OVERVIEW.md:382-383）"
@@ -47,7 +48,7 @@ entry_and_context:
     - name: "episodeId"
       meaning: "待解锁的集"
     - name: "paywall"
-      meaning: "服务端返回的付费墙对象 {dramaId, dramaTitle, priceCoin, coinBalance, vipPlan}"
+      meaning: "服务端返回的付费墙对象 {dramaId, dramaTitle, priceCoin, originalPriceCoin, vipPriceCoin, vipDiscount, coinBalance, vipPlan}；后三个会员价字段在新服务端才有，缺失时为 null"
   prerequisites:
     - "已登录（未登录时先走登录流程，登录后回到本卡片）"
 
@@ -64,7 +65,10 @@ data_model:
   displayed_data:
     - "dramaTitle：剧名"
     - "epNo：当前集（渲染成「第 N 集」，卡片不展示集标题）"
-    - "priceCoin：本集金币价（整剧统一）"
+    - "priceCoin：**当前用户的实付单价**（金币，整剧统一）：会员 = 折后价，非会员 = 原价"
+    - "originalPriceCoin：剧的原价（金币）；老服务端缺失 → null"
+    - "vipPriceCoin：会员折后单价（金币，服务端已按折扣向下取整）；老服务端缺失 → null（用于非会员的「会员价」引导）"
+    - "vipDiscount：会员折扣（折，0–10）；老服务端缺失 → null"
     - "coinBalance：当前金币余额"
     - "vipPlan{id, name, days, priceCents}：推荐套餐；可能为 null（无可用套餐）"
     - "解锁成功后返回的 coinCost 与 balance"
@@ -106,7 +110,7 @@ page_structure:
   - id: "coin_unlock_option"
     purpose: "金币解锁单集（**次要路径**：满足「我只要这一集」的用户）"
     visibility: "paywall 非 null（视觉权重低于 vip_option）"
-    required_content: ["消耗金币数（priceCoin）与当前余额（coinBalance）同一行展示", "解锁按钮（余额不足时**同一枚按钮**文案改为「去充值」，不新增第二枚）", "余额不足时的差额说明"]
+    required_content: ["消耗金币数（priceCoin）与当前余额（coinBalance）同一行展示", "⚠️ 价格行三态（**全部取自服务端，客户端不算价**）—— ① 当前用户已享会员优惠（`originalPriceCoin > priceCoin`）：「会员价 {priceCoin} 金币 · 原价 {originalPriceCoin} 金币 · 余额 {coinBalance} 金币」；② 非会员且 `vipPriceCoin < priceCoin`：「单集 {priceCoin} 金币 · 会员价 {vipPriceCoin} 金币 · 余额 {coinBalance} 金币」；③ 无会员价信息（老服务端 / 折扣不优惠 / 未下发）：「单集 {priceCoin} 金币 · 当前余额 {coinBalance} 金币」", "解锁按钮（余额不足时**同一枚按钮**文案改为「去充值」，不新增第二枚）", "余额不足时的差额说明"]
     required_actions: ["点击解锁（**一次点击即解锁**，无二次确认）", "余额不足时进入充值"]
   - id: "processing_state"
     purpose: "请求进行中的反馈（**唯一的防重复扣费手段**，因为没有二次确认）"
@@ -117,7 +121,7 @@ page_structure:
 states:
   - id: "initial"
     trigger: "卡片打开"
-    required_behavior: ["展示 priceCoin 与 coinBalance", "余额 ≥ priceCoin 时解锁按钮可用", "余额不足时解锁按钮改为充值引导"]
+    required_behavior: ["展示 priceCoin 与 coinBalance", "价格行按 `coin_unlock_option` 的三态文案展示（会员看「会员价 X · 原价 Y」、非会员看「单集 X · 会员价 Y」、无会员价信息退回原文案）", "余额 ≥ priceCoin 时解锁按钮可用", "余额不足时解锁按钮改为充值引导"]
   - id: "vip_plan_loading"
     trigger: "需要展示 VIP 选项但套餐未加载"
     required_behavior: ["vipPlan 随播放凭证一起返回，**不存在**「VIP 单独在途」的中间态；无此状态"]
@@ -183,11 +187,13 @@ navigation:
 
 acceptance_criteria:
   - "免费集不会出现本卡片（凭证直接 canPlay = true）"
-  - "卡片展示的金币价与 Drama.episodePriceCoin 一致，且客户端无法篡改"
+  - "卡片展示的金币价与**服务端下发的 `priceCoin`（当前用户实付价）**一致，且客户端无法篡改；
+      非会员时它等于 `Drama.episodePriceCoin`，会员时它是 `floor(episodePriceCoin × vipDiscount / 10)` 折后价"
   - "余额不足时点击解锁不会产生任何扣费，余额不变"
   - "解锁成功后余额减少量等于 coinCost，且能立即继续播放"
   - "快速连点解锁只产生一次扣费（不得依赖客户端防抖作为唯一防线）"
-  - "会员期内点击带锁集时不会出现本卡片（服务端直接放行）"
+  - "会员期内点击带锁集：该剧 `vipDiscount = 0`（折后价为 0）→ 服务端直接放行、不出现本卡片；
+      折后价 > 0 → 出现本卡片，且 `priceCoin` 是**折后价**、价格行展示「会员价 X 金币 · 原价 Y 金币」"
   - "vipPlan 为 null 时卡片不出现会员行与「开通会员」按钮"
   - "支付流程结束后 vipExpireAt 正确展示，且紧接着获取凭证能播放付费集"
   - "卡片可见高度 ≤ 66% 屏幕高；超出部分在**卡片内滚动**，滚到底后底部动作（开通会员 / 金币动作）仍可点"

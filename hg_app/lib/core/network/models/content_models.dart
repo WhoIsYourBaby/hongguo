@@ -184,6 +184,7 @@ class DramaDetail {
     this.totalEpisodes = 0,
     this.freeEpisodeCount = 0,
     this.episodePriceCoin = 0,
+    this.vipPriceCoin,
     this.finishStatus,
     this.playCount = 0,
     this.favoriteCount = 0,
@@ -205,7 +206,14 @@ class DramaDetail {
   final int freeEpisodeCount;
 
   /// 整剧统一的单集售价（**金币**，不是分）。不要与 `amountCents` 混。
+  ///
+  /// ⚠️ 这是**原价**：会员实付看 [vipPriceCoin]（服务端按 `vipDiscount` 算好下发）。
   final int episodePriceCoin;
+
+  /// 会员折后单价（**金币，服务端已取整**）；老服务端不返回 → `null`。
+  ///
+  /// ⚠️ 客户端**不自己乘折扣** —— 价格一律以服务端下发为准。
+  final int? vipPriceCoin;
   final FinishStatus? finishStatus;
   final int playCount;
 

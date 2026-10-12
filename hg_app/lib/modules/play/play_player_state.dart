@@ -36,6 +36,11 @@ class PlayPlayerState {
   final freeEpisodeCount = 0.obs;
   final episodePriceCoin = 0.obs;
 
+  /// 会员折后单价（**金币，服务端已取整**，来自 c03 详情，与 [episodePriceCoin] 同源）。
+  ///
+  /// ⚠️ 客户端不自己乘折扣；老服务端不返回 → `null`，说明行退回只显示原价。
+  final RxnInt vipPriceCoin = RxnInt();
+
   /// 播放事实（引擎快照）。
   ///
   /// ⚠️ 里面**既有每集事实**（进度 / 时长 / 播放中 / 缓冲 / 完播 / 错误），

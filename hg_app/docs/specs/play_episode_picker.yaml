@@ -57,7 +57,15 @@ data_model:
     - name: "episodes[].isFree"
       note: "**仅用于说明性文案**，播放入口判据仍是 canPlay"
     - name: "episodes[].canPlay"
-      note: "决定是否显示锁标记；true 表示当前用户可播（免费 / 会员 / 已解锁）"
+      note: "决定是否显示锁标记；true 表示当前用户可播（免费 / 会员折后价为 0 / 已解锁）"
+    - name: "episodePriceCoin"
+      note: "单集**原价**（金币，来自 c03 详情），仅用于说明行"
+    - name: "vipPriceCoin"
+      note: >
+        会员折后单价（**金币，服务端已按 `vipDiscount` 向下取整**，与 `episodePriceCoin` 同源）。
+        ⚠️ 客户端**不自己乘折扣**；老服务端不返回 → `null`，说明行退回只显示原价。
+    - name: "freeEpisodeCount"
+      note: "免费试看集数，仅用于说明行"
   mutations:
     - "GET /api/user/content/dramas/:id（面板自行加载时）"
     - "解锁成功后需要刷新本集的可播状态（重新拉详情或就地更新 canPlay）"
@@ -66,7 +74,7 @@ page_structure:
   - id: "sheet_header"
     purpose: "上下文与批量信息"
     visibility: "始终"
-    required_content: ["标题：选集", "共 N 集（N 为数组长度）", "免费试看前 M 集与单集价格（来自剧详情）"]
+    required_content: ["标题：选集", "共 N 集（N 为数组长度）", "免费试看前 M 集与单集价格（来自剧详情）", "⚠️ 会员价更便宜时在说明行追加「· 会员 K 金币」（`vipPriceCoin` 由服务端下发；缺失或 ≥ 原价时不追加，客户端不算价）"]
     required_actions: ["关闭面板"]
   - id: "order_toggle"
     purpose: "正序 / 倒序"

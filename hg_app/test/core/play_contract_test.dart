@@ -104,6 +104,55 @@ void main() {
       final c = EpisodeCredential.fromJson({...json, 'paywall': paywall});
       expect(c.paywall!.canAfford, isTrue);
     });
+
+    test('⚠️ paywall 解出会员价字段（老响应缺字段时为 null，不报错）', () {
+      // 会员：`priceCoin` 是**实付价**（折后 13），原价 15 另给
+      final withMember = Paywall.fromJson({
+        'dramaId': 4485,
+        'dramaTitle': '你好少年',
+        'priceCoin': 13,
+        'originalPriceCoin': 15,
+        'vipPriceCoin': 13,
+        'vipDiscount': 9,
+        'coinBalance': 100,
+        'vipPlan': null,
+      });
+      expect(withMember.priceCoin, 13);
+      expect(withMember.originalPriceCoin, 15);
+      expect(withMember.vipPriceCoin, 13);
+      expect(withMember.vipDiscount, 9);
+      // 会员已享优惠：实付 < 原价 → 展示「原价 Y」对比；不再给「会员价」引导
+      expect(withMember.hasMemberDiscount, isTrue);
+      expect(withMember.memberPriceHint, isNull);
+
+      // 非会员：实付 = 原价，`vipPriceCoin` 更便宜 → 会员价引导
+      final nonMember = Paywall.fromJson({
+        'dramaId': 4485,
+        'dramaTitle': '你好少年',
+        'priceCoin': 15,
+        'originalPriceCoin': 15,
+        'vipPriceCoin': 13,
+        'vipDiscount': 9,
+        'coinBalance': 100,
+        'vipPlan': null,
+      });
+      expect(nonMember.hasMemberDiscount, isFalse);
+      expect(nonMember.memberPriceHint, 13);
+
+      // ⚠️ 老服务端不返回会员价字段 → 全部为 null，不抛异常
+      final legacy = Paywall.fromJson({
+        'dramaId': 4485,
+        'dramaTitle': '你好少年',
+        'priceCoin': 15,
+        'coinBalance': 100,
+        'vipPlan': null,
+      });
+      expect(legacy.originalPriceCoin, isNull);
+      expect(legacy.vipPriceCoin, isNull);
+      expect(legacy.vipDiscount, isNull);
+      expect(legacy.hasMemberDiscount, isFalse);
+      expect(legacy.memberPriceHint, isNull);
+    });
   });
 
   group('观看历史（游标分页 {list,nextCursor,hasMore}）', () {

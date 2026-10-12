@@ -1030,6 +1030,8 @@ class PlayPlayerLogic extends GetxController {
       state.dramaTitle.value = detail.title;
       state.freeEpisodeCount.value = detail.freeEpisodeCount;
       state.episodePriceCoin.value = detail.episodePriceCoin;
+      // 会员折后价与 `episodePriceCoin` **同源**（同一个 c03 详情响应）；老服务端为 null
+      state.vipPriceCoin.value = detail.vipPriceCoin;
       // ⚠️ 集数一律以数组长度为准（`totalEpisodes` 可能更大，绝不补空位）
       state.episodes.assignAll(detail.episodes);
       // 收藏是**剧维度**的初值：三态 `isFavorite`（null = 未登录/未知）+ 整剧收藏数

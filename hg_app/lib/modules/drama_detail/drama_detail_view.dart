@@ -696,7 +696,12 @@ class _CommerceBlock extends StatelessWidget {
               child: _CommerceCell(
                 label: '单集解锁',
                 value: '${detail.episodePriceCoin}',
-                suffix: ' 金币',
+                // ⚠️ `vipPriceCoin` 是服务端算好的会员折后价（**不自己乘折扣**）；
+                //    老服务端不返回 → `null`，退回只显示原价。
+                suffix: detail.vipPriceCoin != null &&
+                        detail.vipPriceCoin! < detail.episodePriceCoin
+                    ? ' 金币 · 会员 ${detail.vipPriceCoin} 金币'
+                    : ' 金币',
               ),
             ),
           ],
