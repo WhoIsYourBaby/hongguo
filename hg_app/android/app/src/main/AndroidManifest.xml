@@ -6,7 +6,7 @@
          重复声明无害，合并时按 `android:name` 去重（三种构建类型均已实测）。 -->
     <uses-permission android:name="android.permission.INTERNET"/>
     <application
-        android:label="hg_app"
+        android:label="黄瓜短剧"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <activity

@@ -1,6 +1,6 @@
 {
-    "name": "hg_app",
-    "short_name": "hg_app",
+    "name": "黄瓜短剧",
+    "short_name": "黄瓜短剧",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#0175C2",
