@@ -1,4 +1,4 @@
-package com.example.hg_app
+package com.huangguaapp.ai
 
 import io.flutter.embedding.android.FlutterActivity
 

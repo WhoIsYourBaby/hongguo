@@ -6,7 +6,7 @@ plugins {
 }
 
 android {
-    namespace = "com.example.hg_app"
+    namespace = "com.huangguaapp.ai"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
 
@@ -20,8 +20,10 @@ android {
     }
 
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        applicationId = "com.example.hg_app"
+        // 正式包名（2026-10-12 起，替换模板占位 com.example.hg_app）。
+        // ⚠️ 改它等于换一个 App：已装旧包不会被覆盖升级，安装后会并存两个图标；
+        // 上传过应用市场/后台登记的包名也不可再改（Android 以此为主键）。
+        applicationId = "com.huangguaapp.ai"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
