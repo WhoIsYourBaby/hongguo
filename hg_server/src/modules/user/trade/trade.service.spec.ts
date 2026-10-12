@@ -858,6 +858,63 @@ describe('UserTradeService · unlock', () => {
     expect(store.ledger).toHaveLength(1);
   });
 
+  it('⚠️ 会员按折后价扣费：15 金币 × 9 折 = 13（13.5 截断）', async () => {
+    const store = emptyStore();
+    seed(store);
+    store.users.get(1)!.vipExpireAt = new Date(Date.now() + 86_400_000);
+    store.accounts.get(1)!.balance = 100;
+    store.episodes.get(11)!.drama.episodePriceCoin = 15;
+    store.episodes.get(11)!.drama.vipDiscount = 9;
+
+    const res = await makeService(store).unlock(1, unlockDto(11));
+
+    expect(res).toEqual({ unlocked: true, coinCost: 13, balance: 87 });
+    // 折后价是**快照**写进解锁记录与流水（会员产生 unlock 的唯一合法路径）
+    expect(store.unlocks.get('1:11')).toMatchObject({ dramaId: 4485, coinCost: 13 });
+    expect(store.ledger[0]).toMatchObject({ change: -13, balanceAfter: 87, type: 'UNLOCK' });
+  });
+
+  it('⚠️ 会员 + 0 折 → 21004，一分钱不扣、不写解锁记录', async () => {
+    const store = emptyStore();
+    seed(store);
+    store.users.get(1)!.vipExpireAt = new Date(Date.now() + 86_400_000);
+    store.accounts.get(1)!.balance = 100;
+    store.episodes.get(11)!.drama.episodePriceCoin = 15;
+    store.episodes.get(11)!.drama.vipDiscount = 0;
+
+    await expectBiz(makeService(store).unlock(1, unlockDto(11)), EC.UNLOCK_BY_VIP);
+
+    expect(store.accounts.get(1)!.balance).toBe(100);
+    expect(store.unlocks.size).toBe(0);
+  });
+
+  it('⚠️ 会员 + 折后不足 1 金币（8 × 1 折 = 0）→ 21004（等同于免费）', async () => {
+    const store = emptyStore();
+    seed(store);
+    store.users.get(1)!.vipExpireAt = new Date(Date.now() + 86_400_000);
+    store.episodes.get(11)!.drama.vipDiscount = 1;
+
+    await expectBiz(makeService(store).unlock(1, unlockDto(11)), EC.UNLOCK_BY_VIP);
+
+    expect(store.accounts.get(1)!.balance).toBe(600);
+    expect(store.unlocks.size).toBe(0);
+  });
+
+  it('⚠️ 会员买过的集再调 unlock → 幂等返回（不再 21004）', async () => {
+    const store = emptyStore();
+    seed(store);
+    store.users.get(1)!.vipExpireAt = new Date(Date.now() + 86_400_000);
+    store.accounts.get(1)!.balance = 87;
+    store.episodes.get(11)!.drama.episodePriceCoin = 15;
+    store.episodes.get(11)!.drama.vipDiscount = 9;
+    store.unlocks.set('1:11', { userId: 1, dramaId: 4485, episodeId: 11, coinCost: 13 });
+
+    const res = await makeService(store).unlock(1, unlockDto(11));
+
+    expect(res).toEqual({ unlocked: true, coinCost: 0, balance: 87 });
+    expect(store.accounts.get(1)!.balance).toBe(87);
+  });
+
   it('⚠️ 余额不足 → 21001，且**余额一分不变**（原子性）', async () => {
     const store = emptyStore();
     seed(store);

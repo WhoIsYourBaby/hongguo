@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { randomInt } from 'node:crypto';
 
-import { canPlay, isVip } from '../../../common/access/can-play.js';
+import { canPlay, coinPriceForUser, isVip } from '../../../common/access/can-play.js';
 import { EC } from '../../../common/constants/error-code.js';
 import {
   pageResult,
@@ -456,9 +456,10 @@ export class UserTradeService {
    *
    * 1. **剧集级 + 剧级双层状态 + 切片就绪** → 不满足一律 `21005`
    *    （只校验剧集级会导致「用户为已下架的剧付费」—— 资损 + 客诉）
-   * 2. **已经能播的三种情况都不扣钱**：免费集 → `21003`；会员 → `21004`；
-   *    已解锁过 → **幂等返回** `{unlocked:true, coinCost:0}`
-   * 3. 价格只取服务端 `drama.episodePriceCoin`（**绝不接受客户端传价**）
+   * 2. **已经能播的都不扣钱**（判定顺序：已解锁过 → 幂等返回；免费集 → `21003`；
+   *    **会员且折后价为 0** → `21004`）
+   * 3. 价格只取服务端：**非会员 `drama.episodePriceCoin`；会员
+   *    `floor(episodePriceCoin × vipDiscount / 10)`**（绝不接受客户端传价）
    * 4. 一个事务里：条件扣款（`balance >= price`）→ 写流水 → 写解锁记录
    *
    * > ⚠️ 契约 5.5 把「已能播」放在第 1 步、状态校验放第 2 步；这里**对调**了。
@@ -499,21 +500,29 @@ export class UserTradeService {
       select: { id: true },
     });
     const unlockedIds = new Set<number>(existingUnlock ? [episode.id] : []);
-    // ⚠️ 闸门要剧级定价（会员折扣）；本处的价格来源仍是原价，未改扣费口径
+    // ⚠️ 闸门要剧级定价（会员折扣）；扣费价按当前用户身份在下面算
     const pricing = episode.drama;
+    const member = isVip(user);
 
     if (canPlay(user, episode, unlockedIds, pricing)) {
+      // ⚠️ **顺序**：先「买过」再「免费集」再「会员免费」。
+      //    会员折后价买过的集，canPlay 同样为 true —— 若把 isVip 判在前面会把它
+      //    误报成 21004「您是会员，可直接观看」，用户会以为没扣费。
+      if (existingUnlock) {
+        // 已解锁过：**幂等返回**（不重复扣费、不重复写流水）
+        const account = await this.getCoinAccount(userId);
+        return { unlocked: true, coinCost: 0, balance: account.balance };
+      }
       if (episode.isFree) throw new BizException(EC.UNLOCK_FREE_EPISODE);
-      if (isVip(user)) throw new BizException(EC.UNLOCK_BY_VIP);
-      // 已解锁过：**幂等返回**（不重复扣费、不重复写流水）
-      const account = await this.getCoinAccount(userId);
-      return { unlocked: true, coinCost: 0, balance: account.balance };
+      // 走到这里只剩「会员 + 折后价为 0（含折后不足 1 金币）」一种情况
+      throw new BizException(EC.UNLOCK_BY_VIP);
     }
 
-    // ── ③ 价格以服务端为准 ──
-    const price = episode.drama.episodePriceCoin;
+    // ── ③ 价格以服务端为准：非会员 = 原价，会员 = 折后价（向下取整）──
+    const price = coinPriceForUser(pricing, member);
     if (price <= 0) {
-      // 0 价付费集会让条件扣款「零成本通过」，属于配置异常
+      // 会员折后价为 0 的情况已在上面返回；走到这里只可能是**非会员**的
+      // `episodePriceCoin <= 0`（配置异常，提交审核时已由 `20405` 拦过一道）
       throw new BizException(EC.ORDER_AMOUNT_INVALID);
     }
 
