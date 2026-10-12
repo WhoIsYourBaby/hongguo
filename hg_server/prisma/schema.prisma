@@ -251,6 +251,12 @@ model Drama {
   freeEpisodeCount Int          @default(2) @map("free_episode_count")
   /// 整剧统一的单集售价（金币）；上线后锁定
   episodePriceCoin Int          @map("episode_price_coin")
+  /// 会员折扣（折）：`0` = 会员免费，`10` = 会员全额付费。
+  ///
+  /// 会员实付单价 = `floor(episodePriceCoin * vipDiscount / 10)` —— 金币不接受小数，
+  /// **向下取整**（15 × 9 折 = 13.5 → 13）；算出 0 即「会员免费」。
+  /// 与定价同属「钱组」：`publishedAt` 非空后永久锁定（`20411`）。
+  vipDiscount      Int          @default(0) @map("vip_discount")
   totalEpisodes    Int          @default(0) @map("total_episodes")
   likeCount        Int          @default(0) @map("like_count")
   favoriteCount    Int          @default(0) @map("favorite_count")
