@@ -1,7 +1,10 @@
 /// 路由名常量（GetX）。
 ///
 /// 与 `hg_app/docs/specs/` 的页面一一对应，命名规则：`/模块/页面`。
-/// B0 只登记「主壳 + 启动页 + 登录 + 注册 + 设置」，其余页在对应批次加入。
+/// B0 只登记「主壳 + 启动页 + 登录 + 注册」，其余页在对应批次加入。
+///
+/// ⚠️ 原「设置」页已**整页并入个人中心**（2026-10-12，见 `modules/profile/profile_view.dart`），
+/// 这里**不再有** `/settings` —— 别再把它加回来。
 class AppRoutes {
   const AppRoutes._();
 
@@ -13,7 +16,6 @@ class AppRoutes {
 
   static const login = '/login';
   static const register = '/register';
-  static const settings = '/settings';
 
   // ── B1（已登记）──
   /// 剧详情（`specs/content_drama_detail.yaml`）。

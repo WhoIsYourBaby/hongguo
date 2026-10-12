@@ -12,8 +12,6 @@ import '../../modules/play/play_history_logic.dart';
 import '../../modules/play/play_history_view.dart';
 import '../../modules/play/play_player_logic.dart';
 import '../../modules/play/play_player_view.dart';
-import '../../modules/settings/settings_logic.dart';
-import '../../modules/settings/settings_view.dart';
 import '../../modules/shell/shell_view.dart';
 import '../../modules/splash/splash_logic.dart';
 import '../../modules/splash/splash_view.dart';
@@ -107,15 +105,6 @@ class AppPages {
         Get.lazyPut<RegisterLogic>(
           () =>
               RegisterLogic(Get.find<AuthApi>(), Get.find<SessionController>()),
-        );
-      }),
-    ),
-    GetPage(
-      name: AppRoutes.settings,
-      page: () => const PageTagFrame(child: SettingsView()),
-      binding: BindingsBuilder(() {
-        Get.lazyPut<SettingsLogic>(
-          () => SettingsLogic(Get.find<SessionController>()),
         );
       }),
     ),

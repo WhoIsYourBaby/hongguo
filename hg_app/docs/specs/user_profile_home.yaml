@@ -22,6 +22,8 @@ redesign_principle:
     - "isVip 由服务端派生字段决定，客户端不得用 vipExpireAt 自行判断"
     - "金币余额、收藏数、历史数均来自服务端，不做本地推算"
     - "退出登录只清本地状态（服务端登出为空实现）"
+    - "**原「设置」页已整页并入本页**（2026-10-12）：退出登录、登录/注册引导、清除缓存、关于与版本号、用户协议与隐私政策全部在本页，`/settings` 路由与 `lib/modules/settings/` 已删除，**不再有独立的设置页**"
+    - "清除缓存只清可再生的本地数据，**不得清除登录凭证**"
   allowed:
     - "卡片分区方式、入口排布、图标与留白、会员卡样式"
 
@@ -29,7 +31,8 @@ user_goal:
   primary: "查看自己的会员/金币状态并进入内容资产"
   secondary:
     - "修改昵称"
-    - "进入意见反馈与设置"
+    - "进入意见反馈"
+    - "清除缓存 / 查看版本与协议（原设置页通用项）"
     - "退出登录"
 
 entry_and_context:
@@ -86,10 +89,10 @@ page_structure:
     required_content: ["当前会员状态", "到期时间或「开通会员」文案"]
     required_actions: ["进入 VIP 套餐页"]
   - id: "menu_list"
-    purpose: "次级功能入口"
+    purpose: "次级功能入口（含原设置页的通用项）"
     visibility: "始终（未登录时部分置灰）"
-    required_content: ["我的订单", "意见反馈", "设置"]
-    required_actions: ["进入对应页面"]
+    required_content: ["我的订单", "意见反馈", "清除缓存", "关于与版本号（版本号）", "用户协议与隐私政策"]
+    required_actions: ["进入对应页面", "清缓存", "查看版本与协议"]
   - id: "guest_prompt"
     purpose: "未登录态的引导"
     visibility: "未登录"
@@ -121,6 +124,12 @@ states:
   - id: "logging_out"
     trigger: "点击退出登录"
     required_behavior: ["二次确认", "确认后清本地 token 与用户态并切到 guest 态"]
+  - id: "clearing_cache"
+    trigger: "点击清除缓存"
+    required_behavior: ["只清理可再生的本地缓存（图片缓存/接口缓存）", "**不得清除登录凭证**（清完仍是登录态）", "完成后展示提示"]
+  - id: "about"
+    trigger: "点击关于与版本号"
+    required_behavior: ["展示本机应用名与版本号（不请求后端）", "页面同时有「用户协议与隐私政策」的静态声明入口"]
 
 interactions:
   - trigger: "下拉刷新"
@@ -147,6 +156,18 @@ interactions:
     preconditions: ["已登录"]
     behavior: "调用登出接口（忽略结果）并清空本地凭证"
     feedback: "跳转/切换到 guest 态"
+  - trigger: "清除缓存"
+    preconditions: []
+    behavior: "清理可再生缓存，保留登录态与观看进度（进度在服务端）"
+    feedback: "提示清理完成（不影响登录状态）"
+  - trigger: "查看关于与版本号"
+    preconditions: []
+    behavior: "只读本机安装包版本号，不请求后端"
+    feedback: "弹层展示应用名与版本号"
+  - trigger: "查看用户协议与隐私政策"
+    preconditions: []
+    behavior: "本期无独立页面与后端接口 → 弹层承载静态声明"
+    feedback: "弹层打开"
 
 navigation:
   - action: "进入收藏"
@@ -165,8 +186,8 @@ navigation:
     destination: "我的订单"
     arguments: []
     return_value: "无"
-  - action: "进入设置/反馈"
-    destination: "设置页 / 意见反馈页"
+  - action: "进入意见反馈"
+    destination: "意见反馈页"
     arguments: []
     return_value: "无"
   - action: "未登录点击登录"
@@ -182,6 +203,9 @@ acceptance_criteria:
   - "token 失效返回 20003 时页面切到 guest 态且不再显示旧账号数据"
   - "网络错误时页面保留骨架并提示重试，不误显示为未登录"
   - "退出登录后再调用 profile 接口返回 20003"
+  - "清除缓存不导致登录态丢失（清完仍是登录态）"
+  - "页面如实展示本机版本号，并出现协议入口；两者都不请求后端"
+  - "页面不出现「注销账号」「修改头像」「找回密码」等本期不存在的功能入口"
 
 assumptions:
   - "「我的」Tab 允许未登录进入（与匿名可浏览策略一致）"

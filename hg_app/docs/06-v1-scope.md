@@ -27,7 +27,7 @@
 | | 金币钱包 | [trade_coin_wallet](specs/trade_coin_wallet.yaml) | c07 | ❌ 未实现 |
 | | 我的订单 | [trade_order_list](specs/trade_order_list.yaml) | c07 | ❌ 未实现 |
 | | 意见反馈 | [account_feedback](specs/account_feedback.yaml) | c02 + s01（sts ✅） | 🟡 图片上传可用，提交缺接口 |
-| | 设置 | [account_settings](specs/account_settings.yaml) | c01（登出空实现） | ✅ 可用 |
+| | 设置 | [account_settings](specs/account_settings.yaml) | c01（登出空实现） | ✅ 可用 · **2026-10-12 整页并入「我的」**（`/settings` 已删） |
 | **播放（全屏覆盖）** | 播放页 | [play_player](specs/play_player.yaml) | c05 | ❌ 未实现 |
 | | 选集面板 | [play_episode_picker](specs/play_episode_picker.yaml) | c03 + c05 | ❌ 未实现 |
 | **付费（覆盖层）** | 付费墙 + 解锁确认 | [play_paywall_sheet](specs/play_paywall_sheet.yaml) | c05 + c07 | ❌ 未实现 |

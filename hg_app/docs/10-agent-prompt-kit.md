@@ -271,7 +271,8 @@ S0-5 的验收口径：**7 项按实测值落地**（第 5/6 项只建刻度常�
     hg_app/docs/08-design-audit.md 第四、五节
 四、分层与选型
     hg_app/docs/05-app-tech-decisions.md（GetX + logic/view/state）
-    lib/modules/auth/**、lib/modules/settings/** —— 已落地写法参照
+    lib/modules/auth/**、lib/modules/profile/** —— 已落地写法参照
+    （⚠️ 2026-10-12：原 lib/modules/settings/** 已整页并入 profile/**，目录已删）
 
 【⚠️ 陷阱：brand-spec.md 不可全信】
 它是「归纳描述」，与实测稿子有冲突：
@@ -302,7 +303,10 @@ S0-5 的验收口径：**7 项按实测值落地**（第 5/6 项只建刻度常�
    - **B0 已落地的 4 页**（`app_splash` / `user_login` / `user_register` / `account_settings`）：
      `logic` 已按契约写好 → **只改 `view`**，不要重写 logic。
      ⚠️ 精确说：只有 `auth/login`、`auth/register` 是 **logic + state 三件套齐全**；
-     `splash/`、`settings/` **没有 state 层**，照旧即可，不必补。
+     `splash/` **没有 state 层**，照旧即可，不必补。
+     ⚠️ 2026-10-12：`account_settings` **已整页并入个人中心**（`/settings` 与
+     `lib/modules/settings/` 都已删除）—— 改「清缓存 / 关于与版本号 / 协议 / 退出登录」
+     去 `lib/modules/profile/`，别再找 `settings/`。
    - **B1–B4 的页面**（剧场/榜单/剧详情/推荐流/播放/付费/…）：
      `logic`/`state` **大多尚不存在，必须新建**。按 `docs/05` 的硬约束，
      **所有网络调用只能出现在 `*_logic.dart`，view 不发请求**。

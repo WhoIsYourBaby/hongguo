@@ -20,11 +20,24 @@ import 'profile_routes.dart';
 /// 视觉按 `design/od/user_profile_home.html`，数据接真实 c02（`AccountApi`，S2-2 已交付）。
 ///
 /// ## 结构（照稿子，从上到下）
-/// 顶栏（`{应用名} · 我的` + 设置入口）→ 骨架 / 账号头（预设头像 + 昵称 + 会员标 +
+/// 顶栏（`{应用名} · 我的`）→ 骨架 / 账号头（预设头像 + 昵称 + 会员标 +
 /// 账号 ID / 会员到期）→ 资产条（金币 / 收藏 / 历史，三个都是**服务端派生统计**）
 /// → 会员卡（状态 + 到期日 + 开通/续费）→ 未登录引导 → 网络错误态（重试）
-/// → 功能列表（我的订单 / 意见反馈 / 设置）→ 退出登录（酒红描边）
-/// → 昵称编辑弹层 → 退出二次确认。
+/// → 功能列表（我的订单 / 意见反馈）→ 通用（清除缓存 / 关于与版本号 /
+/// 用户协议与隐私政策）→ 退出登录（酒红描边）→ 昵称编辑弹层 → 退出二次确认。
+///
+/// ## ⚠️ 原「设置」页已**整页并入本页**（2026-10-12）
+/// `lib/modules/settings/`（`SettingsView` / `SettingsLogic`）与 `/settings` 路由都已删除，
+/// 设置页的**全部功能**搬到这里，一处不落：
+/// - **账号区**（预设头像 + 昵称 + 账号 + 退出登录）→ 本页 [_IdentityCard]（昵称 / 账号 ID）
+///   + [_LogoutButton] + [_ProfileViewState._confirmLogout]（二次确认同样说明「只清本机凭证」）
+/// - **未登录区**（登录 / 注册 + 匿名说明）→ 本页 [_GuestPane]
+/// - **通用区**（意见反馈 / 清除缓存 / 关于与版本号 / 用户协议与隐私政策）→
+///   意见反馈留在 [_MenuCard]，其余三项进 [_GeneralCard]，弹层文案照搬设置页（[_showAbout] /
+///   [_showLegal]），清缓存走 [ProfileLogic.clearCache]（只清可再生数据、不动凭证）
+/// - 因此本页**不再有任何「设置」入口**：顶栏的设置按钮与列表里的「设置」行都已移除。
+///   设置页自己的「账号」行展示的是 `username`（登录名），本页照规格 `account_header`
+///   的「`username` 或账号 ID」口径继续只展示**账号 ID**，不重复一行登录名。
 ///
 /// ## 与规格 / 稿子的四处**明确取舍**（都已上报，不自行静默处理）
 /// 1. **没有返回键**：本页是 shell 的 `IndexedStack` Tab 子视图（D2），不是路由；
@@ -139,9 +152,7 @@ class _ProfileViewState extends State<ProfileView> {
 
         return Column(
           children: [
-            _ProfileAppBar(
-              onSettings: () => Get.toNamed(AppRoutes.settings),
-            ),
+            const _ProfileAppBar(),
             Expanded(
               child: loggedIn
                   ? RefreshIndicator(
@@ -163,12 +174,18 @@ class _ProfileViewState extends State<ProfileView> {
                         onFeedback: _openFeedback,
                         onFavorites: _openFavorites,
                         onLogout: _confirmLogout,
+                        onClearCache: _clearCache,
+                        onOpenAbout: _showAbout,
+                        onOpenLegal: _showLegal,
                       ),
                     )
                   : _GuestPane(
                       onLogin: _openLogin,
                       onRegister: () => Get.toNamed(AppRoutes.register),
                       onFeedback: _openFeedback,
+                      onClearCache: _clearCache,
+                      onOpenAbout: _showAbout,
+                      onOpenLegal: _showLegal,
                     ),
             ),
           ],
@@ -258,6 +275,109 @@ class _ProfileViewState extends State<ProfileView> {
     );
     if (confirmed == true) await _logic.logout();
   }
+
+  // ────────────────────────── 通用（原「设置」页并入） ──────────────────────────
+
+  /// 「清除缓存」：只清**可再生**数据，**绝不清凭证** —— 逻辑在 [ProfileLogic.clearCache]
+  /// （原 `SettingsLogic.clearCache` 原样搬过来，含「不影响登录状态」的文案）。
+  Future<void> _clearCache() => _logic.clearCache();
+
+  /// `states.about`（原设置页「关于与版本号」）：只展示应用名与版本号，**不请求后端**。
+  Future<void> _showAbout() {
+    return Get.dialog<void>(
+      AlertDialog(
+        key: const Key('profile-about-dialog'),
+        backgroundColor: YemeiColors.raised,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.all(Radius.circular(YemeiRadius.large)),
+        ),
+        title: Column(
+          children: [
+            Text(
+              AppConfig.appName,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                fontFamily: YemeiTypography.displayFamily,
+                fontFamilyFallback: YemeiTypography.displayFallback,
+                fontSize: 24,
+                letterSpacing: 24 * 0.22,
+                color: YemeiColors.text,
+              ),
+            ),
+            const SizedBox(height: YemeiSpacing.xs),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                const Text('版本 ', style: _dialogCopyStyle),
+                Text(
+                  AppConfig.appVersion,
+                  key: const Key('profile-about-version'),
+                  style: YemeiTypography.monoOf(
+                    fontSize: 13,
+                    color: YemeiColors.muted,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: YemeiSpacing.xs),
+            Container(
+              padding: const EdgeInsets.symmetric(
+                horizontal: YemeiSpacing.xs,
+                vertical: YemeiSpacing.hair,
+              ),
+              decoration: const BoxDecoration(
+                color: YemeiColors.accentSoft,
+                borderRadius: BorderRadius.all(
+                  Radius.circular(YemeiRadius.badge),
+                ),
+              ),
+              child: const Text(
+                '已是最新版本',
+                style: TextStyle(color: YemeiColors.text, fontSize: 11, height: 1.5),
+              ),
+            ),
+          ],
+        ),
+        content: const Text(
+          '版本号取自本机安装包，本页不请求服务端；本期没有配置下发接口，因此不做版本检查。',
+          style: _dialogCopyStyle,
+        ),
+        actions: [
+          TextButton(
+            key: const Key('profile-about-close'),
+            onPressed: Get.back,
+            child: const Text('关闭'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 协议入口（原设置页「用户协议与隐私政策」）：本期没有独立页面，也没有对应后端接口
+  /// → 用弹层承载静态声明（规格 assumptions）。
+  Future<void> _showLegal() {
+    return Get.dialog<void>(
+      AlertDialog(
+        key: const Key('profile-legal-dialog'),
+        backgroundColor: YemeiColors.raised,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.all(Radius.circular(YemeiRadius.large)),
+        ),
+        title: const Text('用户协议与隐私政策', style: _dialogTitleStyle),
+        content: const Text(
+          '本期没有独立的协议页面，也没有对应的后端接口，这里只做静态声明。',
+          style: _dialogCopyStyle,
+        ),
+        actions: [
+          TextButton(
+            key: const Key('profile-legal-close'),
+            onPressed: Get.back,
+            child: const Text('关闭'),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 // ══════════════════════════════════════════════════════════════════════════
@@ -267,10 +387,10 @@ class _ProfileViewState extends State<ProfileView> {
 /// 稿子 `.appbar`：`44px | 1fr | 44px`，标题居中（衬线 + 宽字距）。
 ///
 /// 左槽位是空的（稿子 `.appbar-slot`）—— 本页没有返回键（原因见类注释）。
+/// 右槽位原本是「设置」入口：**设置页已整页并入本页（2026-10-12）**，按钮随之移除；
+/// 两侧各留一个 44×44 占位，标题才仍然居中（稿子的三栏网格不变）。
 class _ProfileAppBar extends StatelessWidget {
-  const _ProfileAppBar({required this.onSettings});
-
-  final VoidCallback onSettings;
+  const _ProfileAppBar();
 
   @override
   Widget build(BuildContext context) {
@@ -299,18 +419,7 @@ class _ProfileAppBar extends StatelessWidget {
               ),
             ),
           ),
-          SizedBox(
-            width: 44,
-            height: 44,
-            child: IconButton(
-              key: const Key('profile-appbar-settings'),
-              onPressed: onSettings,
-              tooltip: '设置',
-              iconSize: 22,
-              color: YemeiColors.silver,
-              icon: const Icon(Icons.settings_outlined),
-            ),
-          ),
+          const SizedBox(width: 44, height: 44),
         ],
       ),
     );
@@ -335,6 +444,9 @@ class _LoggedInPane extends StatelessWidget {
     required this.onFeedback,
     required this.onFavorites,
     required this.onLogout,
+    required this.onClearCache,
+    required this.onOpenAbout,
+    required this.onOpenLegal,
   });
 
   final UserProfile? profile;
@@ -349,6 +461,9 @@ class _LoggedInPane extends StatelessWidget {
   final VoidCallback onFeedback;
   final VoidCallback onFavorites;
   final VoidCallback onLogout;
+  final VoidCallback onClearCache;
+  final VoidCallback onOpenAbout;
+  final VoidCallback onOpenLegal;
 
   @override
   Widget build(BuildContext context) {
@@ -388,7 +503,15 @@ class _LoggedInPane extends StatelessWidget {
           loggedIn: profile != null,
           onOrder: onOrder,
           onFeedback: onFeedback,
-          onSettings: () => Get.toNamed(AppRoutes.settings),
+        ),
+
+        // 原「设置」页通用区搬过来：清缓存 / 关于与版本号 / 用户协议与隐私政策。
+        // ⚠️ **错误态下也在**（规格 `error_network`：保留入口）。
+        const SizedBox(height: YemeiSpacing.compact),
+        _GeneralCard(
+          onClearCache: onClearCache,
+          onOpenAbout: onOpenAbout,
+          onOpenLegal: onOpenLegal,
         ),
 
         if (profile != null) ...[
@@ -911,11 +1034,17 @@ class _GuestPane extends StatelessWidget {
     required this.onLogin,
     required this.onRegister,
     required this.onFeedback,
+    required this.onClearCache,
+    required this.onOpenAbout,
+    required this.onOpenLegal,
   });
 
   final VoidCallback onLogin;
   final VoidCallback onRegister;
   final VoidCallback onFeedback;
+  final VoidCallback onClearCache;
+  final VoidCallback onOpenAbout;
+  final VoidCallback onOpenLegal;
 
   @override
   Widget build(BuildContext context) {
@@ -1006,7 +1135,13 @@ class _GuestPane extends StatelessWidget {
           loggedIn: false,
           onOrder: null,
           onFeedback: onFeedback,
-          onSettings: () => Get.toNamed(AppRoutes.settings),
+        ),
+        // 未登录同样有通用区（规格 `general_section`：visibility 始终）
+        const SizedBox(height: YemeiSpacing.compact),
+        _GeneralCard(
+          onClearCache: onClearCache,
+          onOpenAbout: onOpenAbout,
+          onOpenLegal: onOpenLegal,
         ),
       ],
     );
@@ -1022,13 +1157,11 @@ class _MenuCard extends StatelessWidget {
     required this.loggedIn,
     required this.onOrder,
     required this.onFeedback,
-    required this.onSettings,
   });
 
   final bool loggedIn;
   final VoidCallback? onOrder;
   final VoidCallback onFeedback;
-  final VoidCallback onSettings;
 
   @override
   Widget build(BuildContext context) {
@@ -1055,12 +1188,62 @@ class _MenuCard extends StatelessWidget {
             label: '意见反馈',
             onTap: onFeedback,
           ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 通用区（原「设置」页 `#generalSection` 整块搬过来）：清除缓存 / 关于与版本号 /
+/// 用户协议与隐私政策。
+///
+/// ⚠️ 这里**不画「意见反馈」**——它已经在 [_MenuCard] 里，重复一个入口只会让两处
+/// 行为漂移（原设置页里它与这三项同卡，是因为设置页没有别的列表）。
+/// 卡片外观与 [_MenuCard] 一致（无标题：本页所有卡片都不带标题，照稿子）。
+class _GeneralCard extends StatelessWidget {
+  const _GeneralCard({
+    required this.onClearCache,
+    required this.onOpenAbout,
+    required this.onOpenLegal,
+  });
+
+  final VoidCallback onClearCache;
+  final VoidCallback onOpenAbout;
+  final VoidCallback onOpenLegal;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      key: const Key('profile-general'),
+      padding: const EdgeInsets.symmetric(
+        horizontal: YemeiSpacing.snug,
+        vertical: YemeiSpacing.tight,
+      ),
+      decoration: profileCardDecoration,
+      child: Column(
+        children: [
+          // ⚠️ 不显示缓存占用：`LocalStore` 没有体积口径、`clearCache()` 也不返回释放量
+          //（设置页原样搬过来，规格里该项本就是「可选」）。
+          _MenuRow(
+            rowKey: const Key('profile-general-clear-cache'),
+            icon: Icons.layers_outlined,
+            label: '清除缓存',
+            onTap: onClearCache,
+          ),
           const Divider(height: 1, thickness: 1, color: YemeiColors.line),
           _MenuRow(
-            rowKey: const Key('profile-menu-settings'),
-            icon: Icons.settings_outlined,
-            label: '设置',
-            onTap: onSettings,
+            rowKey: const Key('profile-general-about'),
+            icon: Icons.info_outline,
+            label: '关于与版本号',
+            tail: 'v${AppConfig.appVersion}',
+            onTap: onOpenAbout,
+          ),
+          const Divider(height: 1, thickness: 1, color: YemeiColors.line),
+          _MenuRow(
+            rowKey: const Key('profile-general-legal'),
+            icon: Icons.description_outlined,
+            label: '用户协议与隐私政策',
+            onTap: onOpenLegal,
           ),
         ],
       ),
@@ -1074,12 +1257,16 @@ class _MenuRow extends StatelessWidget {
     required this.icon,
     required this.label,
     required this.onTap,
+    this.tail,
   });
 
   final Key rowKey;
   final IconData icon;
   final String label;
   final VoidCallback? onTap;
+
+  /// 尾部说明（如版本号）。`null` 时不占位。
+  final String? tail;
 
   @override
   Widget build(BuildContext context) {
@@ -1109,6 +1296,13 @@ class _MenuRow extends StatelessWidget {
                 ),
               ),
             ),
+            if (tail != null) ...[
+              Text(
+                tail!,
+                style: const TextStyle(color: YemeiColors.muted, fontSize: 12),
+              ),
+              const SizedBox(width: YemeiSpacing.xs),
+            ],
             _Chevron(opacity: enabled ? 0.75 : 0.35),
           ],
         ),

@@ -5,12 +5,15 @@
 // ③ `avatar` 恒为 null → 预设头像（不出现裂图位）；④ 昵称错误绑定在弹层内且不清空输入；
 // ⑤ 20003 切 guest 且不再显示旧账号数据；⑥ 网络错误**不**渲染成 guest；
 // ⑦ 退出登录二次确认；⑧ 各入口路由；⑨「不在本 Tab 时不请求」——
-//    最后一条是既有 `splash_boot_test`（它 pump 整个 shell，断言 `profileCalls == 1`）的前提。
+//    最后一条是既有 `splash_boot_test`（它 pump 整个 shell，断言 `profileCalls == 1`）的前提；
+// ⑩ 原「设置」页整页并入后的通用区（清除缓存 / 关于与版本号 / 用户协议与隐私政策）
+//    与「页面里不再有任何设置入口」（`/settings` 已删）。
 import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
+import 'package:hg_app/core/constants/app_config.dart';
 import 'package:hg_app/core/constants/error_code.dart';
 import 'package:hg_app/core/network/account_api.dart';
 import 'package:hg_app/core/network/api_exception.dart';
@@ -128,10 +131,6 @@ void main() {
             page: () => const _Marker('HISTORY-PAGE'),
           ),
           GetPage(name: AppRoutes.vipPlans, page: () => const _Marker('VIP-PAGE')),
-          GetPage(
-            name: AppRoutes.settings,
-            page: () => const _Marker('SETTINGS-PAGE'),
-          ),
           ...extraRoutes,
         ],
       ),
@@ -167,14 +166,25 @@ void main() {
     expect(find.text('REGISTER-PAGE'), findsOneWidget);
   });
 
-  testWidgets('未登录：订单入口置灰（点不进），反馈与设置仍可用', (tester) async {
+  testWidgets('未登录：订单入口置灰（点不进），反馈与通用区仍可用', (tester) async {
     await pumpProfile(tester, loggedIn: false);
 
     await tapKey(tester, const Key('profile-menu-order'));
     expect(find.text('ORDERS-PAGE'), findsNothing, reason: '订单是本人数据，未登录置灰');
 
-    await tapKey(tester, const Key('profile-menu-settings'));
-    expect(find.text('SETTINGS-PAGE'), findsOneWidget);
+    // 原设置页的通用区在未登录时同样可见（规格 `general_section`：visibility 始终）
+    expect(find.byKey(const Key('profile-general')), findsOneWidget);
+    expect(find.byKey(const Key('profile-general-clear-cache')), findsOneWidget);
+    expect(find.byKey(const Key('profile-general-about')), findsOneWidget);
+    expect(find.byKey(const Key('profile-general-legal')), findsOneWidget);
+
+    await tapKey(tester, const Key('profile-menu-feedback'));
+    expect(
+      find.text('意见反馈页路由尚未注册（等 Lead 注册后即可进入）'),
+      findsOneWidget,
+    );
+    expect(Get.currentRoute, '/', reason: '未登记时不得跳走');
+    await waitSnackbarGone(tester);
   });
 
   // ══════════════════════ 已登录：数据渲染 ══════════════════════
@@ -490,7 +500,7 @@ void main() {
     expect(find.text('FAVORITES-PAGE'), findsOneWidget);
   });
 
-  testWidgets('会员入口 → VIP 套餐页；订单 → 我的订单；设置 → 设置页', (tester) async {
+  testWidgets('会员入口 → VIP 套餐页；订单 → 我的订单', (tester) async {
     await pumpProfile(tester);
 
     await tapKey(tester, const Key('profile-vip-btn'));
@@ -500,11 +510,75 @@ void main() {
 
     await tapKey(tester, const Key('profile-menu-order'));
     expect(find.text('ORDERS-PAGE'), findsOneWidget);
-    Get.back<void>();
-    await tester.pumpAndSettle();
+  });
 
-    await tapKey(tester, const Key('profile-menu-settings'));
-    expect(find.text('SETTINGS-PAGE'), findsOneWidget);
+  // ══════════════════════ 通用区（原「设置」页并入） ══════════════════════
+
+  testWidgets('⚠️ 设置页已整页并入：顶栏与列表都不再有「设置」入口', (tester) async {
+    await pumpProfile(tester);
+
+    expect(
+      find.byKey(const Key('profile-appbar-settings')),
+      findsNothing,
+      reason: '设置页已删除，顶栏按钮不得残留',
+    );
+    expect(find.byKey(const Key('profile-menu-settings')), findsNothing);
+    expect(find.text('设置'), findsNothing, reason: '页面里不该再出现「设置」字样');
+    // 原设置页的四项能力现在都在本页
+    expect(find.byKey(const Key('profile-menu-feedback')), findsOneWidget);
+    expect(find.byKey(const Key('profile-general-clear-cache')), findsOneWidget);
+    expect(find.byKey(const Key('profile-general-about')), findsOneWidget);
+    expect(find.byKey(const Key('profile-general-legal')), findsOneWidget);
+    expect(find.byKey(const Key('profile-logout')), findsOneWidget);
+  });
+
+  testWidgets('清除缓存：提示「已清理」，且**不影响登录态**', (tester) async {
+    await pumpProfile(tester);
+
+    await tapKey(tester, const Key('profile-general-clear-cache'));
+
+    expect(find.text('本地缓存已清除（不影响登录状态）'), findsOneWidget);
+    expect(session.isLoggedIn, isTrue, reason: '清缓存绝不清凭证');
+    expect(find.byKey(const Key('profile-identity')), findsOneWidget);
+    await waitSnackbarGone(tester);
+  });
+
+  testWidgets('关于与版本号：弹层展示应用名与**本机**版本号，不请求后端', (tester) async {
+    await pumpProfile(tester);
+    final callsBefore = api.profileCalls;
+
+    await tapKey(tester, const Key('profile-general-about'));
+
+    expect(find.byKey(const Key('profile-about-dialog')), findsOneWidget);
+    expect(find.text(AppConfig.appName), findsOneWidget);
+    expect(
+      tester
+          .widget<Text>(find.byKey(const Key('profile-about-version')))
+          .data,
+      AppConfig.appVersion,
+    );
+    expect(api.profileCalls, callsBefore, reason: '关于弹层不请求后端');
+
+    await tapKey(tester, const Key('profile-about-close'));
+    expect(find.byKey(const Key('profile-about-dialog')), findsNothing);
+  });
+
+  testWidgets('用户协议与隐私政策：弹层静态声明', (tester) async {
+    await pumpProfile(tester);
+
+    await tapKey(tester, const Key('profile-general-legal'));
+    expect(find.byKey(const Key('profile-legal-dialog')), findsOneWidget);
+    // 「用户协议与隐私政策」既是列表行文案也是弹层标题，所以限定在弹层里找
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('profile-legal-dialog')),
+        matching: find.text('用户协议与隐私政策'),
+      ),
+      findsOneWidget,
+    );
+
+    await tapKey(tester, const Key('profile-legal-close'));
+    expect(find.byKey(const Key('profile-legal-dialog')), findsNothing);
   });
 
   testWidgets('意见反馈：未登记 → 提示（不落 `/notfound`）', (tester) async {

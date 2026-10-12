@@ -31,7 +31,7 @@
 | [app_splash](app_splash.yaml) | 启动页 | A1 | 7 | 8 | **D6 已定：本地静态图**，不请求 banner；无 token 不发请求；`20003` 静默转匿名（D4） |
 | [user_login](user_login.yaml) | 登录 | A2 | 7 | 8 | 无刷新 token；`20002` 不区分用户不存在/密码错 |
 | [user_register](user_register.yaml) | 注册 | A3 | 7 | 7 | 邀请码填错**拒绝注册**（20007）；注册即登录态 |
-| [user_profile_home](user_profile_home.yaml) | 个人中心 | E1 | 8 | 7 | 匿名可进；头像用预设；`isVip` 只信服务端 |
+| [user_profile_home](user_profile_home.yaml) | 个人中心 | E1 | 10 | 10 | 匿名可进；头像用预设；`isVip` 只信服务端；**原设置页已整页并入（2026-10-12）** |
 | [content_drama_detail](content_drama_detail.yaml) | 剧详情 | B5 | 7 | 12 | **无评论区**；选集用 `episodes` 数组；`totalEpisodes` 仅供参考 |
 | [play_episode_picker](play_episode_picker.yaml) | 选集面板 | C2 | 6 | 6 | 集号可能不连续；锁标记只信 `canPlay` |
 | [play_player](play_player.yaml) | 播放页 | C1 | 14 | 19 | 播放列表不可缓存；凭证过期自动重签；已看完判定在客户端；**D7 配套：撞墙前不给任何轻提示（2026-10 移除）**；**首集起播（只给 dramaId，不消费观看记录）+ 整页兜底态** |
@@ -49,7 +49,7 @@
 | [interaction_favorites](interaction_favorites.yaml) | 我的收藏 | E2 | 9 | 8 | 剧维度；下架剧不展示但**不得本地删记录**；卡片点击只传 `dramaId`（首集起播） |
 | [play_watch_history](play_watch_history.yaml) | 观看历史 | E3 | 10 | 9 | 每剧一条；游标不透明；点击条目要带 `startPositionMs` |
 
-**合计：214 个页面状态 · 205 条验收标准 · 88 个待确认项（其中首版 22 份规格）。**
+**合计：216 个页面状态 · 208 条验收标准 · 88 个待确认项（其中首版 22 份规格）。**
 
 > 计数口径：`states:` / `acceptance_criteria:` / `open_questions:` 下的**列表项个数**。
 > 改规格时记得同步这两处数字（本轮核对发现此前已漂：`feed_home`、`app_splash`、`content_drama_detail` 等 5 行）。
@@ -61,7 +61,7 @@
 | [interaction_comment_sheet](interaction_comment_sheet.yaml) | 评论面板 | I1 | 16 | 10 | **只做一级评论**；REPLACE 词由服务端替换；20908 关闭态 |
 | [interaction_report_dialog](interaction_report_dialog.yaml) | 举报弹窗 | I2 | 8 | 7 | 三类目标；重复举报 20903 **视为已受理**而非报错 |
 | [account_feedback](account_feedback.yaml) | 意见反馈 | A5 | 12 | 9 | ≤3 图/≤5MB；`sts` 直传 COS；**上传中禁止提交** |
-| [account_settings](account_settings.yaml) | 设置 | A4 | 5 | 6 | 登出**只清本地**；清缓存不得清凭证；不出现注销/头像/找回密码 |
+| [account_settings](account_settings.yaml) | 设置（**已并入个人中心**） | A4 | 5 | 6 | ⚠️ 2026-10-12 **整页并入 `user_profile_home`**（`/settings` 已删，本文件只留作功能条目来源）；登出**只清本地**；清缓存不得清凭证；不出现注销/头像/找回密码 |
 | [user_invite](user_invite.yaml) | 邀请好友 | E6 | 7 | 6 | **D3：不进首版**（延后）；只展示邀请码，无战绩与奖励接口 |
 | [trade_coin_wallet](trade_coin_wallet.yaml) | 金币钱包 | E4 | 8 | 8 | 流水四种类型；未知类型展示原文；不出现提现/转赠 |
 | [trade_order_list](trade_order_list.yaml) | 我的订单 | E5 | 12 | 8 | 仅 CREATED 可继续支付；金额分转元；不出现退款/取消订单 |
@@ -76,7 +76,8 @@
    （`play_player.yaml` 的 `first_episode`）；续播只留剧详情主按钮与观看历史两个显式入口。
    剧详情页现状入口 = 推荐流信息区的集数文案按钮（「第 N 集 / 共 M 集」，2026-10 文案收敛前
    是「剧集详情」）（+ 分享链接落地）
-4. **账号与互动链路**：登录注册 → 个人中心 → 评论/举报/反馈/邀请/钱包/订单 → 设置
+4. **账号与互动链路**：登录注册 → 个人中心 → 评论/举报/反馈/邀请/钱包/订单 → 通用项
+   （清缓存/关于与版本号/用户协议，2026-10-12 由原「设置」页整页并入个人中心）
 
 ### 规格里已固化的横切规则（各页一致）
 

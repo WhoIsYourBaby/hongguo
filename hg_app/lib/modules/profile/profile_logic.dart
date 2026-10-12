@@ -7,6 +7,7 @@ import '../../core/network/api_exception.dart';
 import '../../core/network/dio_client.dart';
 import '../../core/network/models/profile_models.dart';
 import '../../core/session/session_controller.dart';
+import '../../core/storage/local_store.dart';
 import 'profile_state.dart';
 
 /// 个人中心逻辑 —— 对应 `specs/user_profile_home.yaml`，接真实 c02（S2-2 已交付）。
@@ -206,6 +207,17 @@ class ProfileLogic extends GetxController {
   /// 打开 / 关闭昵称弹层时清掉上一次的错误（避免旧错误跟着新弹层出现）。
   void clearNicknameError() {
     if (state.nicknameError.value.isNotEmpty) state.nicknameError.value = '';
+  }
+
+  // ══════════════════════ 通用（原「设置」页并入） ══════════════════════
+
+  /// 「清除缓存」：只清**可再生**的本地数据，**绝不清凭证**（原 `SettingsLogic.clearCache`）。
+  ///
+  /// 与登出无关 —— 清完仍然登录着（规格 `clearing_cache` 的验收标准）。
+  /// 文案照搬设置页，避免用户以为被登出。
+  Future<void> clearCache() async {
+    await LocalStore.instance.clearCache();
+    Get.snackbar('已清理', '本地缓存已清除（不影响登录状态）');
   }
 
   // ══════════════════════ 退出登录 ══════════════════════

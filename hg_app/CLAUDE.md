@@ -49,8 +49,11 @@ flutter build ios --release            # iOS（需 Xcode；真机安装还要签
   接入点只有两处：`core/router/app_pages.dart` 的每个 `GetPage`（**新增路由要照抄那层包装**）、
   `modules/shell/shell_view.dart` 的 4 个 Tab 子视图（**它们不是路由**，不包就看不到各自类名）。
   回归用例 `test/core/page_tag_test.dart` 会检查漏包。
-- `lib/modules/`：主壳 4 Tab（**推荐 / 剧场 / 榜单 / 我的**，D2 已定）+ **启动页 / 登录 / 注册 / 设置 /
+- `lib/modules/`：主壳 4 Tab（**推荐 / 剧场 / 榜单 / 我的**，D2 已定）+ **启动页 / 登录 / 注册 /
   个人中心 / 意见反馈 / 我的收藏 / 评论面板 / 举报弹窗 / 搜索** —— 全部已接真实接口，**无占位页**。
+  ⚠️ 2026-10-12：**原「设置」页整页并入个人中心**（退出登录 / 未登录引导 / 清除缓存 /
+  关于与版本号 / 用户协议与隐私政策都搬到 `modules/profile/`），`/settings` 路由与
+  `lib/modules/settings/` 已删除 —— 别再新增设置页，也别再引用这两个文件。
   批次归属见 `design/od/README.md` 的批次表（B0–B4）。
 - **业务规则的事实来源是 `docs/specs/`**：23 份页面设计规格（含状态与验收标准），
   改页面前先读对应规格；开工会话的记录在 `docs/01`–`docs/07`。

@@ -3,6 +3,8 @@ document:
   version: "1.0"
   language: zh-CN
   page_id: "account_settings"
+  status: "superseded —— 2026-10-12 整页并入 user_profile_home"
+  superseded_by: "user_profile_home"
   source_file: null
   spec_source: "hg_server/docs/c01-auth.md（登出为空实现）+ c02-account.md（能力边界）"
 
@@ -10,9 +12,17 @@ scope:
   product: "红果短剧"
   flavor: "C 端 App"
   platform: "mobile"
-  route: "/settings（从个人中心进入）"
+  route: "（已取消）原 /settings —— 从个人中心进入"
   page_name: "设置"
   design_system: "视觉表现由外部新设计系统决定；本规格只约束功能、信息、状态、交互与导航。"
+  note: >-
+    ⚠️ **本页已整页并入个人中心（2026-10-12）**：`/settings` 路由、`lib/modules/settings/`
+    （`SettingsView` / `SettingsLogic`）都已删除，设置页的账号区、未登录区与通用区
+    （意见反馈 / 清除缓存 / 关于与版本号 / 用户协议与隐私政策）全部落在
+    `user_profile_home` 上。本文件**保留作为那批功能条目的事实来源**（尤其
+    「登出只清本地」「清缓存不得清凭证」「不出现注销/头像/找回密码」），
+    但**实现与验收一律以 [user_profile_home](user_profile_home.yaml) 为准** —— 别再按本文件
+    新建 `/settings` 页面。
 
 redesign_principle:
   goal: "把账号相关的收尾操作集中在一页，并如实表达后端能力边界。"

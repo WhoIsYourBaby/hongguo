@@ -21,7 +21,7 @@
 | 1 | `app_splash` | 启动页 | `specs/app_splash.yaml` | **B0 ✅ 已有实现（待按稿改 view）** |
 | 2 | `user_login` | 登录 | `specs/user_login.yaml` | **B0 ✅ 同上** |
 | 3 | `user_register` | 注册 | `specs/user_register.yaml` | **B0 ✅ 同上** |
-| 4 | `account_settings` | 设置 | `specs/account_settings.yaml` | **B0 ✅ 同上** |
+| 4 | `account_settings` | 设置 | `specs/account_settings.yaml` | **2026-10-12 整页并入个人中心（`/settings` 已删）—— 视觉稿仅存档** |
 | 5 | `content_drama_list` | 剧场（剧库） | `specs/content_drama_list.yaml` | B1 |
 | 6 | `content_ranking` | 榜单 | `specs/content_ranking.yaml` | B1 |
 | 7 | `content_drama_detail` | 剧详情 | `specs/content_drama_detail.yaml` | B1 |
