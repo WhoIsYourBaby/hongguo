@@ -102,7 +102,7 @@ husky + lint-staged 在 pre-commit 跑 prettier/eslint/stylelint；commit-msg �
 - 登录 = `POST /api/admin/auth/login` + 紧接着 `GET /api/admin/auth/me`，在 `src/api/user.ts` 的 `getLogin()` 里拼成 `setToken` 期望的形状（roles/permissions 都在 `/auth/me` 里，服务端是**单角色**，前端统一包成数组）。
 - 请求拦截器**只给同源 URL 带 `Authorization`**（`isSameOrigin()`），且**调用方显式传了 Authorization 就不覆盖**（`getLogin` 依赖这点，否则会用旧 token 登录成别人）。
 - `src/utils/sso.ts` **已删除，不要恢复**（URL 里带 accessToken 会换掉真实登录态）。`SET_ROLES` 强制数组化，因为 `isOneOfArray` 对「任一侧不是数组」返回 true（fail-open）。
-- `mustChangePassword` 只有提示、没有强制，**且不落盘**（`setUserKey` 是白名单，出了 `getLogin` 就丢）。将来做强制改密必须重新调 `/auth/me` 读它。登录页**只预填用户名，绝不预填密码**（会被打进生产产物）。
+- `mustChangePassword` 只有提示、没有强制，**且不落盘**（`setUserKey` 是白名单，出了 `getLogin` 就丢）。登录成功后**只弹一条 toast 提示**（2026-10-12 起不再自动跳到 `/account-settings?tab=password`，落点与普通登录一致）。将来做强制改密必须重新调 `/auth/me` 读它。登录页**只预填用户名，绝不预填密码**（会被打进生产产物）。
 
 ### 三、路由与菜单
 

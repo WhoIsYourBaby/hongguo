@@ -7,14 +7,19 @@ import { HOME_PATH, resolveBack } from "@/utils/back";
  *
  * ## ⚠️ 这条测试守的是一个**用户报了「点了没反应」**的场景
  *
- * 历史里上一条是 `/login`（登录成功后 `push` 到
- * `/account-settings?tab=password` 造成的），此时 `router.go(-1)` 会
- * 回到登录页 —— 而守卫发现「已登录却要进白名单」又**原样弹回来**
- * （`router/index.ts` 的 `toCorrectRoute`）。用户连点几次都不会有任何变化。
+ * 历史里上一条是 `/login` 时，`router.go(-1)` 会回到登录页 —— 而守卫发现
+ * 「已登录却要进白名单」又**原样弹回来**（`router/index.ts` 的
+ * `toCorrectRoute`）。用户连点几次都不会有任何变化。
+ *
+ * ⚠️ 当年制造这条历史的正是登录处理器（`mustChangePassword` 时 `push` 到
+ * `/account-settings?tab=password`）—— **那个自动跳转 2026-10-12 已按产品
+ * 要求去掉**（改成只弹 toast），所以这里测的是一个**兜底分支**：留着的
+ * 理由是它随时可能因「强制改密」之类的改动复活，见 `@/utils/back` 的注释。
  *
  * 纯函数能测的正是**判断本身**（回退 vs 跳首页）；
  * 「点下去到底换没换页面」是浏览器历史的行为，由
- * `tests/e2e/password.mjs` 的第四段（真登录 + 真点击）兜着。
+ * `tests/e2e/password.mjs` 的第四段（真点击）兜着 —— 不过它现在只能覆盖
+ * 「整页直达、没有上一条」那一种历史了。
  */
 describe("resolveBack", () => {
   it("⚠️⚠️ 上一条是登录页 → 跳首页（就是「返回点了没反应」那个 bug）", () => {

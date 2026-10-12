@@ -68,7 +68,7 @@ check('画面真的在动', video.currentTime > 0);
 lib.mjs              共享脚手架：env / API / 数据库 / CDP 浏览器 / 夹具
 audit.mjs            批 5：审核中心（角色门控、队列切 tab、审核写路径、重算）
 preview.mjs          批 6：预览播放器（服务端链路 + 浏览器里真的能播）
-password.mjs         批 6：改密（登录后的引导跳转、表单校验、真实调用）
+password.mjs         批 6：改密（登录后仅 toast 提示、直达改密页、表单校验、真实调用）
 fixtures/make-hls.sh 用 ffmpeg 生成**真实**的 MPEG-TS 素材
 run.sh               编排：起测试专用的 vite 与无头 Chrome，跑完收拾干净
 ```
@@ -126,9 +126,14 @@ run.sh               编排：起测试专用的 vite 与无头 Chrome，跑完�
 
 ## 已知的「验不了」
 
-- `password.mjs` 只验**登录后的引导跳转**，**不验「绕不过去」** ——
+- `password.mjs` 只验**登录后弹了提示、落点是首页**（以及直达
+  `?tab=password` 仍可用），**不验「绕不过去」** ——
   因为**绕得过去**：路由守卫不查 `mustChangePassword`、服务端没有接口拒绝它、
   而且这个标志不落盘（`utils/auth.ts` 的 `setUserKey` 是白名单，把它丢了）。
   哪天做成真门禁了，在这里补「绕过用例」。
+  > ⚠️ 2026-10-12 起登录后**不再**自动跳 `/account-settings?tab=password`
+  > （只弹 toast）。所以这段里「历史中上一条是 `/login`」那个死场景**再也造不出来**——
+  > 它现在只由 `tests/unit/back.test.ts` 的纯函数分支守着，e2e 覆盖的是
+  > 「整页直达没有上一条」那一种。
 - SPA 内的 hash 跳转不触发整页加载，所以对「登录流程」这类必须走真实表单的场景，
   `browser.logout()` 是必需的 —— 直接注入登录态的话压根不经过登录处理器。

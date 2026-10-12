@@ -111,12 +111,18 @@ token 失效的路径改为：**服务端回 `20003` → 响应拦截器统一�
 ### 尚未实现
 
 - **`mustChangePassword` 只有提示、没有强制** —— **这是已接受的状态，
-  不是待修的 bug**（2026-09-28 确认）。服务端对初始密码的账号返回
-  `mustChangePassword: true`，登录成功后前端弹一条 8 秒警告，
-  但不强制跳转 —— 因为没有「修改密码」页面。
-  将来若要闭环：补一个改密页（调 `PUT /api/admin/auth/password`），
-  然后改成强制跳转。
+  不是待修的 bug**（2026-09-28 确认；2026-10-12 起提示方式收敛为 toast）。
+  服务端对初始密码的账号返回 `mustChangePassword: true`，登录成功后
+  前端弹一条 8 秒警告（文案里写明去「账号设置 → 修改密码」改），
+  **落点与普通登录完全一致 —— 不自动跳转**。
+  改密页本身是有的（`/account-settings?tab=password`），
+  只是不再由登录处理器把用户带过去。
+  将来若要闭环：**服务端在标志为 null 时拒绝业务请求**，或前端持久化 +
+  路由守卫复查（后者要连带处理 `route.query.tab` 的监听）。
 
+  > ⚠️ **曾经的行为**：登录后直接 `push` 到 `/account-settings?tab=password`。
+  > 已按产品要求去掉（用户报「登录后被强行改道」）—— 别再顺手加回来，
+  > 加回来还会连带给「返回」按钮造一个历史死场景，见 `src/utils/back.ts`。
   > 因此**部署后必须手工改掉 `ligun123` 的初始密码**，不能指望前端拦着。
   > ⚠️ **它没有被持久化** —— `setToken` 只存 `accessToken`/`expires`/
   > `roles`/`permissions` 等字段，`mustChangePassword` 出了 `getLogin`

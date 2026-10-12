@@ -94,8 +94,16 @@ const onLogin = async (formEl: FormInstance | undefined) => {
               disabled.value = true;
               /**
                * 服务端下发了 `mustChangePassword`（还在用初始密码）→
-               * **登录后落在改密页 + 一句提示**（`?tab=password` 让它直接
-               * 打开改密表单）。原来只弹警告（那时改密页还没做）。
+               * **只弹一条 toast 提示，不做任何跳转**（2026-10-12 起）。
+               *
+               * 落点和普通登录**完全一样**（`getTopMenu(true).path`）。
+               * 曾经这里是 `push` 到 `/account-settings?tab=password` 把用户
+               * 直接带到改密表单 —— 已按产品要求去掉：登录后去哪由用户自己
+               * 决定，不要替他改道。`?tab=password` 这个能力**保留**，
+               * 只是改成用户从「账号设置」自己进去时才用得上。
+               *
+               * 提示文案必须**说清去哪改** —— 不再自动跳了，只写「请先修改」
+               * 用户找不到入口。（toast 8 秒，够读完一行字。）
                *
                * ## ⚠️⚠️ 这是**引导，不是门禁** —— 别在别处把它说成「强制」
                *
@@ -105,35 +113,36 @@ const onLogin = async (formEl: FormInstance | undefined) => {
                * |---|---|
                * | 全局路由守卫（`router/index.ts`） | **没有** —— 只判 token / `meta.roles` / 白名单 |
                * | 服务端 | **没有** —— 没有任何接口在 `passwordChangedAt IS NULL` 时拒绝请求 |
-               * | 本文件 | 只在**登录那一刻**跳一次 |
+               * | 本文件 | 只在**登录那一刻**弹一次 toast |
                *
                * 而且这个标志**不落盘**（`utils/auth.ts` 的 `setUserKey` 是白名单，
-               * `mustChangePassword` 被丢掉）—— **刷新页面后前端连「该强制」
+               * `mustChangePassword` 被丢掉）—— **刷新页面后前端连「该提示」
                * 都不知道**（`/auth/me` 会返回它，但没人再去读）。
                *
-               * 所以绕过是容易的：改地址栏、点菜单、或关掉标签页重开
-               * （token 还在 → 根本不经过登录处理器 → 连这一次跳转都没有）。
+               * 所以绕过是容易的：点菜单、或关掉标签页重开
+               * （token 还在 → 根本不经过登录处理器 → 连这一次提示都没有）。
                *
                * 要做成真门禁得二选一：**服务端在标志为 null 时拒绝业务请求**，
                * 或**前端把标志持久化 + 在守卫里复查**（后者还要求
                * `account-settings/index.vue` 监听 `route.query.tab`，
-               * 否则用户已在该页时守卫跳过来不会切 tab —— 那里已经补了）。
+               * 否则守卫跳过去时用户已在该页，不会切 tab —— 那里已经补了）。
                *
                * ⚠️ 注意做成真门禁的**即时后果**：当前库里**全部 6 个账号**
                * 的 `passwordChangedAt` 都是 NULL（含超管 `ligun123`），
                * 也就是说所有人都必须立刻改一次密码才能继续用。
                */
-              const target = res.data?.mustChangePassword
-                ? "/account-settings?tab=password"
-                : getTopMenu(true).path;
+              const mustChangePassword = !!res.data?.mustChangePassword;
               router
-                .push(target)
+                .push(getTopMenu(true).path)
                 .then(() => {
-                  if (res.data?.mustChangePassword) {
-                    message("当前使用的是初始密码，请先修改后再使用", {
-                      type: "warning",
-                      duration: 8000
-                    });
+                  if (mustChangePassword) {
+                    message(
+                      "当前使用的是初始密码，建议尽快在「账号设置 → 修改密码」中修改",
+                      {
+                        type: "warning",
+                        duration: 8000
+                      }
+                    );
                   } else {
                     message(t("login.pureLoginSuccess"), { type: "success" });
                   }

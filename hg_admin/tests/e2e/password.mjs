@@ -1,19 +1,26 @@
 /**
- * 批 6：修改密码 —— 登录后的**引导跳转**与改密表单本身。
+ * 批 6：修改密码 —— 登录后的**文字提示（不再跳转）**与改密表单本身。
  *
- * ## ⚠️ 这里验的是「引导」，不是「门禁」
+ * ## ⚠️ 这里验的是「提示」，不是「门禁」
  *
  * 服务端在 `passwordChangedAt IS NULL` 时下发 `mustChangePassword`，
- * 登录后会被带到改密页。但**全站没有第二处拦截**：路由守卫不查它、
- * 服务端没有任何接口拒绝请求、而且这个标志**不落盘**
- * （`utils/auth.ts` 的 `setUserKey` 是白名单，把它丢了）——
- * 刷新之后前端连「该强制」都不知道。
+ * 登录后**只弹一条 toast**（2026-10-12 起 —— 曾经会把人直接带到改密页，
+ * 已按产品要求去掉）。全站也没有第二处拦截：路由守卫不查它、服务端没有
+ * 任何接口拒绝请求、而且这个标志**不落盘**（`utils/auth.ts` 的
+ * `setUserKey` 是白名单，把它丢了）—— 刷新之后前端连「该提示」都不知道。
  *
- * 所以这份测试**只验「登录后落在改密页」**，不验「绕不过去」——
- * 后者本来就不成立。哪天做成真门禁了，在这里补「绕过用例」。
+ * 所以这份测试**只验三件事**：
+ *
+ * 1. 登录后落在**首页**、并且**弹出一条文案正确的提示**（不跳转）；
+ * 2. `/account-settings?tab=password` 这条**直达能力仍然可用**
+ *    （只是不再由登录处理器使用）；
+ * 3. 改密表单本身的校验与真实调用，以及「返回」的落点。
+ *
+ * 不验「绕不过去」—— 后者本来就不成立。哪天做成真门禁了，在这里补
+ * 「绕过用例」。
  *
  * ⚠️ 用**真实登录表单**跑（含 canvas 客户端验证码）：注入登录态的话
- * 压根不经过登录处理器，这个跳转根本不会发生 —— 那就测了个寂寞。
+ * 压根不经过登录处理器，这条提示根本不会出现 —— 那就测了个寂寞。
  */
 import {
   api,
@@ -38,11 +45,23 @@ try {
     typeof me.data?.mustChangePassword === "boolean",
     JSON.stringify(me.data?.mustChangePassword)
   );
+  /**
+   * ⚠️ **前置条件：这个超管必须还在用初始密码。**
+   *
+   * 提示只在 `mustChangePassword === true` 时出现 —— 密码要是已经被改过，
+   * 第一段的断言就会「因为压根没东西可测」而红。那与被测代码无关，
+   * 所以在这里显式失败并说明原因，别留一条看不懂的红。
+   */
+  check(
+    "前置成立：超管还在用初始密码（这就是提示的触发条件）",
+    me.data?.mustChangePassword === true,
+    JSON.stringify(me.data?.mustChangePassword)
+  );
 
   browser = await openBrowser();
 
-  // ══════════ 一、登录后的引导跳转 ══════════
-  console.log("\n═══ 一、登录后的引导跳转 ═══");
+  // ══════════ 一、登录后只有文字提示 ══════════
+  console.log("\n═══ 一、登录后只有文字提示（不跳转）═══");
   // ⚠️ **必须先清登录态** —— 否则路由守卫直接放行到首页，登录流程根本不走
   await browser.logout();
   await browser.send("Page.navigate", {
@@ -85,15 +104,80 @@ try {
   await browser.evaluate(
     `(()=>{const b=[...document.querySelectorAll("button")].find(x=>x.innerText.trim()==="登录");b.click();return "ok"})()`
   );
-  await browser.sleep(7000);
 
-  const afterLogin = await browser.evaluate("location.hash");
+  /**
+   * ⚠️ **轮询，而不是 `sleep(7000)` 之后一次性读。**
+   *
+   * toast 只活 8 秒，而「登录请求 → `initRouter()` → `push` → 弹提示」的
+   * 耗时不固定：睡死一个值要么太早（提示还没出来）、要么太晚（已经消失），
+   * 两种都会让断言**假失败**。这里每 250ms 快照一次（落点 + 所有
+   * `.el-message` 文案），两个断言各自等各自的。
+   */
+  const HINT = "初始密码";
+  let afterLogin = "";
+  let loginToast = "";
+  const deadline = Date.now() + 25000;
+  while (Date.now() < deadline) {
+    const snap = await browser.evaluate(
+      `JSON.stringify({hash:location.hash,msg:[...document.querySelectorAll(".el-message")].map(e=>e.innerText).join(" | ")})`
+    );
+    /** ⚠️ `evaluate` 出错时回的是 `{__error}`，这一轮跳过就行，别抛 */
+    if (typeof snap === "string") {
+      try {
+        const s = JSON.parse(snap);
+        if (s.hash && !String(s.hash).includes("login")) afterLogin = s.hash;
+        if (s.msg) loginToast = s.msg;
+      } catch {
+        /* 页面正在切换时可能读不稳，忽略这一轮 */
+      }
+    }
+    if (afterLogin && loginToast.includes(HINT)) break;
+    await browser.sleep(250);
+  }
+
   console.log("   登录后 hash:", afterLogin);
+  console.log("   提示:", JSON.stringify(loginToast));
   check(
-    "⚠️ 登录后落在**改密页**（不是首页）",
-    afterLogin.includes("account-settings") &&
-      afterLogin.includes("tab=password"),
+    "⚠️ 登录后落在**首页** —— 不再被自动带去改密页",
+    afterLogin.includes("/welcome") && !afterLogin.includes("account-settings"),
     afterLogin
+  );
+  check(
+    "⚠️ 只弹一条 toast 提示「用的是初始密码」",
+    loginToast.includes(HINT),
+    JSON.stringify(loginToast)
+  );
+  /**
+   * ⚠️ 文案必须**说清去哪改** —— 不再自动跳了，只写「请先修改」用户会
+   * 找不到入口。这条断言钉的就是这一点（改文案时别把入口删掉）。
+   */
+  check(
+    "⚠️ 提示里写明了入口（「修改密码」）",
+    loginToast.includes("修改密码"),
+    JSON.stringify(loginToast)
+  );
+
+  // ══════════ 一·补、直达改密页（能力保留）══════════
+  console.log("\n═══ 一·补、直达改密页 ═══");
+  /**
+   * ⚠️ **`?tab=password` 仍然要能用** —— 去掉的只是「登录后自动跳」，
+   * 不是这个能力本身。用**整页直达**验证（刷新/贴链接场景）：初次挂载
+   * 也要落对 tab。
+   *
+   * ⚠️ 这条**不是**在复现登录跳转 —— 登录跳转已按产品要求去掉，
+   * 见 `src/views/login/index.vue` 的注释。
+   */
+  await browser.send("Page.navigate", {
+    url: `${process.env.HG_WEB_BASE ?? "http://localhost:8862"}/#/account-settings?tab=password`
+  });
+  await browser.sleep(6000);
+
+  const onSettings = await browser.evaluate("location.hash");
+  check(
+    "直达 `/account-settings?tab=password` 仍可用（token 在 → 守卫放行）",
+    String(onSettings).includes("account-settings") &&
+      String(onSettings).includes("tab=password"),
+    String(onSettings)
   );
   const pwInputs = await browser.evaluate(
     `document.querySelectorAll("input[type=password]").length`
@@ -172,15 +256,19 @@ try {
   /**
    * ⚠️ 这一段守的是一个**用户报的「返回点了没反应」**。
    *
-   * 走到这里时页面**正是被登录处理器带过来的**（`push` 到
-   * `/account-settings?tab=password`）—— 也就是说历史里的上一条是
-   * `/login`，而守卫会把「已登录却要进登录页」原样弹回来：
-   * 旧代码 `router.go(-1)` 的结果是**地址栏一动不动**。
+   * ## ⚠️ 触发条件 2026-10-12 变了（登录跳转没了）
    *
-   * 这条**只能在这里测**：它依赖真实的浏览器历史与真实的登录跳转，
-   * 单元测试（`tests/unit/back.test.ts`）只测得到判断本身。
-   * 也正因为要真登录，注入登录态的 `browser.visit()` 不行 ——
-   * 那条路压根不经过登录处理器，`history.state.back` 不会是 `/login`。
+   * 旧版走到这里时页面**正是被登录处理器带过来的**，历史里的上一条是
+   * `/login` —— 守卫会把「已登录却要进登录页」原样弹回来，旧代码
+   * `router.go(-1)` 的结果是**地址栏一动不动**。
+   *
+   * 现在登录不再改道（见第一段），本段改覆盖**另一个死场景：整页直达 /
+   * 刷新后**（`history.state.back` 是 `null`）—— `go(-1)` 要么什么都不做、
+   * 要么把用户带出这个 SPA；正确落点同样是首页。
+   *
+   * ⚠️ `/login` 那条判据现在**只在单元测试里**（`tests/unit/back.test.ts`）
+   * 守着：它是纯函数分支，登录跳转去掉之后这里**造不出**那条真实历史了
+   * （除非哪天又把自动跳转加回来 —— 那时本段应还原成旧写法）。
    */
   console.log("\n═══ 四、左上角「返回」的落点 ═══");
   const histBefore = await browser.evaluate(
@@ -190,8 +278,8 @@ try {
   /** ⚠️ `evaluate` 出错时回的是 `{__error}`，别让 `JSON.parse` 把失败变成「抛异常」 */
   const hist = typeof histBefore === "string" ? JSON.parse(histBefore) : {};
   check(
-    "⚠️ 前置成立：历史里上一条**就是登录页**（这正是 bug 的触发条件）",
-    hist.back === "/login",
+    "⚠️ 前置成立：这一条历史里**没有上一条**（整页直达 / 刷新后）",
+    hist.back === null,
     histBefore
   );
 

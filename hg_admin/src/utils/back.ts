@@ -7,15 +7,21 @@
  *
  * ## ⚠️ 只写 `router.go(-1)` 有两个「点了没反应」的死场景
  *
- * ### ① 登录后被带过来的（必现，就是它报的 bug）
+ * ### ① 历史里的上一条是 `/login`（用户报过的那个 bug）
  *
- * 服务端下发 `mustChangePassword` 时，`views/login/index.vue` 登录成功后
- * `push` 到 `/account-settings?tab=password` —— 于是浏览器历史里
- * **上一条正是 `/login`**。点「返回」→ 回 `/login` → `router/index.ts`
- * 的守卫发现「已登录却要进白名单」→ `toCorrectRoute()` 里
- * `next(_from.fullPath)` **原样弹回来**。用户看到的就是**完全没反应**
- * （连地址栏都不变），再点几次也一样 —— 因为弹回来这一下把 `/login`
- * 那条历史也顶掉了。
+ * 回 `/login` → `router/index.ts` 的守卫发现「已登录却要进白名单」→
+ * `toCorrectRoute()` 里 `next(_from.fullPath)` **原样弹回来**。用户看到的
+ * 就是**完全没反应**（连地址栏都不变），再点几次也一样 —— 因为弹回来
+ * 这一下把 `/login` 那条历史也顶掉了。
+ *
+ * 当时触发它的是：服务端下发 `mustChangePassword` 时，
+ * `views/login/index.vue` 登录成功后直接 `push` 到
+ * `/account-settings?tab=password`，于是上一条正是 `/login`。
+ *
+ * ⚠️ **那条自动跳转已于 2026-10-12 按产品要求去掉**（改成只弹一条 toast），
+ * 所以这个场景**今天不再有必现路径**。但这条判据**继续留着**：登录处理器
+ * 哪天再直接 `push` 本页（例如真做成强制改密），bug 会立刻原样复活。
+ * 它是**兜底**，不是死代码 —— 别顺手删。
  *
  * ### ② 新标签页直达 / 刷新后
  *
