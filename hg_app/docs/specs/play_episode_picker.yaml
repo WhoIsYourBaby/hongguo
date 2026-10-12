@@ -74,7 +74,7 @@ page_structure:
   - id: "sheet_header"
     purpose: "上下文与批量信息"
     visibility: "始终"
-    required_content: ["标题：选集", "共 N 集（N 为数组长度）", "免费试看前 M 集与单集价格（来自剧详情）", "⚠️ 会员价更便宜时在说明行追加「· 会员 K 金币」（`vipPriceCoin` 由服务端下发；缺失或 ≥ 原价时不追加，客户端不算价）"]
+    required_content: ["标题：选集", "共 N 集（N 为数组长度）", "免费试看前 M 集与单集价格（来自剧详情）", "⚠️ 会员价更便宜时在说明行追加「· 会员 K 金币」（`vipPriceCoin` 由服务端下发；缺失或 ≥ 原价时不追加，客户端不算价）；**`vipPriceCoin == 0`（剧级 0 折）写「· 会员免费」**，绝不印「会员 0 金币」（`memberPriceText`）"]
     required_actions: ["关闭面板"]
   - id: "order_toggle"
     purpose: "正序 / 倒序"

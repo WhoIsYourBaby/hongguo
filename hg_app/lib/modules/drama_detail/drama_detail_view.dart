@@ -3,6 +3,7 @@ import 'dart:ui' show ImageFilter;
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../../core/format/money.dart';
 import '../../core/network/content_api.dart';
 import '../../core/network/models/content_models.dart';
 import '../../core/theme/yemei_colors.dart';
@@ -698,9 +699,10 @@ class _CommerceBlock extends StatelessWidget {
                 value: '${detail.episodePriceCoin}',
                 // ⚠️ `vipPriceCoin` 是服务端算好的会员折后价（**不自己乘折扣**）；
                 //    老服务端不返回 → `null`，退回只显示原价。
+                //    `0` 由 `memberPriceText` 收敛成「会员免费」，**不印「会员 0 金币」**。
                 suffix: detail.vipPriceCoin != null &&
                         detail.vipPriceCoin! < detail.episodePriceCoin
-                    ? ' 金币 · 会员 ${detail.vipPriceCoin} 金币'
+                    ? ' 金币 · ${memberPriceText(detail.vipPriceCoin!)}'
                     : ' 金币',
               ),
             ),

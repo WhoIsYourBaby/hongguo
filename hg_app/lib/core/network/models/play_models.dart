@@ -51,6 +51,7 @@ class Paywall {
     this.originalPriceCoin,
     this.vipPriceCoin,
     this.vipDiscount,
+    this.isVip = false,
   });
 
   final int dramaId;
@@ -71,6 +72,14 @@ class Paywall {
 
   /// 会员折扣（折，0–10）。当前 UI 不直接展示它，留着做诊断 / 后续文案。
   final int? vipDiscount;
+
+  /// 请求者当前**是否是有效会员**（服务端 `isVip(user)`，与放行判定同源）。
+  ///
+  /// ⚠️ 剧级会员折扣上线后，**会员撞到付费墙是正常状态**（折后价 > 0 时会员也要
+  ///    自己买这一集）—— 卡片据此**不**展示「开通VIP」，否则会员点进去只会看到
+  ///    「续费」，回来照样被拦。
+  ///    老服务端不返回该字段 → `false`，退回旧行为（照常展示开通入口）。
+  final bool isVip;
 
   /// 当前用户金币余额（未登录为 0）。**只用于展示与「余额不足」判断，不用于定价**。
   final int coinBalance;

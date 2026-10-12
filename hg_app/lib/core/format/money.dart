@@ -24,3 +24,18 @@ String formatYuanPlain(int cents) {
   final fen = abs % 100;
   return '$yuan.${fen < 10 ? '0$fen' : '$fen'}';
 }
+
+/// **会员价文案的唯一实现** —— 详情页「单集解锁」、选集面板说明行、付费墙价格行共用。
+///
+/// ⚠️ `vipPriceCoin == 0` **不是**「花 0 金币买一集」，而是**该剧对会员免费**
+///    （剧级折扣 `vipDiscount = 0`）—— 统一印「**会员免费**」（产品口径 2026-10）：
+///    比「会员 0 金币」准确，也比长句短。
+///    绝不允许印成「会员 0 金币 / 会员价 0 金币」：那读起来像要付 0 币，
+///    与运营在后台配的「0 折」也对不上。
+///
+/// [prefix] 保留各处既有称谓（详情页与选集面板叫「会员」，付费墙叫「会员价」）；
+/// 免费这一种情况两种称谓都收敛成同一句话。
+String memberPriceText(int vipPriceCoin, {String prefix = '会员'}) {
+  if (vipPriceCoin <= 0) return '会员免费';
+  return '$prefix $vipPriceCoin 金币';
+}

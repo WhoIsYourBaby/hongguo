@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../core/format/money.dart';
 import '../../core/network/models/content_models.dart';
 import '../../core/theme/yemei_colors.dart';
 import '../../core/theme/yemei_radius.dart';
@@ -199,7 +200,9 @@ class _PlayEpisodePickerSheetState extends State<PlayEpisodePickerSheet> {
           widget.episodes.isEmpty
               ? '暂无剧集'
               : '前 ${widget.freeEpisodeCount} 集免费 · 单集 ${widget.episodePriceCoin} 金币'
-                  '${widget.vipPriceCoin != null && widget.vipPriceCoin! < widget.episodePriceCoin ? ' · 会员 ${widget.vipPriceCoin} 金币' : ''}',
+                  // ⚠️ `vipPriceCoin == 0`（0 折剧）由 `memberPriceText` 写成
+                  //    「会员免费」，**不印「会员 0 金币」**
+                  '${widget.vipPriceCoin != null && widget.vipPriceCoin! < widget.episodePriceCoin ? ' · ${memberPriceText(widget.vipPriceCoin!)}' : ''}',
           style: const TextStyle(color: YemeiColors.muted, fontSize: 12.5),
         ),
         const SizedBox(height: YemeiSpacing.unit),

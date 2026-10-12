@@ -103,14 +103,14 @@ page_structure:
     required_content: ["标题「本集需解锁」", "剧名 · 当前集标识（第 N 集）", "一句承诺：本集需要付费观看；解锁后从本条继续播放，不用退出重进"]
     required_actions: []
   - id: "vip_option"
-    purpose: "开通会员通看（**D7 已定：本卡片的主推路径**——批量语义由会员承担，不做批量解锁）"
-    visibility: "paywall.vipPlan 非 null 时"
-    required_content: ["套餐名 / 天数 / 价格（priceCents / 100，单位元）", "权益说明：期内通看、**观看不消耗金币**、**不用一集集解锁**", "「开通会员」按钮"]
+    purpose: "开通会员 —— **非会员**被拦时的主推路径（剧级会员折扣 2026-10：会员撞墙是**正常状态**，那时本块整体不出现）"
+    visibility: "paywall.vipPlan 非 null **且** `paywall.isVip == false`（⚠️ 服务端 `isVip` 与放行判定同源；老服务端不下发该字段时按 `false` 处理，退回旧行为）"
+    required_content: ["「开通会员」按钮（**卡内只放按钮**：套餐名 / 天数 / 价格在会员页展示，卡内不重复）", "权益说明：付费剧集享会员折扣价、另有会员免费剧集"]
     required_actions: ["点击开通（进入下单与支付流程）"]
   - id: "coin_unlock_option"
     purpose: "金币解锁单集（**次要路径**：满足「我只要这一集」的用户）"
     visibility: "paywall 非 null（视觉权重低于 vip_option）"
-    required_content: ["消耗金币数（priceCoin）与当前余额（coinBalance）同一行展示", "⚠️ 价格行三态（**全部取自服务端，客户端不算价**）—— ① 当前用户已享会员优惠（`originalPriceCoin > priceCoin`）：「会员价 {priceCoin} 金币 · 原价 {originalPriceCoin} 金币 · 余额 {coinBalance} 金币」；② 非会员且 `vipPriceCoin < priceCoin`：「单集 {priceCoin} 金币 · 会员价 {vipPriceCoin} 金币 · 余额 {coinBalance} 金币」；③ 无会员价信息（老服务端 / 折扣不优惠 / 未下发）：「单集 {priceCoin} 金币 · 当前余额 {coinBalance} 金币」", "解锁按钮（余额不足时**同一枚按钮**文案改为「去充值」，不新增第二枚）", "余额不足时的差额说明"]
+    required_content: ["消耗金币数（priceCoin）与当前余额（coinBalance）同一行展示", "⚠️ 价格行三态（**全部取自服务端，客户端不算价**）—— ① 当前用户已享会员优惠（`originalPriceCoin > priceCoin`）：「会员价 {priceCoin} 金币 · 原价 {originalPriceCoin} 金币 · 余额 {coinBalance} 金币」；② 非会员且 `vipPriceCoin < priceCoin`：「单集 {priceCoin} 金币 · 会员价 {vipPriceCoin} 金币 · 余额 {coinBalance} 金币」，其中 **`vipPriceCoin == 0`（剧级 0 折）写「单集 {priceCoin} 金币 · 会员免费 · 余额 {coinBalance} 金币」**，绝不印「会员价 0 金币」；③ 无会员价信息（老服务端 / 折扣不优惠 / 未下发）：「单集 {priceCoin} 金币 · 当前余额 {coinBalance} 金币」", "解锁按钮（余额不足时**同一枚按钮**文案改为「去充值」，不新增第二枚）", "余额不足时的差额说明"]
     required_actions: ["点击解锁（**一次点击即解锁**，无二次确认）", "余额不足时进入充值"]
   - id: "processing_state"
     purpose: "请求进行中的反馈（**唯一的防重复扣费手段**，因为没有二次确认）"

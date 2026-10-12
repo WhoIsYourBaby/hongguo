@@ -22,6 +22,7 @@ void main() {
     int? currentEpisodeId = 7279,
     bool loading = false,
     String? error,
+    int? vipPriceCoin,
   }) async {
     tester.view.physicalSize = const Size(1200, 2400);
     tester.view.devicePixelRatio = 3;
@@ -40,6 +41,7 @@ void main() {
                 error: error,
                 freeEpisodeCount: 1,
                 episodePriceCoin: 38,
+                vipPriceCoin: vipPriceCoin,
                 onSelect: (episode) => selected = episode,
                 onClose: () {},
                 onRetry: () {},
@@ -92,6 +94,27 @@ void main() {
     expect(find.text('已解锁 1 · 未解锁 2'), findsOneWidget);
     // isFree 不参与判据：第 3 集 isFree=false 但 canPlay=true 时不应有锁
     expect(find.byKey(const Key('play-picker-cell-7279')), findsOneWidget);
+  });
+
+  testWidgets('⚠️ 0 折剧（vipPriceCoin=0）说明行写「会员免费」，不印「会员 0 金币」', (tester) async {
+    await pumpPicker(
+      tester,
+      episodes: [episodeFixture(id: 7279, epNo: 1, isFree: false)],
+      vipPriceCoin: 0,
+    );
+
+    expect(find.textContaining('会员免费'), findsOneWidget);
+    expect(find.textContaining('会员 0 金币'), findsNothing);
+  });
+
+  testWidgets('有折扣（vipPriceCoin=8）说明行仍写「会员 8 金币」', (tester) async {
+    await pumpPicker(
+      tester,
+      episodes: [episodeFixture(id: 7279, epNo: 1, isFree: false)],
+      vipPriceCoin: 8,
+    );
+
+    expect(find.textContaining('会员 8 金币'), findsOneWidget);
   });
 
   testWidgets('空数组 → 空态（不生成占位集号）', (tester) async {

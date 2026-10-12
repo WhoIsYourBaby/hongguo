@@ -114,6 +114,7 @@ void main() {
         'originalPriceCoin': 15,
         'vipPriceCoin': 13,
         'vipDiscount': 9,
+        'isVip': true,
         'coinBalance': 100,
         'vipPlan': null,
       });
@@ -121,6 +122,8 @@ void main() {
       expect(withMember.originalPriceCoin, 15);
       expect(withMember.vipPriceCoin, 13);
       expect(withMember.vipDiscount, 9);
+      // ⚠️ 「会员撞墙是正常状态」的判据 —— 客户端据此不推「开通VIP」
+      expect(withMember.isVip, isTrue);
       // 会员已享优惠：实付 < 原价 → 展示「原价 Y」对比；不再给「会员价」引导
       expect(withMember.hasMemberDiscount, isTrue);
       expect(withMember.memberPriceHint, isNull);
@@ -133,13 +136,15 @@ void main() {
         'originalPriceCoin': 15,
         'vipPriceCoin': 13,
         'vipDiscount': 9,
+        'isVip': false,
         'coinBalance': 100,
         'vipPlan': null,
       });
+      expect(nonMember.isVip, isFalse);
       expect(nonMember.hasMemberDiscount, isFalse);
       expect(nonMember.memberPriceHint, 13);
 
-      // ⚠️ 老服务端不返回会员价字段 → 全部为 null，不抛异常
+      // ⚠️ 老服务端不返回会员价字段 → 全部为 null，不抛异常；`isVip` 回落 false
       final legacy = Paywall.fromJson({
         'dramaId': 4485,
         'dramaTitle': '你好少年',
@@ -150,8 +155,25 @@ void main() {
       expect(legacy.originalPriceCoin, isNull);
       expect(legacy.vipPriceCoin, isNull);
       expect(legacy.vipDiscount, isNull);
+      expect(legacy.isVip, isFalse);
       expect(legacy.hasMemberDiscount, isFalse);
       expect(legacy.memberPriceHint, isNull);
+
+      // ⚠️ 0 折剧：会员价 0 == **该剧对会员免费**（不是「没有会员价」）——
+      //    `memberPriceHint` 如实给 0，由 `memberPriceText` 写成「会员免费」
+      final zeroDiscount = Paywall.fromJson({
+        'dramaId': 4485,
+        'dramaTitle': '你好少年',
+        'priceCoin': 38,
+        'originalPriceCoin': 38,
+        'vipPriceCoin': 0,
+        'vipDiscount': 0,
+        'isVip': false,
+        'coinBalance': 100,
+        'vipPlan': null,
+      });
+      expect(zeroDiscount.memberPriceHint, 0);
+      expect(zeroDiscount.hasMemberDiscount, isFalse);
     });
   });
 

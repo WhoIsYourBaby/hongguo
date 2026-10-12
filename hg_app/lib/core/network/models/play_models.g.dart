@@ -32,6 +32,7 @@ Paywall _$PaywallFromJson(Map<String, dynamic> json) => Paywall(
   originalPriceCoin: (json['originalPriceCoin'] as num?)?.toInt(),
   vipPriceCoin: (json['vipPriceCoin'] as num?)?.toInt(),
   vipDiscount: (json['vipDiscount'] as num?)?.toInt(),
+  isVip: json['isVip'] as bool? ?? false,
 );
 
 Map<String, dynamic> _$PaywallToJson(Paywall instance) => <String, dynamic>{
@@ -41,6 +42,7 @@ Map<String, dynamic> _$PaywallToJson(Paywall instance) => <String, dynamic>{
   'originalPriceCoin': instance.originalPriceCoin,
   'vipPriceCoin': instance.vipPriceCoin,
   'vipDiscount': instance.vipDiscount,
+  'isVip': instance.isVip,
   'coinBalance': instance.coinBalance,
   'vipPlan': instance.vipPlan,
 };

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../format/money.dart';
 import '../../network/models/play_models.dart';
 import '../../theme/yemei_colors.dart';
 import '../../theme/yemei_radius.dart';
@@ -20,7 +21,9 @@ import '../../theme/yemei_typography.dart';
 ///    / `vipPriceCoin` 只用于对比展示 —— 客户端**绝不自己乘折扣**（老服务端缺这两个字段时退回原文案）；
 /// 3. **一次点击即解锁**（产品口径 2026-10：**去掉二次确认**）——
 ///    扣费动作只靠「按钮在途禁用 + 服务端幂等」兜底，不再弹确认弹层；
-/// 4. `vipPlan == null` 时**不出现会员相关行与按钮**（不留空块）；
+/// 4. `vipPlan == null`（无可用套餐）**或** `paywall.isVip`（已是会员）时
+///    **不出现会员相关行与按钮**（不留空块）—— 剧级折扣下会员撞墙是正常状态，
+///    再推「开通VIP」只会把人引到「续费」页、且解锁不了当前这一集；
 /// 5. `busy`（processing）期间按钮禁用（防重复下单/重复扣费）；
 /// 6. 余额不足（差额由 `priceCoin - coinBalance` 算出，或服务端 21001 置 `insufficient`）
 ///    → 给充值引导，**不产生任何扣费**。
@@ -119,7 +122,11 @@ class PaywallNotice extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = paywall;
-    final plan = p?.vipPlan;
+    // ⚠️ **已是会员时不得再推「开通VIP」**（2026-10 剧级会员折扣）：
+    //    会员撞到付费墙是**正常状态**（折后价 > 0 时会员也要自己买这一集），
+    //    把人引到会员页只会看到「续费」，回来照样被拦 —— 付费路径指错。
+    //    老服务端不下发 `isVip`（默认 false）时退回旧行为，照常展示开通入口。
+    final plan = (p?.isVip ?? false) ? null : p?.vipPlan;
     final canAfford = p?.canAfford ?? false;
     // ⚠️ **一个来源决定三件事**（说明文案 / 按钮文案 / 按钮动作）：
     //    静态余额不够（`!canAfford`）与服务端 21001（`insufficient`）都算「不够」。
@@ -189,10 +196,14 @@ class PaywallNotice extends StatelessWidget {
                         //    · 会员（已享优惠）：`priceCoin` 就是折后价，配 `originalPriceCoin` 对比；
                         //    · 非会员：`priceCoin` 是原价，用 `memberPriceHint` 做开通引导；
                         //    · 老服务端 / 老缓存缺会员价字段 → 沿用原文案，不报错。
+                        //    `memberPriceHint == 0`（0 折剧）由 `memberPriceText` 写成
+                        //    「会员免费」，**不印「会员价 0 金币」**。
                         p.hasMemberDiscount
                             ? '会员价 ${p.priceCoin} 金币 · 原价 ${p.originalPriceCoin} 金币 · 余额 ${p.coinBalance} 金币'
                             : (p.memberPriceHint != null
-                                ? '单集 ${p.priceCoin} 金币 · 会员价 ${p.memberPriceHint} 金币 · 余额 ${p.coinBalance} 金币'
+                                ? '单集 ${p.priceCoin} 金币 · '
+                                      '${memberPriceText(p.memberPriceHint!, prefix: '会员价')} · '
+                                      '余额 ${p.coinBalance} 金币'
                                 : '单集 ${p.priceCoin} 金币 · 当前余额 ${p.coinBalance} 金币'),
                         key: Key('$keyPrefix-amount'),
                         textAlign: TextAlign.center,

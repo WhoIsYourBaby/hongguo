@@ -3,7 +3,7 @@
 //   ① key 全部由 `keyPrefix` 派生（调用方靠前缀保住既有测试断点）；
 //   ② **一次点击即解锁**（产品口径 2026-10：去掉二次确认）—— 点一下必须真的发解锁；
 //   ③ 余额不足（价格 > 余额，或服务端 21001）→ 解锁按钮变充值引导 + 说明，**不产生扣费**；
-//   ④ `vipPlan == null` → 开通按钮**整块不出现**（不留空块）；
+//   ④ `vipPlan == null` **或** `paywall.isVip == true`（已是会员）→ 开通按钮**整块不出现**（不留空块）；
 //   ⑤ `busy`（processing）→ 动作禁用 + 进度指示；
 //   ⑥ **卡片没有关闭出口**（产品口径 2026-10：「暂不解锁，返回播放」已整体移除）。
 //
@@ -331,6 +331,8 @@ void main() {
           originalPriceCoin: 15,
           vipPriceCoin: 13,
           vipDiscount: 9,
+          // ⚠️ 会员撞墙是**正常状态**（折后价 13 > 0）—— 服务端 `isVip` 告诉客户端
+          isVip: true,
           coinBalance: 100,
           vipPlan: const VipPlanBrief(
             id: 1,
@@ -349,6 +351,8 @@ void main() {
 
     expect(find.textContaining('原价 15 金币'), findsOneWidget);
     expect(find.textContaining('13 金币解锁'), findsOneWidget);
+    // ⚠️ **已是会员时不得再推「开通VIP」**（点进去只会看到「续费」，回来照样被拦）
+    expect(find.byKey(const Key('member-paywall-vip')), findsNothing);
     // ⚠️ 解锁按钮仍用服务端下发的**实付价** `priceCoin`，客户端不自己算折后价
     expect(
       tester.widget<Text>(find.byKey(const Key('member-paywall-amount'))).data,
@@ -361,6 +365,64 @@ void main() {
       ),
       findsOneWidget,
     );
+  });
+
+  testWidgets('⚠️ 非会员（isVip=false）：有可用套餐就出现「开通VIP」入口', (tester) async {
+    await pumpNotice(
+      tester,
+      PaywallNotice(
+        paywall: Paywall(
+          dramaId: 4485,
+          dramaTitle: '你好少年',
+          priceCoin: 15,
+          originalPriceCoin: 15,
+          vipPriceCoin: 13,
+          vipDiscount: 9,
+          isVip: false,
+          coinBalance: 100,
+          vipPlan: const VipPlanBrief(
+            id: 1,
+            name: '会员月卡',
+            days: 30,
+            priceCents: 10000,
+          ),
+        ),
+        keyPrefix: 'guest-paywall',
+        onUnlock: () {},
+        onVip: () {},
+      ),
+    );
+
+    expect(find.byKey(const Key('guest-paywall-vip')), findsOneWidget);
+    expect(find.text('15 金币解锁'), findsOneWidget);
+  });
+
+  testWidgets('⚠️ 老服务端不下发 isVip：按 false 处理，退回旧行为（照常展示开通入口）', (tester) async {
+    final legacy = Paywall.fromJson({
+      'dramaId': 4485,
+      'dramaTitle': '你好少年',
+      'priceCoin': 15,
+      'coinBalance': 100,
+      'vipPlan': {
+        'id': 1,
+        'name': '会员月卡',
+        'days': 30,
+        'priceCents': 10000,
+      },
+    });
+    expect(legacy.isVip, isFalse);
+
+    await pumpNotice(
+      tester,
+      PaywallNotice(
+        paywall: legacy,
+        keyPrefix: 'legacy-paywall',
+        onUnlock: () {},
+        onVip: () {},
+      ),
+    );
+
+    expect(find.byKey(const Key('legacy-paywall-vip')), findsOneWidget);
   });
 
   testWidgets('⚠️ 非会员：展示「单集 X 金币 · 会员价 Y 金币」引导（服务端下发，不自己算）', (tester) async {
@@ -387,6 +449,34 @@ void main() {
       '单集 15 金币 · 会员价 13 金币 · 余额 100 金币',
     );
     expect(find.text('15 金币解锁'), findsOneWidget);
+  });
+
+  testWidgets('⚠️ 非会员 + 0 折剧（vipPriceCoin=0）：写「会员免费」，不印「会员价 0 金币」', (tester) async {
+    await pumpNotice(
+      tester,
+      PaywallNotice(
+        paywall: Paywall(
+          dramaId: 4485,
+          dramaTitle: '你好少年',
+          // 剧级 0 折：会员价 0 == 对会员免费（**不是**「花 0 金币买一集」）
+          priceCoin: 38,
+          originalPriceCoin: 38,
+          vipPriceCoin: 0,
+          vipDiscount: 0,
+          coinBalance: 100,
+        ),
+        keyPrefix: 'free-vip-paywall',
+        onUnlock: () {},
+      ),
+    );
+
+    expect(
+      tester.widget<Text>(find.byKey(const Key('free-vip-paywall-amount'))).data,
+      '单集 38 金币 · 会员免费 · 余额 100 金币',
+    );
+    expect(find.textContaining('会员价 0 金币'), findsNothing);
+    // 解锁按钮仍按**非会员原价**（免费只对会员成立）
+    expect(find.text('38 金币解锁'), findsOneWidget);
   });
 
   testWidgets('⚠️ 老服务端缺会员价字段（null）：退回原文案，不报错', (tester) async {
