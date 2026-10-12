@@ -220,6 +220,11 @@ function openEpisodes(row: DramaVo) {
       <el-table-column prop="totalEpisodes" label="集数" width="70" />
       <el-table-column prop="freeEpisodeCount" label="免费" width="70" />
       <el-table-column prop="episodePriceCoin" label="单价" width="70" />
+      <el-table-column label="会员折扣" width="100">
+        <template #default="{ row }">
+          {{ row.vipDiscount === 0 ? "0折(免费)" : `${row.vipDiscount}折` }}
+        </template>
+      </el-table-column>
       <el-table-column prop="playCount" label="播放" width="80" />
       <el-table-column prop="sort" label="加权" width="70" />
 

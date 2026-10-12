@@ -154,6 +154,11 @@ export interface AuditDramaDetailVo {
   shelfStatus: string;
   publishedAt: string | null;
   episodePriceCoin: number;
+  /**
+   * 会员折扣（折，0–10）：0 = 会员免费，10 = 会员全额付费。
+   * ⚠️ 与 `episodePriceCoin` 同组，`publishedAt` 非空后永久锁定（`20411`）。
+   */
+  vipDiscount: number;
   freeEpisodeCount: number;
   /** 待审集数 */
   pendingCount: number;

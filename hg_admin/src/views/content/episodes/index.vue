@@ -7,6 +7,7 @@ import { fmtTime, fmtDurationMs, fmtBytes } from "@/utils/format";
 import { httpErrorMessage } from "@/utils/http-error";
 import { usePagedList } from "@/hooks/usePagedList";
 import { CAP } from "@/utils/capability";
+import { memberPriceCoin } from "@/utils/member-price";
 import {
   createEpisode,
   deleteEpisode,
@@ -302,7 +303,8 @@ function onReordered() {
         <span v-if="drama" class="ml-2 text-xs text-gray-400">
           共 {{ drama.totalEpisodes }} 集 · 前
           {{ drama.freeEpisodeCount }} 集免费 · 单集
-          {{ drama.episodePriceCoin }} 金币
+          {{ drama.episodePriceCoin }} 金币 · 会员
+          {{ memberPriceCoin(drama.episodePriceCoin, drama.vipDiscount) }} 金币
         </span>
       </template>
     </el-page-header>

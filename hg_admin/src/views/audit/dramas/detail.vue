@@ -4,6 +4,7 @@ import { useRoute, useRouter } from "vue-router";
 import { message } from "@/utils/message";
 import { httpErrorMessage } from "@/utils/http-error";
 import { fmtTime, fmtDurationMs } from "@/utils/format";
+import { memberPriceCoin } from "@/utils/member-price";
 import {
   getAuditDrama,
   type AuditDramaDetailVo,
@@ -215,6 +216,11 @@ function onRejectConfirm(remark: string) {
         </el-descriptions-item>
         <el-descriptions-item label="定价">
           {{ detail.episodePriceCoin }} 金币/集
+        </el-descriptions-item>
+        <el-descriptions-item label="会员折扣">
+          {{ detail.vipDiscount }} 折（会员实付
+          {{ memberPriceCoin(detail.episodePriceCoin, detail.vipDiscount) }}
+          金币/集）
         </el-descriptions-item>
         <el-descriptions-item label="免费集数">
           {{ detail.freeEpisodeCount }}

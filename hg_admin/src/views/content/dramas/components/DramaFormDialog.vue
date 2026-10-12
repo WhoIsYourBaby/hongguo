@@ -16,6 +16,7 @@ import {
   buildImageObjectName,
   uploadFiles
 } from "@/utils/cos-upload";
+import { memberPriceCoin } from "@/utils/member-price";
 import CategoryTagPicker from "../../_shared/CategoryTagPicker.vue";
 
 /**
@@ -30,6 +31,7 @@ import CategoryTagPicker from "../../_shared/CategoryTagPicker.vue";
  * |---|---|---|
  * | 内容 | 标题/封面/简介/分类/标签 | `auditStatus ∈ {DRAFT, REJECTED}` |
  * | 钱 | `episodePriceCoin` | 内容组 **且** `publishedAt === null`（否则 `20411`） |
+ * | 钱 | `vipDiscount` | 内容组 **且** `publishedAt === null`（否则 `20411`） |
  * | 钱 | `freeEpisodeCount` | 内容组 **且** `publishedAt === null`（否则 `20410`） |
  *
  * ⚠️ **「钱组能不能改」看的是 `publishedAt`（是否曾经上架过），
@@ -104,6 +106,8 @@ const form = reactive<CreateDramaPayload & { tagIds: number[] }>({
   categoryId: null as unknown as number,
   tagIds: [],
   episodePriceCoin: 8,
+  // 0 = 会员免费（与存量剧口径一致）
+  vipDiscount: 0,
   freeEpisodeCount: 2
 });
 
@@ -126,6 +130,19 @@ const moneyEditable = computed(
 
 /** 整个表单没有任何可改字段时，提交按钮直接禁用 */
 const nothingEditable = computed(() => isEdit.value && !contentEditable.value);
+
+/**
+ * 会员实付预览 —— 服务端才是权威，这里只帮运营看清折扣的含义。
+ *
+ * ⚠️ **算出来的数字不参与任何提交**：提交的是折扣本身，扣费价由服务端
+ *    按同一公式现算（`floor(原价 × 折扣 / 10)`）。
+ */
+const memberPreview = computed(() =>
+  memberPriceCoin(
+    Number(form.episodePriceCoin) || 0,
+    Number(form.vipDiscount) || 0
+  )
+);
 
 const rules = {
   title: [
@@ -151,6 +168,7 @@ watch(
       categoryId: null as unknown as number,
       tagIds: [],
       episodePriceCoin: 8,
+      vipDiscount: 0,
       freeEpisodeCount: 2
     });
 
@@ -174,6 +192,7 @@ watch(
         // ⚠️ `tagIds` **只有详情接口返回**，列表 VO 里没有
         tagIds: d.tagIds ?? [],
         episodePriceCoin: d.episodePriceCoin,
+        vipDiscount: d.vipDiscount,
         freeEpisodeCount: d.freeEpisodeCount
       });
     } catch (e) {
@@ -206,6 +225,7 @@ async function onSubmit() {
     }
     if (moneyEditable.value) {
       payload.episodePriceCoin = form.episodePriceCoin;
+      payload.vipDiscount = form.vipDiscount;
       payload.freeEpisodeCount = form.freeEpisodeCount;
     }
 
@@ -344,8 +364,8 @@ async function onPickCover(e: Event) {
       show-icon
       class="mb-3"
     >
-      <template #title>定价与免费集数已永久锁定</template>
-      这部剧<strong>曾经上架过</strong>，定价与免费集数不能再改
+      <template #title>定价、会员折扣与免费集数已永久锁定</template>
+      这部剧<strong>曾经上架过</strong>，定价、会员折扣与免费集数不能再改
       （免费集数如需调整，只能由超管在剧库列表操作）。其余字段仍可编辑。
     </el-alert>
 
@@ -440,6 +460,28 @@ async function onPickCover(e: Event) {
           :disabled="!moneyEditable"
         />
         <span class="ml-2 text-xs text-gray-400">金币</span>
+      </el-form-item>
+
+      <el-form-item label="会员折扣" prop="vipDiscount">
+        <!-- ⚠️ `:precision="0"` 是必须的：默认允许小数折，而服务端是 Int（0–10），
+             传 9.5 会被 DTO 拦成 `10001` —— 让运营点一次错一次 -->
+        <el-input-number
+          v-model="form.vipDiscount"
+          :min="0"
+          :max="10"
+          :step="1"
+          :precision="0"
+          :disabled="!moneyEditable"
+        />
+        <span class="ml-2 text-xs text-gray-400">
+          折（0 折 = 会员免费，10 折 = 全额付费）
+        </span>
+        <div class="mt-1 w-full text-xs text-gray-400">
+          会员实付
+          <strong>{{ memberPreview }}</strong>
+          金币 / 集（原价 {{ form.episodePriceCoin }} 金币；折后不足 1
+          金币按免费）
+        </div>
       </el-form-item>
 
       <el-form-item label="免费集数" prop="freeEpisodeCount">

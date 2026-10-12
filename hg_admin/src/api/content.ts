@@ -25,6 +25,7 @@ import type {
  *    |---|---|
  *    | 标题/简介/封面/分类/标签 | 剧 `auditStatus ∈ {DRAFT, REJECTED}` |
  *    | `episodePriceCoin` | 同上 **且** 从未上架过（`publishedAt IS NULL`），否则 `20411` |
+ *    | `vipDiscount` | 同上**且**从未上架过（`publishedAt IS NULL`），否则 `20411` |
  *    | `freeEpisodeCount` | 同上 **且** 从未上架过，否则 `20410`（只能走超管接口） |
  *
  *    ⚠️ **`publishedAt` 与 `shelfStatus` 是两件事**：下架过的剧 `shelfStatus`
@@ -61,6 +62,11 @@ export interface DramaVo {
   finishStatus: FinishStatus;
   freeEpisodeCount: number;
   episodePriceCoin: number;
+  /**
+   * 会员折扣（折，0–10）：0 = 会员免费，10 = 会员全额付费。
+   * ⚠️ 与 `episodePriceCoin` 同组：`publishedAt` 非空后永久锁定（`20411`）。
+   */
+  vipDiscount: number;
   totalEpisodes: number;
   playCount: number;
   likeCount: number;
@@ -153,6 +159,8 @@ export interface CreateDramaPayload {
   tagIds?: number[];
   /** 不传则取 `sys_config` 的默认值（8） */
   episodePriceCoin?: number;
+  /** 会员折扣（折，0–10）。不传则取 `sys_config` 的 `default_vip_discount`（0 = 会员免费） */
+  vipDiscount?: number;
   /** 不传则取 `sys_config` 的默认值（2） */
   freeEpisodeCount?: number;
 }
@@ -378,15 +386,13 @@ export const reorderEpisodes = (dramaId: number, episodeIds: number[]) =>
  * 硬猜字段会让提示标在错误的位置 —— 比不标更让人困惑。
  *
  * 所以下面这些**有意不绑**，一律走服务端文案：
+ * · `20411` 定价/会员折扣已锁定 —— **一个码覆盖两个字段**，标哪个都会错
  * · `20410` 状态不允许该操作 —— 可能是定价、也可能是免费集数，**无法唯一确定**
  * · `20418` 分类或标签无效 —— 一个码覆盖两个字段
  * · `20401` / `20409` / `20402` / `20404` / `20405` —— 都是整单失败，不指向单个输入框
  */
 export function dramaFieldOfErrorCode(code?: number): string | null {
   switch (code) {
-    // 定价已锁定（剧曾经上架过）
-    case 20411:
-      return "episodePriceCoin";
     // 封面必填（提交审核时）
     case 20403:
       return "cover";
