@@ -7,7 +7,7 @@ document:
   spec_source: "hg_server/docs/c07-trade.md（钱包与流水）+ prisma/schema.prisma（coin_account / coin_ledger）"
 
 scope:
-  product: "红果短剧"
+  product: "黄瓜短剧"
   flavor: "C 端 App"
   platform: "mobile"
   route: "/wallet（从个人中心或付费墙进入）"

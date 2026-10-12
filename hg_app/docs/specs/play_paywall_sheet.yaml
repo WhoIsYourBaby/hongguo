@@ -7,7 +7,7 @@ document:
   spec_source: "hg_server/docs/c05-play.md（付费闸门与凭证）+ c07-trade.md（解锁与订单）"
 
 scope:
-  product: "红果短剧"
+  product: "黄瓜短剧"
   flavor: "C 端 App"
   platform: "mobile"
   route: "播放页 / 推荐流内的付费墙**提醒卡**（居中层，由播放凭证响应驱动）"

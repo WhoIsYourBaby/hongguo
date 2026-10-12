@@ -7,7 +7,7 @@ document:
   spec_source: "hg_server/docs/c07-trade.md（套餐、下单、mock 支付、发货）"
 
 scope:
-  product: "红果短剧"
+  product: "黄瓜短剧"
   flavor: "C 端 App"
   platform: "mobile"
   route: "/vip（可从个人中心、付费墙、播放页进入）"

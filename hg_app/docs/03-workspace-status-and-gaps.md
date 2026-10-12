@@ -93,7 +93,7 @@ VIP 套餐 1（月卡 10000 分/30 天） · 金币档位 1（600 金币 = 6000 
 
 ### 4. seed 内容（`pnpm seed`，幂等）
 
-- `sys_config` 7 条：`platform_name` 红果短剧 · `default_free_episode_count=2` · `default_episode_price_coin=8` ·
+- `sys_config` 7 条：`platform_name` 黄瓜短剧 · `default_free_episode_count=2` · `default_episode_price_coin=8` ·
   `coin_per_yuan=10` · `register_enabled=true` · `comment_enabled=true` · `comment_max_length=1000`
 - 分类 10 个：都市/逆袭/甜宠/战神/古装/悬疑/重生/萌宝/神豪/年代
 - 套餐：VIP 月卡 10000 分/30 天 · 金币 600 金币 = 6000 分

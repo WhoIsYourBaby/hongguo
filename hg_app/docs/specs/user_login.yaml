@@ -7,7 +7,7 @@ document:
   spec_source: "hg_server/docs/c01-auth.md + docs/s00-common.md（接口契约）"
 
 scope:
-  product: "红果短剧"
+  product: "黄瓜短剧"
   flavor: "C 端 App"
   platform: "mobile"
   route: "直接打开 /login；由需登录动作以压栈方式进入并携带 redirect 意图"

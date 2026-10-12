@@ -7,7 +7,7 @@ document:
   spec_source: "hg_server/docs/c06-interaction.md 5.6/5.7（举报防重复、不能举报自己）"
 
 scope:
-  product: "红果短剧"
+  product: "黄瓜短剧"
   flavor: "C 端 App"
   platform: "mobile"
   route: "弹层：可从评论、剧详情唤起（⚠️ 播放页入口已按 2026-10 产品口径移除，见 entry_points）"

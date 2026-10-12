@@ -44,8 +44,8 @@ import 'profile_routes.dart';
 ///    底部 Tab 栏由 shell 提供（`lib/modules/shell/`，非本任务写域）。
 ///    稿子里的返回键与 Tab 栏是 OD 整机预览的一部分。
 /// 2. **稿子顶栏的「夜魅 · 我的」**：`夜魅` 是**设计语言名**（S1-5 勘误：原
-///    `AppConfig.appName` 写的就是被泄漏的 `'夜魅剧场'`，已改为 `'红果短剧'`）。
-///    这里改用 `AppConfig.appName` 派生 → `红果短剧 · 我的`，结构与稿子一致。
+///    `AppConfig.appName` 写的就是被泄漏的 `'夜魅剧场'`；现为 C 端品牌 `'黄瓜短剧'`）。
+///    这里改用 `AppConfig.appName` 派生 → `黄瓜短剧 · 我的`，结构与稿子一致。
 /// 3. **会员卡不显示 `¥0.00 / 月起`**：稿子那行是**设计占位**。真实最低价只在 c07 的
 ///    `/vip-plans` 里，c02 的 `/profile` 不返回价格；`specs` 的 `vip_entry.required_content`
 ///    只要求「当前会员状态 + 到期时间或开通文案」。**宁可少一行，也不在资料页印一个

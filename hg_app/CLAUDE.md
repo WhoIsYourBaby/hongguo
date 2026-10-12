@@ -97,9 +97,25 @@ c06-interaction（收藏/点赞/评论/举报）、c07-trade（金币/会员/订
 
 **仍是模板占位、上线前必须替换的**：
 
-- 包名/Bundle ID 是占位值：Android `com.example.hg_app`，iOS `com.example.hgApp`。
-- 应用显示名还是 `hg_app` / `Hg App`（`AndroidManifest.xml` 的 `android:label`、
-  `ios/Runner/Info.plist` 的 `CFBundleDisplayName`、`web/manifest.json`）。
+- ~~包名/Bundle ID 是占位值：Android `com.example.hg_app`，iOS `com.example.hgApp`~~
+  ✅ **已替换（2026-10-12）**：两端统一为 **`com.huangguaapp.ai`**
+  —— Android `app/build.gradle.kts` 的 `namespace` + `applicationId`、
+  `android/app/src/main/kotlin/com/huangguaapp/ai/MainActivity.kt`（**文件路径必须跟包名一致**）、
+  iOS `Runner.xcodeproj/project.pbxproj` 的 `PRODUCT_BUNDLE_IDENTIFIER`
+  （Runner 3 份 config + RunnerTests 3 份，测试包后缀 `.RunnerTests`）。
+  ⚠️ **改包名等于换一个 App**：`applicationId` 变了，旧包不会被覆盖升级，会与旧版并存；
+  已上传应用市场/后台登记过的包名**不可再改**（Android 以此为主键）。
+- ~~应用显示名还是 `hg_app` / `Hg App`~~ ✅ **已替换（2026-10-12）**：显示名统一为 `黄瓜短剧`
+  —— `AndroidManifest.xml` 的 `android:label`、`ios/Runner/Info.plist` 的
+  `CFBundleDisplayName` + `CFBundleName`、`web/manifest.json` 与 `web/index.html`（web 虽已排除，
+  仍顺手对齐，避免留着第二个名字）。
+  ✅ **端内品牌名已同步（2026-10-12，产品确认「黄瓜短剧」即 C 端品牌）**：
+  `lib/core/constants/app_config.dart` 的 `appName`、`docs/specs/*.yaml` 的 `product`（23 份）、
+  后端 `hg_server/prisma/seed.ts` 的 `platform_name` 全部改为 `黄瓜短剧`
+  —— **launcher 显示名 / 端内品牌名 / 包名三者已一致**。
+  ⚠️ 但 **`红果` / `hongguo` / `hg_*` 仍指工作区与仓库**（根 `CLAUDE.md`、`hg_server` 仓库文档与
+  `schema.prisma` 文件头、`hg_admin` 注释、OD 的「红果UI」项目名）：那是项目代号，
+  **不是 C 端品牌，别顺手改**。
 - Android release 构建**用 debug 签名**（`android/app/build.gradle.kts` 里
   `signingConfig = signingConfigs.getByName("debug")` + TODO），正式出包前要配签名。
 

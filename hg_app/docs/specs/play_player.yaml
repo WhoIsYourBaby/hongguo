@@ -7,7 +7,7 @@ document:
   spec_source: "hg_server/docs/c05-play.md（播放与付费闸门）+ c06-interaction.md（点赞/收藏/评论；举报入口不在此页，见 content_drama_detail.yaml）"
 
 scope:
-  product: "红果短剧"
+  product: "黄瓜短剧"
   flavor: "C 端 App"
   platform: "mobile"
   route: "/play/:dramaId/:episodeId（显式选集；起始进度走 arguments.startPositionMs）｜/play/:dramaId（**首集起播**：只给剧，播 c03 详情的第 1 集、起播位 0）"

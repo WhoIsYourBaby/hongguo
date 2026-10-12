@@ -8,7 +8,7 @@ import 'core/router/app_route_observer.dart';
 import 'core/router/app_routes.dart';
 import 'core/theme/app_theme.dart';
 
-/// 红果短剧 C 端 App（夜魅视觉 · GetX 路由与状态 · Dio/Retrofit 网络）。
+/// 黄瓜短剧 C 端 App（夜魅视觉 · GetX 路由与状态 · Dio/Retrofit 网络）。
 ///
 /// `AppInjector.init()` 必须在 runApp 之前 await：它要先把本地 token 读出来，
 /// 才能给 Dio 装上 Authorization 拦截器（读不到 token 会导致首屏请求全部匿名）。

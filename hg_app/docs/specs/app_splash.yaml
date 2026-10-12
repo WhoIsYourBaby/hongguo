@@ -7,7 +7,7 @@ document:
   spec_source: "决策 D6（C 端不做运营位）+ c01-auth.md（令牌与 30 天上限）+ c02-account.md（资料接口）"
 
 scope:
-  product: "红果短剧"
+  product: "黄瓜短剧"
   flavor: "C 端 App"
   platform: "mobile"
   route: "冷启动首屏（launch），随后自动进入默认 Tab"

@@ -1,5 +1,5 @@
 name: hg_app
-description: "红果短剧 C 端 App（Flutter + GetX + Dio/Retrofit）"
+description: "黄瓜短剧 C 端 App（Flutter + GetX + Dio/Retrofit）"
 publish_to: 'none'
 version: 1.0.0+1
 
