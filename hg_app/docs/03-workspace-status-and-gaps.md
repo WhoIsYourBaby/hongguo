@@ -192,11 +192,12 @@ VIP 套餐 1（月卡 10000 分/30 天） · 金币档位 1（600 金币 = 6000 
 > - ~~**没有**状态管理 / 路由 / 网络层 / 本地化 / baseUrl 常量 —— **全部未选型**~~
 >   → **已选型并落地（D9）**：`get` / `dio` / `retrofit` / `json_annotation` / `shared_preferences` 均已在
 >   `pubspec.yaml`；`lib/core/{network,router,session,di,theme,storage,constants,widgets}` 齐备。
->   ⚠️ 仅「**assets 未声明**」仍属实（`pubspec.yaml:56` 有意不声明，启动页走「纯色底 + 品牌名」，仓库无 `assets/`）。
->   「~~主 manifest 无 `INTERNET` 权限~~」**已于 2026-10-12 修复**：`android/app/src/main/AndroidManifest.xml`
+>   ~~仅「**assets 未声明**」与「**主 manifest 无 `INTERNET` 权限**」仍属实~~
+>   → 「**assets 未声明**」仍属实（`pubspec.yaml:56` 有意不声明，启动页走「纯色底 + 品牌名」，仓库无 `assets/`）；
+>   「**主 manifest 无 `INTERNET` 权限**」**已于 2026-10-12 修复**（`39b0caa`）：`android/app/src/main/AndroidManifest.xml`
 >   补上 `<uses-permission android:name="android.permission.INTERNET"/>`。原缺陷是 `INTERNET` 只写在
->   `src/debug/` 与 `src/profile/` 两份 manifest 里，而 **release 只合并 main** —— 所以 debug 联网正常、
->   release 包必然连不上网（`SocketException: Permission denied`）。
+>   `src/debug/` 与 `src/profile/` 两份 manifest 里，而 release 源集**不含**这两份 —— 所以 debug 联网正常、
+>   release 包必然连不上网（应用 UID 不在 `inet` 组，建 socket 即 `EACCES`/errno 13）。
 > - ~~目标平台：android / ios / **web**~~ → **D10 已定：只做 iOS / Android，不做 web**
 >   （`lib/core/constants/app_config.dart` 直接用 `dart:io` 的 `Platform`，web 编译不过；`.metadata` 的 web 条目是残留）。
 > - 包名仍是占位值（Android `com.example.hg_app`、iOS `com.example.hgApp`）；**显示名**同样是占位

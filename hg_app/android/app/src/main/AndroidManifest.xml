@@ -1,9 +1,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- 联网权限：App 的 C 端接口（c01–c08）全部走 HTTP，没有它 release 包一发请求就
-         抛 `SocketException: Permission denied`。
-         ⚠️ 必须写在 **main** 里：`src/debug/` 与 `src/profile/` 各自那份只在对应构建类型
-         参与合并，而 **release 只合并 main** —— 这正是「debug 跑得好好的、release 一联网就废」
-         的成因。三份 manifest 里重复声明同一权限是正常的（合并时会去重）。 -->
+    <!-- 联网权限：App 的接口（c01–c08）默认走明文 HTTP，没有它 release 包连不上网
+         （应用 UID 不在 inet 组，建 socket 即 EACCES / errno 13）。
+         ⚠️ 必须写在 **main**：`src/debug/` 与 `src/profile/` 那两份只参与各自构建类型，
+         而 release 源集不含它们 —— 这正是「debug 联网正常、release 一联网就废」的成因。
+         重复声明无害，合并时按 `android:name` 去重（三种构建类型均已实测）。 -->
     <uses-permission android:name="android.permission.INTERNET"/>
     <application
         android:label="hg_app"
