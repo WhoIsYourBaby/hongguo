@@ -482,7 +482,7 @@ export class UserTradeService {
         id: true,
         dramaId: true,
         isFree: true,
-        drama: { select: { episodePriceCoin: true } },
+        drama: { select: { episodePriceCoin: true, vipDiscount: true } },
       },
     });
     if (!episode) throw new BizException(EC.TRADE_TARGET_UNAVAILABLE);
@@ -499,8 +499,10 @@ export class UserTradeService {
       select: { id: true },
     });
     const unlockedIds = new Set<number>(existingUnlock ? [episode.id] : []);
+    // ⚠️ 闸门要剧级定价（会员折扣）；本处的价格来源仍是原价，未改扣费口径
+    const pricing = episode.drama;
 
-    if (canPlay(user, episode, unlockedIds)) {
+    if (canPlay(user, episode, unlockedIds, pricing)) {
       if (episode.isFree) throw new BizException(EC.UNLOCK_FREE_EPISODE);
       if (isVip(user)) throw new BizException(EC.UNLOCK_BY_VIP);
       // 已解锁过：**幂等返回**（不重复扣费、不重复写流水）

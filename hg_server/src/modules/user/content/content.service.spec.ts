@@ -68,6 +68,7 @@ type DetailRow = {
   totalEpisodes: number;
   freeEpisodeCount: number;
   episodePriceCoin: number;
+  vipDiscount: number;
   finishStatus: 'ONGOING' | 'FINISHED';
   playCount: number;
   favoriteCount: number;
@@ -167,6 +168,8 @@ function detailRow(over: Partial<DetailRow> = {}): DetailRow {
     totalEpisodes: 2,
     freeEpisodeCount: 1,
     episodePriceCoin: 38,
+    // 0 折 = 会员免费 —— 保持既有「会员通看」断言的语义不变
+    vipDiscount: 0,
     finishStatus: 'ONGOING',
     playCount: 1234,
     favoriteCount: 320,

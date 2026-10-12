@@ -86,6 +86,7 @@ interface EpisodeRow {
     shelfStatus: 'ONLINE' | 'OFFLINE';
     auditStatus: 'APPROVED' | 'PENDING';
     episodePriceCoin: number;
+    vipDiscount: number;
   };
 }
 
@@ -480,7 +481,13 @@ function seed(store: Store) {
     shelfStatus: 'ONLINE',
     auditStatus: 'APPROVED',
     mediaStatus: 'READY',
-    drama: { shelfStatus: 'ONLINE', auditStatus: 'APPROVED', episodePriceCoin: 8 },
+    drama: {
+      shelfStatus: 'ONLINE',
+      auditStatus: 'APPROVED',
+      episodePriceCoin: 8,
+      // 0 折 = 会员免费 —— 保持既有「会员通看」断言的语义不变
+      vipDiscount: 0,
+    },
   });
   store.episodes.set(12, {
     id: 12,
@@ -489,7 +496,13 @@ function seed(store: Store) {
     shelfStatus: 'ONLINE',
     auditStatus: 'APPROVED',
     mediaStatus: 'READY',
-    drama: { shelfStatus: 'ONLINE', auditStatus: 'APPROVED', episodePriceCoin: 8 },
+    drama: {
+      shelfStatus: 'ONLINE',
+      auditStatus: 'APPROVED',
+      episodePriceCoin: 8,
+      // 0 折 = 会员免费 —— 保持既有「会员通看」断言的语义不变
+      vipDiscount: 0,
+    },
   });
 }
 
@@ -906,8 +919,8 @@ describe('UserTradeService · unlock', () => {
       { shelfStatus: 'OFFLINE' as const },
       { auditStatus: 'PENDING' as const },
       { mediaStatus: 'PENDING' as const },
-      { drama: { shelfStatus: 'OFFLINE' as const, auditStatus: 'APPROVED' as const, episodePriceCoin: 8 } },
-      { drama: { shelfStatus: 'ONLINE' as const, auditStatus: 'PENDING' as const, episodePriceCoin: 8 } },
+      { drama: { shelfStatus: 'OFFLINE' as const, auditStatus: 'APPROVED' as const, episodePriceCoin: 8, vipDiscount: 0 } },
+      { drama: { shelfStatus: 'ONLINE' as const, auditStatus: 'PENDING' as const, episodePriceCoin: 8, vipDiscount: 0 } },
     ]) {
       const store = emptyStore();
       seed(store);

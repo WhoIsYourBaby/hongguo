@@ -407,6 +407,12 @@ export class ContentService {
 
     if (!drama) throw new BizException(EC.DRAMA_NOT_AVAILABLE);
 
+    // ⚠️ 闸门要用剧级定价（会员折扣）—— 详情查询是 `include`，整行都在手上，不必再查库
+    const pricing = {
+      episodePriceCoin: drama.episodePriceCoin,
+      vipDiscount: drama.vipDiscount,
+    };
+
     const [episodes, favorite, unlockRows, history, likeRows] = await Promise.all([
       // ⚠️ 只给 ONLINE 的集 —— 未过审的新集不展示（§5.4）
       // ⚠️ select 里**没有** videoUrl / hlsKey / videoSize（§5.1）
@@ -489,7 +495,7 @@ export class ContentService {
         commentCount: ep.commentCount,
         // 未登录是 null（不是 false）—— 客户端据此区分「没登录」与「没点赞」
         isLiked: user ? likedEpisodeIds.has(ep.id) : null,
-        canPlay: canPlay(user, ep, unlockedEpisodeIds, now),
+        canPlay: canPlay(user, ep, unlockedEpisodeIds, pricing, now),
       })),
     };
   }

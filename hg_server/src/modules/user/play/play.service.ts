@@ -37,6 +37,11 @@ export interface PlayUser {
   vipExpireAt: Date | null;
 }
 
+/** `assertPlayable` 的返回：集本身够用，但闸门还需要**剧级定价**（会员折扣在这里） */
+type PlayableEpisode = DramaEpisode & {
+  drama: { episodePriceCoin: number; vipDiscount: number };
+};
+
 /** 播放凭证 TTL。与 CDN 签名、播放列表 token、密钥 token **三者一致**（2 小时） */
 const PLAY_TOKEN_TTL_SECONDS = 2 * 60 * 60;
 const PLAY_TOKEN_TTL_MS = PLAY_TOKEN_TTL_SECONDS * 1000;
@@ -192,7 +197,7 @@ export class UserPlayService {
 
     const uid = user?.id ?? 0;
     const unlockedIds = await this.loadUnlockedIds(user?.id ?? null);
-    const allowed = canPlay(user, ep, unlockedIds);
+    const allowed = canPlay(user, ep, unlockedIds, ep.drama);
 
     // ⚠️ `nextEpisodeId` **与能否播放无关，照常给**（见 2 的计算规则）：
     //    只算已上线 + 已过审的集，最后一集给 `null`
@@ -275,7 +280,7 @@ export class UserPlayService {
     // 规则 2：`canPlay` 重校验一律以**路径参数的剧集**为准
     const ep = await this.assertPlayable(episodeId);
     const unlockedIds = await this.loadUnlockedIds(user?.id ?? null);
-    if (!canPlay(user, ep, unlockedIds)) {
+    if (!canPlay(user, ep, unlockedIds, ep.drama)) {
       // 它只能返回 m3u8，没有表达「付费墙」的余地 → 抛错
       throw new BizException(EC.PLAY_NOT_AVAILABLE);
     }
@@ -493,7 +498,7 @@ export class UserPlayService {
    * | 集不存在 / 未上线 / 未过审 / 剧被下架 | `20801` |
    * | 切片未就绪（`mediaStatus !== READY` 或缺 `videoUrl`） | `20802` |
    */
-  private async assertPlayable(episodeId: number): Promise<DramaEpisode> {
+  private async assertPlayable(episodeId: number): Promise<PlayableEpisode> {
     // ⚠️ **分两步**：`mediaStatus` 若进 `where`，20802 就永远抛不出来
     //    （查不到只会归到 20801）
     const ep = await this.prisma.dramaEpisode.findFirst({
@@ -504,6 +509,10 @@ export class UserPlayService {
         auditStatus: 'APPROVED',
         // ── 剧级（双保险：防改库 / 将来新增下架路径忘了联动剧集）──
         drama: { shelfStatus: 'ONLINE', auditStatus: 'APPROVED' },
+      },
+      // ⚠️ 闸门要剧级定价，一次查回来 —— 别再单独查一次 drama（高频接口）
+      include: {
+        drama: { select: { episodePriceCoin: true, vipDiscount: true } },
       },
     });
     if (!ep) throw new BizException(EC.PLAY_NOT_AVAILABLE);

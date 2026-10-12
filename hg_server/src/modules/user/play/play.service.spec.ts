@@ -51,7 +51,17 @@ const M3U8_PLAIN = [
 
 const KEY_BYTES = Buffer.from('0123456789abcdef', 'utf8'); // 恰好 16 字节
 
-function episode(over: Partial<DramaEpisode> = {}): DramaEpisode {
+/**
+ * 夹具形状 = `assertPlayable` 的返回。
+ *
+ * ⚠️ 该查询带 `include: { drama: { select: { episodePriceCoin, vipDiscount } } }` ——
+ *    闸门要从 `ep.drama` 取剧级定价，夹具漏了 `drama` 会让 `vipCoinPrice` 得到 `NaN`。
+ */
+type EpisodeRow = DramaEpisode & {
+  drama: { episodePriceCoin: number; vipDiscount: number };
+};
+
+function episode(over: Partial<EpisodeRow> = {}): EpisodeRow {
   return {
     id: 11,
     dramaId: 12,
@@ -74,8 +84,10 @@ function episode(over: Partial<DramaEpisode> = {}): DramaEpisode {
     playCount: 0,
     createdAt: new Date(),
     updatedAt: new Date(),
+    // 0 折 = 会员免费 —— 保持既有「会员通看」断言的语义不变
+    drama: { episodePriceCoin: 38, vipDiscount: 0 },
     ...over,
-  } as unknown as DramaEpisode;
+  } as unknown as EpisodeRow;
 }
 
 interface Fakes {
@@ -92,8 +104,8 @@ interface Fakes {
 }
 
 function makeService(opts: {
-  episode?: DramaEpisode | null;
-  drama?: { title: string; episodePriceCoin: number } | null;
+  episode?: EpisodeRow | null;
+  drama?: { title: string; episodePriceCoin: number; vipDiscount: number } | null;
   vipPlan?: Record<string, unknown> | null;
   user?: { id: number; vipExpireAt: Date | null } | null;
   unlocked?: number[];
@@ -103,7 +115,8 @@ function makeService(opts: {
   const fakes: Fakes = {
     dramaEpisodeFindFirst: vi.fn(async () => opts.episode ?? null),
     dramaFindUnique: vi.fn(
-      async () => opts.drama ?? { title: '逆袭人生', episodePriceCoin: 38 },
+      async () =>
+        opts.drama ?? { title: '逆袭人生', episodePriceCoin: 38, vipDiscount: 0 },
     ),
     vipPlanFindFirst: vi.fn(
       async () =>
