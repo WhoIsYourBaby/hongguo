@@ -435,6 +435,7 @@ export class AdminAuditService {
       shelfStatus: drama.shelfStatus,
       publishedAt: drama.publishedAt,
       episodePriceCoin: drama.episodePriceCoin,
+      vipDiscount: drama.vipDiscount,
       freeEpisodeCount: drama.freeEpisodeCount,
       // ⚠️ **与列表页同口径：只数「真能审的」**（`PENDING` 且 `READY`）。
       //    只数 `PENDING` 的话，一部有 `mediaStatus = INVALID` 的集的剧
@@ -755,6 +756,8 @@ export interface AuditDramaDetailVo {
   shelfStatus: string;
   publishedAt: Date | null;
   episodePriceCoin: number;
+  /** 会员折扣（折，0–10）。`0` = 会员免费看该剧 */
+  vipDiscount: number;
   freeEpisodeCount: number;
   pendingCount: number;
   episodes: Array<{

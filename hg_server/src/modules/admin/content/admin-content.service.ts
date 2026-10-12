@@ -65,6 +65,8 @@ export interface DramaVo {
   finishStatus: FinishStatus;
   freeEpisodeCount: number;
   episodePriceCoin: number;
+  /** 会员折扣（折，0–10）。`0` = 会员免费看该剧 */
+  vipDiscount: number;
   totalEpisodes: number;
   playCount: number;
   likeCount: number;
@@ -406,11 +408,12 @@ export class AdminContentService {
     await this.assertCoverUsable(admin, cover);
     await this.assertTaxonomyExists(dto.categoryId, dto.tagIds);
 
-    // 定价与免费集数不传时取平台默认值 —— 与 b08 的 `sys_config` 同源。
-    // ⚠️ 不要在代码里硬编码 8 / 2，那会让超管改配置不生效。
-    const [defaultPrice, defaultFree] = await Promise.all([
+    // 定价、免费集数与会员折扣不传时取平台默认值 —— 与 b08 的 `sys_config` 同源。
+    // ⚠️ 不要在代码里硬编码 8 / 2 / 0，那会让超管改配置不生效。
+    const [defaultPrice, defaultFree, defaultVipDiscount] = await Promise.all([
       this.sysConfig.get('default_episode_price_coin'),
       this.sysConfig.get('default_free_episode_count'),
+      this.sysConfig.get('default_vip_discount'),
     ]);
 
     // ⚠️ **建剧与写标签必须在同一个事务里。** 早期实现是「先 create（自动提交）、
@@ -429,6 +432,8 @@ export class AdminContentService {
           //    超管代建时也归超管（要归别人得显式支持，本期不做）
           creatorId: admin.id,
           episodePriceCoin: dto.episodePriceCoin ?? defaultPrice,
+          // 默认 0 = 会员免费 —— 与变更前的会员体验完全一致
+          vipDiscount: dto.vipDiscount ?? defaultVipDiscount,
           // ⚠️ 建剧时**不校验** `freeEpisodeCount ≤ totalEpisodes`：
           //    此刻一集都没有（分母 0），校验会把「先建剧再传片」这条
           //    正常流程整个堵死。提交审核时才校验（20406）。
@@ -473,6 +478,8 @@ export class AdminContentService {
     if (
       wantsContent ||
       dto.episodePriceCoin !== undefined ||
+      // 会员折扣与定价同属钱组：内容组门禁（auditStatus）同样要拦它
+      dto.vipDiscount !== undefined ||
       dto.freeEpisodeCount !== undefined
     ) {
       this.assertDramaContentEditable(drama);
@@ -482,6 +489,10 @@ export class AdminContentService {
       // ⚠️ 顺序：**定价锁排在前面**。硬规则 2 的判据是 `publishedAt`，
       //    与当前状态无关 —— 一部「上线过 → 撤回 → 再提审」的剧
       //    是 `PENDING` 且 `publishedAt` 非空，报 `20411` 比 `20410` 准确。
+      this.assertPriceLocked(drama);
+    }
+    if (dto.vipDiscount !== undefined) {
+      // ⚠️ 与定价共用 20411：同属「钱组」，判据同样是 `publishedAt`
       this.assertPriceLocked(drama);
     }
     if (dto.freeEpisodeCount !== undefined) {
@@ -513,6 +524,9 @@ export class AdminContentService {
               : {}),
             ...(dto.episodePriceCoin !== undefined
               ? { episodePriceCoin: dto.episodePriceCoin }
+              : {}),
+            ...(dto.vipDiscount !== undefined
+              ? { vipDiscount: dto.vipDiscount }
               : {}),
             ...(dto.freeEpisodeCount !== undefined
               ? { freeEpisodeCount: dto.freeEpisodeCount }
@@ -1498,6 +1512,7 @@ function toDramaVo(d: DramaVo): DramaVo {
     finishStatus: d.finishStatus,
     freeEpisodeCount: d.freeEpisodeCount,
     episodePriceCoin: d.episodePriceCoin,
+    vipDiscount: d.vipDiscount,
     totalEpisodes: d.totalEpisodes,
     playCount: d.playCount,
     likeCount: d.likeCount,

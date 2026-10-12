@@ -77,6 +77,19 @@ export class CreateDramaDto {
   @Min(1)
   episodePriceCoin?: number;
 
+  /**
+   * 会员折扣（折，0–10）：0 = 会员免费看该剧，10 = 会员全额付费。
+   * 不传则取 `sys_config` 的 `default_vip_discount`（默认 0 = 会员免费）。
+   *
+   * ⚠️ 越界（<0 / >10）由 DTO 拦成 `10001`（400）；「现在还能不能改」由
+   *    Service 判并抛 `20411`（与定价同组同锁）。
+   */
+  @IsOptionalButNotNull()
+  @IsInt()
+  @Min(0)
+  @Max(10)
+  vipDiscount?: number;
+
   /** 免费试看集数。不传则取 `sys_config` 的 `default_free_episode_count`（默认 2） */
   @IsOptionalButNotNull()
   @IsInt()
@@ -93,6 +106,7 @@ export class CreateDramaDto {
  * |---|---|
  * | `title` / `description` / `cover` / `categoryId` / `tagIds` | 剧 `auditStatus ∈ {DRAFT, REJECTED}` |
  * | `episodePriceCoin` | 同上 **且** `publishedAt IS NULL`（硬规则 2，否则 `20411`） |
+ * | `vipDiscount` | 同 `episodePriceCoin` —— 同属钱组、**共用 `20411`** |
  * | `freeEpisodeCount` | 同上 **且** `publishedAt IS NULL`（否则 `20410`，只能走超管接口） |
  */
 export class UpdateDramaDto {
@@ -125,6 +139,18 @@ export class UpdateDramaDto {
   @IsInt()
   @Min(1)
   episodePriceCoin?: number;
+
+  /**
+   * 会员折扣（折，0–10）：0 = 会员免费看该剧，10 = 会员全额付费。
+   *
+   * ⚠️ 越界（<0 / >10）由 DTO 拦成 `10001`（400）；「现在还能不能改」由
+   *    Service 判并抛 `20411`（与定价同组同锁）。
+   */
+  @IsOptionalButNotNull()
+  @IsInt()
+  @Min(0)
+  @Max(10)
+  vipDiscount?: number;
 
   @IsOptionalButNotNull()
   @IsInt()

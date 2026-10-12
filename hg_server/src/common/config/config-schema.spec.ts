@@ -20,6 +20,14 @@ describe('coerceConfig', () => {
     expect(coerceConfig('default_free_episode_count', '')).toBe(2);
   });
 
+  it('default_vip_discount：默认 0、边界 0–10', () => {
+    expect(coerceConfig('default_vip_discount', null)).toBe(0);
+    expect(coerceConfig('default_vip_discount', '9')).toBe(9);
+    // 越界回落默认值（与其它 int 配置同口径）
+    expect(coerceConfig('default_vip_discount', '11')).toBe(0);
+    expect(coerceConfig('default_vip_discount', '-1')).toBe(0);
+  });
+
   it('bool：多种真值写法', () => {
     expect(coerceConfig('register_enabled', 'true')).toBe(true);
     expect(coerceConfig('register_enabled', '1')).toBe(true);

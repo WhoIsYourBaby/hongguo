@@ -29,6 +29,11 @@ async function seedSysConfig(): Promise<void> {
       description: '新建剧的默认单集售价（金币）',
     },
     {
+      key: 'default_vip_discount',
+      value: '0',
+      description: '新建剧的默认会员折扣（折，0 = 会员免费，10 = 全额付费）',
+    },
+    {
       key: 'coin_per_yuan',
       value: '10',
       description: '充值汇率：1 元 = N 金币',

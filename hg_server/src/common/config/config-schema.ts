@@ -47,6 +47,14 @@ export const CONFIG_SCHEMA = {
     description: '新建剧的默认单集售价（金币）',
   },
 
+  default_vip_discount: {
+    type: 'int',
+    default: 0,
+    min: 0,
+    max: 10,
+    description: '新建剧的默认会员折扣（折，0 = 会员免费，10 = 全额付费）',
+  },
+
   coin_per_yuan: {
     type: 'int',
     default: 10,

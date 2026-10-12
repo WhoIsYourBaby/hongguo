@@ -41,6 +41,8 @@ interface FakeDrama {
   publishedAt: Date | null;
   freeEpisodeCount: number;
   episodePriceCoin: number;
+  /** 会员折扣（折，0–10）。`0` = 会员免费 */
+  vipDiscount: number;
   categoryId: number | null;
   cover: string;
   title: string;
@@ -73,6 +75,7 @@ function dramaRow(over: Partial<FakeDrama> = {}): FakeDrama {
     publishedAt: null,
     freeEpisodeCount: 2,
     episodePriceCoin: 8,
+    vipDiscount: 0,
     categoryId: 1,
     cover: 'cover/42/a.jpg',
     title: '逆袭人生',
@@ -329,11 +332,13 @@ function makeService(opts: {
   };
 
   const sysConfig = {
-    get: vi.fn(async (k: string) =>
-      k === 'default_episode_price_coin'
-        ? (opts.config?.['price'] ?? 8)
-        : (opts.config?.['free'] ?? 2),
-    ),
+    get: vi.fn(async (k: string) => {
+      if (k === 'default_episode_price_coin') return opts.config?.['price'] ?? 8;
+      if (k === 'default_vip_discount') {
+        return opts.config?.['vipDiscount'] ?? 0;
+      }
+      return opts.config?.['free'] ?? 2;
+    }),
   };
 
   const cos = {
@@ -551,6 +556,61 @@ describe('可编辑性矩阵（5.1）', () => {
       await expect(
         service.updateDrama(CREATOR, 12, { title: '新标题' }),
       ).resolves.toBeDefined();
+    });
+  });
+
+  describe('⚠️ 会员折扣（`vipDiscount`）：与定价**同组同锁**', () => {
+    /** 读 `tx.drama.create` 首次调用带上的 `data` */
+    const createdData = (tx: unknown): Record<string, unknown> => {
+      const create = (tx as { drama: { create: ReturnType<typeof vi.fn> } }).drama
+        .create;
+      return (create.mock.calls[0]![0] as { data: Record<string, unknown> }).data;
+    };
+
+    it('新建剧不传 vipDiscount → 取 sys_config 默认值 0（会员免费）', async () => {
+      const { service, tx } = makeService();
+      await service.createDrama(CREATOR, { title: '新剧' });
+      expect(createdData(tx)['vipDiscount']).toBe(0);
+    });
+
+    it('新建剧不传 vipDiscount 但配置改过 → 取配置值（不在代码里硬编码）', async () => {
+      // ⚠️ 上一条的默认值恰好也是 0，写死 `vipDiscount: 0` 同样能过 ——
+      //    这条把「真的读了 `default_vip_discount`」钉住
+      const { service, tx } = makeService({ config: { vipDiscount: 9 } });
+      await service.createDrama(CREATOR, { title: '新剧' });
+      expect(createdData(tx)['vipDiscount']).toBe(9);
+    });
+
+    it('⚠️ 曾经上线过 → 改 vipDiscount 报 20411（与定价同锁）', async () => {
+      const { service, dramaUpdate } = makeService({
+        drama: dramaRow({ publishedAt: new Date('2026-01-01') }),
+      });
+      await expectBiz(
+        service.updateDrama(CREATOR, 12, { vipDiscount: 9 }),
+        EC.DRAMA_PRICE_LOCKED,
+      );
+      expect(dramaUpdate).not.toHaveBeenCalled();
+    });
+
+    it('从未上线过 → 可改 vipDiscount', async () => {
+      const { service, dramaUpdate } = makeService();
+      await service.updateDrama(CREATOR, 12, { vipDiscount: 9 });
+      expect(dramaUpdate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ vipDiscount: 9 }),
+        }),
+      );
+    });
+
+    it('在审核中（PENDING）且从未上线过 → 改 vipDiscount 报 20410（内容组门禁同样拦钱组）', async () => {
+      const { service, dramaUpdate } = makeService({
+        drama: dramaRow({ auditStatus: 'PENDING', publishedAt: null }),
+      });
+      await expectBiz(
+        service.updateDrama(CREATOR, 12, { vipDiscount: 9 }),
+        EC.DRAMA_STATE_FORBIDS_OPERATION,
+      );
+      expect(dramaUpdate).not.toHaveBeenCalled();
     });
   });
 });

@@ -144,6 +144,7 @@ describe('⚠️ 各 DTO 的 NOT NULL 列都拒绝 `null`（回归守卫）', ()
     [UpdateDramaDto, 'title', false],
     [UpdateDramaDto, 'cover', false],
     [UpdateDramaDto, 'episodePriceCoin', false],
+    [UpdateDramaDto, 'vipDiscount', false],
     [UpdateDramaDto, 'freeEpisodeCount', false],
     [UpdateDramaDto, 'description', true],
     [UpdateDramaDto, 'categoryId', true],
@@ -152,6 +153,7 @@ describe('⚠️ 各 DTO 的 NOT NULL 列都拒绝 `null`（回归守卫）', ()
     [CreateDramaDto, 'description', true],
     [CreateDramaDto, 'categoryId', true],
     [CreateDramaDto, 'episodePriceCoin', false],
+    [CreateDramaDto, 'vipDiscount', false],
     [CreateDramaDto, 'freeEpisodeCount', false],
     // ── b02-account ──
     // ⚠️ `CREATE` 的 `nickname` 是必填（无 `@IsOptional`），只有 `Update` 这一处
