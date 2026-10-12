@@ -217,8 +217,8 @@ void main() {
     // 非会员：没有会员标、卡片是「未开通」文案
     expect(find.byKey(const Key('profile-vip-tag')), findsNothing);
     // 按稿子：这行只在**会员卡**里；账号头在非会员时不重复它（只有账号 ID）
-    expect(find.text('尚未开通，开通后全站集集通看'), findsNothing);
-    expect(find.text('尚未开通，开通后全站剧集通看'), findsOneWidget);
+    // ⚠️ 2026-10-12 起文案改「购剧享会员折扣」—— 原「开通后全站剧集通看」已不成立
+    expect(find.text('尚未开通，开通后购剧享会员折扣'), findsOneWidget);
     expect(find.text('开通会员'), findsOneWidget);
   });
 

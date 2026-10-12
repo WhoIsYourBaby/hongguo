@@ -80,7 +80,7 @@ class OrderListView extends GetView<OrderListLogic> {
             key: const Key('orders-empty'),
             icon: Icons.receipt_long_outlined,
             title: '还没有订单记录',
-            description: '开通会员可期内通看，充值金币可解锁单集。',
+            description: '开通会员可享购剧折扣，充值金币可解锁单集。',
             primaryLabel: '去充值金币',
             onPrimary: () => openTradeRoute(
               coinRechargeRoute,

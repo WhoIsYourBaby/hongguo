@@ -261,7 +261,10 @@ class _StatusHeader extends StatelessWidget {
           ),
           const SizedBox(height: YemeiSpacing.roomy),
           const Text(
-            '开通后期内全站剧集通看，解锁剧集不再消耗金币。',
+            // ⚠️ 2026-10-12 起「会员通看全站」已不成立：会员只在剧的
+            //    `vipDiscount` 折后价为 0 时免费，否则按折后价扣币（can-play.ts）。
+            //    文案不得再承诺「全站通看 / 不消耗金币」。
+            '会员购剧享折扣价，另有会员专属免费剧集；解锁永久有效。',
             style: TextStyle(
               color: YemeiColors.muted,
               fontSize: 13,
@@ -453,7 +456,7 @@ class _BenefitsCard extends StatelessWidget {
   const _BenefitsCard();
 
   static const _rows = <(IconData, String)>[
-    (Icons.ondemand_video_outlined, '期内全站剧集通看，不消耗金币。'),
+    (Icons.ondemand_video_outlined, '付费剧集享会员折扣价，另有会员专属免费剧集。'),
     (Icons.monetization_on_outlined, '金币解锁仍是永久有效的另一种方式。'),
   ];
 

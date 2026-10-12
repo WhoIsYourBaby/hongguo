@@ -848,7 +848,7 @@ class _VipCard extends StatelessWidget {
                   isVip
                       ? '会员有效期至 '
                             '${formatProfileDate(profile.vipExpireAt)}'
-                      : '尚未开通，开通后全站剧集通看',
+                      : '尚未开通，开通后购剧享会员折扣',
                   key: const Key('profile-vip-status'),
                   style: const TextStyle(
                     color: YemeiColors.muted,
