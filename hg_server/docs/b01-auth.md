@@ -148,10 +148,11 @@ if (payload.role === 'SUPER_ADMIN') { ... }
 
 seed 建的 `ligun123 / Ligun5815` 是初始密码。`GET /me` **已实现**：
 `passwordChangedAt` 为空（即从未改过密）时返回 `mustChangePassword: true`，
-前端据此强制跳转改密页（见 `admin-auth.service.ts` 的 `me()`，字段来自迁移
-`20260928191551_admin_password_changed_at`）。
+后台前端据此**弹一条 toast 提示**用户自己去「账号设置 → 修改密码」改
+（2026-10-12 起不再自动跳转改密页；见 `admin-auth.service.ts` 的 `me()`，
+字段来自迁移 `20260928191551_admin_password_changed_at`）。
 
-> ⚠️ 这是**纯前端强制** —— 服务端不拦任何接口，只是报一个 boolean，
+> ⚠️ 这是**纯前端提示** —— 服务端不拦任何接口，只是报一个 boolean，
 > 客户端忽略该 flag 不受任何阻止。更严格的做法是服务端拦截 + 密码有效期，属 M2。
 
 ### 6. 登录失败不要泄露账号是否存在

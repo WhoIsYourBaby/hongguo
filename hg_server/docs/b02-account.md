@@ -276,9 +276,11 @@ if (dto.role != null && dto.role !== AdminRole.ADMIN) {
 > 若创建/重置后不置 `null`，超管手上的那个密码**永久有效** ——
 > 一个共享凭据就这么留了下来，而且没有任何地方会提醒。
 >
-> 注意 `mustChangePassword` 目前只是**提示**，不强制跳转
-> （后台还没有改密页，见 `hg_admin/docs/server-integration.md`）。
-> 也就是说这条防线现在依赖目标账号「自觉去改」。改密页做出来后才真正闭环。
+> 注意 `mustChangePassword` 目前只是**提示**，不强制：后台**有**改密页
+> （`/account-settings?tab=password`），但登录后只弹一条 toast 让用户
+> 自己去改，**不自动跳转**（2026-10-12 起，见
+> `hg_admin/docs/server-integration.md`）。
+> 也就是说这条防线现在依赖目标账号「自觉去改」，还没有真正闭环。
 
 **密码强度**：创建与重置都必须过 `checkPassword()`（`password-policy.ts`），
 不通过抛 `20306`。**不要在 DTO 用 `@Matches`** —— 那会被 `ValidationPipe`
