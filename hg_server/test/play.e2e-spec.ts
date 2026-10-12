@@ -503,6 +503,50 @@ describe('UserPlay (e2e)', { timeout: 30_000 }, () => {
         });
       }
     });
+
+    it('⚠️ 会员折扣 9 折：会员对付费集拿不到凭证，paywall 给折后价与原价', async () => {
+      // 生产 fixture 的现值先存下来 —— `finally` 必须原样还原，否则污染后续用例
+      const originalDrama = await prisma.drama.findUniqueOrThrow({
+        where: { id: DRAMA_ID },
+        select: { vipDiscount: true },
+      });
+      const originalUser = await prisma.user.findUniqueOrThrow({
+        where: { id: userIdB },
+        select: { vipExpireAt: true },
+      });
+
+      try {
+        // 临时把该剧改成 9 折（38 × 0.9 = 34.2 → 34）
+        await prisma.drama.update({
+          where: { id: DRAMA_ID },
+          data: { vipDiscount: 9 },
+        });
+        await prisma.user.update({
+          where: { id: userIdB },
+          data: { vipExpireAt: new Date(Date.now() + 60 * 60 * 1000) },
+        });
+
+        const vo = await credentialsOf(PAID_EPISODE_ID, tokenB);
+
+        expect(vo.canPlay, '折后价 > 0 时会员必须自己买').toBe(false);
+        expect(vo.playUrl).toBeNull();
+        expect(vo.paywall).toMatchObject({
+          priceCoin: 34,
+          originalPriceCoin: PRICE_COIN,
+          vipPriceCoin: 34,
+          vipDiscount: 9,
+        });
+      } finally {
+        await prisma.drama.update({
+          where: { id: DRAMA_ID },
+          data: { vipDiscount: originalDrama.vipDiscount },
+        });
+        await prisma.user.update({
+          where: { id: userIdB },
+          data: { vipExpireAt: originalUser.vipExpireAt },
+        });
+      }
+    });
   });
 
   // ══════════════════════════ ④ token 越权 ══════════════════════════

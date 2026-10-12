@@ -119,7 +119,11 @@ const KEY_ENDPOINT = `${PUBLIC_BASE_URL}/api/user/play/key`;
 //     "nextEpisodeId": 4,       // ← 与能否播放无关，照常给（见计算规则）
 //     "paywall": {
 //       "dramaId": 1, "dramaTitle": "逆袭人生",
-//       "priceCoin": 8, "coinBalance": 600,          // 余额不足时前端引导充值
+//       "priceCoin": 8,                 // ← **当前用户的实付单价**：会员 = 折后价，非会员 = 原价
+//       "originalPriceCoin": 8,         // ← 剧的原价（=`drama.episodePriceCoin`），用于「原价 Y」对比
+//       "vipPriceCoin": 0,              // ← 会员折后单价 = floor(episodePriceCoin × vipDiscount / 10)；非会员也给，用于开通引导
+//       "vipDiscount": 0,               // ← 会员折扣（折，0–10）
+//       "coinBalance": 600,             // 余额不足时前端引导充值
 //       "vipPlan": { "id": 1, "name": "会员月卡", "days": 30, "priceCents": 10000 } } } }
 
 // POST /play/history
@@ -132,6 +136,17 @@ const KEY_ENDPOINT = `${PUBLIC_BASE_URL}/api/user/play/key`;
 > "这个字段在此场景下本来就没有"和"后端漏返回了"，
 > 播放页与"已看完"逻辑都得写防御分支。`vipPlan` 无可用套餐时同理（`null`，
 > 不是省略）。
+
+> ⚠️ **付费墙的四个价格字段语义（2026-10 剧级会员折扣）：**
+>
+> | 字段 | 语义 |
+> |---|---|
+> | `priceCoin` | **当前用户的实付单价** —— 会员 = 折后价，非会员 = 原价。旧客户端只读它，**不会算错钱** |
+> | `originalPriceCoin` | 剧的原价（`drama.episodePriceCoin`），用于「原价 Y」对比展示 |
+> | `vipPriceCoin` | 会员折后单价 = `floor(episodePriceCoin × vipDiscount / 10)`（**向下取整**）；**无论当前用户是不是会员都给** |
+> | `vipDiscount` | 会员折扣（折，0–10）：`0` = 会员免费，`10` = 会员全额付费 |
+>
+> **价格一律由服务端算好下发，客户端不传价、不算价**（`vipDiscount` 只用于文案）。
 
 > **`playUrl` 的基址来自 `PUBLIC_BASE_URL`**（见 `s00` 11.2）：
 > `` `${PUBLIC_BASE_URL}/api/user/play/playlist/${episodeId}?token=${t}` ``
@@ -172,7 +187,7 @@ const next = await prisma.dramaEpisode.findFirst({
 | 表 | 操作 |
 |---|---|
 | `drama_episode` | 只读（`videoUrl` / `isFree` / `durationMs` / `mediaStatus` / **`hlsKey`**） |
-| `drama` | 只读（`episodePriceCoin` / `freeEpisodeCount` / `shelfStatus` / `auditStatus`） |
+| `drama` | 只读（`episodePriceCoin` / `vipDiscount` / `freeEpisodeCount` / `shelfStatus` / `auditStatus`） |
 | `episode_unlock` | **只读**（判定）；**不写**（见 5.2） |
 | `user` | 只读（`vipExpireAt`） |
 | `coin_account` | 只读（付费墙展示余额） |
@@ -262,17 +277,19 @@ rewritePlaylist(raw, dir, episodeId, {
 ### 5.1 付费闸门判定（全项目最关键的一段代码）
 
 ```
-canPlay(user, episode, unlockedIds):
-  ├─ episode.isFree                  → 放行
-  ├─ user.vipExpireAt > now          → 放行
-  ├─ unlockedIds.has(episode.id)     → 放行
-  └─ 否则                            → 付费墙
+canPlay(user, episode, unlockedIds, pricing):
+  ├─ episode.isFree                       → 放行
+  ├─ unlockedIds.has(episode.id)          → 放行（永久，与 VIP 是否到期无关）
+  ├─ 会员有效 **且** 折后价 = 0             → 放行（**只读不写**）
+  └─ 否则                                 → 付费墙（会员按折后价、非会员按原价）
 ```
 
 **必须复用 `c03-content` 的同一个纯函数**，绝不能各写一份。
 两份实现必然会漂移，导致「详情页显示已解锁、点进去播不了」。
 
-判定顺序**不能调换**：`isFree` 优先于 VIP，VIP 优先于金币解锁。
+判定顺序**不能调换**：`isFree` → 已解锁 → **会员（仅当折后价为 0）**。
+`pricing` 是剧级定价上下文（`{ episodePriceCoin, vipDiscount }`），
+第 4 参**必填**（不设默认值 —— 漏传的调用点编译不过）。
 虽然结果一样，但顺序固定后便于日后加调试日志。
 
 ### 5.2 ⚠️ VIP 观看**绝不写** `episode_unlock`
@@ -291,18 +308,30 @@ if (user.vipExpireAt > now) {
 他依然能看这些集**——等于白送。而且这个 bug 上线后极难回滚，因为
 `episode_unlock` 表里已经混入了大量不该有的记录。
 
-**正确做法**：VIP 判定**只读不写**，每次实时比对 `vipExpireAt`。
+**正确做法**：VIP 判定**只读不写**，每次实时比对 `vipExpireAt`，
+且**只有折后价为 0 时才放行**。
 
 ```ts
 // ✅
-const allowed = isFree || isVip(user) || unlockedIds.has(episode.id);
-//                        ↑ 纯内存判断，不落任何库
+const allowed =
+  isFree ||
+  unlockedIds.has(episode.id) ||                    // 金币买过：永久有效
+  (isVip(user) && vipCoinPrice(pricing) === 0);     // 会员免费只在折后价为 0 时成立
+//  ↑ 纯内存判断，不落任何库
 ```
 
 `episode_unlock` 表**只记录金币解锁**（`unlockType` 枚举里保留 `VIP` 是为了
 历史兼容，MVP 不应产生此类记录）。
 
-> **验收时必须断言**：VIP 用户看 10 集后，`episode_unlock` 表新增记录数为 **0**。
+> ⚠️ **例外（2026-10 剧级会员折扣）：折后价 > 0 的会员照样要花钱。**
+> 这类会员与普通用户走**同一条 `c07-trade` 金币解锁链路**，解锁时
+> **会写 `episode_unlock`**（`unlockType = 'COIN'`，`coinCost` = 折后价快照）。
+> 这是「会员产生 `episode_unlock`」的**唯一合法路径** ——
+> 它等价于「会员用金币买下了这一集」，解锁永久有效、与 VIP 是否到期无关。
+> **本模块（c05）对此依然零写入**：它只回答「现在能不能看」，写库在 `c07`。
+
+> **验收时必须断言**：`vipDiscount = 0` 的剧，VIP 用户看 10 集后，
+> `episode_unlock` 表新增记录数为 **0**。
 
 ### 5.3 播放地址签名与**播放列表改写** ⚠️
 
@@ -740,7 +769,7 @@ private async assertPlayable(episodeId: number): Promise<DramaEpisode>
 
 实现就是下面那段双层查询 + `mediaStatus` 判断。
 
-#### 付费判定：调用方组装 `canPlay` 的三个参数
+#### 付费判定：调用方组装 `canPlay` 的四个参数
 
 共享纯函数（`common/access/can-play.ts`）的签名：
 
@@ -749,8 +778,20 @@ canPlay(
   user: { vipExpireAt: Date | null } | null,   // null = 未登录
   episode: { id: number; isFree: boolean },
   unlockedEpisodeIds: Set<number>,             // ⚠️ 是 Set，不是数组
+  pricing: { episodePriceCoin: number; vipDiscount: number },   // ⚠️ 第 4 参**必填**：剧级定价（会员折扣在这里）
   now?: Date,
 ): boolean
+```
+
+`pricing` **必须和剧集一次查回来**（`assertPlayable` 用 Prisma `include`
+把 `drama.episodePriceCoin` / `drama.vipDiscount` 带出来），高频接口上不要
+为了它再单独查一次 `drama`：
+
+```ts
+/** `assertPlayable` 的返回：集本身够用，但闸门还需要剧级定价 */
+type PlayableEpisode = DramaEpisode & {
+  drama: { episodePriceCoin: number; vipDiscount: number };
+};
 ```
 
 第三个参数**必须从 `episode_unlock` 表构建**——这一步以前文档里没写：
@@ -779,13 +820,13 @@ private async loadUnlockedIds(userId: number | null): Promise<Set<number>> {
 // ── GET /play/episodes/:id（凭证接口）──
 const ep = await this.assertPlayable(episodeId);        // 状态不过 → 20801 / 20802
 const unlockedIds = await this.loadUnlockedIds(user?.id ?? null);
-const allowed = canPlay(user, ep, unlockedIds);         // user 可能为 null
+const allowed = canPlay(user, ep, unlockedIds, ep.drama);   // user 可能为 null
 // allowed === false 时**正常返回** canPlay:false + 付费墙（那是业务状态，不是错误）
 
 // ── GET /play/playlist/:episodeId（播放列表接口）──
 const ep = await this.assertPlayable(episodeId);
 const unlockedIds = await this.loadUnlockedIds(user?.id ?? null);
-if (!canPlay(user, ep, unlockedIds)) {
+if (!canPlay(user, ep, unlockedIds, ep.drama)) {
   // 它只能返回 m3u8，没有表达"付费墙"的余地 → 抛错。
   // 这条对应验收项「token 有效期内 VIP 到期 → 再次请求播放列表被拒」
   throw new BizException(EC.PLAY_NOT_AVAILABLE);
@@ -1074,7 +1115,12 @@ function sweepOldestHalf(map: Map<string, number>): void {
 
 - [ ] 免费集（`isFree`）**未登录**也能拿到播放地址（`uid = 0` 参与签名）
 - [ ] 非免费集未登录返回 `canPlay: false`，且**不返回 `playUrl`**
-- [ ] VIP 用户拿到所有集的 `playUrl`，且 **`episode_unlock` 表零新增**（5.2 的断言）
+- [ ] VIP 用户拿到所有集的 `playUrl`，且 **`episode_unlock` 表零新增**（5.2 的断言，
+      针对 `vipDiscount = 0` 的剧）
+- [ ] **`vipDiscount = 0` 的剧：VIP 看完 10 集后 `episode_unlock` 零新增**
+- [ ] **`vipDiscount = 9` 的剧：VIP 拿不到凭证（`canPlay: false`、`playUrl: null`），
+      `paywall.priceCoin = 折后价`、`originalPriceCoin = 剧定价`、`vipPriceCoin = 折后价`、
+      `vipDiscount = 9`**
 - [ ] VIP 到期后（改 `vipExpireAt` 模拟），之前靠会员看的集立即变回 `canPlay: false`
 - [ ] 用金币解锁某集后，该集 `canPlay: true`（且此后一直为 `true`，与 VIP 无关）
 - [ ] `playUrl` 指向**本服务的播放列表接口**，不是 CDN 地址

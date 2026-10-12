@@ -531,16 +531,29 @@ URL 字符串，可读性差、且无法区分同路径的不同语义。**显�
 ### 7.1 `can-play.ts`（**纯函数，不是 Service**）
 
 ```ts
+/** 剧级定价上下文（整剧统一，不是逐集） */
+export interface DramaPricing {
+  episodePriceCoin: number;   // drama.episode_price_coin
+  vipDiscount: number;        // drama.vip_discount（折，0–10）
+}
+
+/** 会员实付单价 = floor(episodePriceCoin × vipDiscount / 10)，**向下取整** */
+export function vipCoinPrice(pricing: DramaPricing): number;
+
+/** 当前用户实付单价：非会员 = 原价；会员 = 折后价 */
+export function coinPriceForUser(pricing: DramaPricing, userIsVip: boolean): number;
+
 export function canPlay(
   user: { vipExpireAt: Date | null } | null,
   episode: { isFree: boolean; id: number },
   unlockedEpisodeIds: Set<number>,
+  pricing: DramaPricing,      // ⚠️ 第 4 参**必填**（漏传的调用点编译不过）
   now = new Date(),
 ): boolean {
   if (episode.isFree) return true;
-  if (!user) return false;
-  if (user.vipExpireAt && user.vipExpireAt > now) return true;
-  return unlockedEpisodeIds.has(episode.id);
+  if (unlockedEpisodeIds.has(episode.id)) return true;              // 永久，与 VIP 无关
+  if (isVip(user, now) && vipCoinPrice(pricing) === 0) return true; // 会员仅折后价为 0 时免费
+  return false;
 }
 ```
 

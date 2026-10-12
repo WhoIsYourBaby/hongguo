@@ -70,6 +70,9 @@ describe('UserTrade (e2e)', { timeout: 30_000 }, () => {
   let vipOnlyId = 0;
   let vipOnlyToken = '';
 
+  /** 「会员折扣」describe 自建的用户 id，**先登记后清理**（`afterAll` 按外键顺序删净） */
+  const tempUserIds: number[] = [];
+
   // ── 自建剧 / 集 ──
   let freeEpisodeId = 0;
   let paidEpisodeId = 0;
@@ -271,7 +274,8 @@ describe('UserTrade (e2e)', { timeout: 30_000 }, () => {
 
   afterAll(async () => {
     // ⚠️ 顺序遵循外键方向（引用方先删）
-    for (const id of [vipId, poorId, payId, vipOnlyId]) {
+    //    `tempUserIds` 是后面「会员折扣」describe 自建的用户，同样登记在此清理
+    for (const id of [vipId, poorId, payId, vipOnlyId, ...tempUserIds]) {
       if (id <= 0) continue;
       await prisma.coinLedger.deleteMany({ where: { userId: id } });
       await prisma.episodeUnlock.deleteMany({ where: { userId: id } });
@@ -838,6 +842,145 @@ describe('UserTrade (e2e)', { timeout: 30_000 }, () => {
         (await trade('post', '/unlock', { body: { episodeId: paidEpisodeId } })).code,
       ).toBe(20003);
       expect((await trade('post', '/vip-orders', { body: { planId: 1 } })).code).toBe(20003);
+    });
+  });
+
+  // ══════════════════════════ 会员折扣（剧级 vipDiscount） ══════════════════════════
+
+  describe('⚠️ 会员折扣（2026-10 新规则）', () => {
+    /**
+     * 本组自建两部剧 + 两个用户，**与主临时剧/预置账号完全隔离** ——
+     * 否则「会员 21004」那条既有用例的语义会被折扣剧污染。
+     */
+    /** 9 折：会员实付 = floor(38 × 9 / 10) = 34 */
+    let discountEpisodeId = 0;
+    /** 折后不足 1 金币：8 × 1 折 = 0.8 → 0 ⇒ 会员免费 */
+    let zeroEpisodeId = 0;
+    /** 花钱那条用的会员 */
+    let discountUserId = 0;
+    let discountToken = '';
+    /** 折后价为 0 那条用的会员 */
+    let zeroUserId = 0;
+    let zeroToken = '';
+
+    /** 给指定 token 的用户充值一档，返回**到账金币数**（沿用本文件既有的两条接口，只换 token） */
+    async function rechargeFor(token: string): Promise<number> {
+      const plan = await firstCoinPlan();
+      const created = await trade('post', '/coin-orders', {
+        token,
+        body: { planId: plan.id },
+      });
+      expect(created.code).toBe(0);
+      const orderNo = (created.data as { orderNo: string }).orderNo;
+      const paid = await trade('post', `/orders/${orderNo}/mock-pay`, { token });
+      expect(paid.code).toBe(0);
+      return plan.coinAmount + plan.bonusCoin;
+    }
+
+    /** 自建一部剧 + 一个付费集，**id 立刻登记**（先登记，后断言） */
+    async function seedDiscountedDrama(opts: {
+      title: string;
+      episodePriceCoin: number;
+      vipDiscount: number;
+    }): Promise<number> {
+      const creator = await prisma.adminUser.findFirstOrThrow({ select: { id: true } });
+      const drama = await prisma.drama.create({
+        data: {
+          title: `${opts.title} ${suffix}`,
+          cover: '',
+          creatorId: creator.id,
+          auditStatus: 'APPROVED',
+          shelfStatus: 'ONLINE',
+          episodePriceCoin: opts.episodePriceCoin,
+          vipDiscount: opts.vipDiscount,
+          freeEpisodeCount: 0,
+        },
+        select: { id: true },
+      });
+      tempDramaIds.push(drama.id);
+      const ep = await prisma.dramaEpisode.create({
+        data: {
+          dramaId: drama.id,
+          epNo: 1,
+          durationMs: 1000,
+          videoUrl: `hls/${drama.id}/1/index.m3u8`,
+          mediaStatus: 'READY',
+          isFree: false,
+          auditStatus: 'APPROVED',
+          shelfStatus: 'ONLINE',
+        },
+        select: { id: true },
+      });
+      tempEpisodeIds.push(ep.id);
+      return ep.id;
+    }
+
+    beforeAll(async () => {
+      // 38 × 9 折 = 34.2 → **34**（向下取整，不是四舍五入）
+      discountEpisodeId = await seedDiscountedDrama({
+        title: 'c07 e2e 折扣剧',
+        episodePriceCoin: PRICE_COIN,
+        vipDiscount: 9,
+      });
+      // 折后价算出 0 ⇒ 会员免费
+      zeroEpisodeId = await seedDiscountedDrama({
+        title: 'c07 e2e 折后为零剧',
+        episodePriceCoin: 8,
+        vipDiscount: 1,
+      });
+
+      const discount = await register('discount');
+      discountUserId = discount.id;
+      discountToken = discount.token;
+      const zero = await register('zeroprice');
+      zeroUserId = zero.id;
+      zeroToken = zero.token;
+      // ⚠️ 先登记，后断言：这两个用户由 `afterAll` 按外键顺序删净
+      tempUserIds.push(discountUserId, zeroUserId);
+    });
+
+    it('⚠️ 会员按折后价扣费：38 × 9 折 = 34.2 → **34**（向下取整）', async () => {
+      const credited = await rechargeFor(discountToken);
+      expect(credited, '充值一档必须够付折后价').toBeGreaterThanOrEqual(34);
+
+      await setVip(discountUserId, new Date(Date.now() + 86_400_000));
+      const before = await balanceOf(discountUserId);
+
+      // ⚠️ 请求体里塞 price/coinCost，服务端必须无视（价格只由服务端算）
+      const res = await trade('post', '/unlock', {
+        token: discountToken,
+        body: { episodeId: discountEpisodeId, price: 0, coinCost: 0 },
+      });
+
+      expect(res.code).toBe(0);
+      const data = res.data as { unlocked: boolean; coinCost: number; balance: number };
+      expect(data.unlocked).toBe(true);
+      expect(data.coinCost, '会员实付 = floor(38 × 9 / 10)').toBe(34);
+      expect(data.balance).toBe(before - 34);
+      expect(await balanceOf(discountUserId)).toBe(before - 34);
+
+      // 解锁记录写的是**折后价快照**
+      const unlock = await prisma.episodeUnlock.findFirstOrThrow({
+        where: { userId: discountUserId, episodeId: discountEpisodeId },
+        select: { unlockType: true, coinCost: true },
+      });
+      expect(unlock).toMatchObject({ unlockType: 'COIN', coinCost: 34 });
+    });
+
+    it('⚠️ 会员 + 折后价 0 → 21004，且 episode_unlock 零新增（VIP 只读不写）', async () => {
+      await setVip(zeroUserId, new Date(Date.now() + 86_400_000));
+
+      const res = await trade('post', '/unlock', {
+        token: zeroToken,
+        body: { episodeId: zeroEpisodeId },
+      });
+
+      expect(res.code).toBe(21004);
+      expect(await balanceOf(zeroUserId)).toBe(0);
+      expect(
+        await prisma.episodeUnlock.count({ where: { userId: zeroUserId } }),
+        '折后价为 0 的会员观看绝不写解锁记录',
+      ).toBe(0);
     });
   });
 });

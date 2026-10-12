@@ -44,6 +44,8 @@
 //     "id": 1, "title": "逆袭人生", "cover": "https://...", "description": "……",
 //     "categoryId": 1, "categoryName": "逆袭", "tags": [{"id":3,"name":"爽剧"}],
 //     "totalEpisodes": 100, "freeEpisodeCount": 2, "episodePriceCoin": 8,
+//     "vipDiscount": 0,                         // 会员折扣（折，0–10）：0 = 会员免费，10 = 全额付费
+//     "vipPriceCoin": 0,                        // 会员折后单价＝floor(episodePriceCoin × vipDiscount / 10)，服务端已取整
 //     "finishStatus": "FINISHED", "playCount": 15230,
 //     "favoriteCount": 320,                     // 整剧收藏总数，与列表卡片同义
 //     "isFavorite": true,                       // 未登录时 null
@@ -234,24 +236,37 @@
 判定逻辑做成**纯函数**放在 `common/access/can-play.ts`：
 
 ```ts
+/** 剧级定价上下文（整剧统一，不是逐集） */
+export interface DramaPricing {
+  episodePriceCoin: number;   // drama.episode_price_coin
+  vipDiscount: number;        // drama.vip_discount（折，0–10）
+}
+
 export function canPlay(
   user: { vipExpireAt: Date | null } | null,
   episode: { isFree: boolean; id: number },
   unlockedEpisodeIds: Set<number>,
+  pricing: DramaPricing,      // ⚠️ 第 4 参**必填**（不设默认值，漏传的调用点编译不过）
   now = new Date(),
 ): boolean {
   if (episode.isFree) return true;
-  if (!user) return false;
-  if (user.vipExpireAt && user.vipExpireAt > now) return true;
-  return unlockedEpisodeIds.has(episode.id);
+  if (unlockedEpisodeIds.has(episode.id)) return true;   // 解锁永久有效，与 VIP 无关
+  if (isVip(user, now) && vipCoinPrice(pricing) === 0) return true;   // 会员仅折后价为 0 时免费
+  return false;
 }
 ```
+
+会员实付单价由同文件的 `vipCoinPrice(pricing)`
+（= `Math.floor(episodePriceCoin × vipDiscount / 10)`，**向下取整**）/
+`coinPriceForUser(pricing, userIsVip)` 提供；详情接口下发的 `vipPriceCoin`
+就是 `vipCoinPrice(pricing)`，**客户端不得自己乘折扣**。
 
 **为什么是纯函数而不是 Service**：`c03-content` 和 `c05-play` 互相不需要依赖，
 各自查自己需要的表，共用同一份判定。避免循环依赖。
 
 `c03-content` 的做法：一次查出该用户在此剧的所有 `episode_unlock`，
 装进 `Set`，然后对每集调用函数。**不要在循环里查库**。
+定价上下文直接取详情查询（`include`）回来的剧行 —— 整行都在手上，不必再查一次库。
 
 ### 5.3 只返回已上线的剧
 
@@ -346,7 +361,9 @@ const dramas = await prisma.drama.findMany({
 - [ ] 未登录时 `isFavorite` 为 `null`，`canPlay` 对非免费集为 `false`
 - [ ] 未上线（`OFFLINE`）或未过审（`PENDING`）的剧，调详情返回 `20601`
 - [ ] 已上线剧的未过审新集**不出现在 `episodes` 数组里**
-- [ ] VIP 用户调详情，所有非免费集 `canPlay = true`
+- [ ] `vipDiscount = 0` 的剧：VIP 用户调详情，所有非免费集 `canPlay = true`
+- [ ] `vipDiscount = 9` 的剧：VIP 用户调详情，非免费集 `canPlay = false`，
+      且 `vipPriceCoin = floor(episodePriceCoin × 0.9)`（原价字段 `episodePriceCoin` 语义不变）
 - [ ] VIP 到期后（改库模拟）再调，非免费集 `canPlay = false`（验证判定是实时的，不是缓存的）
 - [ ] 用金币解锁某集后，详情接口该集 `canPlay` 立即变 `true`
 - [ ] 剧列表接口在 20 条数据下，SQL 查询次数是常数（不是 1+20）

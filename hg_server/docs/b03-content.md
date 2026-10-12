@@ -321,6 +321,7 @@ DRAMA_TAXONOMY_INVALID: 20418,
 | `title` / `description` / `cover` | ✅ | 🔒 | ✅ | 🔒 | 🔒 先撤回 |
 | `categoryId` / tags | ✅ | 🔒 | ✅ | 🔒 | 🔒 先撤回 |
 | **`episodePriceCoin`（定价）** | ✅ | 🔒 | ✅ | 🔒 **永久锁定** | 🔒 先撤回 |
+| **`vipDiscount`（会员折扣）** | ✅ | 🔒 | ✅ | 🔒 **永久锁定**（同定价） | 🔒 先撤回 |
 | `freeEpisodeCount` | ✅ 创作者 | 🔒 | ✅ 创作者 | ✅ **仅超管** ᵇ | ✅ **仅超管** ᵇ |
 | **新增剧集** | ✅ | 🔒 | ✅ | ✅ | ✅ |
 | **替换视频** | ✅ | 🔒 | ✅ | ⚠️ **仅未过审的集** ᵃ | 🔒 见 5.1 的护栏 |
@@ -352,13 +353,14 @@ DRAMA_TAXONOMY_INVALID: 20418,
 > ### ⚠️ 钱组的两条判据是**合取**，不是二选一
 >
 > 「内容字段」（`title` / `cover` / `categoryId` / `tagIds`…）与「钱字段」
-> （`episodePriceCoin` / `freeEpisodeCount`）分组只是**为了用不同的错误码**，
+> （`episodePriceCoin` / `vipDiscount` / `freeEpisodeCount`）分组只是**为了用不同的错误码**，
 > 不代表判据互斥。**每一组都必须先过 `auditStatus ∈ {DRAFT, REJECTED}`**：
 >
 > | 字段 | 判据 |
 > |---|---|
 > | 内容字段 | `auditStatus ∈ {DRAFT, REJECTED}` → 否则 `20410` |
 > | `episodePriceCoin` | 同上 **且** `publishedAt IS NULL` → 否则 **`20411`** |
+> | `vipDiscount` | 同上 **且** `publishedAt IS NULL` → 否则 **`20411`**（与定价**共用同一个码**：判据相同、文案相同，只有字段名不同） |
 > | `freeEpisodeCount` | 同上 **且** `publishedAt IS NULL` → 否则 **`20410`** |
 >
 > ⚠️ **把它当成互斥的两条判据会开一个不可逆的口子**：
@@ -376,6 +378,7 @@ DRAMA_TAXONOMY_INVALID: 20418,
 > | 字段 | `DRAFT` 列的真实规则 |
 > |---|---|
 > | `episodePriceCoin` | **`publishedAt` 非空则恒 `20411`**，与当前状态无关（硬规则 2） |
+> | `vipDiscount` | **`publishedAt` 非空则恒 `20411`**，与当前状态无关（同硬规则 2，同锁同码） |
 > | `freeEpisodeCount` | **`publishedAt` 非空则只能走超管的 `PUT /dramas/:id/free-episodes`**；在 `PUT /dramas/:id` 的 DTO 里出现且 `publishedAt` 非空 → `20410` |
 >
 > 也就是说：矩阵里 `freeEpisodeCount` 那一行写的「✅ 创作者」**指的是从未上线过的剧**
@@ -426,6 +429,10 @@ DRAMA_TAXONOMY_INVALID: 20418,
    ```
 
    填错了只能作废重传。
+
+   ⚠️ **会员折扣 `vipDiscount` 与定价同组同锁**：判据与错误码完全一样
+   （`publishedAt` 非空 → `20411`），实现里由同一个 `assertPriceLocked(drama)`
+   兜住 —— 两处分别写判据必然漂移。见 §5.1 的可编辑性矩阵与 5.17 速查表。
 
    > **错误码一律用 `EC.XXX` 常量，不写字面量。** `error-code.ts` 的契约是
    > 「`EC` 与 `ERROR_MESSAGE` 一一对应，`error-code.spec.ts` 守着」——
@@ -1787,7 +1794,7 @@ before/after 的操作**由 Service 显式写带完整 detail 的日志**。
 | 2 | `PENDING` | `OFFLINE` | null | null | `PENDING` | 首次提审中 | **只读**，改动一律先 `withdraw` |
 | 3 | `REJECTED` | `OFFLINE` | null | null | `REJECTED`/`DRAFT` | 首次被驳回 | 自由编辑、加集、删集、重新提交（**删剧恒被拒**） |
 | 4 | `REJECTED` | `OFFLINE` | null | **非空** | `APPROVED` | **部分通过**被驳回的剧（审核员只批了一部分） | 已过审的集**锁定**；未过审的可改可删 |
-| 5 | `APPROVED` | `ONLINE` | 非空 | 非空 | `APPROVED` | 正常在线 | 只能加集；已有集全锁；定价锁 |
+| 5 | `APPROVED` | `ONLINE` | 非空 | 非空 | `APPROVED` | 正常在线 | 只能加集；已有集全锁；定价与会员折扣均锁（`20411`） |
 | 6 | `APPROVED` | `OFFLINE` | 非空 | 非空 | `APPROVED` | 超管下架 | 同 #5 + 可 `withdraw` 去改内容 |
 | 7 | `APPROVED` | `ONLINE` | 非空 | 非空 | `APPROVED` + 个别 `REJECTED` | 某集被举报下架 | 同 #5；**被举报的那集可换片**（它已离线），改完须重审；**但不可删**（`approvedAt` 非空） |
 | 8 | `DRAFT` | `OFFLINE` | **非空** | **非空**（撤回前已过审的集）/ `null`（增量集） | `DRAFT` | **下架 + 撤回**（返工中） | 自由编辑（**定价除外**）—— 这是「改已播出内容」的唯一通道 |
@@ -1816,7 +1823,7 @@ before/after 的操作**由 Service 显式写带完整 detail 的日志**。
 - **⚠️ #11 是修好 §5.15 分支 ① 之后才出现的状态**（上一轮复核发现），
   也是 5.5 必须允许从 `REJECTED` 撤回的原因 —— 否则它是个死胡同。
 - **⚠️ #11 与 #12 的「允许的操作」列对钱的两格不适用**：它们
-  `publishedAt` 非空，所以定价恒 `20411`、免费集数只能走超管接口。
+  `publishedAt` 非空，所以定价与会员折扣恒 `20411`、免费集数只能走超管接口。
   这对 §5.1 矩阵的 **`REJECTED` 列**同样成立（早期只给 `DRAFT` 列加了注）。
 
 ### 5.18 运营位（Banner）
@@ -1939,7 +1946,7 @@ C 端的口径（只返回 `ENABLED` 且在窗口内的）在 `c03-content` 侧�
 | `20408` | 该分类/标签下仍有剧，无法删除 |
 | `20409` | ~~该剧已有用户数据，只能下架不能删除~~ ⚠️ **已停用**（2026-10 口径变更：剧任何状态都不允许删除，见 5.9 / 20424）。常量与文案保留，**已无抛出点**，后续 reviewer 不要当漏接的码报回来 |
 | `20410` | 当前状态不允许此操作（如待审核时改字段） |
-| `20411` | 定价已锁定，上线后不可修改 |
+| `20411` | 定价已锁定，上线后不可修改（**同时覆盖会员折扣 `vipDiscount`** —— 两者同组同锁、共用此码，码值/文案都不新增） |
 | `20412` | 当前状态不允许撤回审核（需先下架） |
 | `20413` | 该剧集**已过审或已播出过**，不允许删除（判据是 `auditStatus = 'APPROVED'` **或** `approvedAt` 非空，**不是** `shelfStatus = ONLINE`。两条都要留 —— 见 5.12 链①） |
 | `20414` | 该剧集尚未上传切片文件 |
@@ -1983,7 +1990,11 @@ C 端的口径（只返回 `ENABLED` 且在窗口内的）在 `c03-content` 侧�
 
 - [ ] `PENDING` 时改标题 → `20410`；先 `withdraw` 后可改
 - [ ] 剧上线后改 `episodePriceCoin` → `20411`
+- [ ] 剧上线后改 `vipDiscount` → `20411`（与定价同组同锁、同码）
+- [ ] **新建剧不传 `vipDiscount` → 落库 `0`**（`sys_config.default_vip_discount`，会员免费）
+- [ ] **`vipDiscount: 11` → HTTP 400 / `10001`**（DTO 越界拦在管道里，**不是** `20411`）
 - [ ] **⚠️「下架 + 撤回」后剧变 `DRAFT`，此时改 `episodePriceCoin` 仍必须 `20411`**（判据是 `publishedAt`，不是当前状态）
+- [ ] **「下架 + 撤回」后剧变 `DRAFT`，此时改 `vipDiscount` 仍必须 `20411`**（同上）
 - [ ] **「下架 + 撤回」后通过 `PUT /dramas/:id` 传 `freeEpisodeCount` → `20410`**（它只能走超管接口）
 - [ ] **在架的集（`auditStatus = APPROVED`）替换视频 → `10415`**
 - [ ] **⚠️ 被举报下架（b07 处置，集 `REJECTED` + `OFFLINE`）的集替换视频 → 成功**
