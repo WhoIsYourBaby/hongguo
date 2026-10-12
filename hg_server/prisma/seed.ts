@@ -17,7 +17,7 @@ const SUPER_ADMIN_PASSWORD = 'Ligun5815';
 
 async function seedSysConfig(): Promise<void> {
   const items = [
-    { key: 'platform_name', value: '红果短剧', description: '平台名称' },
+    { key: 'platform_name', value: '黄瓜短剧', description: '平台名称' },
     {
       key: 'default_free_episode_count',
       value: '2',
