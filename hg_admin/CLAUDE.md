@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 项目定位
 
-红果（hongguo）的**后台运营端**，骨架是 `vue-pure-admin` 6.3.0（Vue 3 + Vite 7 + TypeScript + Element Plus + Pinia + Tailwind + vue-i18n），在其上叠加了四块自研业务模块：账号管理、内容管理、审核中心、运营配置。后端是**同级目录的 `../hg_server`**（默认 3200 端口），前端只服务静态资源（dev server 8848）。
+红果（hongguo）的**后台运营端**，骨架是 `vue-pure-admin` 6.3.0（Vue 3 + Vite 7 + TypeScript + Element Plus + Pinia + Tailwind + vue-i18n），在其上叠加了**七块自研业务模块**：账号管理（b02）、内容管理（b03）、审核中心（b04）、运营配置（b03）、交易管理（b06）、评论与举报（b07）、**创作者收入（b09，只读）**。后端是**同级目录的 `../hg_server`**（默认 3200 端口），前端只服务静态资源（dev server 8848）。
 
 仓库里有两份**必须读**的设计文档，各模块的取舍与事故记录都写在里面，比代码注释更完整：
 
@@ -130,11 +130,11 @@ husky + lint-staged 在 pre-commit 跑 prettier/eslint/stylelint；commit-msg �
 
 ### 五、API 层与 mock 迁移
 
-`src/api/` 下按模块一文件（`content.ts` / `audit.ts` / `admin-account.ts` / `upload.ts` / `taxonomy.ts` / `banner.ts` / `user.ts` ...），共用类型在 `src/api/types.ts`（`ApiResult` / `PageData` / `PageQuery`），**服务端枚举的镜像在 `src/api/enums.ts`（逐字抄自 schema.prisma，改前先去核对）**。
+`src/api/` 下按模块一文件（`content.ts` / `audit.ts` / `admin-account.ts` / `upload.ts` / `taxonomy.ts` / `banner.ts` / `trade.ts` / `interaction.ts` / `income.ts` / `user.ts` ...），共用类型在 `src/api/types.ts`（`ApiResult` / `PageData` / `PageQuery`），**服务端枚举的镜像在 `src/api/enums.ts`（逐字抄自 schema.prisma，改前先去核对）**。
 
 **路径前缀是迁移状态的标志**：
 
-- **带 `/api` 前缀 = 已迁到 hg_server**（经代理）：`user.ts`、`content.ts`、`audit.ts`、`admin-account.ts`、`taxonomy.ts`、`banner.ts`、`upload.ts`
+- **带 `/api` 前缀 = 已迁到 hg_server**（经代理）：`user.ts`（认证部分）、`content.ts`、`audit.ts`、`admin-account.ts`、`taxonomy.ts`、`banner.ts`、`upload.ts`、`trade.ts`、`interaction.ts`、`income.ts`
 - **裸路径 = 仍由 mock 提供**（`:vite-plugin-fake-server` 拦裸路径，与代理互不干扰）：`system.ts`、`user.ts` 里的 `getMineLogs`、`list.ts`，对应 `mock/system.ts`、`mock/mine.ts`、`mock/list.ts`、`mock/map.ts`
 
 迁移一个模块的配方（`docs/server-integration.md` §5）：**先看服务端文档确认真实路径与方法（方法和分页方式都可能变，照抄旧路径直接 404）→ 改 api 文件 → 删掉对应的 mock 文件（最容易漏：mock 按路径拦截，文件还在就永远命中它，症状是「改了后端但页面没变化」且无报错）→ 形状不符就在 api 函数里显式转换。**

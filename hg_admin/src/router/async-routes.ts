@@ -1,4 +1,12 @@
-import { account, audit, content, interaction, operation, trade } from "@/router/enums";
+import {
+  account,
+  audit,
+  content,
+  income,
+  interaction,
+  operation,
+  trade
+} from "@/router/enums";
 
 /**
  * 本地静态路由表 —— 菜单的**当前**来源。
@@ -428,11 +436,45 @@ const interactionRouter = {
   ]
 };
 
+/**
+ * 创作者收入（`b09-creator-income`）—— **只读**：概览 + 按剧明细。
+ *
+ * ## ⚠️ 受众是**三个角色全体** —— 与 b06/b07 **恰好相反**
+ *
+ * `b06` 的交易管理、`b07` 的评论举报都是 `ADMIN+`（创作者进去 `20102`），
+ * 而这里 `CREATOR` **必须**进得来：他就是要看**自己**的收入。
+ *
+ * 「看谁的账」由**服务端**按角色决定（`AdminIncomeService.scopeWhere`），
+ * 前端不做也不该做范围过滤 —— 同一张页面，创作者看到自己的、
+ * 管理员/超管看到全站的（明细多一列「创作者」）。
+ * 页面内部只用 `CAP.incomeAll` 决定要不要显示那一列，见 `views/income/index.vue`。
+ *
+ * ## ⚠️ 这是**单页**（没有子路由），因此直接作顶层叶子
+ *
+ * 一个概览 + 一张明细表；拆成两个菜单只会让「先看总数、再看明细」多一次点击。
+ * 叶子必须**自己写 `meta.roles`**：`formatFlatteningRoutes` 会把嵌套路由拍平，
+ * 父级 `meta` 不进 `to.matched`（这条由 `tests/unit/routes.test.ts` 全表扫描守着）。
+ */
+const INCOME_ROLES = ["SUPER_ADMIN", "ADMIN", "CREATOR"];
+
+const incomeRouter = {
+  path: "/income",
+  component: "income/index",
+  name: "Income",
+  meta: {
+    icon: "ri:money-cny-circle-line",
+    title: "menus.pureIncome",
+    rank: income,
+    roles: INCOME_ROLES
+  }
+};
+
 export const localAsyncRoutes = [
   accountRouter,
   contentRouter,
   auditRouter,
   operationRouter,
   tradeRouter,
-  interactionRouter
+  interactionRouter,
+  incomeRouter
 ];

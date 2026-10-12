@@ -156,7 +156,26 @@ export const CAP = {
    * **不要借用 `interaction:manage`** —— ADMIN 有这个串，
    * 借了就会显示一个点了必 `20102` 的动作。
    */
-  reportOfflineDrama: { perms: ["content:offline"] }
+  reportOfflineDrama: { perms: ["content:offline"] },
+
+  // ────────────────────────── b09 创作者收入 ──────────────────────────
+  //
+  // ⚠️ 本模块两条路由是类级 `@RequireRole(SUPER_ADMIN, ADMIN, CREATOR)`，
+  //    但对应的权限串是**两个**：`stats:own`（CREATOR）与 `stats:review`（ADMIN+）。
+  //
+  // ⚠️ **必须拆成两条，调用处取或** —— `hasPerms` 对数组是
+  //    `isIncludeAllChildren`（**AND** 语义）。写成一条
+  //    `perms: ["stats:own", "stats:review"]` 会让**所有角色都不满足**，
+  //    页面永远显示「无权限」，而服务端其实是放行的。
+  //
+  // 两者都不是「按钮能力」，而是**数据范围**：
+  // `incomeAll` 为真 → 明细里多显示「创作者」列、文案改成全站口径。
+
+  /** 创作者看**自己**名下剧的收入（`stats:own`） */
+  incomeOwn: { perms: ["stats:own"] },
+
+  /** 管理员 / 超管看**全站**收入（`stats:review`） */
+  incomeAll: { perms: ["stats:review"] }
 } as const;
 
 export type CapKey = keyof typeof CAP;

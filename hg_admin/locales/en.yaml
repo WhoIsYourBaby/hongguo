@@ -86,6 +86,8 @@ menus:
   pureInteractionReports: Report Queue
   pureInteractionComments: Comments
   pureInteractionWords: Blocked Words
+  # b09 creator income (visible to SUPER_ADMIN / ADMIN / CREATOR)
+  pureIncome: Creator Income
   pureHome: Home
   pureLogin: Login
   pureEmpty: Empty Page

@@ -26,6 +26,7 @@ const home = 0, // 平台规定只有 home 路由的 rank 才能为 0
   operation = 4, // 运营配置（b03 分类/标签/运营位）—— 仅 SUPER_ADMIN + ADMIN
   trade = 5, // 交易管理（b06 订单/统计/套餐只读）—— 仅 SUPER_ADMIN + ADMIN
   interaction = 6, // 评论与举报（b07）—— 仅 SUPER_ADMIN + ADMIN
+  income = 7, // 创作者收入（b09 只读）—— SUPER_ADMIN + ADMIN + CREATOR（创作者只看自己）
   frame = 11,
   permission = 13,
   system = 14,
@@ -63,6 +64,7 @@ export {
   operation,
   trade,
   interaction,
+  income,
   chatai,
   vueflow,
   ganttastic,

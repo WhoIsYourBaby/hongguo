@@ -64,7 +64,7 @@ function collectLeaves(
 const leaves = collectLeaves(localAsyncRoutes as RouteRecordRaw[]);
 
 describe("路由表：roles 必须写在每个叶子路由上", () => {
-  it("顶层恰好是六个业务模块（演示模块已归档，不得回到这张表）", () => {
+  it("顶层恰好是七个业务模块（演示模块已归档，不得回到这张表）", () => {
     // ⚠️ 这条不是凑数：如果哪天 `localAsyncRoutes` 改名或改成默认导出，
     //    `collectLeaves` 会**当场抛错**（整个文件 FAIL，不会静默空过）；
     //    如果它被清空或掺进演示模块，这条精确断言会立刻红。
@@ -72,13 +72,16 @@ describe("路由表：roles 必须写在每个叶子路由上", () => {
     //    frame/tabs）已归档到 `src/router/demo/async-routes.ts`（见那里的 README），
     //    这张表只允许有业务模块。
     //    2026-10-09 新增 `/trade`（b06）与 `/interaction`（b07）。
+    //    2026-10-12 新增 `/income`（b09）—— 它是**单页叶子**（没有子路由），
+    //    受众是三个角色全体（`CREATOR` 也要看自己的收入）。
     expect((localAsyncRoutes as RouteRecordRaw[]).map(r => r.path)).toEqual([
       "/account",
       "/content",
       "/audit",
       "/operation",
       "/trade",
-      "/interaction"
+      "/interaction",
+      "/income"
     ]);
   });
 
@@ -138,13 +141,15 @@ describe("路由表：roles 必须写在每个叶子路由上", () => {
   it("角色门控的模块确实声明了 roles（防止「顺手清理」掉）", () => {
     const byPath = (p: string) => leaves.find(l => l.path === p);
 
-    // 这三条覆盖三种门控形态：权限串推导的双角色、单角色、以及仅超管
+    // 这几条覆盖各门控形态：权限串推导的双角色、单角色、仅超管，
+    // 以及**三个角色全体**（b09 创作者收入 —— 创作者必须能看自己的账）
     expect(byPath("/operation/categories")?.own).toEqual([
       "SUPER_ADMIN",
       "ADMIN"
     ]);
     expect(byPath("/content/dramas")?.own).toEqual(["SUPER_ADMIN", "CREATOR"]);
     expect(byPath("/audit/recompute")?.own).toEqual(["SUPER_ADMIN"]);
+    expect(byPath("/income")?.own).toEqual(["SUPER_ADMIN", "ADMIN", "CREATOR"]);
   });
 
   it("⚠️ 有 `redirect` 的父级：重定向目标必须存在", () => {
