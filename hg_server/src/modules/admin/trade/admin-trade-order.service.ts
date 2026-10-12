@@ -5,6 +5,7 @@ import {
   pageResult,
   type PageResult,
 } from '../../../common/dto/pagination.dto.js';
+import { dateRange } from '../../../common/dto/query-transforms.js';
 import { BizException } from '../../../common/exceptions/biz.exception.js';
 import { PrismaService } from '../../../prisma/prisma.service.js';
 import type { Prisma } from '../../../generated/prisma/client.js';
@@ -36,9 +37,6 @@ import type { ListTradeOrdersDto, TradeStatsQueryDto } from './dto/trade.dto.js'
 
 /** 订单号前缀：`V` = VIP 订单，`C` = 金币订单（同 `c07-trade` §5.7） */
 const ORDER_PREFIX = { VIP: 'V', COIN: 'C' } as const;
-
-/** 一天毫秒数 */
-const DAY_MS = 86_400_000;
 
 export interface VipOrderVo {
   orderNo: string;
@@ -155,36 +153,11 @@ interface OrderFilter {
 }
 
 /**
- * `startDate` / `endDate` → Prisma 区间。
- *
- * ## ⚠️ `endDate` 传「日期」时按**含当天**处理
- *
- * 后台日期选择器给的是 `2026-09-30`（= `2026-09-30T00:00:00.000Z`）。
- * 直接当上界会**把当天 00:00 之后产生的订单全部漏掉** —— 对账时会
- * 出现「明明有 20 单，筛选出 0 单」这种极难自查的问题。
- * 所以落在 UTC 零点的 `endDate` 自动补到当天 `23:59:59.999Z`。
- *
- * 时间语义沿用 Prisma 的 **UTC 读写**口径（库里的 `DATETIME` 是 UTC 墙上时间，
- * 见 `c07-trade` 里 `UTC_TIMESTAMP()` 那段实测记录）。
+ * ⚠️ `dateRange()` **已上提到 `common/dto/query-transforms.ts`**
+ * （`b09-income` 需要逐字相同的行为：「`endDate` 传日期时含当天」这条
+ * 在 `b05`/`b09` 的对账场景里同样致命）。不要在业务模块里重建副本 ——
+ * `b06` 的 `.spec.ts` 仍守着这条边界行为。
  */
-function dateRange(
-  start?: Date,
-  end?: Date,
-): Prisma.DateTimeFilter | undefined {
-  if (!start && !end) return undefined;
-  const filter: Prisma.DateTimeFilter = {};
-  if (start) filter.gte = start;
-  if (end) {
-    const atMidnightUtc =
-      end.getUTCHours() === 0 &&
-      end.getUTCMinutes() === 0 &&
-      end.getUTCSeconds() === 0 &&
-      end.getUTCMilliseconds() === 0;
-    filter.lte = atMidnightUtc ? new Date(end.getTime() + DAY_MS - 1) : end;
-  }
-  return filter;
-}
-
 @Injectable()
 export class AdminTradeOrderService {
   constructor(private readonly prisma: PrismaService) {}

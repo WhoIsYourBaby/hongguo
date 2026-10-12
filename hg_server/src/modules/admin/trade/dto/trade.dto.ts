@@ -1,7 +1,10 @@
-import { Transform } from 'class-transformer';
 import { IsDate, IsEnum, IsOptional, IsString, MaxLength } from 'class-validator';
 
 import { PageQueryDto } from '../../../../common/dto/pagination.dto.js';
+import {
+  BlankToUndefined,
+  ToOptionalDate,
+} from '../../../../common/dto/query-transforms.js';
 import { OrderStatus, PayChannel } from '../../../../generated/prisma/enums.js';
 
 /**
@@ -13,38 +16,14 @@ import { OrderStatus, PayChannel } from '../../../../generated/prisma/enums.js';
  * ⚠️ **分页字段是 `page`，不是 `currentPage`** —— 用通用 `PageQueryDto`
  * （09 §S5-1 判据 ④ 专门点了这一条）。
  *
- * ⚠️ **业务判定不写在 DTO 里** —— 写进来的校验会被 `ValidationPipe`
+ *  ⚠️ **业务判定不写在 DTO 里** —— 写进来的校验会被 `ValidationPipe`
  * 拦成通用的 `10001`（HTTP 400）。本模块没有需要查库的筛选
  * （`orderNo` 查不到只是空列表，不是错误），所以这里只做「形态」校验。
- */
-
-/**
- * 空串 / 纯空白 → `undefined`。
  *
- * ⚠️ 契约的示例请求就是 `?status=PAID&payChannel=MOCK&startDate=&endDate=&page=1`
- * （`b06-trade.md:37`）—— **空值必须当作「未选择」**，不能当成非法入参：
- * 后台表格没选日期时前端往往就发空串，若让 `@IsDate()` 拦成 `10001`，
- * 运营会看到「日期格式错误」而实际什么都没填。
+ * ⚠️ `BlankToUndefined` / `ToOptionalDate` **已上提到
+ * `common/dto/query-transforms.ts`**（`b09-income` 需要逐字相同的行为）。
+ * 空串当「未选择」、`endDate` 含当天的理由都写在那里，不要在本文件重建副本。
  */
-const BlankToUndefined = (): PropertyDecorator =>
-  Transform(({ value }: { value: unknown }) => {
-    if (typeof value !== 'string') return value;
-    const trimmed = value.trim();
-    return trimmed === '' ? undefined : trimmed;
-  });
-
-/**
- * 日期区间端点。同样容忍空串，且**非法值原样返回**交给 `@IsDate()`，
- * 这样报错信息里能带上字段名（`validationExceptionFactory` 会把字段树拍平）。
- */
-const ToOptionalDate = (): PropertyDecorator =>
-  Transform(({ value }: { value: unknown }) => {
-    if (value === undefined || value === null) return undefined;
-    if (value instanceof Date) return value;
-    if (typeof value === 'string' && value.trim() === '') return undefined;
-    const parsed = new Date(String(value));
-    return Number.isNaN(parsed.getTime()) ? value : parsed;
-  });
 
 export class ListTradeOrdersDto extends PageQueryDto {
   /** `CREATED` / `PAID` / `CANCELLED` */

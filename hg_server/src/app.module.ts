@@ -36,6 +36,8 @@ import { AdminAuditModule } from './modules/admin/audit/admin-audit.module.js';
 // ⚠️ 骨架由 Lead 落位（阶段一三路并行），owner 只填模块内部
 import { AdminTradeModule } from './modules/admin/trade/admin-trade.module.js';
 import { AdminInteractionModule } from './modules/admin/interaction/admin-interaction.module.js';
+// 创作者收入（b09-creator-income）—— 只读，受众含 CREATOR（只看自己的账）
+import { AdminIncomeModule } from './modules/admin/income/admin-income.module.js';
 
 @Module({
   imports: [
@@ -73,6 +75,8 @@ import { AdminInteractionModule } from './modules/admin/interaction/admin-intera
     // S5-1（b06-trade）/ S5-2（b07-interaction）—— 阶段一
     AdminTradeModule,
     AdminInteractionModule,
+    // b09-creator-income —— 只读账目，受众含 CREATOR（数据范围由 Service 的 scopeWhere 决定）
+    AdminIncomeModule,
   ],
   providers: [
     // ── 全局管道 ──

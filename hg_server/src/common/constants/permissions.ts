@@ -33,12 +33,20 @@ export const PERM = {
   HOTWORD_WRITE: 'hotword:write',
   INTERACTION_MANAGE: 'interaction:manage',
   ORDER_READ: 'order:read',
+  /** 收入与数据的**全站**视角。`b06` 的 `/trade/stats`、`b09` 的 `/income/*`（ADMIN 看全站） */
   STATS_REVIEW: 'stats:review',
 
   // ── CREATOR ──
   DRAMA_WRITE_OWN: 'drama:write:own',
   EPISODE_WRITE_OWN: 'episode:write:own',
   DRAMA_SUBMIT: 'drama:submit',
+  /**
+   * **只看自己**的统计与收入。
+   *
+   * ⚠️ 本串的消费方是 `b09-income` 的两条路由：同一个接口，`CREATOR` 只拿到
+   * 自己名下剧的数据，隔离由 Service 的 `scopeWhere` 保证（不是靠守卫）。
+   * 前端 `CAP.incomeOwn` 与它同源 —— 改这里要同时看 `hg_admin/src/utils/capability.ts`。
+   */
   STATS_OWN: 'stats:own',
 
   // ── 仅超管（通过通配符获得，不显式列在任何角色的数组里）──
