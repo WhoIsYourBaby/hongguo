@@ -186,6 +186,7 @@ describe('UserPlay (e2e)', { timeout: 30_000 }, () => {
         dramaId: number;
         dramaTitle: string;
         priceCoin: number;
+        isVip: boolean;
         coinBalance: number;
         vipPlan: {
           id: number;
@@ -408,6 +409,7 @@ describe('UserPlay (e2e)', { timeout: 30_000 }, () => {
       expect(vo.paywall).toMatchObject({
         dramaId: DRAMA_ID,
         priceCoin: PRICE_COIN,
+        isVip: false, // 非会员 ⇒ 客户端展示「开通会员」
         coinBalance: 0,
       });
       expect(typeof vo.paywall?.dramaTitle).toBe('string');
@@ -535,6 +537,8 @@ describe('UserPlay (e2e)', { timeout: 30_000 }, () => {
           originalPriceCoin: PRICE_COIN,
           vipPriceCoin: 34,
           vipDiscount: 9,
+          // ⚠️ 会员撞墙是正常状态 —— 客户端据此**不**再推「开通会员」
+          isVip: true,
         });
       } finally {
         await prisma.drama.update({

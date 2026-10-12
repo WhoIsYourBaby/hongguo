@@ -291,6 +291,8 @@ describe('UserPlayService.issuePlayback · 付费闸门', () => {
       // 会员价照给（开通引导用）；默认夹具 vipDiscount=0 ⇒ 会员免费
       vipPriceCoin: 0,
       vipDiscount: 0,
+      // 匿名 ⇒ 不是会员 ⇒ 客户端展示「开通会员」入口
+      isVip: false,
       coinBalance: 0, // 未登录按 0
       vipPlan: { id: 1, name: '会员月卡', days: 30, priceCents: 10_000 },
     });
@@ -317,6 +319,8 @@ describe('UserPlayService.issuePlayback · 付费闸门', () => {
       originalPriceCoin: 38,
       vipPriceCoin: 34,
       vipDiscount: 9,
+      // ⚠️ 会员撞墙是**正常状态**（折后价 > 0）—— 客户端据此隐藏「开通会员」入口
+      isVip: true,
     });
   });
 
@@ -335,6 +339,7 @@ describe('UserPlayService.issuePlayback · 付费闸门', () => {
       priceCoin: 38,
       originalPriceCoin: 38,
       vipPriceCoin: 34,
+      isVip: false, // 非会员 ⇒ 展示「会员价 Y」引导
     });
   });
 

@@ -123,6 +123,7 @@ const KEY_ENDPOINT = `${PUBLIC_BASE_URL}/api/user/play/key`;
 //       "originalPriceCoin": 8,         // ← 剧的原价（=`drama.episodePriceCoin`），用于「原价 Y」对比
 //       "vipPriceCoin": 0,              // ← 会员折后单价 = floor(episodePriceCoin × vipDiscount / 10)；非会员也给，用于开通引导
 //       "vipDiscount": 0,               // ← 会员折扣（折，0–10）
+//       "isVip": false,                 // ← 请求者当前是不是有效会员（**客户端据此决定要不要推「开通会员」**）
 //       "coinBalance": 600,             // 余额不足时前端引导充值
 //       "vipPlan": { "id": 1, "name": "会员月卡", "days": 30, "priceCents": 10000 } } } }
 
@@ -137,7 +138,7 @@ const KEY_ENDPOINT = `${PUBLIC_BASE_URL}/api/user/play/key`;
 > 播放页与"已看完"逻辑都得写防御分支。`vipPlan` 无可用套餐时同理（`null`，
 > 不是省略）。
 
-> ⚠️ **付费墙的四个价格字段语义（2026-10 剧级会员折扣）：**
+> ⚠️ **付费墙的五个字段语义（2026-10 剧级会员折扣）：**
 >
 > | 字段 | 语义 |
 > |---|---|
@@ -145,6 +146,7 @@ const KEY_ENDPOINT = `${PUBLIC_BASE_URL}/api/user/play/key`;
 > | `originalPriceCoin` | 剧的原价（`drama.episodePriceCoin`），用于「原价 Y」对比展示 |
 > | `vipPriceCoin` | 会员折后单价 = `floor(episodePriceCoin × vipDiscount / 10)`（**向下取整**）；**无论当前用户是不是会员都给** |
 > | `vipDiscount` | 会员折扣（折，0–10）：`0` = 会员免费，`10` = 会员全额付费 |
+> | `isVip` | 请求者当前是否是有效会员（与放行判定同一个 `isVip(user)`）。⚠️ **会员撞到付费墙是正常状态**（折后价 > 0 时会员也要自己买这一集）—— 客户端必须据此**不**展示「开通会员」入口，否则用户点进去只看到「续费」、回来照样被拦 |
 >
 > **价格一律由服务端算好下发，客户端不传价、不算价**（`vipDiscount` 只用于文案）。
 
@@ -1120,7 +1122,8 @@ function sweepOldestHalf(map: Map<string, number>): void {
 - [ ] **`vipDiscount = 0` 的剧：VIP 看完 10 集后 `episode_unlock` 零新增**
 - [ ] **`vipDiscount = 9` 的剧：VIP 拿不到凭证（`canPlay: false`、`playUrl: null`），
       `paywall.priceCoin = 折后价`、`originalPriceCoin = 剧定价`、`vipPriceCoin = 折后价`、
-      `vipDiscount = 9`**
+      `vipDiscount = 9`、**`isVip = true`**（客户端据此**不**推「开通会员」——
+      会员撞墙是正常状态，推开通只会把人带去「续费」页）
 - [ ] VIP 到期后（改 `vipExpireAt` 模拟），之前靠会员看的集立即变回 `canPlay: false`
 - [ ] 用金币解锁某集后，该集 `canPlay: true`（且此后一直为 `true`，与 VIP 无关）
 - [ ] `playUrl` 指向**本服务的播放列表接口**，不是 CDN 地址

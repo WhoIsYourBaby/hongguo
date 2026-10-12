@@ -275,7 +275,7 @@ describe('UserPlayController (HTTP 契约)', { timeout: 15_000 }, () => {
       expect(res.body.code).toBe(20003);
     });
 
-    it('⚠️ 付费集 + 未登录 → 付费墙 JSON 带 originalPriceCoin / vipPriceCoin / vipDiscount', async () => {
+    it('⚠️ 付费集 + 未登录 → 付费墙 JSON 带 originalPriceCoin / vipPriceCoin / vipDiscount / isVip', async () => {
       const res = await request(app.getHttpServer()).get(
         `/api/user/play/episodes/${PAID_EPISODE_ID}`,
       );
@@ -293,6 +293,7 @@ describe('UserPlayController (HTTP 契约)', { timeout: 15_000 }, () => {
         // floor(38 × 9 / 10) = 34.2 → 34，服务端算好下发
         vipPriceCoin: 34,
         vipDiscount: 9,
+        isVip: false, // 匿名 ⇒ 客户端可以展示「开通会员」
         coinBalance: 0, // 未登录按 0
         vipPlan: null, // 无可用套餐时**显式 null**
       });

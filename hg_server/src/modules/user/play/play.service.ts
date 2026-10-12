@@ -83,6 +83,14 @@ export interface PaywallVo {
   vipPriceCoin: number;
   /** 会员折扣（折，0–10） */
   vipDiscount: number;
+  /**
+   * 请求者当前**是否是有效会员** —— 与放行判定用的是同一个 `isVip(user)`。
+   *
+   * ⚠️ 客户端**必须**用它决定要不要展示「开通会员」入口：剧级会员折扣上线后，
+   *    **会员撞到付费墙是正常状态**（折后价 > 0 时会员也得自己买这一集），
+   *    此时再推「开通会员」就是错的（用户点进去只会看到「续费」，回来照样被拦）。
+   */
+  isVip: boolean;
   /** 余额不足时前端引导充值；未登录按 0 */
   coinBalance: number;
   /** 无可用套餐时显式 `null`，**不能省略字段**（`s00` 8.1） */
@@ -589,16 +597,20 @@ export class UserPlayService {
       // 剧不存在时兜底 0 折（会员免费），与「空值不抛错」的既有口径一致
       vipDiscount: drama?.vipDiscount ?? 0,
     };
+    // ⚠️ 只判一次：`priceCoin` 与 `isVip` 必须同源，否则会出现
+    //    「按折后价收钱、却说用户不是会员」这种自相矛盾的付费墙
+    const member = isVip(user);
 
     return {
       dramaId,
       // `assertPlayable` 已 JOIN 过剧级状态，剧必然存在；这里兜底空串而不是抛错
       dramaTitle: drama?.title ?? '',
       // 当前用户实付价：会员按折后价，非会员按原价（**服务端算，客户端不乘折扣**）
-      priceCoin: coinPriceForUser(pricing, isVip(user)),
+      priceCoin: coinPriceForUser(pricing, member),
       originalPriceCoin: pricing.episodePriceCoin,
       vipPriceCoin: vipCoinPrice(pricing),
       vipDiscount: pricing.vipDiscount,
+      isVip: member,
       coinBalance: account?.balance ?? 0,
       // 无可用套餐时显式 `null`（不省略字段，见 s00 8.1）
       vipPlan: vipPlan ?? null,
