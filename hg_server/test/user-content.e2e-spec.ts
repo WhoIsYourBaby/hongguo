@@ -418,6 +418,9 @@ describe('UserContent (e2e)', { timeout: 30_000 }, () => {
           'totalEpisodes',
           'freeEpisodeCount',
           'episodePriceCoin',
+          // ⚠️ 会员折扣（2026-10 剧级会员折扣）：原价 + 折后价，两个都要在契约里
+          'vipDiscount',
+          'vipPriceCoin',
           'finishStatus',
           'playCount',
           'favoriteCount',
