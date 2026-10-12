@@ -725,6 +725,21 @@ describe('ContentService.getDrama', () => {
     });
   });
 
+  it('⚠️ 详情下发会员折扣与会员价：vipDiscount=9、episodePriceCoin=38 → vipPriceCoin=34', async () => {
+    const { prisma, service } = makeService();
+    prisma.drama.findFirst.mockResolvedValueOnce(
+      detailRow({ episodePriceCoin: 38, vipDiscount: 9 }),
+    );
+    prisma.dramaEpisode.findMany.mockResolvedValueOnce([]);
+
+    const vo = await service.getDrama(null, 4485);
+
+    expect(vo.vipDiscount).toBe(9);
+    // floor(38 × 9 / 10) = 34.2 → **向下取整** 34（不是四舍五入的 34 之外任何值）
+    expect(vo.vipPriceCoin).toBe(34);
+    expect(vo.episodePriceCoin).toBe(38); // 原价字段语义不变
+  });
+
   it('详情字段与契约一一对应（不多不少）', async () => {
     const { prisma, service } = makeService();
     prisma.drama.findFirst.mockResolvedValueOnce(detailRow());
@@ -743,6 +758,9 @@ describe('ContentService.getDrama', () => {
       totalEpisodes: 2,
       freeEpisodeCount: 1,
       episodePriceCoin: 38,
+      // 存量 / 未配置折扣的剧：0 折 = 会员免费（上线前后体验一致）
+      vipDiscount: 0,
+      vipPriceCoin: 0,
       finishStatus: 'ONGOING',
       playCount: 1234,
       favoriteCount: 320,

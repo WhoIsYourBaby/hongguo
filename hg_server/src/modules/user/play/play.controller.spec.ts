@@ -40,6 +40,8 @@ describe('UserPlayController (HTTP 契约)', { timeout: 15_000 }, () => {
   const SECRET = 'unit-test-playlist-secret';
   const USER_SECRET = 'unit-test-user-secret';
   const EPISODE_ID = 11;
+  /** 付费集（`isFree: false`）—— 用来把 `paywall` 的 JSON 契约钉住 */
+  const PAID_EPISODE_ID = 13;
   const DRAMA_ID = 12;
   const KEY_BYTES = Buffer.from('0123456789abcdef', 'utf8');
 
@@ -67,6 +69,13 @@ describe('UserPlayController (HTTP 契约)', { timeout: 15_000 }, () => {
     shelfStatus: 'ONLINE',
   } as unknown as DramaEpisode;
 
+  /** 付费集：与 `EPISODE` 同形，只是 `isFree:false`（闸门会走到付费墙分支） */
+  const PAID_EPISODE = {
+    ...EPISODE,
+    id: PAID_EPISODE_ID,
+    isFree: false,
+  } as unknown as DramaEpisode;
+
   const ACTIVE_USER = {
     id: 7,
     username: 'u',
@@ -84,11 +93,20 @@ describe('UserPlayController (HTTP 契约)', { timeout: 15_000 }, () => {
   const prisma = {
     dramaEpisode: {
       findFirst: async ({ where }: { where: { id?: number } }) =>
-        where.id === EPISODE_ID ? EPISODE : null,
+        where.id === EPISODE_ID
+          ? EPISODE
+          : where.id === PAID_EPISODE_ID
+            ? PAID_EPISODE
+            : null,
       update: async () => ({}),
     },
     drama: {
-      findUnique: async () => ({ title: '逆袭人生', episodePriceCoin: 38 }),
+      // 定价与会员折扣一起下发：付费墙的会员价由服务端算好（客户端不乘折扣）
+      findUnique: async () => ({
+        title: '逆袭人生',
+        episodePriceCoin: 38,
+        vipDiscount: 9,
+      }),
       update: async () => ({}),
     },
     vipPlan: { findFirst: async () => null },
@@ -255,6 +273,29 @@ describe('UserPlayController (HTTP 契约)', { timeout: 15_000 }, () => {
         .get(`/api/user/play/episodes/${EPISODE_ID}`)
         .set('Authorization', 'NotBearer xyz');
       expect(res.body.code).toBe(20003);
+    });
+
+    it('⚠️ 付费集 + 未登录 → 付费墙 JSON 带 originalPriceCoin / vipPriceCoin / vipDiscount', async () => {
+      const res = await request(app.getHttpServer()).get(
+        `/api/user/play/episodes/${PAID_EPISODE_ID}`,
+      );
+
+      expect(res.status).toBe(200);
+      expect(res.body.code).toBe(0);
+      expect(res.body.data.canPlay).toBe(false);
+      expect(res.body.data.playUrl).toBeNull();
+      // `priceCoin` 语义 = **当前用户实付价**：未登录 ⇒ 非会员 ⇒ 原价
+      expect(res.body.data.paywall).toEqual({
+        dramaId: DRAMA_ID,
+        dramaTitle: '逆袭人生',
+        priceCoin: 38,
+        originalPriceCoin: 38,
+        // floor(38 × 9 / 10) = 34.2 → 34，服务端算好下发
+        vipPriceCoin: 34,
+        vipDiscount: 9,
+        coinBalance: 0, // 未登录按 0
+        vipPlan: null, // 无可用套餐时**显式 null**
+      });
     });
   });
 

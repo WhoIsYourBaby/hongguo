@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 
-import { canPlay } from '../../../common/access/can-play.js';
+import { canPlay, vipCoinPrice } from '../../../common/access/can-play.js';
 import type { CurrentUserEntity } from '../../../common/auth/current-actor.js';
 import { EC } from '../../../common/constants/error-code.js';
 import {
@@ -172,6 +172,20 @@ export interface DramaDetailVo {
   totalEpisodes: number;
   freeEpisodeCount: number;
   episodePriceCoin: number;
+  /**
+   * 会员折扣（折，0–10）：`0` = 会员免费看该剧，`10` = 会员无优惠。
+   *
+   * 折扣是**剧级单一字段**（整剧统一，与 `episodePriceCoin` 同组同锁）。
+   */
+  vipDiscount: number;
+  /**
+   * 会员折后单价（**金币，服务端已按 `floor` 取整**）。
+   *
+   * ⚠️ 与 `episodePriceCoin` 的分工：后者是**原价**（所有人看的价），
+   *    这个才是会员实付价；未登录 / 非会员仍按 `episodePriceCoin` 付费。
+   * ⚠️ 客户端**只展示**这个字段，**不得自己乘折扣**（`vipDiscount` 只用于文案）。
+   */
+  vipPriceCoin: number;
   finishStatus: FinishStatus;
   playCount: number;
   /**
@@ -474,6 +488,9 @@ export class ContentService {
       totalEpisodes: drama.totalEpisodes,
       freeEpisodeCount: drama.freeEpisodeCount,
       episodePriceCoin: drama.episodePriceCoin,
+      vipDiscount: drama.vipDiscount,
+      // ⚠️ 价格由服务端算好下发，客户端不得自己乘折扣
+      vipPriceCoin: vipCoinPrice(pricing),
       finishStatus: drama.finishStatus,
       playCount: drama.playCount,
       // ⚠️ `findFirst` 用的是 `include`（不是 `select`），所以整行标量都在手上，

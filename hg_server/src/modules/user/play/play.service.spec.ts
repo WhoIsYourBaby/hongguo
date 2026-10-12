@@ -285,9 +285,56 @@ describe('UserPlayService.issuePlayback · 付费闸门', () => {
     expect(vo.paywall).toEqual({
       dramaId: 12,
       dramaTitle: '逆袭人生',
+      // 非会员实付 = 原价
       priceCoin: 38,
+      originalPriceCoin: 38,
+      // 会员价照给（开通引导用）；默认夹具 vipDiscount=0 ⇒ 会员免费
+      vipPriceCoin: 0,
+      vipDiscount: 0,
       coinBalance: 0, // 未登录按 0
       vipPlan: { id: 1, name: '会员月卡', days: 30, priceCents: 10_000 },
+    });
+  });
+
+  it('⚠️ 会员付费墙：priceCoin 是折后价，originalPriceCoin 是原价', async () => {
+    const user: PlayUser = {
+      id: 7,
+      vipExpireAt: new Date(Date.now() + 86_400_000),
+    };
+    const { service } = makeService({
+      episode: episode({
+        isFree: false,
+        drama: { episodePriceCoin: 38, vipDiscount: 9 },
+      }),
+      drama: { title: '逆袭人生', episodePriceCoin: 38, vipDiscount: 9 },
+    });
+
+    const vo = await service.issuePlayback(user, 11);
+
+    expect(vo.canPlay).toBe(false);
+    expect(vo.paywall).toMatchObject({
+      priceCoin: 34, // floor(38 × 9 / 10) = 34.2 → 34
+      originalPriceCoin: 38,
+      vipPriceCoin: 34,
+      vipDiscount: 9,
+    });
+  });
+
+  it('⚠️ 非会员付费墙：priceCoin 是原价，同时给出会员价用于开通引导', async () => {
+    const { service } = makeService({
+      episode: episode({
+        isFree: false,
+        drama: { episodePriceCoin: 38, vipDiscount: 9 },
+      }),
+      drama: { title: '逆袭人生', episodePriceCoin: 38, vipDiscount: 9 },
+    });
+
+    const vo = await service.issuePlayback(null, 11);
+
+    expect(vo.paywall).toMatchObject({
+      priceCoin: 38,
+      originalPriceCoin: 38,
+      vipPriceCoin: 34,
     });
   });
 

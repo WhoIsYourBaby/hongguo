@@ -2,7 +2,12 @@ import { Injectable, Logger } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { posix } from 'node:path';
 
-import { canPlay } from '../../../common/access/can-play.js';
+import {
+  canPlay,
+  coinPriceForUser,
+  isVip,
+  vipCoinPrice,
+} from '../../../common/access/can-play.js';
 import { JwtKeyService } from '../../../common/auth/jwt-key.service.js';
 import type { PlaylistJwtPayload } from '../../../common/auth/jwt-payload.js';
 import { EC } from '../../../common/constants/error-code.js';
@@ -70,7 +75,14 @@ function sweepOldestHalf(map: Map<string, number>): void {
 export interface PaywallVo {
   dramaId: number;
   dramaTitle: string;
+  /** **当前用户的实付单价**（金币）：会员 = 折后价，非会员 = 原价 */
   priceCoin: number;
+  /** 剧的原价（金币），用于「原价 Y」对比展示 */
+  originalPriceCoin: number;
+  /** 会员折后单价（金币，已取整）—— **无论当前用户是不是会员都给**，用于开通引导 */
+  vipPriceCoin: number;
+  /** 会员折扣（折，0–10） */
+  vipDiscount: number;
   /** 余额不足时前端引导充值；未登录按 0 */
   coinBalance: number;
   /** 无可用套餐时显式 `null`，**不能省略字段**（`s00` 8.1） */
@@ -222,7 +234,7 @@ export class UserPlayService {
         expiresAt: null,
         canPlay: false,
         nextEpisodeId: next?.id ?? null,
-        paywall: await this.buildPaywall(ep.dramaId, user?.id ?? null),
+        paywall: await this.buildPaywall(ep.dramaId, user),
       };
     }
 
@@ -544,20 +556,24 @@ export class UserPlayService {
    *
    * ⚠️ **只读，不写任何表** —— 尤其**绝不能**因为用户是 VIP 就往
    *    `episode_unlock` 写记录（见类头规则 2）。
+   *
+   * ⚠️ 收的是**整个 `user`**（不是 `userId`）：价格要按「当前用户是不是会员」
+   *    分叉（会员给折后价、非会员给原价），只拿 id 还得再查一次 `vipExpireAt`。
    */
   private async buildPaywall(
     dramaId: number,
-    userId: number | null,
+    user: PlayUser | null,
   ): Promise<PaywallVo> {
     const [drama, account, vipPlan] = await Promise.all([
       this.prisma.drama.findUnique({
         where: { id: dramaId },
-        select: { title: true, episodePriceCoin: true },
+        // 原价与折扣都要：前者给「原价 Y」，后者算会员价
+        select: { title: true, episodePriceCoin: true, vipDiscount: true },
       }),
-      userId === null
+      user === null
         ? Promise.resolve(null)
         : this.prisma.coinAccount.findUnique({
-            where: { userId },
+            where: { userId: user.id },
             select: { balance: true },
           }),
       // `status = ENABLED` 的第一条（按 sort 升序，同值的按 id）
@@ -568,11 +584,21 @@ export class UserPlayService {
       }),
     ]);
 
+    const pricing = {
+      episodePriceCoin: drama?.episodePriceCoin ?? 0,
+      // 剧不存在时兜底 0 折（会员免费），与「空值不抛错」的既有口径一致
+      vipDiscount: drama?.vipDiscount ?? 0,
+    };
+
     return {
       dramaId,
       // `assertPlayable` 已 JOIN 过剧级状态，剧必然存在；这里兜底空串而不是抛错
       dramaTitle: drama?.title ?? '',
-      priceCoin: drama?.episodePriceCoin ?? 0,
+      // 当前用户实付价：会员按折后价，非会员按原价（**服务端算，客户端不乘折扣**）
+      priceCoin: coinPriceForUser(pricing, isVip(user)),
+      originalPriceCoin: pricing.episodePriceCoin,
+      vipPriceCoin: vipCoinPrice(pricing),
+      vipDiscount: pricing.vipDiscount,
       coinBalance: account?.balance ?? 0,
       // 无可用套餐时显式 `null`（不省略字段，见 s00 8.1）
       vipPlan: vipPlan ?? null,
