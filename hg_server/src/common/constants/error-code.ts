@@ -221,6 +221,16 @@ export const EC = {
   ADJUST_REMARK_REQUIRED: 21203,
   ADJUST_AMOUNT_ZERO: 21204,
   VIP_EXPIRE_NEGATIVE: 21205,
+  /**
+   * 重置密码未过 `checkPassword()`（`b05` §5.11）。
+   *
+   * ⚠️ **不复用 C 端的 `20005`**（跨模块不复用错误码）：前端按 212xx 段
+   * 分流 B 端用户管理的提示，混入 C 端码值会让「谁的密码不合规」这种
+   * 判断在两端之间串味。具体原因文案用 `passwordProblemMessage()`。
+   */
+  USER_PASSWORD_WEAK: 21206,
+  /** 对**已封禁**的用户重置密码（要先解封，同 `b02` 的 `20305`） */
+  USER_ACCOUNT_DISABLED: 21207,
 
   // ── b06-trade 21300-21399 ──
   PLAN_NOT_FOUND_ADMIN: 21301,
@@ -398,6 +408,9 @@ export const ERROR_MESSAGE: Readonly<Record<number, string>> = {
   [EC.ADJUST_REMARK_REQUIRED]: '调整理由不能为空',
   [EC.ADJUST_AMOUNT_ZERO]: '调整数值不能为 0',
   [EC.VIP_EXPIRE_NEGATIVE]: '调整后 VIP 到期时间不能为负数',
+  // 实际文案由 `passwordProblemMessage()` 覆盖成具体原因（太短 / 全数字 / 过长）
+  [EC.USER_PASSWORD_WEAK]: '密码强度不足',
+  [EC.USER_ACCOUNT_DISABLED]: '该用户已被封禁，请先解封再重置密码',
 
   [EC.PLAN_NOT_FOUND_ADMIN]: '套餐不存在',
   [EC.PLAN_HAS_ORDERS]: '该套餐已有订单，无法删除',

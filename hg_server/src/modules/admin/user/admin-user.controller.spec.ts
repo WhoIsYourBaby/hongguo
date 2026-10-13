@@ -25,10 +25,13 @@ import { AdminUserController } from './admin-user.controller.js';
  *    「顺手」删掉或改成逐方法标注又漏了一条，`ADMIN` / `CREATOR` 就能用
  *    这些接口 —— 而**任何功能用例都不会红**（接口照常 200）。
  *    这里用真 `RolesGuard` + 真 `Reflector` 直接跑守卫。
- * 2. **「只有封禁是写」是结构约束** —— `b05` §一 明确了「不做删除、
- *    不做改密」，靠人工 review「有没有手滑加一个 POST/DELETE」不可靠。
- * 3. **查账不留痕、封禁必须留痕** —— `@LogAction` 加没加只看代码，
- *    这里钉住：只有 `PUT .../status` 有，5 条只读都没有。
+ * 2. **「有哪几条写接口」是结构约束** —— `b05` §一 明确了「不做新建用户、
+ *    不做删除」，靠人工 review「有没有手滑加一个 POST/DELETE」不可靠。
+ *    本模块的写**恰好是两条 `PUT`**：封禁/解封 与 重置密码（§5.11），
+ *    新增第三条会让下面的计数断言变红。
+ * 3. **查账不留痕、写操作必须留痕** —— `@LogAction` 加没加只看代码，
+ *    这里钉住：只有 `PUT .../status` 与 `PUT .../password` 有，
+ *    5 条只读都没有。
  */
 
 /** 构造一个只够 `RolesGuard` 用的 HTTP 上下文 */
@@ -66,12 +69,13 @@ function expectForbidden(fn: () => boolean): void {
 function handlersOf(cls: object): Array<[string, unknown]> {
   return Object.getOwnPropertyNames(cls)
     .filter((name) => name !== 'constructor')
-    .map((name) => [name, (cls as Record<string, unknown>)[name]] as [
-      string,
-      unknown,
-    ])
+    .map(
+      (name) =>
+        [name, (cls as Record<string, unknown>)[name]] as [string, unknown],
+    )
     .filter(
-      ([, fn]) => Reflect.getMetadata(PATH_METADATA, fn as object) !== undefined,
+      ([, fn]) =>
+        Reflect.getMetadata(PATH_METADATA, fn as object) !== undefined,
     );
 }
 
@@ -84,6 +88,7 @@ const ROUTES: Array<[RequestMethod, string]> = [
   [RequestMethod.GET, 'users'],
   [RequestMethod.GET, 'users/:id'],
   [RequestMethod.PUT, 'users/:id/status'],
+  [RequestMethod.PUT, 'users/:id/password'],
   [RequestMethod.GET, 'users/:id/orders'],
   [RequestMethod.GET, 'users/:id/unlocks'],
   [RequestMethod.GET, 'users/:id/ledger'],
@@ -154,6 +159,7 @@ describe('AdminUser · DTO 必须是**值导入**（`import type` 会导致 HTTP
       'ListUserLedgerDto',
       // `@Body()` 的 metatype
       'UpdateUserStatusDto',
+      'ResetUserPasswordDto',
     ];
 
     const offenders = mustBeValueImports.filter((n) => typeOnly.has(n));
@@ -186,7 +192,7 @@ describe('AdminUser · 角色边界（真 RolesGuard）', () => {
     ]);
   });
 
-  it('⚠️ `ADMIN` 访问 6 条路由 → **全部 20102**（b05 §一：全模块仅超管）', () => {
+  it('⚠️ `ADMIN` 访问 7 条路由 → **全部 20102**（b05 §一：全模块仅超管）', () => {
     expect(handlers).toHaveLength(ROUTES.length);
     for (const [name, fn] of handlers) {
       expectForbidden(() =>
@@ -196,7 +202,7 @@ describe('AdminUser · 角色边界（真 RolesGuard）', () => {
     }
   });
 
-  it('⚠️ `CREATOR` 访问 6 条路由 → **全部 20102**', () => {
+  it('⚠️ `CREATOR` 访问 7 条路由 → **全部 20102**', () => {
     for (const [, fn] of handlers) {
       expectForbidden(() =>
         guard.canActivate(contextFor(fn, AdminUserController, 'CREATOR')),
@@ -204,7 +210,7 @@ describe('AdminUser · 角色边界（真 RolesGuard）', () => {
     }
   });
 
-  it('`SUPER_ADMIN` 全部 6 条放行', () => {
+  it('`SUPER_ADMIN` 全部 7 条放行', () => {
     for (const [name, fn] of handlers) {
       expect(
         guard.canActivate(contextFor(fn, AdminUserController, 'SUPER_ADMIN')),
@@ -228,25 +234,31 @@ describe('AdminUser · 角色边界（真 RolesGuard）', () => {
 
 // ══════════════════════════ 路由结构 ══════════════════════════
 
-describe('AdminUser · 路由结构（6 条）', () => {
-  it('⚠️ 只有封禁/解封是写 —— 其余 5 条**必须都是 GET**', () => {
+describe('AdminUser · 路由结构（7 条）', () => {
+  it('⚠️ 5 条只读都是 GET，写接口恰好是 2 条 PUT（封禁 / 重置密码）', () => {
     const methods = handlers.map(([, fn]) =>
       Reflect.getMetadata(METHOD_METADATA, fn as object),
     );
     expect(methods.filter((m) => m === RequestMethod.GET)).toHaveLength(5);
-    expect(methods.filter((m) => m === RequestMethod.PUT)).toHaveLength(1);
+    expect(methods.filter((m) => m === RequestMethod.PUT)).toHaveLength(2);
   });
 
-  it('⚠️ **没有** POST / DELETE / PATCH —— 不做新建、不做删除、不做改密', () => {
+  it('⚠️ **没有** POST / DELETE / PATCH —— 不做新建用户、不做删除用户', () => {
     for (const [name, fn] of handlers) {
       const method = Reflect.getMetadata(METHOD_METADATA, fn as object);
-      expect(method, `${name} 出现了不该有的写方法`).not.toBe(RequestMethod.POST);
-      expect(method, `${name} 出现了不该有的写方法`).not.toBe(RequestMethod.DELETE);
-      expect(method, `${name} 出现了不该有的写方法`).not.toBe(RequestMethod.PATCH);
+      expect(method, `${name} 出现了不该有的写方法`).not.toBe(
+        RequestMethod.POST,
+      );
+      expect(method, `${name} 出现了不该有的写方法`).not.toBe(
+        RequestMethod.DELETE,
+      );
+      expect(method, `${name} 出现了不该有的写方法`).not.toBe(
+        RequestMethod.PATCH,
+      );
     }
   });
 
-  it('6 条路径与 `b05` §二的接口清单逐字一致', () => {
+  it('7 条路径与 `b05` §二的接口清单逐字一致', () => {
     const routes = handlers.map(([, fn]) => [
       Reflect.getMetadata(METHOD_METADATA, fn as object),
       Reflect.getMetadata(PATH_METADATA, fn as object),
@@ -261,11 +273,19 @@ describe('AdminUser · 路由结构（6 条）', () => {
     );
   });
 
-  it('⚠️ 没有 `password` 相关路由 —— C 端用户无验证手段，改密/找回不做', () => {
-    for (const [, fn] of handlers) {
-      const path = Reflect.getMetadata(PATH_METADATA, fn as object) as string;
-      expect(path).not.toContain('password');
-    }
+  it('⚠️ 重置密码**恰好一条**，且是 `PUT users/:id/password`', () => {
+    const withPassword = handlers.filter(([, fn]) =>
+      (Reflect.getMetadata(PATH_METADATA, fn as object) as string).includes(
+        'password',
+      ),
+    );
+    expect(withPassword.map(([name]) => name)).toEqual(['resetPassword']);
+    expect(Reflect.getMetadata(METHOD_METADATA, proto.resetPassword)).toBe(
+      RequestMethod.PUT,
+    );
+    expect(Reflect.getMetadata(PATH_METADATA, proto.resetPassword)).toBe(
+      'users/:id/password',
+    );
   });
 
   it('⚠️ **阶段 2 的补偿两条路由不在本批**（coin / vip 调整）', () => {
@@ -281,10 +301,17 @@ describe('AdminUser · 路由结构（6 条）', () => {
 
 describe('AdminUser · 审计标注', () => {
   it('⚠️ 封禁/解封标 `@LogAction`（action 沿用 b02 的 TOGGLE_STATUS）', () => {
-    expect(
-      Reflect.getMetadata(LOG_ACTION_KEY, proto.updateStatus),
-    ).toEqual({
+    expect(Reflect.getMetadata(LOG_ACTION_KEY, proto.updateStatus)).toEqual({
       action: 'TOGGLE_STATUS',
+      targetType: 'user',
+    });
+  });
+
+  it('⚠️ 重置密码标 `@LogAction`（action 沿用 b02 的 RESET_PASSWORD）', () => {
+    // 密码本身由拦截器按字段名脱敏（`SENSITIVE_KEYS` 命中 `password`），
+    // 所以审计行里只会是 `***` —— 这里钉住「确实记了这次操作」。
+    expect(Reflect.getMetadata(LOG_ACTION_KEY, proto.resetPassword)).toEqual({
+      action: 'RESET_PASSWORD',
       targetType: 'user',
     });
   });
@@ -302,10 +329,14 @@ describe('AdminUser · 审计标注', () => {
     }
   });
 
-  it('恰好只有 1 条路由带审计标注', () => {
+  it('恰好 2 条写路由带审计标注（封禁 + 重置密码）', () => {
     const logged = handlers.filter(
-      ([, fn]) => Reflect.getMetadata(LOG_ACTION_KEY, fn as object) !== undefined,
+      ([, fn]) =>
+        Reflect.getMetadata(LOG_ACTION_KEY, fn as object) !== undefined,
     );
-    expect(logged.map(([name]) => name)).toEqual(['updateStatus']);
+    expect(logged.map(([name]) => name).sort()).toEqual([
+      'resetPassword',
+      'updateStatus',
+    ]);
   });
 });

@@ -4,6 +4,7 @@ import {
   IsOptional,
   IsString,
   MaxLength,
+  MinLength,
 } from 'class-validator';
 
 import { PageQueryDto } from '../../../../common/dto/pagination.dto.js';
@@ -11,6 +12,7 @@ import {
   BlankToUndefined,
   OptionalBooleanQuery,
 } from '../../../../common/dto/query-transforms.js';
+import { PASSWORD_MAX_LENGTH } from '../../../../common/constants/password-policy.js';
 import { AccountStatus } from '../../../../generated/prisma/enums.js';
 
 /**
@@ -111,3 +113,21 @@ export class ListUserUnlocksDto extends PageQueryDto {}
 
 /** 金币流水分页入参（暂无额外筛选，独立成类的原因同上） */
 export class ListUserLedgerDto extends PageQueryDto {}
+
+/**
+ * 重置 C 端用户密码（`PUT /users/:id/password`）。
+ *
+ * 新密码由超管指定并转告用户 —— 服务端**不生成、不回显**（同 `b02`）。
+ *
+ * ⚠️ **这里只卡长度，不判强度。** 强度（≥8 位、不能全数字、≤72 字节）由
+ * Service 调 `checkPassword()` 判，失败回 `21206` + 具体原因。
+ * 写进 DTO 的 `@Matches()` 会被 `ValidationPipe` 拦成通用的
+ * `10001 请求参数不合法`，界面就拿不到「密码至少 8 位」这种可读提示了
+ * （`password-policy.ts` 与 `b02` 的 `ResetPasswordDto` 都写过同一句）。
+ */
+export class ResetUserPasswordDto {
+  @IsString()
+  @MinLength(1)
+  @MaxLength(PASSWORD_MAX_LENGTH)
+  password!: string;
+}

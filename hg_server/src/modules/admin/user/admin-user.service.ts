@@ -1,6 +1,12 @@
 import { Injectable } from '@nestjs/common';
+import bcrypt from 'bcryptjs';
 
 import { EC } from '../../../common/constants/error-code.js';
+import {
+  BCRYPT_ROUNDS,
+  checkPassword,
+  passwordProblemMessage,
+} from '../../../common/constants/password-policy.js';
 import {
   pageResult,
   type PageQueryDto,
@@ -9,15 +15,19 @@ import {
 import { BizException } from '../../../common/exceptions/biz.exception.js';
 import { isNotFound } from '../../../common/prisma-error.js';
 import type { Prisma } from '../../../generated/prisma/client.js';
-import type {
+import {
   AccountStatus,
-  CoinLedgerType,
-  OrderStatus,
-  PayChannel,
-  UnlockType,
+  type CoinLedgerType,
+  type OrderStatus,
+  type PayChannel,
+  type UnlockType,
 } from '../../../generated/prisma/enums.js';
 import { PrismaService } from '../../../prisma/prisma.service.js';
-import type { ListUsersDto, UpdateUserStatusDto } from './dto/admin-user.dto.js';
+import type {
+  ListUsersDto,
+  ResetUserPasswordDto,
+  UpdateUserStatusDto,
+} from './dto/admin-user.dto.js';
 
 /**
  * C 端用户管理（`docs/b05-user.md`）。
@@ -32,7 +42,7 @@ import type { ListUsersDto, UpdateUserStatusDto } from './dto/admin-user.dto.js'
  *
  * | 做 | 不做 |
  * |---|---|
- * | 查询、封禁/解封 | ❌ 改密码 / 看密码 / 找回密码（无验证手段，库里只有 bcrypt 哈希） |
+ * | 查询、封禁/解封、**重置密码（超管指定新密码）** | ❌ 看密码 / 找回密码（库里只有 bcrypt 哈希，不可还原） |
  * | （阶段 2）手动调 VIP / 金币 | ❌ 删除用户（封禁不清数据） |
  * | | ❌ 踢下线（无状态 JWT，没有会话表） |
  *
@@ -112,14 +122,19 @@ export class AdminUserService {
     });
     if (!row) throw new BizException(EC.USER_NOT_FOUND);
 
-    const [favoriteCount, historyCount, vipOrderCount, coinOrderCount, unlockCount] =
-      await Promise.all([
-        this.prisma.userFavorite.count({ where: { userId: id } }),
-        this.prisma.playHistory.count({ where: { userId: id } }),
-        this.prisma.vipOrder.count({ where: { userId: id } }),
-        this.prisma.coinOrder.count({ where: { userId: id } }),
-        this.prisma.episodeUnlock.count({ where: { userId: id } }),
-      ]);
+    const [
+      favoriteCount,
+      historyCount,
+      vipOrderCount,
+      coinOrderCount,
+      unlockCount,
+    ] = await Promise.all([
+      this.prisma.userFavorite.count({ where: { userId: id } }),
+      this.prisma.playHistory.count({ where: { userId: id } }),
+      this.prisma.vipOrder.count({ where: { userId: id } }),
+      this.prisma.coinOrder.count({ where: { userId: id } }),
+      this.prisma.episodeUnlock.count({ where: { userId: id } }),
+    ]);
 
     return {
       ...toUserVo(row, now),
@@ -174,6 +189,64 @@ export class AdminUserService {
       // 读到与写入之间被并发删除 → P2025 → 否则会被兜成 90002 + HTTP 500
       if (isNotFound(e)) throw new BizException(EC.USER_NOT_FOUND);
       throw e;
+    }
+
+    return { ok: true };
+  }
+
+  // ══════════════════════════ 重置密码 ══════════════════════════
+
+  /**
+   * `PUT /api/admin/user/users/:id/password`（`b05` §5.11）。
+   *
+   * 新密码由**超管指定**，服务端不生成、不回显 —— 保存后界面上再也看不到它，
+   * 由操作者自行记下并转告用户（同 `b02` 的重置）。
+   *
+   * ## ⚠️ 三个必须讲清楚的点
+   *
+   * 1. **重置 ≠ 止损。** 无状态 JWT 无法主动失效，重置密码**不会**终止该用户
+   *    已签发的 token（C 端 access token 7 天，且能续签到首次登录起 30 天，
+   *    `c01-auth` §会话上限）。账号疑似被盗的正确操作是**封禁** ——
+   *    `UserAuthGuard` 每次请求回查 `status`，下一个请求即 `20004`。
+   *    界面文案必须把这一点说出来，否则会给人「事件已控制住」的错觉。
+   * 2. **已封禁的用户不允许重置。** 封禁状态下就算改了密码也登不进来
+   *    （守卫先拦 `status`），操作者却会以为「已经帮用户处理好了」。
+   *    这一条与 `b02` 的 `20305` 同源，错误码用本段的 `21207`。
+   * 3. **`status` 条件写进 `WHERE`，不要先读再判。** 先 `findUnique` 再判
+   *    `status === DISABLED`、然后写，是两次独立往返 —— 中间若并发执行了
+   *    `PUT /:id/status {DISABLED}`，两个请求会**都成功**：
+   *    用户最终是 DISABLED，但密码已经被改掉了。把条件放进 `updateMany`
+   *    的 `where` 里，判断与写入是**一条原子语句**，影响 0 行时再回头区分
+   *    「被并发封禁」还是「被删了」。`b02` 的 `resetPassword` 踩过并记录过
+   *    这个坑（实测 5/5 复现），这里沿用同一写法。
+   */
+  async resetUserPassword(
+    id: number,
+    dto: ResetUserPasswordDto,
+  ): Promise<{ ok: boolean }> {
+    this.assertPasswordStrength(dto.password);
+
+    const passwordHash = await bcrypt.hash(dto.password, BCRYPT_ROUNDS);
+
+    /**
+     * ⚠️ `user` 表**没有** `passwordChangedAt` 列（`b02` 的 `admin_user` 有），
+     * 所以这里只能改 `passwordHash` 一个字段。
+     * 也正因如此，「重置后强制改密」在 C 端**没有载体** —— 不要顺手加一个
+     * 不存在的列名，`prisma.user.updateMany` 会直接抛未知字段。
+     */
+    const result = await this.prisma.user.updateMany({
+      where: { id, status: AccountStatus.ACTIVE },
+      data: { passwordHash },
+    });
+
+    if (result.count === 0) {
+      // 0 行有两种可能，必须分开报 —— 界面上的处置完全不同
+      const still = await this.prisma.user.findUnique({
+        where: { id },
+        select: { id: true },
+      });
+      if (!still) throw new BizException(EC.USER_NOT_FOUND);
+      throw new BizException(EC.USER_ACCOUNT_DISABLED);
     }
 
     return { ok: true };
@@ -330,7 +403,11 @@ export class AdminUserService {
       this.prisma.coinLedger.count({ where: { userId } }),
     ]);
 
-    return pageResult(rows.map((row) => ({ ...row })), total, query);
+    return pageResult(
+      rows.map((row) => ({ ...row })),
+      total,
+      query,
+    );
   }
 
   // ══════════════════════════ 内部 ══════════════════════════
@@ -348,6 +425,24 @@ export class AdminUserService {
       select: { id: true },
     });
     if (!row) throw new BizException(EC.USER_NOT_FOUND);
+  }
+
+  /**
+   * 密码强度校验（`b05` §5.11）。
+   *
+   * ⚠️ **不在 DTO 里做** —— 那会被 `ValidationPipe` 拦成通用的
+   * `10001 请求参数不合法`，操作者拿不到「密码至少 8 位」这种可读提示。
+   * 规则本身来自 `common/constants/password-policy.ts`（C 端注册、B 端
+   * 建号/改密共用同一份），**不要在这里另写一套长度与字符规则**。
+   */
+  private assertPasswordStrength(password: string): void {
+    const problem = checkPassword(password);
+    if (problem) {
+      throw new BizException(
+        EC.USER_PASSWORD_WEAK,
+        passwordProblemMessage(problem),
+      );
+    }
   }
 }
 

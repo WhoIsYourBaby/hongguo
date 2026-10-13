@@ -126,7 +126,7 @@ COS 是私有桶，m3u8 里的切片行是相对路径、不带签名，**必须
 `user/play`（c05）、`user/interaction`（c06）、`user/trade`（c07）、`user/search`（c08）**、
 **B 端 `admin/auth`（b01）、`admin/account`（b02）、`admin/content`（b03）、`admin/audit`（b04）、
 `admin/trade`（b06）、`admin/interaction`（b07）、`admin/income`（b09，只读创作者收入）、
-`admin/user`（b05，**阶段一 6 条路由已交付**：列表/详情/封禁解封/订单/解锁/流水）**
+`admin/user`（b05，**阶段一 7 条路由已交付**：列表/详情/封禁解封/重置密码/订单/解锁/流水）**
 —— 全部已在 `src/app.module.ts` 注册。
 
 **尚未实现**：`admin/system`（b08 系统配置与看板）—— 它**只有 `docs/` 下的设计文档，

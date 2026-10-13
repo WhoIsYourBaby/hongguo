@@ -4,7 +4,7 @@ import { AdminUserController } from './admin-user.controller.js';
 import { AdminUserService } from './admin-user.service.js';
 
 /**
- * C 端用户管理（`b05-user`）—— 6 条路由，5 只读 + 1 写（封禁/解封）。
+ * C 端用户管理（`b05-user`）—— 7 条路由，5 只读 + 2 写（封禁/解封、重置密码）。
  *
  * ## 为什么单开一个模块，而不是并进 `b02-account`
  *
@@ -13,7 +13,7 @@ import { AdminUserService } from './admin-user.service.js';
  * | 表 | `admin_user`（能进后台的账号） | `user`（App 端注册用户） |
  * | 前缀 | `/api/admin/account` | `/api/admin/user` |
  * | 权限串 | `account:manage` | `user:manage` |
- * | 能做什么 | 增删改查、重置密码（**发号**） | 查询、封禁、补偿（**处置**） |
+ * | 能做什么 | 增删改查、重置密码（**发号**） | 查询、封禁、重置密码（**处置**） |
  * | 错误码段 | `20300-20399` | `21200-21299` |
  *
  * 三处都不同，**尤其受众语义**：`b02` 管的是「谁能进后台」，

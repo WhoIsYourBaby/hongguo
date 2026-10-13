@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import bcrypt from 'bcryptjs';
 
 import { EC } from '../../../common/constants/error-code.js';
 import type { PrismaService } from '../../../prisma/prisma.service.js';
@@ -24,6 +25,9 @@ import type { ListUsersDto } from './dto/admin-user.dto.js';
  *    且跨页不得重复/漏行。
  * 5. **子资源不存在的用户必须 `21202`**，不能返回空列表 ——
  *    否则界面显示「该用户暂无订单」，而实际是 id 打错了。
+ * 6. **重置密码**（`b05` §5.11）：写进去的必须是 bcrypt 哈希而不是明文、
+ *    `where` 里必须带 `status: ACTIVE`（先读再判会被并发封禁绕过）、
+ *    弱密码必须 `21206` 且**一个字节都不写**。
  */
 
 // ────────────────────────── 假数据 ──────────────────────────
@@ -178,13 +182,32 @@ function makeService(opts: {
     users.filter((u) => matchesUser(u, args.where as Cond)),
   );
   const userCount = vi.fn(
-    async (args: Cond) => users.filter((u) => matchesUser(u, args.where as Cond)).length,
+    async (args: Cond) =>
+      users.filter((u) => matchesUser(u, args.where as Cond)).length,
   );
   const userFindUnique = vi.fn(
     async (args: Cond) =>
       users.find((u) => u.id === (args.where as { id: number }).id) ?? null,
   );
   const userUpdate = vi.fn(async () => ({}));
+
+  /**
+   * `updateMany` —— 重置密码用它把「必须是 ACTIVE」写进 `where`
+   * （`b02` 的并发绕过坑，见 `b05` §5.11）。
+   *
+   * ⚠️ 这里**真的实现 `where` 语义**（按 `id` + `status` 过滤），
+   * 否则「条件写没写进 where」这条断言就是空转：用 `vi.fn(async () => ({count: 1}))`
+   * 无论 Service 传什么都会返回成功。
+   */
+  const userUpdateMany = vi.fn(async (args: Cond) => {
+    const where = args.where as { id: number; status?: string };
+    const hit = users.filter(
+      (u) =>
+        u.id === where.id &&
+        (where.status === undefined || u.status === where.status),
+    );
+    return { count: hit.length };
+  });
 
   /** 两张订单表：按 `createdAt desc, orderNo desc` 排好后取前 `take` 条（Service 不做 skip） */
   const sortedDesc = (rows: FakeOrder[]) =>
@@ -206,6 +229,7 @@ function makeService(opts: {
       count: userCount,
       findUnique: userFindUnique,
       update: userUpdate,
+      updateMany: userUpdateMany,
     },
     vipOrder: {
       findMany: vipFindMany,
@@ -233,6 +257,7 @@ function makeService(opts: {
     userCount,
     userFindUnique,
     userUpdate,
+    userUpdateMany,
     vipFindMany,
     coinFindMany,
   };
@@ -264,7 +289,10 @@ describe('AdminUser · isVip 是计算字段（b05 §5.6）', () => {
   it('⚠️ `isVip=false` 同时包含「从未开通」与「已过期」—— 只写 `null` 会漏掉已过期的', async () => {
     const { service } = makeService({ users: THREE_KINDS });
     const res = await service.listUsers(listQuery({ isVip: false }));
-    expect(res.list.map((u) => u.username).sort()).toEqual(['expired', 'plain']);
+    expect(res.list.map((u) => u.username).sort()).toEqual([
+      'expired',
+      'plain',
+    ]);
   });
 
   it('不传 `isVip` → 三种都返回（不加任何 VIP 条件）', async () => {
@@ -327,15 +355,37 @@ describe('AdminUser · isVip 是计算字段（b05 §5.6）', () => {
 
 describe('AdminUser · keyword 与 isVip 必须同时生效', () => {
   const mixed = [
-    user({ id: 5, username: 'zhang_vip', nickname: '张会员', vipExpireAt: FUTURE }),
-    user({ id: 4, username: 'zhang_plain', nickname: '张普通', vipExpireAt: null }),
-    user({ id: 3, username: 'li_vip', nickname: '李会员', vipExpireAt: FUTURE }),
-    user({ id: 2, username: 'li_plain', nickname: '李普通', vipExpireAt: null }),
+    user({
+      id: 5,
+      username: 'zhang_vip',
+      nickname: '张会员',
+      vipExpireAt: FUTURE,
+    }),
+    user({
+      id: 4,
+      username: 'zhang_plain',
+      nickname: '张普通',
+      vipExpireAt: null,
+    }),
+    user({
+      id: 3,
+      username: 'li_vip',
+      nickname: '李会员',
+      vipExpireAt: FUTURE,
+    }),
+    user({
+      id: 2,
+      username: 'li_plain',
+      nickname: '李普通',
+      vipExpireAt: null,
+    }),
   ];
 
   it('⚠️ 「关键词 + 非会员」两个条件同时生效（不是后者覆盖前者）', async () => {
     const { service } = makeService({ users: mixed });
-    const res = await service.listUsers(listQuery({ keyword: 'zhang', isVip: false }));
+    const res = await service.listUsers(
+      listQuery({ keyword: 'zhang', isVip: false }),
+    );
     // 只覆盖 keyword 会返回 zhang_vip + zhang_plain；
     // 只覆盖 isVip 会返回 4 条里的 2 条非会员。正确结果是交集：1 条。
     expect(res.list.map((u) => u.username)).toEqual(['zhang_plain']);
@@ -343,7 +393,9 @@ describe('AdminUser · keyword 与 isVip 必须同时生效', () => {
 
   it('「关键词 + 会员」同样取交集', async () => {
     const { service } = makeService({ users: mixed });
-    const res = await service.listUsers(listQuery({ keyword: 'vip', isVip: true }));
+    const res = await service.listUsers(
+      listQuery({ keyword: 'vip', isVip: true }),
+    );
     expect(res.list.map((u) => u.username).sort()).toEqual([
       'li_vip',
       'zhang_vip',
@@ -361,8 +413,20 @@ describe('AdminUser · keyword 与 isVip 必须同时生效', () => {
   it('加上 `status` 后三个条件仍同时生效', async () => {
     const { service } = makeService({
       users: [
-        user({ id: 2, username: 'zhang_a', nickname: 'A', vipExpireAt: null, status: 'DISABLED' }),
-        user({ id: 1, username: 'zhang_b', nickname: 'B', vipExpireAt: null, status: 'ACTIVE' }),
+        user({
+          id: 2,
+          username: 'zhang_a',
+          nickname: 'A',
+          vipExpireAt: null,
+          status: 'DISABLED',
+        }),
+        user({
+          id: 1,
+          username: 'zhang_b',
+          nickname: 'B',
+          vipExpireAt: null,
+          status: 'ACTIVE',
+        }),
       ],
     });
     const res = await service.listUsers(
@@ -433,11 +497,16 @@ describe('AdminUser · 详情聚合（b05 §5.7）', () => {
   });
 
   it('⚠️ VO 里**没有** `passwordHash` 字段（select 白名单 + 映射白名单）', async () => {
-    const { service, userFindUnique } = makeService({ users: [user({ id: 1 })] });
+    const { service, userFindUnique } = makeService({
+      users: [user({ id: 1 })],
+    });
     const vo = await service.getUserDetail(1);
     expect(vo).not.toHaveProperty('passwordHash');
     // 连查都不查它：select 里没有该键
-    const select = userFindUnique.mock.calls[0][0].select as Record<string, unknown>;
+    const select = userFindUnique.mock.calls[0][0].select as Record<
+      string,
+      unknown
+    >;
     expect(select).not.toHaveProperty('passwordHash');
   });
 });
@@ -449,7 +518,9 @@ describe('AdminUser · 封禁 / 解封', () => {
     const { service, userUpdate } = makeService({
       users: [user({ id: 1, status: 'ACTIVE' })],
     });
-    await expect(service.updateStatus(1, { status: 'DISABLED' })).resolves.toEqual({
+    await expect(
+      service.updateStatus(1, { status: 'DISABLED' }),
+    ).resolves.toEqual({
       ok: true,
     });
     expect(userUpdate).toHaveBeenCalledWith({
@@ -473,7 +544,9 @@ describe('AdminUser · 封禁 / 解封', () => {
     const { service, userUpdate } = makeService({
       users: [user({ id: 1, status: 'DISABLED' })],
     });
-    await expect(service.updateStatus(1, { status: 'DISABLED' })).resolves.toEqual({
+    await expect(
+      service.updateStatus(1, { status: 'DISABLED' }),
+    ).resolves.toEqual({
       ok: true,
     });
     expect(userUpdate).not.toHaveBeenCalled();
@@ -485,6 +558,119 @@ describe('AdminUser · 封禁 / 解封', () => {
       service.updateStatus(404, { status: 'DISABLED' }),
     ).rejects.toMatchObject({ code: EC.USER_NOT_FOUND });
     expect(userUpdate).not.toHaveBeenCalled();
+  });
+});
+
+// ══════════════════════════ 重置密码 ══════════════════════════
+
+describe('AdminUser · 重置密码（b05 §5.11）', () => {
+  const GOOD = 'hg-2026-pwd';
+
+  it('写入的是 bcrypt 哈希，不是明文（且能用新密码验证通过）', async () => {
+    const { service, userUpdateMany } = makeService({
+      users: [user({ id: 1, status: 'ACTIVE' })],
+    });
+
+    await expect(
+      service.resetUserPassword(1, { password: GOOD }),
+    ).resolves.toEqual({ ok: true });
+
+    const data = userUpdateMany.mock.calls[0][0].data as {
+      passwordHash: string;
+    };
+    expect(data.passwordHash).not.toBe(GOOD);
+    // bcrypt 哈希形如 `$2a$10$...` / `$2b$10$...`
+    expect(data.passwordHash).toMatch(/^\$2[aby]\$10\$/);
+    await expect(bcrypt.compare(GOOD, data.passwordHash)).resolves.toBe(true);
+  });
+
+  it('⚠️ **只改 `passwordHash`** —— `user` 表没有 `passwordChangedAt` 列', async () => {
+    const { service, userUpdateMany } = makeService({
+      users: [user({ id: 1, status: 'ACTIVE' })],
+    });
+    await service.resetUserPassword(1, { password: GOOD });
+
+    const data = userUpdateMany.mock.calls[0][0].data as Record<
+      string,
+      unknown
+    >;
+    // 多发一个不存在的列名 → Prisma 抛未知字段 → 线上 500
+    expect(Object.keys(data)).toEqual(['passwordHash']);
+  });
+
+  it('⚠️ 「必须是 ACTIVE」写进 `WHERE`（防并发封禁绕过，同 b02）', async () => {
+    const { service, userUpdateMany } = makeService({
+      users: [user({ id: 1, status: 'ACTIVE' })],
+    });
+    await service.resetUserPassword(1, { password: GOOD });
+
+    expect(userUpdateMany.mock.calls[0][0].where).toEqual({
+      id: 1,
+      status: 'ACTIVE',
+    });
+  });
+
+  it('⚠️ 已封禁的用户 → `21207`，且**一个字节都没写**', async () => {
+    const { service, userUpdateMany } = makeService({
+      users: [user({ id: 1, status: 'DISABLED' })],
+    });
+
+    await expect(
+      service.resetUserPassword(1, { password: GOOD }),
+    ).rejects.toMatchObject({ code: EC.USER_ACCOUNT_DISABLED });
+
+    // where 里的 status 让 updateMany 影响 0 行 —— 不是「先读再判」的两次往返
+    expect(userUpdateMany).toHaveBeenCalledTimes(1);
+    expect(userUpdateMany.mock.calls[0][0].where).toEqual({
+      id: 1,
+      status: 'ACTIVE',
+    });
+  });
+
+  it('⚠️ 用户不存在 → `21202`（与「被并发封禁」分开报）', async () => {
+    const { service } = makeService({ users: [] });
+    await expect(
+      service.resetUserPassword(999, { password: GOOD }),
+    ).rejects.toMatchObject({ code: EC.USER_NOT_FOUND });
+  });
+
+  it('⚠️ 弱密码 → `21206`，且**根本不发写请求**（不要先写后校验）', async () => {
+    const { service, userUpdateMany } = makeService({
+      users: [user({ id: 1, status: 'ACTIVE' })],
+    });
+
+    // 三种不合规：太短 / 全数字 / 超过 bcrypt 的 72 字节
+    for (const bad of ['short1', '12345678', '密'.repeat(30)]) {
+      await expect(
+        service.resetUserPassword(1, { password: bad }),
+      ).rejects.toMatchObject({ code: EC.USER_PASSWORD_WEAK });
+    }
+    expect(userUpdateMany).not.toHaveBeenCalled();
+  });
+
+  it('弱密码的 message 是**具体原因**，不是笼统的「参数不合法」', async () => {
+    const { service } = makeService({
+      users: [user({ id: 1, status: 'ACTIVE' })],
+    });
+    await expect(
+      service.resetUserPassword(1, { password: '12345678' }),
+    ).rejects.toMatchObject({ message: '密码不能全是数字' });
+  });
+
+  it('失败信息里**不含明文密码**（异常会被写进日志 / 审计）', async () => {
+    const { service } = makeService({
+      users: [user({ id: 1, status: 'ACTIVE' })],
+    });
+    const secret = '12345678';
+
+    let message = '';
+    await service
+      .resetUserPassword(1, { password: secret })
+      .catch((e: unknown) => {
+        message = (e as { message: string }).message;
+      });
+
+    expect(message).not.toContain(secret);
   });
 });
 
@@ -507,7 +693,10 @@ describe('AdminUser · 订单合并分页（VIP 单 + 金币单）', () => {
 
   it('第 1 页返回全局最新的两条（跨两张表）', async () => {
     const { service } = makeService({ users: [user()], vipOrders, coinOrders });
-    const res = await service.listOrders(1, pageQuery({ page: 1, pageSize: 2, skip: 0, take: 2 }));
+    const res = await service.listOrders(
+      1,
+      pageQuery({ page: 1, pageSize: 2, skip: 0, take: 2 }),
+    );
     expect(res.list.map((o) => o.orderNo)).toEqual(['C6', 'V5']);
   });
 
@@ -533,7 +722,10 @@ describe('AdminUser · 订单合并分页（VIP 单 + 金币单）', () => {
       vipOrders,
       coinOrders,
     });
-    await service.listOrders(1, pageQuery({ page: 3, pageSize: 2, skip: 4, take: 2 }));
+    await service.listOrders(
+      1,
+      pageQuery({ page: 3, pageSize: 2, skip: 4, take: 2 }),
+    );
     expect(vipFindMany.mock.calls[0][0].take).toBe(6);
     expect(coinFindMany.mock.calls[0][0].take).toBe(6);
     // Service 自己在内存里切页，不下推 skip 给数据库
@@ -551,7 +743,12 @@ describe('AdminUser · 订单合并分页（VIP 单 + 金币单）', () => {
     const res = await service.listOrders(1, pageQuery());
     const coin = res.list.find((o) => o.orderType === 'COIN')!;
     const vip = res.list.find((o) => o.orderType === 'VIP')!;
-    expect(coin).toMatchObject({ coinAmount: 60, days: null, startAt: null, endAt: null });
+    expect(coin).toMatchObject({
+      coinAmount: 60,
+      days: null,
+      startAt: null,
+      endAt: null,
+    });
     expect(vip).toMatchObject({ days: 30, coinAmount: null });
     expect(vip.planName).toBe('月卡');
   });

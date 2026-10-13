@@ -5,8 +5,8 @@
 
 > ## 实现状态（2026-10-13）
 >
-> **阶段一已交付 6 条路由**（`src/modules/admin/user/`，已在 `app.module.ts` 注册）：
-> 列表 / 详情 / 封禁解封 / 订单 / 解锁记录 / 金币流水。
+> **阶段一已交付 7 条路由**（`src/modules/admin/user/`，已在 `app.module.ts` 注册）：
+> 列表 / 详情 / 封禁解封 / **重置密码** / 订单 / 解锁记录 / 金币流水。
 >
 > **阶段二未实现 2 条**：`PUT /users/:id/vip`、`PUT /users/:id/coin`（补偿）。
 > 它们的 `21201` / `21203` / `21204` / `21205` 四个错误码**已定义但暂无消费方** ——
@@ -14,15 +14,20 @@
 >
 > 本次把 §二 原先**没有定义**的响应形状全部补齐（列表 / 详情 / 订单 / 解锁 / 流水），
 > 以及封禁的请求体形状 —— 前端此前无法开工就是因为这几处空白。
+>
+> **2026-10-13 追加**：§一 原写「❌ 修改用户密码（C 端用户没有验证手段，MVP 不支持）」，
+> 现按产品要求**开放「超管为 C 端用户重置密码」**（§5.11，`PUT /users/:id/password`）。
+> 范围严格限定为：**仅超管**、新密码由超管指定、目标必须是未封禁用户。
+> 「找回密码」「用户自助改密」「查看密码」仍然不做 —— 库里只有 bcrypt 哈希。
 
 ## 一、职责边界
 
-**做**：C 端用户的查询、封禁/解封、手动调整 VIP 与金币（客诉补偿用）。
+**做**：C 端用户的查询、封禁/解封、**重置密码（超管指定新密码）**、手动调整 VIP 与金币（客诉补偿用）。
 
 **不做**：
 - ❌ 后台账号管理（属于 `b02-account`，**两者是完全不同的表**）
-- ❌ 修改用户密码（C 端用户没有验证手段，MVP 不支持；用户忘记密码需重新注册）
 - ❌ 查看用户密码（数据库里只有 bcrypt 哈希，无法还原）
+- ❌ C 端**自助**找回 / 修改密码（没有手机号或邮箱等验证手段；忘记密码只能由超管按 §5.11 重置）
 - ❌ 删除用户（封禁不动任何关联数据，见 §七）
 
 ## 二、接口清单
@@ -32,6 +37,7 @@
 | GET | `/api/admin/user/users` | 用户列表（关键词/状态/VIP 筛选） | ✅ 已交付 |
 | GET | `/api/admin/user/users/:id` | 用户详情（聚合计数） | ✅ 已交付 |
 | PUT | `/api/admin/user/users/:id/status` | 封禁 / 解封 | ✅ 已交付 |
+| PUT | `/api/admin/user/users/:id/password` | **重置密码**（超管指定新密码） | ✅ 已交付 |
 | GET | `/api/admin/user/users/:id/orders` | 该用户的订单（**VIP + 金币合并**） | ✅ 已交付 |
 | GET | `/api/admin/user/users/:id/unlocks` | 该用户的解锁记录 | ✅ 已交付 |
 | GET | `/api/admin/user/users/:id/ledger` | 该用户的金币流水 | ✅ 已交付 |
@@ -61,6 +67,15 @@
 { "status": "DISABLED" }        // 或 "ACTIVE"
 // → { "code": 0, "data": { "ok": true } }
 //   ⚠️ 幂等：重复封禁 / 重复解封都返回成功，不翻转
+
+// ── PUT /users/1/password ──（重置密码，新密码由超管指定）
+{ "password": "hg-2026-pwd" }
+// → { "code": 0, "data": { "ok": true } }
+//   ⚠️ **不回显密码**：保存后系统和日志里都不会再有它（审计日志里是 `***`），
+//      操作者必须自己记下并转告用户
+//   ⚠️ **不是止损**：旧 token 仍然有效（见 §5.11），账号疑似被盗请改用封禁
+//   ⚠️ 目标已封禁 → 21207；强度不足 → 21206（message 是具体原因）
+//   ⚠️ 这是**幂等**的：同一个密码再重置一次仍然成功
 
 // ── GET /users/1/orders?page=1&pageSize=20 ── 两张订单表**合并分页**
 // → { "code": 0, "data": { "list": [{
@@ -102,7 +117,7 @@
 
 | 表 | 操作 |
 |---|---|
-| `user` | 查、改（`status` / `vipExpireAt`） |
+| `user` | 查、改（`status` / `vipExpireAt` / **`passwordHash`**） |
 | `coin_account` | 查、改（补偿时） |
 | `coin_ledger` | **增（必写）** |
 | `vip_order` / `coin_order` | 只读 |
@@ -279,19 +294,83 @@ PUT /users/1/status   { "status": "DISABLED" }   // 或 "ACTIVE"
 ⚠️ 这个 bug **vitest 抓不到**（esbuild 不产出 `design:type` 元数据，
 隐式转换不触发），只在 `nest build` 路径出现 —— 详见该函数的注释。
 
+### 5.11 重置密码（实现时敲定）
+
+C 端用户**没有**手机号 / 邮箱等验证手段，所以「忘记密码」只能由超管兜底：
+超管指定一个新密码并转告用户。**没有**用户自助找回，也**没有**查看密码
+（库里只有 bcrypt 哈希）。
+
+```jsonc
+PUT /users/1/password   { "password": "hg-2026-pwd" }
+```
+
+四条硬约束，每条都对应一类会静默出错的情况：
+
+1. **写进去的必须是 bcrypt 哈希**，用 `common/constants/password-policy.ts`
+   的 `BCRYPT_ROUNDS`，与 C 端注册、B 端建号共用同一份 cost。
+2. **强度校验不在 DTO 里做**。写进 `@Matches()` 会被 `ValidationPipe` 拦成
+   通用的 `10001 请求参数不合法`，操作者看不到「密码至少 8 位」。
+   由 Service 调 `checkPassword()`，失败抛 `21206` + `passwordProblemMessage()`。
+   ⚠️ **校验必须在哈希与写入之前** —— 弱密码不该产生任何写请求。
+3. **`status` 条件写进 `UPDATE ... WHERE`，不要先读再判。**
+   先 `findUnique` 再判 `DISABLED`、然后写，是两次独立往返：中间若并发执行了
+   `PUT /:id/status {DISABLED}`，两个请求会**都成功** —— 用户最终是 DISABLED，
+   但密码已经被改掉了（`b02` 的 `resetPassword` 实测 5/5 复现过同一课）。
+   正确写法：
+
+   ```ts
+   const result = await prisma.user.updateMany({
+     where: { id, status: 'ACTIVE' },   // ← 判断与写入是同一条语句
+     data: { passwordHash },
+   });
+   if (result.count === 0) {
+     const still = await prisma.user.findUnique({ where: { id }, select: { id: true } });
+     if (!still) throw new BizException(21202);   // 被并发删除
+     throw new BizException(21207);               // 被并发封禁（或本来就没解封）
+   }
+   ```
+
+4. ⚠️ **重置密码 ≠ 止损，界面必须讲清楚。**
+   无状态 JWT 无法主动失效 —— 重置**不会**终止该用户已签发的 token：
+   C 端 access token 有效期 7 天，且能续签到**首次登录起 30 天**
+   （`c01-auth` 的 `ses` 上限）。账号疑似被盗的正确操作是**封禁**：
+   `UserAuthGuard` 每次请求回查 `status`，下一个请求即 `20004`。
+   把重置渲染成安全处置手段，会让超管以为事件已控制住，而攻击者的 token
+   还能用很久（同 `b02` §9）。
+
+**已封禁的用户不允许重置**（`21207`）：封禁状态下就算改了密码也登不进来
+（守卫先拦 `status`），但操作者会以为「已经帮用户处理好了」。
+前端应当**提前置灰**按钮并提示「请先解封」（同 b02 对 `20305` 的处理）。
+
+**审计**：`@LogAction({ action: 'RESET_PASSWORD', targetType: 'user' })`
+（action 沿用 `b02`）。请求体里的 `password` 由 `OperationLogInterceptor`
+按字段名脱敏成 `***`（`SENSITIVE_KEYS` 与 `/pass/i` 兜底模式都命中），
+**明文不会进 `admin_operation_log`**。
+
+⚠️ `user` 表**没有** `passwordChangedAt` 列（`b02` 的 `admin_user` 有），
+所以「重置后强制改密」在 C 端没有载体 —— 不要往 `data` 里塞不存在的列名，
+Prisma 会直接抛未知字段导致 500。
+
 ## 六、错误码（本模块占用 `21200-21299`）
 
 | 码 | 含义 | 消费方 |
 |---|---|---|
 | `21201` | 调整后余额不能为负数 | ⏳ 阶段 2（补偿金币） |
-| `21202` | 用户不存在 | ✅ 全部 `:id` 路由（含 3 个只读子资源） |
+| `21202` | 用户不存在 | ✅ 全部 `:id` 路由（含 3 个只读子资源 + 重置密码） |
 | `21203` | 调整理由不能为空 | ⏳ 阶段 2 |
 | `21204` | 调整数值不能为 0 | ⏳ 阶段 2 |
 | `21205` | 调整后 VIP 到期时间不能为负数 | ⏳ 阶段 2 |
+| `21206` | 密码强度不足 | ✅ 重置密码（`message` 是具体原因，如「密码不能全是数字」） |
+| `21207` | 该用户已被封禁，请先解封再重置密码 | ✅ 重置密码 |
 
 ## 七、验收标准
 
 **阶段一（已交付，逐条实测）**
+
+> 重置密码那几条的**机器化版本**是 `test/admin-user.e2e-spec.ts`
+> （真服务 + 真 MySQL：ADMIN→`20102`、旧密码失效/新密码可登录、
+> `21206/21207/21202`、响应不回显密码、审计脱敏）。其余条目由
+> `src/modules/admin/user/*.spec.ts` 的单测覆盖。
 
 - [x] 封禁用户后，该用户**下一个请求**即被拒（`20004`），无需等待 token 过期
 - [x] 封禁用户后，其订单、解锁记录、金币**全部保留**（不清理）
@@ -304,6 +383,12 @@ PUT /users/1/status   { "status": "DISABLED" }   // 或 "ACTIVE"
 - [x] `keyword` 与 `isVip` **同时生效**（各有一个 `OR`，必须由 `AND` 汇合）
 - [x] 订单合并分页跨页无重复、无遗漏，`total` 为两表之和
 - [x] 列表响应不含 `passwordHash`
+- [x] 重置密码写进去的是 bcrypt 哈希（不是明文），且能用新密码 `compare` 通过
+- [x] 重置密码的 `where` 带 `status: ACTIVE`；对已封禁用户返回 `21207` 且**一个字节都没写**
+- [x] 弱密码（太短 / 全数字 / 超 72 字节）返回 `21206`，且**根本不发写请求**
+- [x] 重置密码只改 `passwordHash` 一个字段（`user` 表没有 `passwordChangedAt`）
+- [x] 重置密码在 `admin_operation_log` 有记录，且 `password` 已脱敏为 `***`
+- [x] 重置密码**不会**让该用户已签发的 token 失效（旧 token 到期前仍可用）—— 界面已说明
 
 **阶段二（补偿，未交付）**
 
@@ -317,6 +402,8 @@ PUT /users/1/status   { "status": "DISABLED" }   // 或 "ACTIVE"
 
 1. **是否需要给用户发站内信/推送通知补偿结果？** MVP 不做，靠用户自己看流水
 2. **是否需要「批量封禁」？**（如清理批量注册的号）MVP 只做单个
+3. **重置密码后是否要通知用户？** 当前只能由超管线下转告。发短信/推送需要
+   手机号或推送凭证，属产品决策（`b06` 也没有通知通道）
 
 ## 九、与前端的分工（`hg_admin`）
 
@@ -326,6 +413,15 @@ PUT /users/1/status   { "status": "DISABLED" }   // 或 "ACTIVE"
 - 路由：`/account/users`，**`meta.roles: ["SUPER_ADMIN"]` 必须写在叶子上**
 - 能力项：`src/utils/capability.ts` 新增 `userManage: { perms: ["user:manage"] }`
 - i18n：`menus.pureUsers`（漏加会显示原始 key 且不报错）
+
+**重置密码（2026-10-13 追加）**：`PUT /users/:id/password`
+（`src/api/admin-user.ts` 的 `resetUserPassword`）。前端要做三件事：
+
+1. 操作列加「重置密码」，**行 `status !== 'ACTIVE'` 时置灰** + 提示「请先解封」
+   （省一次注定失败的往返，也让规则可见）
+2. 弹窗必须写明「重置**不会**让该用户已登录的会话失效，旧 token 到期前仍可用；
+   疑似被盗请改用封禁」—— 与 b02 的重置弹窗同一口径
+3. `21206` 落到密码字段上（不是弹一条通用 toast），`21202` / `21207` 走 toast
 
 ⚠️ 前端分页器读 **`data.page`**，不是 `currentPage`。
 
