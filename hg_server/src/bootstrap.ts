@@ -175,11 +175,12 @@ export function assertProductionConfig(
     //
     //    回退不放大权限：签发用的密钥只决定「这次签发能不能成功」，
     //    临时凭证的能力**完全由 policy 决定**（`PutObject` + 三条 condition）。
-    // ⚠️ **AWS 侧 `AWS_STS_ROLE_ARN` 同样不在必填清单里** —— 它只决定
-    //    「浏览器直传凭证能不能签发」，不配时 `StsService` 在 `init` 显式
-    //    抛 10414、绝不静默降级；替代路径是 P4 的预签名 POST（P4-3A，
-    //    本期按 D6/D7 决策不执行，IAM Role 是部署侧前置条件）。
-    //    列成必填会让「先只配服务端读写、直传的 Role 后补」的部署起不来。
+    // ⚠️ **`AWS_STS_ROLE_ARN` 已随 `sts:AssumeRole` 一起删除** —— S3 直传改走
+    //    **预签名 POST**（`StsService.signAwsPost`），**不需要任何 IAM Role**，
+    //    所以它现在既不在必填清单里、也不是任何别的前提。
+    //    AWS 部署真正缺不了的是上面那四项：签名要用 `AWS_ACCESS_KEY_ID` /
+    //    `AWS_SECRET_ACCESS_KEY`（缺时 `signAwsPost` 抛 10414、不静默降级），
+    //    驱动要用 `AWS_REGION` / `AWS_S3_BUCKET`。
     // ⚠️ **`CDN_BASE` / `CDN_AUTH_KEY` 不在必填清单里** —— CDN 是**可选的**。
     //    桶是私有读写，切片地址必须带签名，但签名有两种实现
     //    （见 `common/play/slice-url.ts`）：

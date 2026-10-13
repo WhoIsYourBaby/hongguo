@@ -16,6 +16,7 @@ import {
   StsService,
   type StsCredentialVo,
 } from '../../common/storage/sts.service.js';
+import type { S3PostPolicy } from '../../common/storage/s3-post-policy.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import {
   AdminRole,
@@ -72,7 +73,22 @@ export interface InitEpisodeUploadVo {
   uploadToken: string;
   region: string;
   bucket: string;
-  credentials: StsCredentialVo;
+  /**
+   * COS 直传凭证。**与 `post` 恰好一个非空，由 `driver` 决定**：
+   * `driver === 'tencent-cos'` 时为它，`driver === 'aws-s3'` 时为 `null`。
+   *
+   * ⚠️ **S3 侧没有 STS 凭证** —— `AssumeRole` 已整条删除，AWS 直传只走
+   * 预签名 POST（见 `post`）。客户端必须按 `driver` 取用，不能假定它非空。
+   */
+  credentials: StsCredentialVo | null;
+  /**
+   * S3 直传用的预签名 POST（`url` + `fields`）。**与 `credentials` 恰好一个非空，
+   * 由 `driver` 决定**：`driver === 'aws-s3'` 时为它，`tencent-cos` 时为 `null`。
+   *
+   * ⚠️ 类型直接复用 `common/storage/s3-post-policy.ts` 的 `S3PostPolicy` ——
+   * 另造一个同形接口会在两侧漂移时让客户端拿到的字段与签名对不上。
+   */
+  post: S3PostPolicy | null;
   /**
    * 本次直传该用哪套客户端 SDK。**必须由服务端下发**：
    * `cos-js-sdk-v5` 与 S3 完全不通，让客户端自己猜会在换云时
@@ -104,7 +120,20 @@ export interface StsSceneVo {
   prefix: string;
   region: string;
   bucket: string;
-  credentials: StsCredentialVo;
+  /**
+   * COS 直传凭证。**与 `post` 恰好一个非空，由 `driver` 决定**：
+   * `driver === 'tencent-cos'` 时为它，`driver === 'aws-s3'` 时为 `null`。
+   *
+   * ⚠️ **S3 侧没有 STS 凭证**（不再有 `AssumeRole`），AWS 直传只走预签名 POST。
+   */
+  credentials: StsCredentialVo | null;
+  /**
+   * S3 直传用的预签名 POST（`url` + `fields`）。**与 `credentials` 恰好一个非空，
+   * 由 `driver` 决定**：`driver === 'aws-s3'` 时为它，`tencent-cos` 时为 `null`。
+   *
+   * 与 `InitEpisodeUploadVo.post` 复用同一个类型（`S3PostPolicy`）。
+   */
+  post: S3PostPolicy | null;
   /**
    * 该场景的公开访问域名。**两个场景目前都是 `null`** ——
    * 封面/反馈图还没有配公开域名。
@@ -171,17 +200,37 @@ export class UploadService {
       { secret: this.keys.adminSecret, expiresIn: UPLOAD_TOKEN_TTL },
     );
 
-    const credentials = await this.sts.signUpload({
-      prefix,
-      // 权限边界放宽到「这一集」而不是「这一版」：创作者重传时不该再申请一次
-      // 新凭证，而同一集的所有历史版本目录本来就归同一个人
-      resourcePrefix: `hls/${ep.dramaId}/${ep.id}/`,
-      // 切片产物只有这两类 —— 密钥类文件（`.key` / `.manifest.json`）
-      // 在 COS 层就写不进去（见 StsService.signUpload 的说明）。
-      // ⚠️ 用 `SEGMENT_EXT` 而不是字面量 `.ts`：凭证**放行**的后缀与
-      //    complete **识别**切片的后缀必须是同一个事实来源
-      suffixes: [SEGMENT_EXT, PLAYLIST_NAME],
-    });
+    // ⚠️ **两个 driver 的直传机制不同，返回值恰好一个非空**（见两个 VO 的类型说明）：
+    //    `tencent-cos` → `credentials`（限定前缀的临时凭证）；`aws-s3` → `post`
+    //    （预签名 POST）。**S3 侧没有 STS 凭证**，`AssumeRole` 已整条删除。
+    const direct =
+      this.cos.driver === 'aws-s3'
+        ? {
+            credentials: null,
+            // ⚠️ **D9 的能力缺口（事实说明，不是待办）**：`suffixes`（后缀白名单）
+            //    在 S3 上**被忽略** —— 预签名 POST 的 policy 只有 `eq` /
+            //    `starts-with` / `content-length-range` 三类条件，表达不了
+            //    「后缀必须是 `.ts`」，`signAwsPost` 也因此只收 `prefix`。
+            //    这份白名单在 COS 上是「密钥类文件根本写不进桶」的落点，
+            //    在 S3 上**不存在**：只剩 `complete` 的校验 12 兜底，
+            //    而它只列**当前版本目录**。见 `s3-post-policy.ts` 的
+            //    `S3_POST_CAPABILITY_NOTE`。
+            post: await this.sts.signAwsPost({ prefix }),
+          }
+        : {
+            credentials: await this.sts.signUpload({
+              prefix,
+              // 权限边界放宽到「这一集」而不是「这一版」：创作者重传时不该再申请一次
+              // 新凭证，而同一集的所有历史版本目录本来就归同一个人
+              resourcePrefix: `hls/${ep.dramaId}/${ep.id}/`,
+              // 切片产物只有这两类 —— 密钥类文件（`.key` / `.manifest.json`）
+              // 在 COS 层就写不进去（见 StsService.signUpload 的说明）。
+              // ⚠️ 用 `SEGMENT_EXT` 而不是字面量 `.ts`：凭证**放行**的后缀与
+              //    complete **识别**切片的后缀必须是同一个事实来源
+              suffixes: [SEGMENT_EXT, PLAYLIST_NAME],
+            }),
+            post: null,
+          };
 
     return {
       episodeId: ep.id,
@@ -189,7 +238,7 @@ export class UploadService {
       uploadToken,
       region: this.cos.region,
       bucket: this.cos.bucket,
-      credentials,
+      ...direct,
       driver: this.cos.driver,
     };
   }
@@ -456,16 +505,34 @@ export class UploadService {
     //    在 `resolveScene` 里与 `contentTypes` 同源推导，改 scene 表即改 policy。
     //    这组后缀不能省：白名单写死过 `.ts` + `index.m3u8`，那期间图片场景签出来的
     //    凭证**一张图都传不上去**（COS 层 403，见 StsService.signUpload）
-    const credentials = await this.sts.signUpload({
-      prefix,
-      suffixes: scene.suffixes,
-    });
+    //
+    // ⚠️ 按 driver 分流：**恰好一个非空**（同 `initEpisodeUpload`）。
+    const direct =
+      this.cos.driver === 'aws-s3'
+        ? {
+            credentials: null,
+            // ⚠️ **D9 的能力缺口（事实说明，不是待办）**：`scene.suffixes`（后缀
+            //    白名单）在 S3 上**被忽略** —— 预签名 POST 的 policy 只有 `eq` /
+            //    `starts-with` / `content-length-range` 三类条件，表达不了
+            //    「后缀必须是 `.jpg`」；`signAwsPost` 也只收 `prefix`，没有这个参数。
+            //    于是 S3 侧不存在「后缀不对就写不进桶」这层防护，只剩 `complete`
+            //    的校验 12（且它只覆盖 HLS 链路，图片链路连兜底都没有）。
+            //    见 `s3-post-policy.ts` 的 `S3_POST_CAPABILITY_NOTE`。
+            post: await this.sts.signAwsPost({ prefix }),
+          }
+        : {
+            credentials: await this.sts.signUpload({
+              prefix,
+              suffixes: scene.suffixes,
+            }),
+            post: null,
+          };
 
     return {
       prefix,
       region: this.cos.region,
       bucket: this.cos.bucket,
-      credentials,
+      ...direct,
       publicUrl: null,
       driver: this.cos.driver,
     };

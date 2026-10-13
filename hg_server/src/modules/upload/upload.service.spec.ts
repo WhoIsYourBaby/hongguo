@@ -126,6 +126,8 @@ function makeService(
     payload?: Record<string, unknown>;
     verifyError?: unknown;
     findError?: unknown;
+    /** 覆盖 `CosService.driver`；默认 `tencent-cos` */
+    driver?: 'tencent-cos' | 'aws-s3';
   } = {},
 ) {
   const update = vi.fn(
@@ -173,6 +175,18 @@ function makeService(
     expiredTime: 1790000000,
   }));
 
+  // ⚠️ `key` 必须由**入参 prefix** 拼出（不能写死）—— 新用例要断言
+  //    「fields.key 以本次下发的前缀开头」，写死的话那条断言是恒真的
+  const signAwsPost = vi.fn(async (args: { prefix: string }) => ({
+    url: 'https://hongguo-1300000000.s3.ap-guangzhou.amazonaws.com/',
+    fields: {
+      bucket: 'hongguo-1300000000',
+      key: `${args.prefix}\${filename}`,
+      policy: 'base64-policy',
+      'x-amz-signature': 'a1b2c3d4',
+    },
+  }));
+
   const service = new UploadService(
     { dramaEpisode: { findFirst, update } } as never,
     { signAsync, verifyAsync } as never,
@@ -180,7 +194,7 @@ function makeService(
     {
       // ⚠️ 夹具必须带 `driver` —— 两个直传 VO 都把它回显给客户端，
       //    缺了这一行断言拿到的是 `undefined`（`as never` 也不会拦）
-      driver: 'tencent-cos',
+      driver: opts.driver ?? 'tencent-cos',
       region: 'ap-guangzhou',
       bucket: 'hongguo-1300000000',
       appId: '1300000000',
@@ -190,7 +204,7 @@ function makeService(
       putObject,
       configured: true,
     } as never,
-    { signUpload } as never,
+    { signUpload, signAwsPost } as never,
   );
 
   return {
@@ -203,6 +217,7 @@ function makeService(
     verifyAsync,
     signAsync,
     signUpload,
+    signAwsPost,
   };
 }
 
@@ -237,7 +252,7 @@ describe('initEpisodeUpload', () => {
     expect(r.uploadToken).toBe('signed.upload.token');
     expect(r.region).toBe('ap-guangzhou');
     expect(r.bucket).toBe('hongguo-1300000000');
-    expect(r.credentials.tmpSecretId).toBe('tmp-id');
+    expect(r.credentials!.tmpSecretId).toBe('tmp-id');
 
     // token 载荷里必须有 prefix / eid / uid —— complete 全靠它取前缀
     const payload = signAsync.mock.calls[0]![0] as Record<string, unknown>;
@@ -382,6 +397,31 @@ describe('initEpisodeUpload', () => {
       episodeId: EPISODE_ID,
     });
     expect(vo.driver).toBe('tencent-cos');
+    // COS 侧**恰好 `credentials` 非空、`post` 为空**（driver 决定）
+    expect(vo.credentials).not.toBeNull();
+    expect(vo.post).toBeNull();
+  });
+
+  it('⚠️ driver=aws-s3 → credentials 为 null、post 非空（S3 直传走预签名 POST）', async () => {
+    // S3 侧**不再有 AssumeRole、也没有临时凭证** —— 直传的唯一凭据是
+    // 预签名 POST（见 s3-post-policy.ts）。签发时用的就是本次的 prefix。
+    const { service, signAwsPost, signUpload } = makeService({
+      driver: 'aws-s3',
+    });
+
+    const r = await service.initEpisodeUpload(CREATOR, { episodeId: EPISODE_ID });
+
+    expect(r.driver).toBe('aws-s3');
+    expect(r.credentials).toBeNull();
+    expect(signUpload).not.toHaveBeenCalled();
+    expect(signAwsPost).toHaveBeenCalledWith({ prefix: r.prefix });
+
+    expect(r.post).not.toBeNull();
+    expect(Object.keys(r.post!.fields)).toEqual(
+      expect.arrayContaining(['key', 'policy', 'x-amz-signature']),
+    );
+    // `key` 是 `<prefix>${filename}`（字面量占位符，客户端自己 replace）
+    expect(r.post!.fields['key'].startsWith(r.prefix)).toBe(true);
   });
 });
 
@@ -1319,5 +1359,29 @@ describe('signAdminScene / signUserScene', () => {
     const { service } = makeService();
     const vo = await service.signAdminScene(CREATOR, dto);
     expect(vo.driver).toBe('tencent-cos');
+    // COS 侧**恰好 `credentials` 非空、`post` 为空**（driver 决定）
+    expect(vo.credentials).not.toBeNull();
+    expect(vo.post).toBeNull();
+  });
+
+  it('⚠️ driver=aws-s3 → 场景链路同样 credentials 为 null、post 非空', async () => {
+    // 同一条分流必须覆盖 `signSceneInternal`（封面 / 反馈图走的是这里）——
+    // 漏了它就会去调 `signUpload`，而那条路在 AWS 部署上**故意响亮失败**
+    const { service, signAwsPost, signUpload } = makeService({
+      driver: 'aws-s3',
+    });
+
+    const r = await service.signAdminScene(CREATOR, dto);
+
+    expect(r.driver).toBe('aws-s3');
+    expect(r.credentials).toBeNull();
+    expect(signUpload).not.toHaveBeenCalled();
+    expect(signAwsPost).toHaveBeenCalledWith({ prefix: `cover/${CREATOR_ID}/` });
+
+    expect(r.post).not.toBeNull();
+    expect(Object.keys(r.post!.fields)).toEqual(
+      expect.arrayContaining(['key', 'policy', 'x-amz-signature']),
+    );
+    expect(r.post!.fields['key'].startsWith(r.prefix)).toBe(true);
   });
 });
