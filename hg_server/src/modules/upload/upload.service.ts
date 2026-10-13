@@ -73,6 +73,12 @@ export interface InitEpisodeUploadVo {
   region: string;
   bucket: string;
   credentials: StsCredentialVo;
+  /**
+   * 本次直传该用哪套客户端 SDK。**必须由服务端下发**：
+   * `cos-js-sdk-v5` 与 S3 完全不通，让客户端自己猜会在换云时
+   * 表现成「上传全 403」。
+   */
+  driver: 'tencent-cos' | 'aws-s3';
 }
 
 export interface CompleteEpisodeUploadVo {
@@ -108,6 +114,11 @@ export interface StsSceneVo {
    * 与 `videoUrl` 存相对路径是同一套约定（见 6.6）。
    */
   publicUrl: string | null;
+  /**
+   * 本次直传该用哪套客户端 SDK（与 `InitEpisodeUploadVo` 同源）。
+   * 封面 / 运营位 / 反馈图走的是这条链路，客户端同样不许自己猜。
+   */
+  driver: 'tencent-cos' | 'aws-s3';
 }
 
 /**
@@ -179,6 +190,7 @@ export class UploadService {
       region: this.cos.region,
       bucket: this.cos.bucket,
       credentials,
+      driver: this.cos.driver,
     };
   }
 
@@ -455,6 +467,7 @@ export class UploadService {
       bucket: this.cos.bucket,
       credentials,
       publicUrl: null,
+      driver: this.cos.driver,
     };
   }
 

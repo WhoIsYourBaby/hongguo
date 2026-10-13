@@ -178,6 +178,9 @@ function makeService(
     { signAsync, verifyAsync } as never,
     { adminSecret: 'admin-secret' } as never,
     {
+      // ⚠️ 夹具必须带 `driver` —— 两个直传 VO 都把它回显给客户端，
+      //    缺了这一行断言拿到的是 `undefined`（`as never` 也不会拦）
+      driver: 'tencent-cos',
       region: 'ap-guangzhou',
       bucket: 'hongguo-1300000000',
       appId: '1300000000',
@@ -371,6 +374,14 @@ describe('initEpisodeUpload', () => {
         service.initEpisodeUpload(CREATOR, { episodeId: EPISODE_ID }),
       ).resolves.toBeDefined();
     });
+  });
+
+  it('⚠️ init 的返回值带 driver（客户端据此选 SDK，不许自己猜）', async () => {
+    const { service } = makeService();
+    const vo = await service.initEpisodeUpload(CREATOR, {
+      episodeId: EPISODE_ID,
+    });
+    expect(vo.driver).toBe('tencent-cos');
   });
 });
 
@@ -1302,5 +1313,11 @@ describe('signAdminScene / signUserScene', () => {
       service.signAdminScene(CREATOR, { ...dto, scene: 'feedback_image' }),
       EC.UPLOAD_SCENE_FORBIDDEN,
     );
+  });
+
+  it('⚠️ 场景 /sts 的返回值同样带 driver（封面 / 运营位走的是这条链路）', async () => {
+    const { service } = makeService();
+    const vo = await service.signAdminScene(CREATOR, dto);
+    expect(vo.driver).toBe('tencent-cos');
   });
 });
