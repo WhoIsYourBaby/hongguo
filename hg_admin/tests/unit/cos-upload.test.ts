@@ -13,7 +13,7 @@ import {
   buildImageObjectName,
   pickUploader
 } from "@/utils/cos-upload";
-import { buildPostFormFields } from "@/utils/s3-upload";
+import { buildPostFormFields, postExpiresAt } from "@/utils/s3-upload";
 
 /**
  * `buildImageObjectName` —— 封面的对象名。
@@ -152,5 +152,47 @@ describe("buildPostFormFields", () => {
   it("文件名里含特殊字符时只替占位符，不做转义/改写", () => {
     const pairs = buildPostFormFields(post, "我的 封面.png");
     expect(pairs).toContainEqual(["key", "hls/7/12/v1-ab12cd/我的 封面.png"]);
+  });
+});
+
+describe("postExpiresAt —— 从 POST policy 里读到期时刻", () => {
+  /** 造一个 base64 policy（与真实 `fields.policy` 同形） */
+  const policyB64 = (obj: unknown) => btoa(JSON.stringify(obj));
+
+  it("小写 policy：解出 expiration 对应的 Unix 秒", () => {
+    const seconds = postExpiresAt({
+      url: "https://b.s3.amazonaws.com/",
+      fields: { policy: policyB64({ expiration: "2026-10-13T11:00:00Z" }) }
+    });
+    expect(seconds).toBe(Math.floor(Date.parse("2026-10-13T11:00:00Z") / 1000));
+  });
+
+  it("⚠️ 大写 `Policy` 也认（官方 JS SDK 用大写，S3 对字段名大小写不敏感）", () => {
+    const seconds = postExpiresAt({
+      url: "https://b.s3.amazonaws.com/",
+      fields: { Policy: policyB64({ expiration: "2026-10-13T11:00:00Z" }) }
+    });
+    expect(seconds).toBe(Math.floor(Date.parse("2026-10-13T11:00:00Z") / 1000));
+  });
+
+  it("⚠️ 解不出来一律返回 null（调用方按「未过期」处理，绝不因此重新 init）", () => {
+    const url = "https://b.s3.amazonaws.com/";
+    expect(postExpiresAt(null)).toBeNull();
+    expect(postExpiresAt(undefined)).toBeNull();
+    expect(postExpiresAt({ url, fields: {} })).toBeNull();
+    // 非法 base64 / 非法 JSON
+    expect(postExpiresAt({ url, fields: { policy: "!!!not-base64!!!" } })).toBeNull();
+    expect(
+      postExpiresAt({ url, fields: { policy: btoa("not json") } })
+    ).toBeNull();
+    // JSON 合法但没有 expiration / 类型不对
+    expect(postExpiresAt({ url, fields: { policy: policyB64({}) } })).toBeNull();
+    expect(
+      postExpiresAt({ url, fields: { policy: policyB64({ expiration: 123 }) } })
+    ).toBeNull();
+    // expiration 不是合法时间
+    expect(
+      postExpiresAt({ url, fields: { policy: policyB64({ expiration: "x" }) } })
+    ).toBeNull();
   });
 });

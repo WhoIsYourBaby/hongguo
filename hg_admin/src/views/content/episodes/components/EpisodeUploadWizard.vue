@@ -16,6 +16,7 @@ import {
   type UploadOutcome,
   type UploadProgress
 } from "@/utils/cos-upload";
+import { postExpiresAt } from "@/utils/s3-upload";
 import {
   KEY_BYTES,
   isEncryptedPlaylist,
@@ -269,13 +270,26 @@ async function onStart() {
     // ⚠️ **同一会话内复用**（见 `session` 的说明）：补传必须落在**同一个**
     //    版本前缀里，重新 init 会换前缀、让补传永远收敛不了
     let s = session.value;
-    // ⚠️ 只有 COS 那条路能读出到期时间：S3 走预签名 POST，服务端不下发
-    //    `expiredTime`（到期时间藏在 `post.fields.policy` 里，不解它）——
-    //    没凭证时按「未过期」沿用，靠重选目录 / 重开向导换会话
+    /**
+     * 会话到期时刻（Unix 秒；`null` = **读不出来**）。
+     *
+     * ⚠️ 两条 driver 的到期时间来源不同：
+     * · `tencent-cos` → `credentials.expiredTime`（服务端直接下发）
+     * · `aws-s3` → 藏在 `post.fields.policy` 的 base64 JSON 里，由 `postExpiresAt` 解出来
+     *
+     * 不解 S3 那一侧的话，`driver=aws-s3` 的部署下向导**永远认为会话未过期** ——
+     * POST 一过期（30 分钟）就是整批 403，用户只能重选目录 / 重开向导才能换会话。
+     *
+     * ⚠️ 读不出来时**当成未过期**沿用：宁可让服务端拒（403 有明确报错），
+     *    也不要因为解不出来就每次上传都重新 `init` —— 那会换掉版本前缀，
+     *    让「补传落在同一个前缀」这条不变量失效（见下面 `session` 的说明）。
+     */
+    const expiresAt = s
+      ? (s.credentials?.expiredTime ?? postExpiresAt(s.post))
+      : null;
     if (
       !s ||
-      (s.credentials &&
-        s.credentials.expiredTime * 1000 <= Date.now() + 60_000)
+      (expiresAt !== null && expiresAt * 1000 <= Date.now() + 60_000)
     ) {
       const init = await initEpisodeUpload(props.episodeId);
       if (!init?.success || !init.data) {

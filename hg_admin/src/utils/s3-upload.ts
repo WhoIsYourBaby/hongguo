@@ -140,3 +140,42 @@ export async function uploadViaPresignedPost(
 
   return runPool(files, opts, putOne);
 }
+
+/**
+ * 预签名 POST 的到期时刻（Unix **秒**）；解析不出来时返回 `null`。
+ *
+ * ## 为什么需要它
+ *
+ * 服务端的 `post` 里**没有**独立的到期字段 —— 到期时间只存在于
+ * `fields.policy` 的 base64 JSON 的 `expiration`（ISO 8601）。不解它的话，
+ * `driver=aws-s3` 的部署下向导**永远认为会话未过期**，POST 一过期就是整批 403，
+ * 用户只能靠重选目录 / 重开向导换会话（COS 那条路有 `credentials.expiredTime`，
+ * 所以这个坑只在 S3 侧出现）。
+ *
+ * ## ⚠️ 两条刻意的保守设计
+ *
+ * 1. **解析失败一律返回 `null`，调用方按「未过期」处理**：宁可让服务端拒
+ *    （403 有明确报错），也不要因为解不出来就每次上传都重新 `init` ——
+ *    那会换掉版本前缀，让「补传落在同一前缀」这条不变量失效
+ *    （见 `EpisodeUploadWizard.vue` 里 `session` 的说明）。
+ * 2. **字段名大小写不敏感地取**：我们的服务端用小写 `policy`，而官方 JS SDK
+ *    用大写 `Policy`（S3 对表单字段名大小写不敏感）。两种都认，换实现不会静默失效。
+ */
+export function postExpiresAt(
+  post: PresignedPostVo | null | undefined
+): number | null {
+  const fields = post?.fields;
+  if (!fields) return null;
+
+  const policy = fields["policy"] ?? fields["Policy"];
+  if (!policy) return null;
+
+  try {
+    const parsed = JSON.parse(atob(policy)) as { expiration?: unknown };
+    if (typeof parsed.expiration !== "string") return null;
+    const ms = Date.parse(parsed.expiration);
+    return Number.isFinite(ms) ? Math.floor(ms / 1000) : null;
+  } catch {
+    return null;
+  }
+}
