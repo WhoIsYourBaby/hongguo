@@ -287,10 +287,15 @@ async function onStart() {
     const expiresAt = s
       ? (s.credentials?.expiredTime ?? postExpiresAt(s.post))
       : null;
-    if (
-      !s ||
-      (expiresAt !== null && expiresAt * 1000 <= Date.now() + 60_000)
-    ) {
+    // ⚠️ 只有「本来有会话、且会话**已过期**」这一种情况会换前缀 ——
+    //    要单独记下来提示用户（见下面的 warning）：重新 init 必然换前缀，
+    //    此前已传的分片在新前缀下不被 complete 识别，用户点「重试」时
+    //    实际是**整体重传**，不说出来就等于「静默换掉版本前缀」。
+    const sessionExpired =
+      s !== null &&
+      expiresAt !== null &&
+      expiresAt * 1000 <= Date.now() + 60_000;
+    if (!s || sessionExpired) {
       const init = await initEpisodeUpload(props.episodeId);
       if (!init?.success || !init.data) {
         runError.value = `${init?.message ?? "初始化失败"}（${init?.code}）`;
@@ -298,6 +303,14 @@ async function onStart() {
       }
       s = init.data;
       session.value = s;
+      if (sessionExpired) {
+        // ⚠️ 不许改成「过期就不重新 init」（会让上传永远失败），
+        //    也不许放弃「同一会话内复用」这条不变量 —— 只能把代价说清楚
+        message(
+          "上传会话已过期，已重新申请上传前缀；此前的分片属于旧前缀，需要整体重传",
+          { type: "warning" }
+        );
+      }
     }
 
     // ── ② 并发直传 ──

@@ -241,7 +241,13 @@ export function withRetry(
 type PutOne = (file: File) => Promise<UploadOutcome>;
 
 /**
- * **两条路共用**的并发池 + 进度回调 + 结果按原始顺序回填。
+ * **两条路共用**的并发池 + 进度回调 + 结果按**输入下标**回填。
+ *
+ * ⚠️ **回填与「正在传」都必须按输入下标（唯一键），绝不能按文件名**：
+ * 用户选到**父目录**时，两集各有 `index.m3u8` / `seg_0000.ts` 是常态，
+ * 按名字回填会让后一个结果覆盖前一个 —— 一个文件的状态被复制给另一个
+ * （成功被报成失败，或反之），排查成本极高。进度里的「正在传」同理：
+ * 用 `Set<string>` 时两个同名文件只会显示一个。
  *
  * ⚠️ 不要在任何一条驱动里另写一份 —— 「`uploadFile` 分片事故」
  * （见文件头约束 1）正是「实现各写各的」会重演的地方。
@@ -254,29 +260,35 @@ export async function runPool(
 ): Promise<UploadOutcome[]> {
   const { concurrency = 3, onProgress, signal } = opts;
 
-  const outcomes: UploadOutcome[] = [];
-  const running = new Set<string>();
+  /** 按**输入下标**存结果：`undefined` = 还没结束（含被 abort 的） */
+  const outcomes: (UploadOutcome | undefined)[] = new Array(files.length);
+  /** 已结束的结果，只用于进度统计 */
+  const settled: UploadOutcome[] = [];
+  /** 正在传的**下标**（不是文件名 —— 同名文件不能互相顶掉） */
+  const running = new Set<number>();
   const emit = () =>
     onProgress?.({
-      settled: outcomes.length,
+      settled: settled.length,
       total: files.length,
-      ok: outcomes.filter(o => o.ok).length,
-      failed: outcomes.filter(o => !o.ok).length,
-      current: [...running]
+      ok: settled.filter(o => o.ok).length,
+      failed: settled.filter(o => !o.ok).length,
+      current: [...running].map(i => files[i].name)
     });
 
   // ── 并发池：始终保持 `concurrency` 个在跑 ──
-  const queue = [...files];
+  let next = 0;
   const worker = async () => {
     for (;;) {
       if (signal?.aborted) return;
-      const file = queue.shift();
-      if (!file) return;
-      running.add(file.name);
+      const index = next++;
+      if (index >= files.length) return;
+      const file = files[index];
+      running.add(index);
       emit();
       const outcome = await putOne(file);
-      running.delete(file.name);
-      outcomes.push(outcome);
+      running.delete(index);
+      outcomes[index] = outcome;
+      settled.push(outcome);
       emit();
     }
   };
@@ -285,11 +297,10 @@ export async function runPool(
     Array.from({ length: Math.min(concurrency, files.length) }, worker)
   );
 
-  // 按原始顺序返回，方便调用方对照清单展示
-  const byName = new Map(outcomes.map(o => [o.name, o]));
+  // 按**原始顺序**返回，方便调用方对照清单展示
   return files.map(
-    f =>
-      byName.get(f.name) ?? {
+    (f, i) =>
+      outcomes[i] ?? {
         name: f.name,
         ok: false,
         attempts: 0,

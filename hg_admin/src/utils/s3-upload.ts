@@ -114,7 +114,7 @@ export async function uploadViaPresignedPost(
   files: File[],
   opts: UploadOptions
 ): Promise<UploadOutcome[]> {
-  const { post, objectName, retries = 2 } = opts;
+  const { post, objectName, retries = 2, signal } = opts;
 
   if (!post) {
     throw new Error("driver=aws-s3 但服务端没有下发预签名 POST（post 为空）");
@@ -132,13 +132,36 @@ export async function uploadViaPresignedPost(
       form.append("file", file);
 
       // ⚠️ **绝不设 `Content-Type`**（约束 1）：boundary 由浏览器生成
-      const res = await fetch(post.url, { method: "POST", body: form });
+      // ⚠️ `signal` 照实透传（与 `uploadViaCos` 那条路一致）：没有它，
+      //    关掉向导 / 取消上传时在途请求不会中断
+      const res = await fetch(post.url, { method: "POST", body: form, signal });
       // 失败要 reject（带可读 message + statusCode）—— withRetry 靠它判重试
       if (!res.ok) throw await postError(res);
     });
   };
 
   return runPool(files, opts, putOne);
+}
+
+/**
+ * `base64 → 字符串`，**按 UTF-8 解码**。
+ *
+ * ## ⚠️ 为什么不能直接用 `atob`
+ *
+ * 服务端的 policy 是 `Buffer.from(policyJson, 'utf8').toString('base64')`，
+ * 即 base64 里装的是 **UTF-8 字节**；而 `atob` 返回的是 **Latin-1 字节串**
+ * （每个字符 = 一个字节）。policy 里一旦有非 ASCII —— 例如
+ * `["starts-with","$key","剧集/1/"]` —— `atob` 会**静默乱码**
+ * （实测：`atob` 解出 `æ¡¶-æµè¯`，本函数解出 `桶-测试`），
+ * 解出来的 JSON 文本与真实内容不符。
+ *
+ * 单独导出是为了让用例能直接钉住「按 UTF-8 解」这条语义
+ * （`postExpiresAt` 只看 ASCII 的 `expiration`，从它的返回值上看不出乱码）。
+ */
+export function decodeBase64Utf8(base64: string): string {
+  return new TextDecoder().decode(
+    Uint8Array.from(atob(base64), c => c.charCodeAt(0))
+  );
 }
 
 /**
@@ -171,7 +194,12 @@ export function postExpiresAt(
   if (!policy) return null;
 
   try {
-    const parsed = JSON.parse(atob(policy)) as { expiration?: unknown };
+    // ⚠️ 必须按 **UTF-8** 解码（不能用 `atob` 直接喂 `JSON.parse`）——
+    //    policy 是服务端 `Buffer(..., 'utf8').toString('base64')` 的产物，
+    //    `atob` 会把非 ASCII **静默**解成乱码。见 `decodeBase64Utf8`。
+    const parsed = JSON.parse(decodeBase64Utf8(policy)) as {
+      expiration?: unknown;
+    };
     if (typeof parsed.expiration !== "string") return null;
     const ms = Date.parse(parsed.expiration);
     return Number.isFinite(ms) ? Math.floor(ms / 1000) : null;

@@ -25,6 +25,10 @@ import { checkStepLabel, driverLabel } from "../_shared/dict";
  *
  * 换驱动 / 换桶 = 改部署环境变量 + 重启。
  *
+ * ⚠️ 「能不能改」以服务端下发的 `editable` / `editableReason` 为准
+ * （当前恒为 `false` + 环境变量说明），页面**不硬编码**这个结论 ——
+ * 将来服务端放开在线编辑时，页面按同一个字段换文案。
+ *
  * ## ⚠️ 自检是「写 + 读 + 删」，不是 ping
  *
  * 服务端会真的往桶里写一个 `__storage_probe__/…` 对象再删掉。四步缺一不可：
@@ -81,6 +85,26 @@ async function runCheck() {
 
 const canCheck = computed(() => info.value?.driverSupported === true);
 
+/**
+ * 「能不能改」由**服务端**说了算（`StorageInfoVo.editable`），
+ * 页面**不许硬编码**成「永远只读」—— 当前服务端恒为 `false`，
+ * 但把 `true` 这条路写死成「不提供保存」会让将来放开在线编辑时，
+ * 页面还在说反话。
+ */
+const editable = computed(() => info.value?.editable === true);
+
+/**
+ * 只读 / 可编辑的**权威口径**来自服务端的 `editableReason`，
+ * 页面只负责渲染它。`null` / 空串时给兜底文案（不是不显示）。
+ */
+const editableReason = computed(() => {
+  const reason = info.value?.editableReason?.trim();
+  if (reason) return reason;
+  return editable.value
+    ? "服务端未说明可编辑的方式与权限，请以接口返回的能力为准。"
+    : "本页只读：一个部署环境只生效一种对象存储，且密钥只从环境变量读取（绝不入库、绝不经接口回显）。换驱动或换桶请改部署环境变量并重启服务。";
+});
+
 /** 可空字段统一渲染成 `—`，不要显示 `null` */
 function text(value: string | null): string {
   return value === null || value === "" ? "—" : value;
@@ -91,10 +115,14 @@ function text(value: string | null): string {
   <div v-loading="loading" class="p-4">
     <template v-if="canView">
       <el-alert type="info" :closable="false" class="mb-3">
-        <template #title>本页是**只读诊断**，不提供保存</template>
+        <template #title>
+          {{
+            editable ? "存储配置支持在线修改" : "本页是**只读诊断**，不提供保存"
+          }}
+        </template>
         <div class="text-xs leading-5">
-          一个部署环境只生效一种对象存储，且**密钥只从环境变量读取**
-          （绝不入库、绝不经接口回显）。换驱动或换桶请改部署环境变量并重启服务。<br />
+          <!-- 权威口径：服务端下发的 editableReason（null 时用兜底文案） -->
+          {{ editableReason }}<br />
           ⚠️ 换云之后**此前上传的内容不会被自动迁移**：历史剧集的切片与封面
           仍在原存储里，播放与封面会取不到。换云属于部署期操作。
         </div>
@@ -138,7 +166,10 @@ function text(value: string | null): string {
           {{ text(info.bucket) }}
         </el-descriptions-item>
 
-        <el-descriptions-item v-if="info.driver === 'tencent-cos'" label="APPID">
+        <el-descriptions-item
+          v-if="info.driver === 'tencent-cos'"
+          label="APPID"
+        >
           {{ text(info.appId) }}
         </el-descriptions-item>
         <el-descriptions-item v-else label="自定义端点">
@@ -200,8 +231,9 @@ function text(value: string | null): string {
         </template>
 
         <p class="text-xs leading-5 text-gray-500">
-          服务端会向桶里写入一个 <code>__storage_probe__/</code> 开头的探针对象，
-          依次执行 写入 → 读元信息 → 读内容比对 → 删除。任何一步失败都会短路，
+          服务端会向桶里写入一个
+          <code>__storage_probe__/</code> 开头的探针对象， 依次执行 写入 →
+          读元信息 → 读内容比对 → 删除。任何一步失败都会短路，
           后续步骤标记为「已跳过」。
           <template v-if="!canCheck">
             当前驱动尚未接入数据面，自检不可用。
@@ -215,7 +247,9 @@ function text(value: string | null): string {
           size="small"
         >
           <el-table-column label="步骤" width="200">
-            <template #default="{ row }">{{ checkStepLabel(row.name) }}</template>
+            <template #default="{ row }">{{
+              checkStepLabel(row.name)
+            }}</template>
           </el-table-column>
           <el-table-column label="结果" width="100">
             <template #default="{ row }">
