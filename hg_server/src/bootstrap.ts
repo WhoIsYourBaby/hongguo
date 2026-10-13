@@ -4,7 +4,7 @@ import { GLOBAL_PREFIX } from './common/auth/request-end.js';
 import { isProduction, readAppEnv } from './common/env.js';
 import {
   DEFAULT_STORAGE_DRIVER,
-  isStorageDriver,
+  readStorageDriver,
   STORAGE_DRIVERS,
   type StorageDriver,
 } from './common/storage/storage-profile.js';
@@ -128,10 +128,12 @@ export function assertProductionConfig(
    * 什么都显示不出来），若启动断言也静默跟随，运维以为配的是 AWS ——
    * 于是上传写进 COS、页面显示 AWS，且全程没有任何报错。
    *
-   * 判空口径与 `storage-profile.ts` / `CosService` 同源（一律 `trim()`）。
+   * ⚠️ **判定只走 `readStorageDriver`** —— 自己再解析一遍 `STORAGE_DRIVER`
+   *    就有了第二个事实来源，而它与 `CosService` 的分派漂移的表现正是
+   *    「启动放行、运行时分派到另一朵云」。
    */
   const declared = (env['STORAGE_DRIVER'] ?? '').trim();
-  if (declared !== '' && !isStorageDriver(declared)) {
+  if (declared !== '' && readStorageDriver(env) === null) {
     throw new Error(
       `生产环境 STORAGE_DRIVER 取值非法：${declared}` +
         `（只能是 ${STORAGE_DRIVERS.join(' / ')}）`,
@@ -142,8 +144,7 @@ export function assertProductionConfig(
    * 未设时按默认 driver 断言 —— 不写 `STORAGE_DRIVER` 的现有部署，
    * 必填清单必须与从前**逐项一致**（仍是 COS 五项 + `PUBLIC_BASE_URL`）。
    */
-  const driver: StorageDriver =
-    declared === '' ? DEFAULT_STORAGE_DRIVER : declared;
+  const driver: StorageDriver = readStorageDriver(env) ?? DEFAULT_STORAGE_DRIVER;
 
   const storageRequired: Array<[string, string]> =
     driver === 'aws-s3'

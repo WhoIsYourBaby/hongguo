@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   fingerprintOf,
   isStorageDriver,
+  readStorageDriver,
   resolveStorageProfile,
 } from './storage-profile.js';
 
@@ -145,5 +146,24 @@ describe('storage-profile · 凭据只暴露指纹', () => {
     expect(isStorageDriver('aws-s3')).toBe(true);
     expect(isStorageDriver('aws')).toBe(false);
     expect(isStorageDriver('')).toBe(false);
+  });
+});
+
+describe('storage-profile · readStorageDriver', () => {
+  it('未设 → 默认 tencent-cos（不是 null）', () => {
+    expect(readStorageDriver({})).toBe('tencent-cos');
+    // ⚠️ 全是空白也算「未设」—— 判空口径与 resolveStorageProfile 同源
+    expect(readStorageDriver({ STORAGE_DRIVER: '   ' })).toBe('tencent-cos');
+  });
+
+  it('合法值 → 原样返回', () => {
+    expect(readStorageDriver({ STORAGE_DRIVER: 'aws-s3' })).toBe('aws-s3');
+    expect(readStorageDriver({ STORAGE_DRIVER: 'tencent-cos' })).toBe('tencent-cos');
+    expect(readStorageDriver({ STORAGE_DRIVER: ' aws-s3 ' })).toBe('aws-s3');
+  });
+
+  it('⚠️ 非法值 → **null**（这是它与「未设」唯一的区别，启动断言靠它拦下）', () => {
+    expect(readStorageDriver({ STORAGE_DRIVER: 'aliyun-oss' })).toBeNull();
+    expect(readStorageDriver({ STORAGE_DRIVER: 'aws' })).toBeNull();
   });
 });

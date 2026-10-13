@@ -99,18 +99,47 @@ export function fingerprintOf(value: string): string | null {
 }
 
 /**
+ * 读出生效的存储 driver。
+ *
+ * ## 三态语义 —— **这就是它必须独立成一个函数的原因**
+ *
+ * | 入参 | 返回 | 谁在用 |
+ * |---|---|---|
+ * | 未设 / 全空白 | `DEFAULT_STORAGE_DRIVER`（`tencent-cos`） | 现有部署行为不变 |
+ * | 合法值 | 该值 | `CosService` 分派、`feedback-image` 域名 |
+ * | **非法值** | **`null`** | 生产启动断言靠这个 `null` 拒绝启动 |
+ *
+ * ⚠️ **`resolveStorageProfile` 内部改成调用本函数** —— 否则「什么算合法」
+ * 这件事又有两处实现，而它们漂移的表现是「启动放行、运行时分派到另一朵云」。
+ * 注意 `resolveStorageProfile` 对非法值仍要回落到默认 driver（页面得有个东西可显示），
+ * 那是它的职责，不是本函数的。
+ */
+export function readStorageDriver(
+  env: NodeJS.ProcessEnv = process.env,
+): StorageDriver | null {
+  const declared = readEnv(env, 'STORAGE_DRIVER');
+  if (declared === '') return DEFAULT_STORAGE_DRIVER;
+  return isStorageDriver(declared) ? declared : null;
+}
+
+/**
  * 解析当前生效的存储 profile。
  *
  * ⚠️ **`STORAGE_DRIVER` 写了非法值时不再解析参数**：只报这一条。
  *    否则一个 `aliyun-oss` 笔误会连带刷出五条「COS_* 未配置」，
  *    把真正的错因埋掉。
+ *
+ * ⚠️ **「什么算合法」只由 `readStorageDriver` 判定**：本函数对它的 `null`
+ *    做**回落**（页面得有东西可显示），但绝不自己再判一遍 —— 两份判定漂移
+ *    的表现是「启动放行、运行时分派到另一朵云」。
  */
 export function resolveStorageProfile(
   env: NodeJS.ProcessEnv = process.env,
 ): ResolvedStorageProfile {
   const declared = readEnv(env, 'STORAGE_DRIVER');
+  const resolved = readStorageDriver(env);
 
-  if (declared !== '' && !isStorageDriver(declared)) {
+  if (resolved === null) {
     const vars = DRIVER_VARS[DEFAULT_STORAGE_DRIVER];
     return {
       driver: DEFAULT_STORAGE_DRIVER,
@@ -129,7 +158,7 @@ export function resolveStorageProfile(
     };
   }
 
-  const driver: StorageDriver = declared === '' ? DEFAULT_STORAGE_DRIVER : declared;
+  const driver: StorageDriver = resolved;
   const vars = DRIVER_VARS[driver];
 
   const region = readEnv(env, vars.region);
