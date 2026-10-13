@@ -38,6 +38,8 @@ import { AdminTradeModule } from './modules/admin/trade/admin-trade.module.js';
 import { AdminInteractionModule } from './modules/admin/interaction/admin-interaction.module.js';
 // 创作者收入（b09-creator-income）—— 只读，受众含 CREATOR（只看自己的账）
 import { AdminIncomeModule } from './modules/admin/income/admin-income.module.js';
+// C 端用户管理（b05-user）—— 6 条路由，5 只读 + 1 写（封禁/解封）；仅超管
+import { AdminUserModule } from './modules/admin/user/admin-user.module.js';
 
 @Module({
   imports: [
@@ -77,6 +79,8 @@ import { AdminIncomeModule } from './modules/admin/income/admin-income.module.js
     AdminInteractionModule,
     // b09-creator-income —— 只读账目，受众含 CREATOR（数据范围由 Service 的 scopeWhere 决定）
     AdminIncomeModule,
+    // b05-user —— C 端用户管理：查/看/封禁；仅超管（类级 @RequireRole）
+    AdminUserModule,
   ],
   providers: [
     // ── 全局管道 ──

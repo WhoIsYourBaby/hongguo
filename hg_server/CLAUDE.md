@@ -125,12 +125,18 @@ COS 是私有桶，m3u8 里的切片行是相对路径、不带签名，**必须
 **C 端 `user/auth`（c01）、`user/account`（c02）、`user/content`（c03）、`user/feed`（c04）、
 `user/play`（c05）、`user/interaction`（c06）、`user/trade`（c07）、`user/search`（c08）**、
 **B 端 `admin/auth`（b01）、`admin/account`（b02）、`admin/content`（b03）、`admin/audit`（b04）、
-`admin/trade`（b06）、`admin/interaction`（b07）、`admin/income`（b09，只读创作者收入）**
+`admin/trade`（b06）、`admin/interaction`（b07）、`admin/income`（b09，只读创作者收入）、
+`admin/user`（b05，**阶段一 6 条路由已交付**：列表/详情/封禁解封/订单/解锁/流水）**
 —— 全部已在 `src/app.module.ts` 注册。
 
-**尚未实现**：`admin/user`（b05 C 端用户管理）、`admin/system`（b08 系统配置与看板）
-—— 它们**只有 `docs/` 下的设计文档，`src/` 里还没有代码**。在 `docs/` 里读到不等于已实现，
+**尚未实现**：`admin/system`（b08 系统配置与看板）—— 它**只有 `docs/` 下的设计文档，
+`src/` 里还没有代码**。在 `docs/` 里读到不等于已实现，
 动手前先对照 `docs/00-OVERVIEW.md` 第六节的施工顺序表。
+
+> ⚠️ `b05` 的**补偿两条**（`PUT /users/:id/coin`、`/vip`）**尚未实现**（阶段 2）——
+> 错误码 `21201/21203/21204/21205` 已定义但暂无消费方。见 `docs/b05-user.md` 开头的实现状态。
 
 > 2026-10-12 更新：C 端八个模块全齐；B 端补到 b09（`b06`/`b07` 于 2026-10-09 交付、
 > `b09` 于 2026-10-12 交付）。若又与 `src/modules/` 的实际目录不一致，**以实际目录为准**。
+>
+> 2026-10-13 更新：`b05` 阶段一交付（`admin/user`）。

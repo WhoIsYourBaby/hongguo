@@ -1,4 +1,4 @@
-import { Transform } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 
 import type { Prisma } from '../../generated/prisma/client.js';
 
@@ -30,6 +30,83 @@ export const BlankToUndefined = (): PropertyDecorator =>
     const trimmed = value.trim();
     return trimmed === '' ? undefined : trimmed;
   });
+
+/**
+ * 查询参数上的布尔值解析：`'true'` / `'1'` → `true`、`'false'` / `'0'` → `false`、
+ * 空串 → `undefined`（= 未选择）、**其它一律原样返回**交给 `@IsBoolean()` 报字段级错误。
+ *
+ * 抽成纯函数是为了能被直接断言 —— 装饰器那一半的行为依赖编译期元数据，
+ * 在本仓库的 vitest（esbuild）下**复现不出来**，见 `OptionalBooleanQuery`。
+ */
+export function parseOptionalBoolean(value: unknown): unknown {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value === 'boolean') return value;
+  if (typeof value === 'string') {
+    const v = value.trim().toLowerCase();
+    if (v === '') return undefined;
+    if (v === 'true' || v === '1') return true;
+    if (v === 'false' || v === '0') return false;
+  }
+  return value;
+}
+
+/**
+ * 查询参数上的可选布尔值。
+ *
+ * ## ⚠️⚠️ 为什么不能只写 `@IsOptional() @IsBoolean()`（这是一个 fail-open 事故）
+ *
+ * 全局 `ValidationPipe` 开了 `enableImplicitConversion`，而
+ * `tsconfig.json` 的 `emitDecoratorMetadata: true` 让每个被装饰的属性
+ * 都带上 `design:type` 元数据。class-transformer 的隐式转换分支是：
+ *
+ * ```js
+ * else if (targetType === Boolean && !isMap) return Boolean(value);   // ← 就是这里
+ * ```
+ *
+ * 它不是「解析布尔」，而是 **JS 的 `Boolean()`**，于是字符串 `'false'`
+ * 是**非空字符串** → `Boolean('false') === true`。实测（tsc 编译后运行，
+ * 即生产路径）：
+ *
+ * | 传入 | `@IsBoolean()` 得到 | 后果 |
+ * |---|---|---|
+ * | `?isVip=false` | `true` | **筛选条件整个反过来** |
+ * | `?isVip=0` | `true` | 同上 |
+ * | `?isVip=`（前端清空筛选的常态） | `false` | 悄悄筛成「非会员」 |
+ * | `?isVip=abc` | `true` | 垃圾输入静默变成「会员」 |
+ *
+ * 而且 **`@Transform` 救不了**：隐式转换发生在自定义 transform **之前**
+ * （实测 `[transform saw] true boolean`），transform 拿到的已经是坏值，
+ * `@IsBoolean()` 也拦不住 —— `true` 是合法布尔。
+ *
+ * ## 修法：先让 class-transformer「看不见」Boolean 类型
+ *
+ * `@Type(() => String)` 显式指定类型后，隐式转换分支不再执行
+ * （它是 `else if`，只在没有显式类型时才走），原始字符串才活着到达 transform。
+ *
+ * ## ⚠️ 为什么两个装饰器要**绑在一个函数里**
+ *
+ * 只写 `@Transform(...)` 而漏掉 `@Type(() => String)`，编译、typecheck、
+ * 以及**本项目全部 vitest 用例**都会通过 —— 因为 vitest 走 esbuild，
+ * **不产出 `design:type` 元数据**，隐式转换根本不触发（实测：值原样是字符串）。
+ * 也就是说这个 bug **只在生产/`nest build` 路径上出现**，本地测试全绿。
+ *
+ * 绑在一起之后，调用方没有「只加一半」的机会。DTO 侧只需再补一个
+ * `@IsBoolean()` 负责拒绝非法值。
+ *
+ * > 验证方式（本仓库的单测复现不了，只能这样验）：
+ * > `npx tsc <probe>.ts --emitDecoratorMetadata --experimentalDecorators
+ * > --target ES2023 --module commonjs` 之后 `node` 跑编译产物。
+ */
+export function OptionalBooleanQuery(): PropertyDecorator {
+  return (target: object, propertyKey: string | symbol): void => {
+    // ⚠️ 顺序无所谓，但**两个都必须有** —— 原因见上面的长注释
+    Type(() => String)(target, propertyKey);
+    Transform(({ value }: { value: unknown }) => parseOptionalBoolean(value))(
+      target,
+      propertyKey,
+    );
+  };
+}
 
 /**
  * 日期端点：字符串 → `Date`，空串 → `undefined`，
