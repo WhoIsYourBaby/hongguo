@@ -1,15 +1,16 @@
 /**
- * STS policy 的**纯函数**构造 —— 全项目唯一拼 policy 的地方。
+ * STS policy 的**纯函数**构造 —— **COS 侧**唯一拼上传 policy 的地方。
  *
  * ⚠️ **为什么单独成文件**：policy 是一段字符串化的策略，拼错了既不编译报错、
  * 也不在签发时失败：`resource` 少一个 `*`、`uid/{appId}` 位置写错，结果都是
  * **客户端拿到凭证后每个请求都 403**，而服务端看起来一切正常。这类错误只能靠
  * 「把入参抓下来比对」的单测发现，所以构造逻辑必须能被**不启动 Nest** 地调用。
  *
- * ⚠️ **两朵云的 policy 形状不同，且不能互相污染**：
- * · COS 是小写 `version` / `statement` / `effect` / `action` / `resource` + `condition`；
- * · AWS 是大写 `Version` / `Statement` / `Effect` / `Action` / `Resource`，
- *   且**多一个字段就会被判 `MalformedPolicyDocument`**（见 `AWS_POLICY_CAPABILITY_NOTE`）。
+ * ⚠️ **这里只剩 COS 的形状**（小写 `version` / `statement` / `effect` /
+ * `action` / `resource` + `condition`）。AWS 侧原先的 Session Policy
+ * （大写键、无 `condition`，`sts:AssumeRole` 的 `Policy` 入参）已随
+ * 「S3 直传改预签名 POST」整条删除 —— S3 侧的签发在 `s3-post-policy.ts`，
+ * 它不再签发任何临时凭证、也不再有第二个 policy 形状。
  */
 
 /**
@@ -21,10 +22,11 @@
  * 灌一个几十 GB 的对象」—— 那种情况会直接打爆存储成本，且客户端申报的
  * `size` 根本拦不住（服务端看不到字节）。
  *
- * ⚠️ **AWS 侧没有等价的条件键**（没有 `s3:content-length`），那一侧的缺口
- * 由 `AWS_POLICY_CAPABILITY_NOTE` 记录、由生命周期规则兜底 —— **直到改用
- * 预签名 POST**：那一侧的 `content-length-range` 条件重新拿到同一个上限
- * （见 `s3-post-policy.ts`），所以这个数字必须**只有这一份**（故导出）。
+ * ⚠️ **AWS 侧曾经没有等价的条件键**（没有 `s3:content-length`），那一侧的缺口
+ * 由生命周期规则兜底 —— **直到改用预签名 POST**：那一侧的 `content-length-range`
+ * 条件重新拿到同一个上限（见 `s3-post-policy.ts`），所以这个数字必须**只有这一份**
+ * （故导出；`signAwsPost` 与 `buildS3PostPolicy` 都取它）。
+ * ⚠️ 但后缀白名单**没有**跟着过去 —— 代价写在 `S3_POST_CAPABILITY_NOTE` 里。
  */
 export const MAX_OBJECT_BYTES = 64 * 1024 * 1024;
 
@@ -60,31 +62,17 @@ export const MAX_OBJECT_BYTES = 64 * 1024 * 1024;
 const COS_ALLOWED_ACTIONS = ['cos:PutObject'];
 
 /**
- * S3 侧的能力缺口说明 —— **独立常量，不是 policy 的字段**。
- *
- * ⚠️ 这里的每个字都进不了 AWS 请求体：`buildAwsSessionPolicy()` 的返回值会被
- * `JSON.stringify` 后直接作为 `AssumeRoleCommand.Policy` 发出去，**多加一个字段
- * 就是一次 `MalformedPolicyDocument`**（而且只在创建者点上传时才暴露）。
- * 缺口本身必须被记录、也必须能被断言，所以它活在这个常量里。
- *
- * | 防护 | COS | S3 |
- * |---|---|---|
- * | 限定前缀只写 | ✅ `resource` 前缀 | ✅ ARN 前缀 |
- * | 拒写密钥类文件 | ✅ 后缀白名单 | ✅ ARN 通配符同样支持后缀 |
- * | **单对象 ≤ 64MB** | ✅ `cos:content-length` | ❌ **AWS IAM 没有 `s3:content-length`** |
- * | 禁改对象 ACL | ✅ `cos:x-cos-acl = private` | ✅ 桶默认 `Bucket owner enforced` 已禁用 ACL |
- */
-export const AWS_POLICY_CAPABILITY_NOTE =
-  'S3 侧无 s3:content-length 条件键：单对象大小上限由 S3 Lifecycle 规则承担成本兜底（见改造方案 D6 / P4-4）';
-
-/**
- * 后缀白名单的校验 —— **两朵云共用**（`{base}*{条目}` 的拼法在两边同形）。
+ * 后缀白名单的校验 —— COS 侧 policy 的守卫。
  *
  * ⚠️ 白名单条目是**原样**拼进 policy 的：空串会退化成裸 `{base}*`
  * （正是收窄掉的那个洞 —— 密钥类文件又能写进来了），含 `*` 或 `/` 的
  * 条目要么把白名单扩大化、要么拼出谁都匹配不上的策略（全 403）。
  * 两类都是调用方的编码错误：抛出去（500）比静默签一张过宽/全拒的
  * 凭证强 —— 后者的表现与本次修掉的故障同形，排查成本极高。
+ *
+ * ⚠️ **它只服务 COS 侧。** S3 侧改用预签名 POST 之后压根没有后缀白名单
+ * （POST policy 表达不了 `ends-with`，见 `s3-post-policy.ts` 的
+ * `S3_POST_CAPABILITY_NOTE`）—— 所以这里不再是「两朵云共用」的判定。
  */
 function assertSuffixWhitelist(suffixes: readonly string[]): void {
   if (suffixes.length === 0) {
@@ -240,88 +228,6 @@ export function buildCosUploadPolicy(opts: CosUploadPolicyContext): CosUploadPol
             'cos:x-cos-grant-write-acp': '',
           },
         },
-      },
-    ],
-  };
-}
-
-export interface AwsSessionPolicyContext {
-  bucket: string;
-  /** 客户端真正写入的前缀；结尾 `/` 缺了会被自动补上 */
-  resourcePrefix: string;
-  /** 可写文件名的后缀白名单，每条被原样拼成 `{base}*{条目}` */
-  suffixes: readonly string[];
-}
-
-/**
- * AWS Session Policy 的形状（大写键，**没有** `condition`）。
- *
- * ⚠️ 这个类型的字段**就是发给 AWS 的全部内容** —— 加字段 = 加一次
- * `MalformedPolicyDocument`（见 `AWS_POLICY_CAPABILITY_NOTE`）。
- */
-export interface AwsSessionPolicy {
-  Version: '2012-10-17';
-  Statement: Array<{
-    Effect: 'Allow' | 'Deny';
-    Action: string[];
-    Resource: string[];
-  }>;
-}
-
-/**
- * 构造 AWS 侧的 Session Policy（`sts:AssumeRole` 的 `Policy` 入参）。
- *
- * ## 与 COS 侧逐条对齐的地方
- *
- * - **限定前缀只写** —— `arn:aws:s3:::{bucket}/{prefix}*{后缀}`，与 COS 的
- *   `resource` 同一形状；`*` 同样跨 `/`（S3 通配语义一致）。
- * - **拒写密钥类文件** —— ARN 通配符同样支持后缀白名单，所以
- *   `.key` / `.manifest.json` 这一侧也**根本写不进去**（与 COS 侧同一道闸）。
- *
- * ## ⚠️ 少掉的那一条（刻意的，不是漏了）
- *
- * **没有单对象大小上限** —— COS 侧靠 `cos:content-length` 条件键硬限 64MB，
- * 而 **AWS IAM 根本没有 `s3:content-length` 这个条件键**：任何「照着 COS 抄
- * 一条 condition」的写法都会让这次 `AssumeRole` 直接失败（`MalformedPolicyDocument`），
- * 而失败只在创建者点「上传」的那一刻暴露。
- *
- * 所以这一侧**不写 `Condition`**，缺口由 `AWS_POLICY_CAPABILITY_NOTE` 记录、
- * 由 S3 生命周期规则做成本兜底（见改造方案 D6 / P4）。
- *
- * ## ACL
- *
- * S3 新桶默认 `Bucket owner enforced`（ACL 已禁用），所以 COS 侧那五条
- * `x-cos-grant-*` 在这里没有对应物；但仍**显式 deny 掉 ACL 相关动作**，
- * 兜住「老桶没开 Bucket owner enforced」的情况。
- */
-export function buildAwsSessionPolicy(opts: AwsSessionPolicyContext): AwsSessionPolicy {
-  const resourcePrefix = normalizeResourcePrefix(opts.resourcePrefix);
-  assertSuffixWhitelist(opts.suffixes);
-
-  // 空桶名会拼出 `arn:aws:s3:::/hls/...` 这种看似合法、实际谁都匹配不上的
-  // 资源 —— 与 COS 侧「没有桶名就拦下」同一理由：静默失败换响亮失败。
-  if (!opts.bucket) {
-    throw new Error('bucket 不能为空：会签出一张全拒的凭证');
-  }
-
-  const resources = opts.suffixes.map(
-    (suffix) => `arn:aws:s3:::${opts.bucket}/${resourcePrefix}*${suffix}`,
-  );
-
-  return {
-    Version: '2012-10-17',
-    Statement: [
-      {
-        Effect: 'Allow',
-        Action: ['s3:PutObject'],
-        Resource: resources,
-      },
-      {
-        // ⚠️ 只能 deny 到对象级动作上（session policy 给不了桶级权限）；
-        //    这一条是「对象 ACL 不能被改成公有读」那道闸的 AWS 侧落点。
-        Effect: 'Deny',
-        Action: ['s3:PutObjectAcl', 's3:PutObjectVersionAcl'],
-        Resource: resources,
       },
     ],
   };

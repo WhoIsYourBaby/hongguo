@@ -105,6 +105,29 @@ export interface S3PostPolicy {
 const SERVICE = 's3';
 
 /**
+ * S3 侧预签名 POST 的**能力交换说明** —— 独立常量，不是 policy 的字段。
+ *
+ * ⚠️ 它替掉了原先 `sts-policy.ts` 里的 `AWS_POLICY_CAPABILITY_NOTE`（那条随
+ * `AssumeRole` 一起删除）：**这次决策换来了什么、丢掉了什么，必须能被读到、
+ * 也能被断言**，而不是只在 commit message 里。每个字都不进请求体
+ * （POST policy 只有 `eq` / `starts-with` / `content-length-range` 三类条件，
+ * 塞不进注释；签发是纯字符串拼装，也没有第二个存放处）。
+ *
+ * | 防护 | COS（policy 文档） | S3（预签名 POST） |
+ * |---|---|---|
+ * | 限定前缀只写 | ✅ `resource` 前缀 | ✅ `starts-with "$key"` |
+ * | **单对象 ≤ 64MB** | ✅ `cos:content-length` | ✅ `content-length-range` |
+ * | **拒写密钥类文件（后缀白名单）** | ✅ `{base}*{后缀}` | ❌ **表达不了后缀** |
+ */
+export const S3_POST_CAPABILITY_NOTE =
+  '预签名 POST 用 `content-length-range` 保住了**单对象 ≤ 64MB** 的 policy 硬限，' +
+  '但 POST policy 只有 `eq` / `starts-with` / `content-length-range` 三类条件，' +
+  '**表达不了「后缀必须是 `.ts` / `index.m3u8`」** —— 所以 COS 侧那条' +
+  '「`.key` / `.manifest.json` 根本写不进桶」的后缀白名单防护**在 S3 侧不存在**。' +
+  '唯一兜底是 `complete` 的校验 12（ListObjects 发现 `.key` 就删除 + 拒绝），' +
+  '而它的作用域更窄：凭证可写「整集」，校验 12 只列「当前版本目录」。';
+
+/**
  * POST 的 `x-amz-signature`：**直接对 base64 policy 签名**。
  *
  * ⚠️ 待签串不是 GET 那套 4 行格式，就是 `base64Policy` 本身 —— 见文件头说明。

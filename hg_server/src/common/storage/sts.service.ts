@@ -1,11 +1,12 @@
 import { Injectable, Logger, type OnModuleInit } from '@nestjs/common';
-import { AssumeRoleCommand, STSClient } from '@aws-sdk/client-sts';
 import STS from 'qcloud-cos-sts';
 
 import { BizException } from '../exceptions/biz.exception.js';
 import { EC } from '../constants/error-code.js';
 import { CosService } from './cos.service.js';
-import { buildAwsSessionPolicy, buildCosUploadPolicy } from './sts-policy.js';
+import { resolveS3Target } from './aws-s3.driver.js';
+import { buildS3PostPolicy, type S3PostPolicy } from './s3-post-policy.js';
+import { buildCosUploadPolicy, MAX_OBJECT_BYTES } from './sts-policy.js';
 
 /** 签发给客户端的临时凭证。**三处接口（`episode/init` 与两个 `/sts`）形状必须一致** */
 export interface StsCredentialVo {
@@ -50,17 +51,15 @@ export interface SignUploadOptions {
 const DURATION_SECONDS = 1800;
 
 /**
- * 启动自检那次 `AssumeRole` 的有效期（AWS 的 `DurationSeconds` **下限就是 900**）。
- * 探针只为验证「这对密钥能不能扮演这个角色」，不写任何东西。
+ * AWS 侧预签名 POST 用的**服务端密钥** —— 与 `CosService` 构造 `AwsS3Driver`
+ * 时读的是同一对（`storage-profile.ts` 的 `DRIVER_VARS['aws-s3']`）。
+ *
+ * ⚠️ 缺任一项就抛 `10414`，**绝不签一张半成品 policy**：`accessKeyId` 为空时
+ * 签名照样算得出来（64 位 hex，形状完全正常），只是每次直传都被 S3 回
+ * `403 SignatureDoesNotMatch` —— 与服务端看起来一切正常同形，极难排查。
  */
-const AWS_PROBE_DURATION_SECONDS = 900;
-
-/**
- * 浏览器直传用的 IAM Role。**没有缺省值、也不回退** —— 缺了就直接 10414
- * （见 `signAwsUpload`）：AWS 侧没有「用桶级密钥签发」这种兜底，
- * 静默降级只会签出一对**没有 policy 约束**的凭证或干脆失败。
- */
-const AWS_ROLE_ARN_ENV = 'AWS_STS_ROLE_ARN';
+const AWS_ACCESS_KEY_ID_ENV = 'AWS_ACCESS_KEY_ID';
+const AWS_SECRET_ACCESS_KEY_ENV = 'AWS_SECRET_ACCESS_KEY';
 
 /**
  * 从环境变量读出 STS 密钥。**缺任一项就算未配置。**
@@ -109,20 +108,21 @@ export function readStsConfig(
 }
 
 /**
- * 临时凭证（STS）签发。**全项目唯一的签发点**（COS / AWS S3 两个 driver）。
+ * 直传凭证/签名的签发。**全项目唯一的签发点**（COS / AWS S3 两个 driver）。
  *
- * ⚠️ **按 driver 分派**（看 `CosService.driver`，进程内不变）：
- * · `tencent-cos` → `GetFederationToken` + 限定前缀的 COS policy
+ * ⚠️ **两朵云的直传机制不同，且不再是同一个方法**（看 `CosService.driver`，进程内不变）：
+ * · `tencent-cos` → `signUpload`：`GetFederationToken` + 限定前缀的 COS policy
  *   （resource 白名单 + 三条 condition，见 `buildCosUploadPolicy`）；
- * · `aws-s3` → `sts:AssumeRole` + Session Policy（ARN 白名单 + 显式 deny ACL），
- *   ⚠️ **S3 侧没有 `s3:content-length` 条件键**，单对象大小上限在这一侧丢失
- *   （见 `sts-policy.ts` 的 `AWS_POLICY_CAPABILITY_NOTE`）。
+ * · `aws-s3` → `signAwsPost`：**预签名 POST**（`policy` + `x-amz-signature`，
+ *   见 `s3-post-policy.ts`），服务端**不签发任何临时凭证**。
+ *   ⚠️ 这条改动丢掉了 S3 侧的后缀白名单（密钥类文件能在桶里写出来了），
+ *   代价逐字写在 `S3_POST_CAPABILITY_NOTE` 里 —— 别以为它还在。
  *
- * ⚠️ 两边的返回值形状**必须完全一致**（`StsCredentialVo` 那四个字段）——
- * `admin-upload.controller` 与前端只认这四个字段。
+ * ⚠️ COS 侧签发的返回值（`StsCredentialVo` 那四个字段）与 AWS 侧的
+ * `S3PostPolicy`（`url` + `fields`）**形状不同**，由各自的消费方按 driver 取用。
  *
- * ⚠️ 这里签出去的是**限定前缀的写权限**。COS 侧签发用的那对密钥（`STS_*`，
- * 缺省回退到 `COS_*`）只在**服务端内部**使用，**不会下发给客户端** ——
+ * ⚠️ 这里签出去的临时凭证是**限定前缀的写权限**。COS 侧签发用的那对密钥
+ * （`STS_*`，缺省回退到 `COS_*`）只在**服务端内部**使用，**不会下发给客户端** ——
  * 客户端拿到的是 policy 限定过的临时凭证。见 `readStsConfig`。
  *
  * 没有本地降级路径 —— 未配置时直接抛 `10414`（见 `s01-upload` 6.10）。
@@ -170,12 +170,18 @@ export class StsService implements OnModuleInit {
    * ⚠️ **只记日志、不抛错**（否则一个网络抖动就会让服务起不来，比问题本身更糟）。
    * 未配置 COS 时跳过 —— 那种情况下 `init` 本来就返回 10414，
    * 是另一条已经写清楚的失败路径。
+   *
+   * ⚠️ **AWS 部署（`driver=aws-s3`）直接跳过**：那一侧没有 `GetFederationToken`
+   * 也没有 `AssumeRole` 可探，只有一行日志（见方法内注释）。
    */
   async onModuleInit(): Promise<void> {
-    // ⚠️ **探针也要按 driver 分派**：AWS 部署的判据是「AWS 密钥 + 角色 ARN」，
-    //    与 COS 的 `STS_*`/`COS_*` 无关 —— 不分派的话 AWS 部署会静默跳过自检。
+    // ⚠️ **AWS 侧没有可探的东西了**：直传走预签名 POST（见 `signAwsPost`），
+    //    服务端不再有 `sts:AssumeRole` 这条依赖 —— 探针若留着，探的是一个
+    //    已经没有任何消费方的能力（本仓文化：没有消费方的能力要删）。
+    //    数据面连通性不靠这里：它由 `POST /storage/check` 覆盖
+    //    （见 `storage-status.service.ts`），那条路径检查的正是真正要用的东西。
     if (this.cos.driver === 'aws-s3') {
-      await this.probeAwsAssumeRole();
+      this.logger.log('driver=aws-s3：直传走预签名 POST，无 AssumeRole 自检');
       return;
     }
 
@@ -214,7 +220,8 @@ export class StsService implements OnModuleInit {
   }
 
   /**
-   * 签发限定到 `prefix` 的**只写**凭证。
+   * 签发限定到 `prefix` 的**只写**凭证。**只服务 `tencent-cos`**
+   * （AWS 侧的直传签名是 `signAwsPost`，形状与语义都不同）。
    *
    * `resource` 的每条是 `{bucket}/{resourcePrefix}*{后缀}` 的形式 ——
    * `{base}` 后面的 `*` 是必须的，少了它只能写
@@ -223,7 +230,18 @@ export class StsService implements OnModuleInit {
    * 但策略看起来完全正确。
    */
   async signUpload(opts: SignUploadOptions): Promise<StsCredentialVo> {
-    if (this.cos.driver === 'aws-s3') return this.signAwsUpload(opts);
+    // ⚠️ **AWS 侧不再从这里签发**（原来是 `sts:AssumeRole` 的临时凭证）。
+    //    直传改走预签名 POST（`signAwsPost`），两者的返回形状不同，没有可以
+    //    「顺手转发」的路径。这里**必须响亮失败**：放行到下面的 COS 分支会
+    //    拿 AWS 部署里的空 `appId` 拼出一张 `qcs::cos:...:uid/:bucket/...`
+    //    的 COS policy —— 服务端看起来一切正常，客户端每个请求都 403。
+    //    走到这里说明调用方漏了按 driver 分流（编码错误 → 500）。
+    if (this.cos.driver === 'aws-s3') {
+      throw new Error(
+        'driver=aws-s3 的直传走预签名 POST（signAwsPost），不再签发临时凭证：' +
+          '调用方必须按 CosService.driver 分流，不能把 signUpload 用在 AWS 部署上',
+      );
+    }
 
     // ── 以下为 COS 分支（行为逐字不变）──
     this.assertCosReady();
@@ -236,8 +254,8 @@ export class StsService implements OnModuleInit {
     }
 
     // ⚠️ 前缀规整（补结尾 `/`）、空前缀校验、后缀白名单的逐项校验都在
-    //    `buildCosUploadPolicy` 里 —— 与 AWS 分支**共用同一份**判定，
-    //    两边的入参形状不同（`qcs::` vs `arn:aws:s3:::`），校验却必须一致。
+    //    `buildCosUploadPolicy` 里（AWS 侧曾经共用过这份判定，现在那边没有
+    //    后缀白名单可校验了 —— 见 `s3-post-policy.ts` 的 `S3_POST_CAPABILITY_NOTE`）。
     const policy = buildCosUploadPolicy({
       region: this.cos.region,
       appId: this.cos.appId,
@@ -265,127 +283,57 @@ export class StsService implements OnModuleInit {
   }
 
   /**
-   * AWS 侧的签发：`sts:AssumeRole` 换一对带 Session Policy 的临时凭证。
+   * AWS 侧的直传签发：**预签名 POST**（`policy` + `x-amz-signature`）。
    *
-   * ⚠️ **缺 `AWS_STS_ROLE_ARN` 时抛 10414，绝不静默降级** ——
-   * 不带 Session Policy 的 `AssumeRole` 会签出「角色有多大权限就有多大权限」
-   * 的凭证，比不签更糟；而「什么都不返回」会让前端拿到 undefined 后
-   * 表现成难以定位的上传失败。宁可在这里响亮失败。
+   * ⚠️ **不再签发临时凭证** —— 原来的 `sts:AssumeRole` 已整条删除（连带
+   * `AWS_STS_ROLE_ARN` 与 `@aws-sdk/client-sts`）。预签名 POST **不需要任何
+   * IAM Role**，且能把「能传什么」提前写进 policy：`content-length-range`
+   * **保住了单对象 ≤ 64MB 的硬限** —— 这正是 `AssumeRole` 那套在 S3 侧丢掉的东西。
    *
-   * ⚠️ 返回值映射成与 COS 分支**完全相同的四个字段**：
-   * `Credentials.AccessKeyId/SecretAccessKey/SessionToken` 换个名字，
-   * `Expiration`（`Date`）换成 **Unix 秒** —— 前端只认这四个字段。
+   * ⚠️ **代价是后缀白名单没了**：POST policy 只有 `eq` / `starts-with` /
+   * `content-length-range` 三类条件，表达不了「后缀必须是 `.ts` / `index.m3u8`」。
+   * 逐字写在 `s3-post-policy.ts` 的 `S3_POST_CAPABILITY_NOTE` 里 —— 别以为它还在。
+   *
+   * ⚠️ **缺 `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` 时抛 10414，绝不静默
+   * 降级、也绝不签半张 policy**：空 `accessKeyId` 同样能算出一个形状完全正常的
+   * 签名（64 位 hex），只是每次直传都被 S3 回 `403 SignatureDoesNotMatch` ——
+   * 与服务端看起来一切正常同形，极难排查。宁可在这里响亮失败。
+   *
+   * ⚠️ region / bucket / endpoint **全部从 `CosService` 取**，寻址走
+   * `resolveS3Target` —— 与 `AwsS3Driver` 的 GET 预签名**共用同一份推导**。
+   * 两份实现漂移的表现是「下载地址能拿到、直传 POST 却 404」，而两边各自
+   * 看起来都正常（SigV4 不覆盖 scheme 与寻址风格）。
+   *
+   * 有效期沿用 `DURATION_SECONDS`（与 COS 侧同一口径，30 分钟）。
    */
-  private async signAwsUpload(opts: SignUploadOptions): Promise<StsCredentialVo> {
+  async signAwsPost(opts: { prefix: string }): Promise<S3PostPolicy> {
     this.assertCosReady();
 
-    const roleArn = readEnv(process.env, AWS_ROLE_ARN_ENV);
-    if (!roleArn) {
+    const accessKeyId = readEnv(process.env, AWS_ACCESS_KEY_ID_ENV);
+    const secretAccessKey = readEnv(process.env, AWS_SECRET_ACCESS_KEY_ENV);
+    if (!accessKeyId || !secretAccessKey) {
       throw new BizException(
         EC.OBJECT_STORAGE_NOT_CONFIGURED,
-        'AWS 直传凭证未配置（缺少 AWS_STS_ROLE_ARN）',
+        'AWS 直传签名未配置（缺少 AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY）',
       );
     }
 
-    const policy = buildAwsSessionPolicy({
-      bucket: this.cos.bucket,
-      resourcePrefix: opts.resourcePrefix ?? opts.prefix,
-      suffixes: opts.suffixes,
-    });
-
-    // ⚠️ 凭据走 SDK 的默认链（`AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`）：
-    //    AWS 部署的这两个变量是 `CosService` 判定「已配置」的组成部分，
-    //    未配置时上面那句 `assertCosReady` 已经拦下了。
-    //    端点不带 `AWS_S3_ENDPOINT` —— STS 是 AWS 自己的服务，
-    //    把 S3 的自定义端点塞进来只会把请求打到 MinIO 上。
-    const client = new STSClient({ region: this.cos.region });
-    try {
-      const data = await client.send(
-        new AssumeRoleCommand({
-          RoleArn: roleArn,
-          RoleSessionName: 'hongguo-upload',
-          DurationSeconds: DURATION_SECONDS,
-          // ⚠️ **这里就是 Session Policy 的唯一去处**：`buildAwsSessionPolicy`
-          //    的返回值必须**只含 AWS 认识的字段**，多一个就是
-          //    `MalformedPolicyDocument`（见 `sts-policy.ts`）。
-          Policy: JSON.stringify(policy),
-        }),
-      );
-
-      const creds = data.Credentials;
-      if (
-        !creds?.AccessKeyId ||
-        !creds.SecretAccessKey ||
-        !creds.SessionToken ||
-        !creds.Expiration
-      ) {
-        // 少任何一项都签不出可用的凭证；抛 500 而不是返回半张凭证
-        throw new Error('AWS AssumeRole 未返回完整临时凭证（凭证字段缺失）');
-      }
-
-      return {
-        tmpSecretId: creds.AccessKeyId,
-        tmpSecretKey: creds.SecretAccessKey,
-        sessionToken: creds.SessionToken,
-        // ⚠️ **秒，不是毫秒**（前端用它与本地时间求差定刷新时机）——
-        //    与 COS 分支的 `data.expiredTime` 同一个口径。
-        expiredTime: Math.floor(creds.Expiration.getTime() / 1000),
-      };
-    } finally {
-      // 每次签发建一个客户端只为拿一次凭证；不销毁会留下 keep-alive 连接
-      client.destroy();
-    }
-  }
-
-  /**
-   * AWS 侧的启动自检：**探一次 `AssumeRole`**（与真实签发同一条路径、
-   * 同一个 Session Policy 形状，只是资源落在 `__sts_probe__/` 上）。
-   *
-   * ⚠️ 用 `AssumeRole` 而不是 `GetCallerIdentity`：后者只证明「这对密钥有效」，
-   * 证明不了「它能扮演这个角色」—— 而后者才是上传接口真正依赖的能力。
-   *
-   * ⚠️ **只记日志、不抛错**（与 COS 侧同一理由：一个网络抖动不该让服务起不来）。
-   * 未配置时跳过 —— 那种情况下 `init` 本来就返回 10414。
-   */
-  private async probeAwsAssumeRole(): Promise<void> {
-    if (!this.cos.configured || !this.cos.bucket || !this.cos.region) return;
-
-    const roleArn = readEnv(process.env, AWS_ROLE_ARN_ENV);
-    if (!roleArn) {
-      this.logger.warn(
-        'AWS 直传凭证未配置（缺少 AWS_STS_ROLE_ARN）：上传接口会在 init 时返回 10414',
-      );
-      return;
-    }
-
-    try {
-      const policy = buildAwsSessionPolicy({
+    return buildS3PostPolicy({
+      // ⚠️ host / scheme / path-style 由**唯一一份**寻址推导给出（见 resolveS3Target）
+      ...resolveS3Target({
+        region: this.cos.region,
         bucket: this.cos.bucket,
-        resourcePrefix: '__sts_probe__/',
-        suffixes: ['.probe'],
-      });
-      const client = new STSClient({ region: this.cos.region });
-      try {
-        await client.send(
-          new AssumeRoleCommand({
-            RoleArn: roleArn,
-            RoleSessionName: 'hongguo-sts-probe',
-            DurationSeconds: AWS_PROBE_DURATION_SECONDS,
-            Policy: JSON.stringify(policy),
-          }),
-        );
-      } finally {
-        client.destroy();
-      }
-      this.logger.log('STS 签发自检通过（AWS AssumeRole）');
-    } catch (e) {
-      this.logger.error(
-        '⚠️ AWS STS 签发自检**失败**：' +
-          `${e instanceof Error ? e.message : String(e)} —— ` +
-          '上传接口会在 init 时失败。常见原因：这对密钥没有 sts:AssumeRole 权限，' +
-          '或角色的信任策略没有放行它。',
-      );
-    }
+        endpoint: this.cos.endpoint,
+      }),
+      region: this.cos.region,
+      bucket: this.cos.bucket,
+      prefix: opts.prefix,
+      accessKeyId,
+      secretAccessKey,
+      expiresIn: DURATION_SECONDS,
+      // ⚠️ 上限只有这一个来源（`sts-policy.ts`），别在这里再写一份 67108864
+      maxBytes: MAX_OBJECT_BYTES,
+    });
   }
 
   /**
@@ -395,8 +343,9 @@ export class StsService implements OnModuleInit {
    * 实际谁都不匹配的策略 —— 客户端拿到凭证后每个请求都 403。
    * 那种失败在客户端侧，排查成本很高，这里提前拦下。
    *
-   * ⚠️ **两个 driver 共用这一道守卫**：AWS 侧的 ARN 也是拿 `bucket` 拼的，
-   *    空桶名的后果与 COS 侧逐字相同（一张全拒的凭证 + 客户端 403）。
+   * ⚠️ **两个 driver 共用这一道守卫**：AWS 侧的 `bucket` / `region` 同样要拼进
+   *    policy（POST policy 的 `{bucket}` 条件与 `starts-with "$key"`），空值的后果
+   *    与 COS 侧逐字相同（一张全拒的签名 + 客户端 403）。
    */
   private assertCosReady(): void {
     if (!this.cos.configured || !this.cos.bucket || !this.cos.region) {

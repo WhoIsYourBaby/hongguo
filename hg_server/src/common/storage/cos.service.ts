@@ -94,6 +94,18 @@ export class CosService implements ObjectStorage {
     return this.impl instanceof TencentCosDriver ? this.impl.appId : '';
   }
 
+  /**
+   * 自定义端点（MinIO / R2）。**只有 `aws-s3` 可能有值**，且空串 = AWS 官方端点；
+   * `tencent-cos` 恒为空串。
+   *
+   * ⚠️ 消费方是 `StsService.signAwsPost`：预签名 POST 的 host / scheme /
+   * path-style 全由它经 `resolveS3Target` 推导 —— 与 `AwsS3Driver` 的 GET
+   * 预签名**共用同一份寻址**（两份漂移的表现是「能下载、直传 404」）。
+   */
+  get endpoint(): string {
+    return this.impl instanceof AwsS3Driver ? this.impl.endpoint : '';
+  }
+
   get configured(): boolean {
     return this.impl.configured;
   }

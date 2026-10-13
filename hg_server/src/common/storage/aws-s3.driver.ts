@@ -30,6 +30,43 @@ const MAX_LIST_PAGES = 100;
 type S3Config = Extract<StorageDriverConfig, { driver: 'aws-s3' }>;
 
 /**
+ * S3 的**寻址推导** —— 官方端点走虚拟主机，自定义端点（MinIO）走 path-style。
+ *
+ * ⚠️ **必须是可导出的纯函数，且全项目只有这一份实现。**
+ * 现在有两个消费方：`AwsS3Driver.presignTarget`（GET 预签名 URL）与
+ * `StsService.signAwsPost`（浏览器直传的预签名 POST）。
+ * 两份实现的漂移**不会报错**：SigV4 不覆盖 scheme 与寻址风格，所以
+ * host 少一段、bucket 没进路径、`http` 写成 `https` 都能算出**完全合法的签名** ——
+ * 表现是「预签名 URL 能下载，直传 POST 却 404」，且两边各自看起来都正常。
+ *
+ * ⚠️ 两者不只是 host 不同：path-style 下 **bucket 在路径里**，否则 URL 会指向
+ * `<endpoint>/<key>` —— 形状合法、签名也对，但请求必然 404。
+ * scheme 也要跟随端点（MinIO 常见 `http`）。
+ */
+export function resolveS3Target(input: {
+  region: string;
+  bucket: string;
+  endpoint: string;
+}): { host: string; scheme: 'http' | 'https'; bucketInPath: boolean } {
+  if (input.endpoint) {
+    const url = new URL(input.endpoint);
+    return {
+      host: url.host,
+      scheme: url.protocol === 'http:' ? 'http' : 'https',
+      bucketInPath: true,
+    };
+  }
+
+  // ⚠️ us-east-1 的默认域名**不带地域**（S3 的历史行为）
+  const regionPart = input.region === 'us-east-1' ? '' : `.${input.region}`;
+  return {
+    host: `${input.bucket}.s3${regionPart}.amazonaws.com`,
+    scheme: 'https',
+    bucketInPath: false,
+  };
+}
+
+/**
  * 对象存储访问（**AWS S3 / 兼容 S3 的端点**）。与 `TencentCosDriver` 是
  * 同一个 `ObjectStorage` 契约下的两个实现，数据面语义**逐条等价**。
  *
@@ -113,11 +150,8 @@ export class AwsS3Driver implements ObjectStorage {
   }
 
   /**
-   * 预签名的寻址参数 —— **官方端点走虚拟主机，自定义端点（MinIO）走 path-style**。
-   *
-   * ⚠️ 两者不只是 host 不同：path-style 下 **bucket 在路径里**，否则 URL 会指向
-   * `<endpoint>/<key>` —— 形状合法、签名也对（SigV4 不覆盖 scheme 与寻址风格），
-   * 但请求必然 404。scheme 也要跟随端点（MinIO 常见 `http`）。
+   * 预签名的寻址参数。推导本身在 `resolveS3Target`（**与 `StsService.signAwsPost`
+   * 共用同一份**，见那里的说明）；这里只把 `bucketInPath` 落成实际的 `resourcePath`。
    */
   private presignTarget(key: string): {
     host: string;
@@ -125,21 +159,16 @@ export class AwsS3Driver implements ObjectStorage {
     /** 不带前导 `/`；path-style 时把 bucket 拼在最前面 */
     resourcePath: string;
   } {
-    if (this.endpoint) {
-      const url = new URL(this.endpoint);
-      return {
-        host: url.host,
-        scheme: url.protocol === 'http:' ? 'http' : 'https',
-        resourcePath: `${this.bucket}/${key}`,
-      };
-    }
+    const target = resolveS3Target({
+      region: this.region,
+      bucket: this.bucket,
+      endpoint: this.endpoint,
+    });
 
-    // ⚠️ us-east-1 的默认域名**不带地域**（S3 的历史行为）
-    const regionPart = this.region === 'us-east-1' ? '' : `.${this.region}`;
     return {
-      host: `${this.bucket}.s3${regionPart}.amazonaws.com`,
-      scheme: 'https',
-      resourcePath: key,
+      host: target.host,
+      scheme: target.scheme,
+      resourcePath: target.bucketInPath ? `${this.bucket}/${key}` : key,
     };
   }
 
