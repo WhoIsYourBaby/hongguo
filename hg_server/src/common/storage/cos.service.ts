@@ -1,17 +1,16 @@
 import { Injectable, Logger } from '@nestjs/common';
 
+import { AwsS3Driver } from './aws-s3.driver.js';
+import { resolveStorageProfile } from './storage-profile.js';
 import { TencentCosDriver, readCosConfig } from './tencent-cos.driver.js';
 
-// ② 供消费方使用 —— 导出名与原来完全一致（`CosConfig` 原本就定义在本文件，
-//    `CosObjectInfo` 亦然），所以 5 个消费方一字不改：
+import type { CosObjectInfo, ObjectStorage } from './storage.types.js';
+
+// ② 供消费方使用 —— 导出名与原来完全一致（`CosConfig` / `CosObjectInfo` /
+//    `StorageDriverConfig` 都定义在 `storage.types.ts`），所以 5 个消费方一字不改：
 //    `upload.service.ts` 的 `import { CosService, type CosObjectInfo }`、
 //    `upload.e2e-spec.ts` 的 `import { readCosConfig }`、`sts.service.ts`
 //    的 `CosConfig` 引用，等等。
-//
-//    ⚠️ P1-2 搬移后 `CosConfig` 与 `readCosConfig` 的实现都落在
-//    `tencent-cos.driver.ts`，这里只是 re-export；`CosConfig` 走
-//    `storage.types.js`（P1-1 起类型就定义在那里，零 import），
-//    `readCosConfig` 走本行上面的 import。
 export type {
   CosConfig,
   CosObjectInfo,
@@ -21,39 +20,109 @@ export type {
 export { readCosConfig } from './tencent-cos.driver.js';
 
 /**
- * COS 客户端的 **DI 令牌**（`@Global` 的 `CommonModule` 提供）。
+ * 对象存储的**唯一入口**（DI 令牌 `CosService` 保留原名，消费方不改，
+ * 见 `docs/s01-upload.md` 0.3）。
  *
- * ⚠️ P1 之后本类**没有自己的实现** —— 全部行为在 `TencentCosDriver`。
+ * ## 分派规则（决策 D1：一个部署环境固定一种云）
+ *
+ * 构造时按 `resolveStorageProfile()` 选 driver，**进程内不变**。
+ * 运行中改 `STORAGE_DRIVER` 不生效 —— 这是刻意的：读一半旧一半新会产生
+ * 「桶 A 写、桶 B 读」这种极难排查的状态（D4：改配置 + 重启才生效）。
+ *
+ * ⚠️ **`driver` 字段外泄给 `StsService` 与 `feedback-image` 做分流**：
+ * 那两处的判据是「哪个云」，不是「哪个桶」，所以必须能问出来。
+ *
+ * ⚠️ **本类没有自己的实现** —— 全部行为在 `TencentCosDriver` / `AwsS3Driver`。
  *    它保留下来有两个理由：
- *
  * 1. **5 个业务 Service 注入的是这个令牌**（`upload` / `user/play` /
  *    `user/search` / `user/content` / `user/interaction`），改名要动
  *    5 个文件 + 它们的 spec，收益为零。
- * 2. `readCosConfig()` 读 env 这件事**属于进程级绑定**，不属于 driver ——
- *    driver 只认传进来的配置对象（P2 要按 profile 造不同 driver）。
- *
- * ⚠️ 环境变量在**构造时**读一次。运行中变更不会生效，这是刻意的：
- * 读一半旧一半新会产生「桶 A 写、桶 B 读」这种极难排查的状态（D4：重启生效）。
+ * 2. 读 env 这件事**属于进程级绑定**，不属于 driver ——
+ *    driver 只认传进来的配置对象。
  */
 @Injectable()
-export class CosService extends TencentCosDriver {
-  // ⚠️ 字段名**不能**叫 `logger`：基类 `TencentCosDriver` 已有同名 `private`
-  //    字段，派生类再声明一个会报 TS2415（"separate declarations of a private
-  //    property"）。context 仍是 `CosService`，所以告警日志的格式与 P1 之前一致。
-  private readonly shellLogger = new Logger(CosService.name);
+export class CosService implements ObjectStorage {
+  private readonly logger = new Logger(CosService.name);
+  private readonly impl: ObjectStorage;
+
+  /** 由 `impl` 代理出来，供 `StsService` / `feedback-image` 分流 */
+  readonly driver: 'tencent-cos' | 'aws-s3';
 
   constructor() {
-    super(readCosConfig());
+    const profile = resolveStorageProfile();
+    this.driver = profile.driver;
 
-    if (!this.configured) {
-      // ⚠️ 不抛错。**本地开发没配桶是常态**，启动就崩会逼着所有人先配 COS 才能
-      //    跑任何一个接口。改由调用时抛 `10414`（见 `assertConfigured`），
-      //    只让真正需要对象存储的接口报错。
+    if (profile.driver === 'aws-s3') {
+      this.impl = new AwsS3Driver(
+        profile.missing.length === 0
+          ? {
+              driver: 'aws-s3',
+              region: profile.region!,
+              bucket: profile.bucket!,
+              accessKeyId: (process.env['AWS_ACCESS_KEY_ID'] ?? '').trim(),
+              secretAccessKey: (process.env['AWS_SECRET_ACCESS_KEY'] ?? '').trim(),
+              endpoint: profile.endpoint ?? '',
+            }
+          : null,
+      );
+    } else {
+      this.impl = new TencentCosDriver(readCosConfig());
+    }
+
+    if (!this.impl.configured) {
+      // ⚠️ 不抛错。**本地开发没配桶是常态**，启动就崩会逼着所有人先配好
+      //    对象存储才能跑任何一个接口。改由调用时抛 `10414`（见各 driver 的
+      //    `assertConfigured`），只让真正需要对象存储的接口报错。
       //    生产环境另有一道：`bootstrap.ts` 的 assertProductionConfig 直接拒绝启动。
-      this.shellLogger.warn(
-        'COS 未配置（COS_REGION / COS_BUCKET / COS_APP_ID / COS_SECRET_ID / COS_SECRET_KEY 需全部就位），' +
+      this.logger.warn(
+        `对象存储未配置（driver=${profile.driver}，缺失：${profile.missing.join('、') || '未知'}），` +
           '需要对象存储的接口将返回 10414',
       );
     }
+  }
+
+  get region(): string {
+    return this.impl.region;
+  }
+
+  get bucket(): string {
+    return this.impl.bucket;
+  }
+
+  /** ⚠️ 仅 `tencent-cos` 有值：它是 `qcs::` 资源的桶名后缀（见 `StsService`） */
+  get appId(): string {
+    return this.impl instanceof TencentCosDriver ? this.impl.appId : '';
+  }
+
+  get configured(): boolean {
+    return this.impl.configured;
+  }
+
+  getSignedUrl(key: string, expires?: number): string {
+    return this.impl.getSignedUrl(key, expires);
+  }
+
+  getObject(key: string, opts: { maxBytes?: number } = {}): Promise<Buffer> {
+    return this.impl.getObject(key, opts);
+  }
+
+  tryGetObject(key: string, opts: { maxBytes?: number } = {}): Promise<Buffer | null> {
+    return this.impl.tryGetObject(key, opts);
+  }
+
+  listObjects(prefix: string): Promise<CosObjectInfo[]> {
+    return this.impl.listObjects(prefix);
+  }
+
+  headObject(key: string): Promise<{ size: number } | null> {
+    return this.impl.headObject(key);
+  }
+
+  putObject(key: string, body: Buffer | string, contentType?: string): Promise<void> {
+    return this.impl.putObject(key, body, contentType);
+  }
+
+  deleteObject(key: string): Promise<void> {
+    return this.impl.deleteObject(key);
   }
 }
