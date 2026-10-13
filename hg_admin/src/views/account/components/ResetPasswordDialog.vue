@@ -82,7 +82,6 @@ async function onSubmit() {
     const field = fieldOfErrorCode(res?.code);
     if (field === "password") {
       serverError.value = res?.message || "密码强度不足";
-      formRef.value?.validateField("password");
     } else {
       message(res?.message || "重置失败", { type: "error" });
     }
@@ -98,16 +97,6 @@ async function onSubmit() {
   } finally {
     submitting.value = false;
   }
-}
-
-function passwordValidator(
-  _r: unknown,
-  value: string,
-  cb: (e?: Error) => void
-) {
-  if (serverError.value) return cb(new Error(serverError.value));
-  if (!value) return cb(new Error("请输入新密码"));
-  cb();
 }
 </script>
 
@@ -137,12 +126,18 @@ function passwordValidator(
       label-width="90px"
       @submit.prevent
     >
-      <el-form-item label="新密码" prop="password">
+      <!--
+        ⚠️ 服务端字段级错误（20306）用 `el-form-item` 的 `error` 直接渲染。
+        早期写法是「设一个 ref 再 validateField」，但规则里只有 required，
+        非空密码能通过校验 —— 错误**什么都不显示**，点了确认像没反应。
+      -->
+      <el-form-item label="新密码" prop="password" :error="serverError">
         <el-input
           v-model="form.password"
           type="password"
           show-password
           placeholder="由你指定并转告对方"
+          @input="serverError = undefined"
         />
         <div class="text-xs text-gray-500 leading-5 mt-1">
           <strong>请自行记下并转告</strong> —— 保存后系统不会再显示它。
