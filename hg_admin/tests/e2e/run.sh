@@ -77,7 +77,7 @@ echo ""
 if [ $# -gt 0 ]; then
   SUITES=("$@")
 else
-  SUITES=(audit preview password)
+  SUITES=(audit preview password users-reset)
 fi
 
 FAILED=0

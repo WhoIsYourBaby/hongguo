@@ -69,9 +69,15 @@ lib.mjs              共享脚手架：env / API / 数据库 / CDP 浏览器 / �
 audit.mjs            批 5：审核中心（角色门控、队列切 tab、审核写路径、重算）
 preview.mjs          批 6：预览播放器（服务端链路 + 浏览器里真的能播）
 password.mjs         批 6：改密（登录后仅 toast 提示、直达改密页、表单校验、真实调用）
+users-reset.mjs      批 7：C 端用户管理「重置密码」（按钮/弹窗/提交 → 结果：新密码可登录、旧密码失效）
 fixtures/make-hls.sh 用 ffmpeg 生成**真实**的 MPEG-TS 素材
 run.sh               编排：起测试专用的 vite 与无头 Chrome，跑完收拾干净
 ```
+
+> ⚠️ `users-reset.mjs` **自建一个超管夹具**（`lib.mjs` 的 `ADMIN_USER`/`ADMIN_PASS`
+> 默认值可能已过期）。用户名固定 + upsert，跑完**置为 DISABLED 并打乱密码哈希**，
+> 按上面的规则不删账号、不删审计行。要用现成账号就设 `HG_ADMIN_USER` / `HG_ADMIN_PASS`。
+> 服务端那一半（真 MySQL 的密码往返与审计脱敏）在 `hg_server/test/admin-user.e2e-spec.ts`。
 
 ## 前置条件
 

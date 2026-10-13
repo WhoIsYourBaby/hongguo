@@ -15,6 +15,7 @@ import {
 } from "@/api/admin-user";
 import type { AccountStatus } from "@/api/enums";
 import UserDetailDrawer from "./components/UserDetailDrawer.vue";
+import ResetUserPasswordDialog from "./components/ResetUserPasswordDialog.vue";
 import { USER_STATUS, dictOf, toOptions } from "./_shared/dict";
 
 /**
@@ -30,11 +31,15 @@ import { USER_STATUS, dictOf, toOptions } from "./_shared/dict";
  * 全模块**仅超管**（服务端类级 `@RequireRole(SUPER_ADMIN)`，路由 `meta.roles`
  * 同源）。ADMIN / CREATOR 既看不到菜单，直接输 URL 也会落到 403。
  *
- * ## MVP 只做「查 + 封」
+ * ## 本页开放的能力：查 + 封 + 重置密码
  *
- * 列表 / 详情 / 封禁解封 / 三个只读历史。**补偿（改金币、改会员）是阶段 2**，
- * 服务端那两条路由还不存在 —— 所以本页**不出现**任何补偿入口，
- * 也不出现新建 / 删除 / 改密 / 批量封禁（`b05` §一 / §八）。
+ * 列表 / 详情 / 封禁解封 / **重置密码** / 三个只读历史。
+ * **补偿（改金币、改会员）是阶段 2**，服务端那两条路由还不存在 ——
+ * 所以本页**不出现**任何补偿入口，也不出现新建 / 删除 / 批量封禁
+ * （`b05` §一 / §八）。
+ *
+ * ⚠️ **「重置密码」不是给 ADMIN 开的口子**：`user:manage` 仍在
+ * `PERMISSIONS_NEVER_FOR_ADMIN` 名单里，按钮与页面都只对超管可见。
  *
  * ## ⚠️ 两个静默错的点
  *
@@ -81,6 +86,28 @@ const drawerUserId = ref<number | null>(null);
 function openDetail(row: AdminUserVo) {
   drawerUserId.value = row.id;
   drawerVisible.value = true;
+}
+
+// ────────────────────────── 重置密码 ──────────────────────────
+
+const resetVisible = ref(false);
+const resetRow = ref<AdminUserVo | null>(null);
+
+function openResetPassword(row: AdminUserVo) {
+  resetRow.value = row;
+  resetVisible.value = true;
+}
+
+/**
+ * 重置密码之后：重拉列表。
+ *
+ * ⚠️ 密码本身**不在列表里**，重拉不是为了显示它 —— 而是因为
+ * `21202` / `21207` 两种情况（用户被删 / 被封）都说明**这一行已经过期**，
+ * 不刷新的话「重置密码」按钮还是可点的。所以事件名是 `refresh`
+ * 而不是 `success`：成功与「目标已变」都要刷新。
+ */
+function refreshAfterReset() {
+  fetchList();
 }
 
 // ────────────────────────── 封禁 / 解封 ──────────────────────────
@@ -148,9 +175,10 @@ async function toggleStatus(row: AdminUserVo) {
       <template #title>
         本页管理的是 <b>App 端注册用户</b>（C 端），与「创作者管理 /
         管理员管理」 管的后台账号<b>是两张表</b>。当前开放：查询、封禁 /
-        解封、只读的订单 / 解锁 /
+        解封、<b>重置密码</b>、只读的订单 / 解锁 /
         金币流水。<b>补偿（调整金币与会员）尚未开放</b>。
-        封禁<b>不会清理任何数据</b>，订单与金币全部保留。
+        封禁<b>不会清理任何数据</b>，订单与金币全部保留；
+        重置密码<b>不会</b>让该用户已登录的会话失效（旧 token 到期前仍可用）。
       </template>
     </el-alert>
 
@@ -263,11 +291,34 @@ async function toggleStatus(row: AdminUserVo) {
         </template>
       </el-table-column>
 
-      <el-table-column label="操作" width="150" fixed="right">
+      <el-table-column label="操作" width="230" fixed="right">
         <template #default="{ row }">
           <el-button link type="primary" @click="openDetail(row)">
             详情
           </el-button>
+          <!--
+            ⚠️ 已封禁的用户不允许重置密码（服务端返回 21207）——
+               封禁状态下改了密码也登不进来（守卫先拦 status），
+               操作者却会以为「已经帮用户处理好了」。
+               前端提前置灰，省一次注定失败的往返，也让规则可见（同 b02 对 20305）。
+          -->
+          <el-tooltip
+            :disabled="row.status === 'ACTIVE'"
+            content="该用户已被封禁，请先解封再重置密码"
+            placement="top"
+          >
+            <span>
+              <el-button
+                v-perms="CAP.userManage.perms"
+                link
+                type="primary"
+                :disabled="row.status !== 'ACTIVE'"
+                @click="openResetPassword(row)"
+              >
+                重置密码
+              </el-button>
+            </span>
+          </el-tooltip>
           <!-- 整个页面已是超管专属，这里是双保险：权限串变了按钮会自己消失 -->
           <el-button
             v-perms="CAP.userManage.perms"
@@ -297,5 +348,11 @@ async function toggleStatus(row: AdminUserVo) {
     />
 
     <UserDetailDrawer v-model:visible="drawerVisible" :user-id="drawerUserId" />
+
+    <ResetUserPasswordDialog
+      v-model:visible="resetVisible"
+      :row="resetRow"
+      @refresh="refreshAfterReset"
+    />
   </div>
 </template>
