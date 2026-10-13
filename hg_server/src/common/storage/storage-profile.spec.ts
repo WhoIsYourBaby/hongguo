@@ -1,0 +1,149 @@
+import { afterEach, describe, expect, it } from 'vitest';
+
+import {
+  fingerprintOf,
+  isStorageDriver,
+  resolveStorageProfile,
+} from './storage-profile.js';
+
+/** 被测的环境变量全集，每个用例前后都要清干净（避免相互污染） */
+const MANAGED = [
+  'STORAGE_DRIVER',
+  'COS_REGION',
+  'COS_BUCKET',
+  'COS_APP_ID',
+  'COS_SECRET_ID',
+  'COS_SECRET_KEY',
+  'AWS_REGION',
+  'AWS_S3_BUCKET',
+  'AWS_S3_ENDPOINT',
+  'AWS_ACCESS_KEY_ID',
+  'AWS_SECRET_ACCESS_KEY',
+] as const;
+
+const FULL_COS: Record<string, string> = {
+  COS_REGION: 'ap-guangzhou',
+  COS_BUCKET: 'hongguo-1300000000',
+  COS_APP_ID: '1300000000',
+  COS_SECRET_ID: 'AKID-abcdefgh1234',
+  COS_SECRET_KEY: 'super-secret-key-value',
+};
+
+const FULL_AWS: Record<string, string> = {
+  AWS_REGION: 'ap-northeast-1',
+  AWS_S3_BUCKET: 'hongguo-media',
+  AWS_ACCESS_KEY_ID: 'AKIAEXAMPLE1234',
+  AWS_SECRET_ACCESS_KEY: 'aws-secret-value',
+};
+
+function envOf(over: Record<string, string> = {}): NodeJS.ProcessEnv {
+  return { ...over };
+}
+
+afterEach(() => {
+  for (const k of MANAGED) delete process.env[k];
+});
+
+describe('storage-profile · driver 解析', () => {
+  it('未设 STORAGE_DRIVER → 默认 tencent-cos（现有部署行为不变）', () => {
+    const p = resolveStorageProfile(envOf(FULL_COS));
+    expect(p.driver).toBe('tencent-cos');
+    expect(p.missing).toEqual([]);
+  });
+
+  it('未设 STORAGE_DRIVER 且 COS 也没配 → tencent-cos + 列出缺失项', () => {
+    const p = resolveStorageProfile(envOf());
+    expect(p.driver).toBe('tencent-cos');
+    expect(p.missing).toEqual([
+      'COS_REGION 未配置',
+      'COS_BUCKET 未配置',
+      'COS_APP_ID 未配置',
+      'COS_SECRET_ID 未配置',
+      'COS_SECRET_KEY 未配置',
+    ]);
+  });
+
+  it('STORAGE_DRIVER=aws-s3 → aws-s3，且只校验 AWS_* 一组', () => {
+    const p = resolveStorageProfile(envOf({ STORAGE_DRIVER: 'aws-s3', ...FULL_AWS }));
+    expect(p.driver).toBe('aws-s3');
+    expect(p.missing).toEqual([]);
+    expect(p.region).toBe('ap-northeast-1');
+    expect(p.bucket).toBe('hongguo-media');
+    expect(p.appId).toBeNull();
+    expect(p.credentialIdEnv).toBe('AWS_ACCESS_KEY_ID');
+    expect(p.credentialKeyEnv).toBe('AWS_SECRET_ACCESS_KEY');
+  });
+
+  it('⚠️ STORAGE_DRIVER 非法 → 回落默认 driver，且**只**报这一条（不连带刷 COS 的缺失）', () => {
+    const p = resolveStorageProfile(envOf({ STORAGE_DRIVER: 'aliyun-oss', ...FULL_COS }));
+    expect(p.driver).toBe('tencent-cos');
+    expect(p.missing).toHaveLength(1);
+    expect(p.missing[0]).toContain('STORAGE_DRIVER="aliyun-oss"');
+    expect(p.bucket).toBeNull();
+    expect(p.region).toBeNull();
+  });
+
+  it('两侧空白一律 trim 后再判（与 CosService 同口径）', () => {
+    const p = resolveStorageProfile(
+      envOf({ ...FULL_COS, STORAGE_DRIVER: '  ', COS_BUCKET: ' hongguo-x ' }),
+    );
+    expect(p.driver).toBe('tencent-cos');
+    expect(p.bucket).toBe('hongguo-x');
+  });
+
+  it('⚠️ `COS_BUCKET=" "` 视为未配置（不许出现「页面说就绪、服务说未配」）', () => {
+    const p = resolveStorageProfile(envOf({ ...FULL_COS, COS_BUCKET: '   ' }));
+    expect(p.bucket).toBeNull();
+    expect(p.missing).toContain('COS_BUCKET 未配置');
+    expect(p.missing.some((m) => m.startsWith('COS_REGION'))).toBe(false);
+  });
+
+  it('aws-s3 的 AWS_S3_ENDPOINT 可选：不配是 null，配了就原样带出', () => {
+    expect(resolveStorageProfile(envOf({ STORAGE_DRIVER: 'aws-s3', ...FULL_AWS })).endpoint).toBeNull();
+    expect(
+      resolveStorageProfile(
+        envOf({ STORAGE_DRIVER: 'aws-s3', ...FULL_AWS, AWS_S3_ENDPOINT: 'https://minio.local' }),
+      ).endpoint,
+    ).toBe('https://minio.local');
+  });
+});
+
+describe('storage-profile · 凭据只暴露指纹', () => {
+  it('指纹取自 **ID** 的末 4 位，密钥只回布尔', () => {
+    const p = resolveStorageProfile(envOf(FULL_COS));
+    expect(p.credentialIdFingerprint).toBe('…1234');
+    expect(p.secretConfigured).toBe(true);
+  });
+
+  it('⚠️ 返回结构里**不含任何密钥值**（序列化后逐字断言）', () => {
+    const p = resolveStorageProfile(envOf(FULL_COS));
+    const serialized = JSON.stringify(p);
+    expect(serialized).not.toContain(FULL_COS['COS_SECRET_KEY']);
+    expect(serialized).not.toContain('super-secret');
+    // ID 也只能出现末 4 位
+    expect(serialized).not.toContain('AKID-abcdefgh');
+  });
+
+  it('密钥缺失时 secretConfigured=false，但指纹照常给（便于核对配的是哪把钥匙）', () => {
+    const rest = { ...FULL_COS };
+    delete rest['COS_SECRET_KEY'];
+    const p = resolveStorageProfile(envOf(rest));
+    expect(p.secretConfigured).toBe(false);
+    expect(p.credentialIdFingerprint).toBe('…1234');
+    expect(p.missing).toContain('COS_SECRET_KEY 未配置');
+  });
+
+  it('fingerprintOf：空 → null；≤4 位原样；>4 位取末 4', () => {
+    expect(fingerprintOf('')).toBeNull();
+    expect(fingerprintOf('   ')).toBeNull();
+    expect(fingerprintOf('abc')).toBe('abc');
+    expect(fingerprintOf('abcdefgh')).toBe('…efgh');
+  });
+
+  it('isStorageDriver 只认登记过的两个值', () => {
+    expect(isStorageDriver('tencent-cos')).toBe(true);
+    expect(isStorageDriver('aws-s3')).toBe(true);
+    expect(isStorageDriver('aws')).toBe(false);
+    expect(isStorageDriver('')).toBe(false);
+  });
+});
