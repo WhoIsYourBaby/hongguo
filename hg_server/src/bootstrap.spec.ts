@@ -113,3 +113,46 @@ describe('assertProductionConfig', () => {
     });
   });
 });
+
+describe('assertProductionConfig · 按 driver 断言（2026-10-13）', () => {
+  it('driver 未设 → 仍要求 COS_* 五项（现有部署行为不变）', () => {
+    const env = { ...FULL, COS_BUCKET: '' };
+    expect(() => assertProductionConfig(env)).toThrow(/COS_BUCKET/);
+  });
+
+  it('driver=aws-s3 → 要求 AWS_* 四项，**不**要求 COS_*', () => {
+    const env: NodeJS.ProcessEnv = {
+      NODE_ENV: 'production',
+      PUBLIC_BASE_URL: 'https://api.example.com',
+      STORAGE_DRIVER: 'aws-s3',
+      AWS_REGION: 'ap-northeast-1',
+      AWS_S3_BUCKET: 'hongguo-media',
+      AWS_ACCESS_KEY_ID: 'AKIA',
+      AWS_SECRET_ACCESS_KEY: 'secret',
+    };
+    expect(() => assertProductionConfig(env)).not.toThrow();
+  });
+
+  it('driver=aws-s3 但缺 AWS_S3_BUCKET → 报 AWS_S3_BUCKET（不是 COS_BUCKET）', () => {
+    const env: NodeJS.ProcessEnv = {
+      NODE_ENV: 'production',
+      PUBLIC_BASE_URL: 'https://api.example.com',
+      STORAGE_DRIVER: 'aws-s3',
+      AWS_REGION: 'ap-northeast-1',
+      AWS_ACCESS_KEY_ID: 'AKIA',
+      AWS_SECRET_ACCESS_KEY: 'secret',
+    };
+    expect(() => assertProductionConfig(env)).toThrow(/AWS_S3_BUCKET/);
+  });
+
+  it('⚠️ STORAGE_DRIVER 写了非法值 → 生产拒绝启动（不许静默按默认起）', () => {
+    const env = { ...FULL, STORAGE_DRIVER: 'aliyun-oss' };
+    expect(() => assertProductionConfig(env)).toThrow(/STORAGE_DRIVER/);
+  });
+
+  it('非生产环境一律不拦', () => {
+    expect(() =>
+      assertProductionConfig({ NODE_ENV: 'development', STORAGE_DRIVER: 'aliyun-oss' }),
+    ).not.toThrow();
+  });
+});

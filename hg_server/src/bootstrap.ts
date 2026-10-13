@@ -2,6 +2,12 @@ import type { INestApplication } from '@nestjs/common';
 
 import { GLOBAL_PREFIX } from './common/auth/request-end.js';
 import { isProduction, readAppEnv } from './common/env.js';
+import {
+  DEFAULT_STORAGE_DRIVER,
+  isStorageDriver,
+  STORAGE_DRIVERS,
+  type StorageDriver,
+} from './common/storage/storage-profile.js';
 
 /**
  * ⚠️ 全局补丁：让 `BigInt` 能被 `JSON.stringify`。
@@ -115,16 +121,52 @@ export function assertProductionConfig(
 ): void {
   if (!isProduction(readAppEnv(env))) return;
 
+  /**
+   * ⚠️ **`STORAGE_DRIVER` 取值非法比「缺变量」更危险，生产环境必须拒绝启动。**
+   *
+   * `resolveStorageProfile` 在取值非法时会按默认 `tencent-cos` 展示（否则页面
+   * 什么都显示不出来），若启动断言也静默跟随，运维以为配的是 AWS ——
+   * 于是上传写进 COS、页面显示 AWS，且全程没有任何报错。
+   *
+   * 判空口径与 `storage-profile.ts` / `CosService` 同源（一律 `trim()`）。
+   */
+  const declared = (env['STORAGE_DRIVER'] ?? '').trim();
+  if (declared !== '' && !isStorageDriver(declared)) {
+    throw new Error(
+      `生产环境 STORAGE_DRIVER 取值非法：${declared}` +
+        `（只能是 ${STORAGE_DRIVERS.join(' / ')}）`,
+    );
+  }
+
+  /**
+   * 未设时按默认 driver 断言 —— 不写 `STORAGE_DRIVER` 的现有部署，
+   * 必填清单必须与从前**逐项一致**（仍是 COS 五项 + `PUBLIC_BASE_URL`）。
+   */
+  const driver: StorageDriver =
+    declared === '' ? DEFAULT_STORAGE_DRIVER : declared;
+
+  const storageRequired: Array<[string, string]> =
+    driver === 'aws-s3'
+      ? [
+          ['AWS_REGION', 'S3 地域。缺失时 SDK 无法构造桶域名'],
+          ['AWS_S3_BUCKET', 'S3 存储桶。缺失时上传模块全部接口返回 10414'],
+          ['AWS_ACCESS_KEY_ID', '服务端 S3 密钥 ID。缺失时读不了 m3u8、列不了对象'],
+          ['AWS_SECRET_ACCESS_KEY', '服务端 S3 密钥。缺失时读不了 m3u8、列不了对象'],
+        ]
+      : [
+          // ⚠️ 这里**没有"缺失就退化成本地存储"这一项**。
+          //    本地降级模式本期不做（见 docs/s01-upload.md 6.10），
+          //    所以 COS 配不齐时不是"少个功能"，而是上传模块整个不可用
+          //    （接口一律返回 10414）。生产环境宁可起不来。
+          ['COS_BUCKET', '对象存储桶。缺失时上传模块全部接口返回 10414'],
+          ['COS_REGION', 'COS 地域。缺失时 SDK 无法构造桶域名'],
+          ['COS_APP_ID', 'COS APPID。缺失时拼不出 STS 的 Resource 前缀'],
+          ['COS_SECRET_ID', '服务端 COS 密钥。缺失时读不了 m3u8、列不了对象'],
+          ['COS_SECRET_KEY', '服务端 COS 密钥。缺失时读不了 m3u8、列不了对象'],
+        ];
+
   const required: Array<[string, string]> = [
-    // ⚠️ 这里**没有"缺失就退化成本地存储"这一项**。
-    //    本地降级模式本期不做（见 docs/s01-upload.md 6.10），
-    //    所以 COS 配不齐时不是"少个功能"，而是上传模块整个不可用
-    //    （接口一律返回 10414）。生产环境宁可起不来。
-    ['COS_BUCKET', '对象存储桶。缺失时上传模块全部接口返回 10414'],
-    ['COS_REGION', 'COS 地域。缺失时 SDK 无法构造桶域名'],
-    ['COS_APP_ID', 'COS APPID。缺失时拼不出 STS 的 Resource 前缀'],
-    ['COS_SECRET_ID', '服务端 COS 密钥。缺失时读不了 m3u8、列不了对象'],
-    ['COS_SECRET_KEY', '服务端 COS 密钥。缺失时读不了 m3u8、列不了对象'],
+    ...storageRequired,
     // ⚠️ **`STS_SECRET_ID` / `STS_SECRET_KEY` 不在这里** —— 它们缺省时
     //    回退到 `COS_SECRET_ID` / `COS_SECRET_KEY`（见 `sts.service.ts`
     //    的 `readStsConfig`）。列成必填会让「只想用一把密钥」的部署
@@ -132,6 +174,11 @@ export function assertProductionConfig(
     //
     //    回退不放大权限：签发用的密钥只决定「这次签发能不能成功」，
     //    临时凭证的能力**完全由 policy 决定**（`PutObject` + 三条 condition）。
+    // ⚠️ **AWS 侧 `AWS_STS_ROLE_ARN` 同样不在必填清单里** —— 它只决定
+    //    「浏览器直传凭证能不能签发」，不配时 `StsService` 在 `init` 显式
+    //    抛 10414、绝不静默降级；替代路径是 P4 的预签名 POST（P4-3A，
+    //    本期按 D6/D7 决策不执行，IAM Role 是部署侧前置条件）。
+    //    列成必填会让「先只配服务端读写、直传的 Role 后补」的部署起不来。
     // ⚠️ **`CDN_BASE` / `CDN_AUTH_KEY` 不在必填清单里** —— CDN 是**可选的**。
     //    桶是私有读写，切片地址必须带签名，但签名有两种实现
     //    （见 `common/play/slice-url.ts`）：
