@@ -122,10 +122,9 @@ class _LoginViewState extends State<LoginView> {
                 ),
               ),
               // 稿子把服务端 message 渲染在密码字段内（`#formError`，12px `--text` + 酒红点）。
-              if (state.errorMessage.value != null) ...[
-                const SizedBox(height: YemeiSpacing.snug),
-                _ServerError(state.errorMessage.value!),
-              ],
+              // ⚠️ **必须恒为 1 个 child**（不可见时 `SizedBox.shrink()`），不要改回
+              // `if (...) ...[]` 的条件展开 —— 见 `_ServerErrorSlot` 的类注释。
+              _ServerErrorSlot(message: state.errorMessage.value),
               const SizedBox(height: YemeiSpacing.lg),
               _PrimaryButton(
                 label: '登录',
@@ -274,6 +273,44 @@ class _FieldLabel extends StatelessWidget {
     return Text(
       text,
       style: const TextStyle(color: YemeiColors.muted, fontSize: 13),
+    );
+  }
+}
+
+/// 服务端 message 位的**占位壳**：有文案时渲染 `_ServerError`，没有时也占一个零高 child。
+///
+/// ## 为什么不能直接写 `if (...) ...[SizedBox, _ServerError]`
+/// `ListView` 的 children **没有 key 时按 index 复用 Element**（`Widget.canUpdate` 只比
+/// `runtimeType` + `key`）。条件展开成 0/2 个 child 会让后面每个 child 的 index 整体平移，
+/// 于是「先逛逛」那颗 `OutlinedButton`（`styleFrom` 里**没有** textStyle → 落到 M3 默认
+/// `Theme.of(context).textTheme.labelLarge`，`inherit: false`）会被**就地更新**成
+/// 「还没有账号？注册新账号」那颗（`textStyle: TextStyle(fontSize: 14)`，`inherit: true`）。
+/// 同一个 Element 里 `Material` 的 `AnimatedDefaultTextStyle` 随即在这两个 TextStyle 之间
+/// 插值，debug 下直接断言失败（线上表现为登录页红屏 / 日志刷屏）：
+///
+/// ```
+/// Failed to interpolate TextStyles with different inherit values.
+/// The relevant error-causing widget was:
+///   OutlinedButton ...login_view.dart:138:15
+/// ```
+///
+/// 保持 child 数恒定 → 没有 index 平移 → 没有跨按钮复用，问题从根上消失。
+/// 布局与「没有这一块」逐像素一致：不可见时 `SizedBox.shrink()` 高度为 0、不带间距，
+/// 可见时间距仍是原来的 `snug`（12）。
+/// 回归用例：`test/modules/auth/login_view_test.dart`。
+class _ServerErrorSlot extends StatelessWidget {
+  const _ServerErrorSlot({required this.message});
+
+  /// `null` = 没有服务端文案（此时只占位，不渲染任何可见内容）。
+  final String? message;
+
+  @override
+  Widget build(BuildContext context) {
+    final String? text = message;
+    if (text == null) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: YemeiSpacing.snug),
+      child: _ServerError(text),
     );
   }
 }
