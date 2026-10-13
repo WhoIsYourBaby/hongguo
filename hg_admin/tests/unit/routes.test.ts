@@ -1,4 +1,4 @@
-import { readdirSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -65,6 +65,31 @@ function collectLeaves(
 }
 
 const leaves = collectLeaves(localAsyncRoutes as RouteRecordRaw[]);
+
+/** `src/` 与 `src/views` 的绝对路径（下面几条断言都要扫盘） */
+const SRC_DIR = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "../../src"
+);
+const VIEWS_DIR = path.join(SRC_DIR, "views");
+
+/** 扫盘收集 `src/views` 下的页面（键是去掉 `.vue` / `.tsx` 扩展名的相对路径） */
+function listViewPages(): Set<string> {
+  const pages = new Set<string>();
+  const walk = (dir: string, prefix = "") => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (entry.name.startsWith(".")) continue;
+      const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) walk(path.join(dir, entry.name), rel);
+      else if (/\.(vue|tsx)$/.test(entry.name))
+        pages.add(rel.replace(/\.(vue|tsx)$/, ""));
+    }
+  };
+  walk(VIEWS_DIR);
+  return pages;
+}
+
+const viewPages = listViewPages();
 
 describe("路由表：roles 必须写在每个叶子路由上", () => {
   it("顶层恰好是七个业务模块（演示模块已归档，不得回到这张表）", () => {
@@ -159,15 +184,15 @@ describe("路由表：roles 必须写在每个叶子路由上", () => {
     //    SUPER_ADMIN（+ CREATOR 的「只看自己」），ADMIN 会拿到 20102
     expect(byPath("/income")?.own).toEqual(["SUPER_ADMIN", "CREATOR"]);
     expect(byPath("/trade/stats")?.own).toEqual(["SUPER_ADMIN"]);
-    // b08：配置与日志是审计 / 平台级参数（仅超管），看板三角色共用
-    // （范围由服务端 `scope` 收敛，前端不参与判定）
+    // b08：配置与日志是审计 / 平台级参数（仅超管）
     expect(byPath("/system/config")?.own).toEqual(["SUPER_ADMIN"]);
     expect(byPath("/system/logs")?.own).toEqual(["SUPER_ADMIN"]);
-    expect(byPath("/system/dashboard")?.own).toEqual([
-      "SUPER_ADMIN",
-      "ADMIN",
-      "CREATOR"
-    ]);
+
+    // ⚠️ 2026-10-13：**看板不再是 `/system` 的子路由** —— `/system/dashboard`
+    //    被删除，内容改为首页（`/welcome` → `views/system/dashboard/index.vue`，
+    //    见 `src/router/modules/home.ts`）。这条断言防止它以任何路径回来：
+    //    回来就等于有两个看板入口，且 `/system` 的父级 roles 又会变回三者并集。
+    expect(leaves.filter(l => l.path.includes("dashboard"))).toEqual([]);
   });
 
   it("⚠️ 有 `redirect` 的父级：重定向目标必须存在", () => {
@@ -199,29 +224,13 @@ describe("路由表：roles 必须写在每个叶子路由上", () => {
      * ⚠️ 这里**不用 `import.meta.glob`**（本仓既有测试都没用过它，
      * 类型与解析行为依赖 vite 版本）；直接扫盘即可，反正断言的是路径字符串。
      */
-    const viewsDir = path.resolve(
-      path.dirname(fileURLToPath(import.meta.url)),
-      "../../src/views"
-    );
-
-    const pages = new Set<string>();
-    const walk = (dir: string, prefix = "") => {
-      for (const entry of readdirSync(dir, { withFileTypes: true })) {
-        if (entry.name.startsWith(".")) continue;
-        const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
-        if (entry.isDirectory()) walk(path.join(dir, entry.name), rel);
-        else if (/\.(vue|tsx)$/.test(entry.name))
-          pages.add(rel.replace(/\.(vue|tsx)$/, ""));
-      }
-    };
-    walk(viewsDir);
-    expect(pages.size).toBeGreaterThan(20); // 防空转：扫不到文件说明目录算错了
+    expect(viewPages.size).toBeGreaterThan(20); // 防空转：扫不到文件说明目录算错了
 
     const withComponent = leaves.filter(l => l.component !== null);
     expect(withComponent.length).toBeGreaterThan(0);
 
     const broken = withComponent
-      .filter(l => !pages.has(l.component as string))
+      .filter(l => !viewPages.has(l.component as string))
       .map(l => `${l.path} → ${l.component}`);
 
     expect(broken).toEqual([]);
@@ -252,5 +261,49 @@ describe("演示模块归档（src/router/demo/）", () => {
         .filter(f => f.endsWith(".ts"))
         .sort()
     ).toEqual(["error.ts", "home.ts", "remaining.ts"]);
+  });
+});
+
+describe("静态路由（src/router/modules/*.ts）的页面路径", () => {
+  /**
+   * ⚠️ 上面那条「component 指向真实存在的页面文件」只管**动态路由**
+   * （`localAsyncRoutes` 里是字符串 → 由 `addAsyncRoutes` 模糊匹配）。
+   *
+   * 静态路由（home / error / remaining）用的是 `() => import("@/views/...")`
+   * —— 路径写错**同样白屏且不报错**（typecheck 也过），而这条链路
+   * 从来没被断言过。
+   *
+   * 2026-10-13 首页换页（`views/welcome/index.vue` 删除 → 指向
+   * `views/system/dashboard/index.vue`）正属于这一类改动，所以补上。
+   */
+  it("每个 `@/views/...` 懒加载路径都指向真实存在的页面文件", () => {
+    const modulesDir = path.join(SRC_DIR, "router/modules");
+    const files = readdirSync(modulesDir).filter(f => f.endsWith(".ts"));
+    expect(files.length).toBeGreaterThan(0); // 防空转
+
+    const broken: string[] = [];
+    for (const file of files) {
+      const src = readFileSync(path.join(modulesDir, file), "utf8");
+      for (const m of src.matchAll(/import\(\s*"@\/views\/([^"]+)"\s*\)/g)) {
+        const page = m[1].replace(/\.(vue|tsx)$/, "");
+        if (!viewPages.has(page))
+          broken.push(`src/router/modules/${file} → @/views/${m[1]}`);
+      }
+    }
+
+    expect(broken).toEqual([]);
+  });
+
+  it("首页 `/welcome` 渲染的是 B08 数据看板（不再是模板假首页）", () => {
+    // 文件存在性由上面那条兜底；这条钉的是**意图** —— 防止哪天又把首页
+    // 换回一个假数据页（`views/welcome/` 已于 2026-10-13 删除）。
+    const homeSrc = readFileSync(
+      path.join(SRC_DIR, "router/modules/home.ts"),
+      "utf8"
+    );
+    expect(homeSrc).toContain('path: "/welcome"');
+    expect(homeSrc).toMatch(
+      /component:\s*\(\)\s*=>\s*import\("@\/views\/system\/dashboard\/index\.vue"\)/
+    );
   });
 });

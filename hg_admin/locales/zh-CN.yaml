@@ -95,8 +95,9 @@ menus:
   pureInteractionWords: 屏蔽词库
   # ── b09 创作者收入（SUPER_ADMIN / ADMIN / CREATOR **三角色都可见**）──
   pureIncome: 创作者收入
-  # ── b08 系统与看板（看板三角色可见；配置与日志仅超管）──
-  pureSystem: 系统与看板
+  # ── b08 系统（配置与日志仅超管；数据看板已改为首页，见 pureHome）──
+  pureSystem: 系统
+  # 看板本身不再是菜单项（`/system/dashboard` 已删除，内容就是首页 `/welcome`）
   pureDashboard: 数据看板
   pureSystemConfig: 系统配置
   pureSystemLogs: 操作日志（审计）

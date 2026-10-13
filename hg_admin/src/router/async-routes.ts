@@ -504,30 +504,32 @@ const incomeRouter = {
 };
 
 /**
- * 系统与看板（`b08-system`）—— 平台配置、操作日志、数据看板。
+ * 系统（`b08-system`）—— 平台配置、操作日志。
  *
- * ⚠️ **受众按叶子分档，父级只是并集**（`roles` 必须写在每个叶子上 ——
- * 父级 meta 拍平后会丢，`tests/unit/routes.test.ts` 全表扫描守着这条）：
+ * ⚠️ **数据看板已从本分组移走**（2026-10-13）：`/system/dashboard` 路由被
+ * **删除**，看板内容改为**首页** —— `/welcome` 直接渲染
+ * `views/system/dashboard/index.vue`（见 `src/router/modules/home.ts`）。
+ * 理由：首页原本是模板自带的假数据演示页，而看板本来就要求三个角色都看得到
+ * （范围由服务端按角色收敛），再让人先点一次「系统与看板」没有意义。
+ *
+ * ⚠️ 于是本分组**两个叶子都仅超管**（`system:manage`），父级 `roles` 也收窄
+ * 成超管 —— `roles` 必须写在每个叶子上（父级 meta 拍平后会丢，
+ * `tests/unit/routes.test.ts` 全表扫描守着这条）：
  *
  * | 叶子 | 角色 | 服务端判据 |
  * |---|---|---|
  * | `/system/config` | 仅超管 | `system:manage`（改配置立即全站生效） |
  * | `/system/logs` | 仅超管 | `system:manage`（审计凭证） |
- * | `/system/dashboard` | 三角色 | 看板范围由服务端按角色收敛（`scope`） |
  *
- * ⚠️ 所以父级 `roles` 是**三者的并集**：创作者进来只会看到「数据看板」
- * 一个子项（`hasOneShowingChild` 会把父级折叠掉），这是**有意的**
- * —— 创作者自己的播放 / 收藏数据在同一个看板上。
- *
- * ⚠️ `redirect` 必须写，且目标（`/system/dashboard`）必须存在：
+ * ⚠️ `redirect` 必须写，且目标（`/system/config`）必须存在：
  * `addAsyncRoutes` 会把没写 redirect 的父级指向 `children[0]`，
  * 而那一步发生在**角色过滤之前**（是角色盲的）。
  */
-const SYSTEM_ROLES = ["SUPER_ADMIN", "ADMIN", "CREATOR"];
+const SYSTEM_ROLES = ["SUPER_ADMIN"];
 
 const systemRouter = {
   path: "/system",
-  redirect: "/system/dashboard",
+  redirect: "/system/config",
   meta: {
     icon: "ri:settings-3-line",
     title: "menus.pureSystem",
@@ -535,16 +537,6 @@ const systemRouter = {
     roles: SYSTEM_ROLES
   },
   children: [
-    {
-      path: "/system/dashboard",
-      component: "system/dashboard/index",
-      name: "SystemDashboard",
-      meta: {
-        icon: "ri:dashboard-3-line",
-        title: "menus.pureDashboard",
-        roles: ["SUPER_ADMIN", "ADMIN", "CREATOR"]
-      }
-    },
     {
       path: "/system/config",
       component: "system/config/index",

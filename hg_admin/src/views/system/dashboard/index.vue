@@ -28,7 +28,11 @@ import {
 import TrendChart from "../_shared/TrendChart.vue";
 
 /**
- * 数据看板（`/system/dashboard`）—— 三角色共用，**范围由服务端收敛**。
+ * 数据看板 —— 三角色共用，**范围由服务端收敛**。
+ *
+ * ⚠️ **页面挂在首页 `/welcome`**（`src/router/modules/home.ts`）：原来的
+ * `/system/dashboard` 路由已于 2026-10-13 删除，看板内容直接做成首页。
+ * 源码留在 `views/system/` 是为了复用 `_shared/` 的字典与趋势图组件。
  *
  * ## ⚠️ `null` 是「这个角色看不到」，不是 0
  *

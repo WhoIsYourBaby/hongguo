@@ -90,8 +90,9 @@ menus:
   pureInteractionWords: Blocked Words
   # b09 creator income (visible to SUPER_ADMIN / ADMIN / CREATOR)
   pureIncome: Creator Income
-  # b08 system & dashboard (dashboard: all roles; config/logs: super admin only)
-  pureSystem: System & Dashboard
+  # b08 system (config/logs: super admin only; the dashboard is now the home page)
+  pureSystem: System
+  # the dashboard is no longer a menu entry (its content is the home page /welcome)
   pureDashboard: Dashboard
   pureSystemConfig: System Config
   pureSystemLogs: Operation Log
