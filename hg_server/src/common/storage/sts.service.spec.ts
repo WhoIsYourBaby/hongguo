@@ -476,3 +476,273 @@ describe('StsService.signUpload', () => {
     });
   });
 });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 以下为 **P2-3 追加的 AWS 分支用例**。上面既有用例（COS 的 policy 形状 / 条件 /
+// 白名单 / 密钥来源 / 就绪守卫）**一行未改**。
+// ─────────────────────────────────────────────────────────────────────────────
+
+const { Logger } = await import('@nestjs/common');
+
+const awsSts = vi.hoisted(() => ({
+  send: vi.fn(),
+  destroy: vi.fn(),
+  instances: 0,
+  lastClientConfig: undefined as unknown,
+  lastCommand: undefined as unknown,
+}));
+
+vi.mock('@aws-sdk/client-sts', () => ({
+  STSClient: class {
+    constructor(config: unknown) {
+      awsSts.instances += 1;
+      awsSts.lastClientConfig = config;
+    }
+    send(command: unknown): unknown {
+      awsSts.lastCommand = command;
+      return awsSts.send(command);
+    }
+    destroy(): void {
+      awsSts.destroy();
+    }
+  },
+  AssumeRoleCommand: class {
+    constructor(readonly input: Record<string, unknown>) {}
+  },
+  GetCallerIdentityCommand: class {
+    constructor(readonly input: Record<string, unknown>) {}
+  },
+}));
+
+/** `AssumeRole` 的正常返回（`Expiration` 是 `Date`，SDK 的类型如此） */
+const AWS_OK_CREDENTIAL = {
+  Credentials: {
+    AccessKeyId: 'ASIA-TMP-ID',
+    SecretAccessKey: 'aws-tmp-key',
+    SessionToken: 'aws-session-token',
+    Expiration: new Date('2026-10-13T12:00:00Z'),
+  },
+};
+/** 上面那个 `Date` 的 **Unix 秒** —— 与毫秒值不同，用来钉住「不是毫秒」 */
+const AWS_EXPIRED_SECONDS = 1791892800;
+
+const AWS_ROLE_ARN = 'arn:aws:iam::123456789012:role/hongguo-upload';
+
+interface AssumeRoleInput {
+  RoleArn: string;
+  RoleSessionName: string;
+  DurationSeconds: number;
+  Policy: string;
+}
+
+/** 抓到的最后一次 `AssumeRoleCommand` 入参 */
+function assumeRoleInput(): AssumeRoleInput {
+  return (awsSts.lastCommand as { input: AssumeRoleInput }).input;
+}
+
+describe('StsService.signUpload —— AWS 分支（driver=aws-s3）', () => {
+  beforeEach(() => {
+    awsSts.send.mockReset();
+    awsSts.destroy.mockReset();
+    awsSts.instances = 0;
+    awsSts.lastClientConfig = undefined;
+    awsSts.lastCommand = undefined;
+    awsSts.send.mockResolvedValue(AWS_OK_CREDENTIAL);
+    process.env['AWS_STS_ROLE_ARN'] = AWS_ROLE_ARN;
+  });
+
+  afterEach(() => {
+    delete process.env['AWS_STS_ROLE_ARN'];
+  });
+
+  it('⚠️ driver=aws-s3 → 走 AssumeRole，**根本不碰 qcloud SDK**', async () => {
+    const svc = new StsService(fakeCos({ driver: 'aws-s3' }));
+    await svc.signUpload({ prefix: 'hls/12/88/', suffixes: HLS_SUFFIXES });
+
+    expect(awsSts.send).toHaveBeenCalledTimes(1);
+    expect(getCredential).not.toHaveBeenCalled();
+    // 客户端按 CosService 的 region 建（Region 是签名的一部分）
+    expect(awsSts.lastClientConfig).toEqual({ region: 'ap-guangzhou' });
+  });
+
+  it('driver=tencent-cos（显式）→ 仍走 qcloud SDK，不碰 AWS', async () => {
+    const svc = new StsService(fakeCos({ driver: 'tencent-cos' }));
+    await svc.signUpload({ prefix: 'hls/12/88/', suffixes: HLS_SUFFIXES });
+
+    expect(getCredential).toHaveBeenCalledTimes(1);
+    expect(awsSts.send).not.toHaveBeenCalled();
+  });
+
+  it('AssumeRole 的入参：RoleArn / RoleSessionName / 1800 秒', async () => {
+    const svc = new StsService(fakeCos({ driver: 'aws-s3' }));
+    await svc.signUpload({ prefix: 'hls/12/88/179-a1b2c3/', suffixes: HLS_SUFFIXES });
+
+    const input = assumeRoleInput();
+    expect(input.RoleArn).toBe(AWS_ROLE_ARN);
+    expect(input.RoleSessionName).toBe('hongguo-upload');
+    // 与 COS 分支同一个 DURATION_SECONDS（文档 6.2 的 30 分钟）
+    expect(input.DurationSeconds).toBe(1800);
+  });
+
+  it('❗Session Policy：ARN 带后缀白名单，且**只有** AWS 认识的字段', async () => {
+    const svc = new StsService(fakeCos({ driver: 'aws-s3' }));
+    await svc.signUpload({
+      prefix: 'hls/12/88/179-a1b2c3/',
+      resourcePrefix: 'hls/12/88/',
+      suffixes: HLS_SUFFIXES,
+    });
+
+    const raw = assumeRoleInput().Policy;
+    const policy = JSON.parse(raw) as {
+      Version: string;
+      Statement: Array<{ Effect: string; Action: string[]; Resource: string[] }>;
+    };
+
+    expect(policy.Statement[0]!.Resource).toEqual([
+      'arn:aws:s3:::hongguo-1300000000/hls/12/88/*.ts',
+      'arn:aws:s3:::hongguo-1300000000/hls/12/88/*index.m3u8',
+    ]);
+    // ⚠️ 能力缺口只在常量里，**绝不能进 policy** —— 多一个字段就是
+    //    一次 MalformedPolicyDocument，而失败只在创建者点上传时暴露
+    expect(Object.keys(policy).sort()).toEqual(['Statement', 'Version']);
+    expect(raw).not.toContain('__capabilityNote');
+    expect(raw).not.toContain('content-length');
+  });
+
+  it('返回值映射成与 COS **相同的四个字段**，且 expiredTime 是**秒**', async () => {
+    const svc = new StsService(fakeCos({ driver: 'aws-s3' }));
+    const r = await svc.signUpload({ prefix: 'p/', suffixes: HLS_SUFFIXES });
+
+    expect(r).toEqual({
+      tmpSecretId: 'ASIA-TMP-ID',
+      tmpSecretKey: 'aws-tmp-key',
+      sessionToken: 'aws-session-token',
+      expiredTime: AWS_EXPIRED_SECONDS,
+    });
+    // 反向断言：不是毫秒时间戳（前端拿它跟本地时间求差定刷新时机）
+    expect(r.expiredTime).not.toBe(AWS_OK_CREDENTIAL.Credentials.Expiration.getTime());
+  });
+
+  it('用完即销毁客户端（每次签发一个，别漏 keep-alive 连接）', async () => {
+    const svc = new StsService(fakeCos({ driver: 'aws-s3' }));
+    await svc.signUpload({ prefix: 'p/', suffixes: HLS_SUFFIXES });
+    expect(awsSts.destroy).toHaveBeenCalledTimes(1);
+  });
+
+  it('⚠️ 缺 AWS_STS_ROLE_ARN → 10414，且**不调 AssumeRole**（不许静默降级）', async () => {
+    delete process.env['AWS_STS_ROLE_ARN'];
+    const svc = new StsService(fakeCos({ driver: 'aws-s3' }));
+    const e = await svc.signUpload({ prefix: 'p/', suffixes: HLS_SUFFIXES }).then(
+      () => null,
+      (err: unknown) => err,
+    );
+
+    expect(e).toBeInstanceOf(BizException);
+    expect((e as BizException).code).toBe(EC.OBJECT_STORAGE_NOT_CONFIGURED);
+    expect((e as BizException).message).toContain('AWS_STS_ROLE_ARN');
+    expect(awsSts.send).not.toHaveBeenCalled();
+    expect(getCredential).not.toHaveBeenCalled();
+  });
+
+  it('⚠️ AWS 未就绪（configured=false）→ 10414，且不调 AssumeRole', async () => {
+    const svc = new StsService(fakeCos({ driver: 'aws-s3', configured: false }));
+    const e = await svc.signUpload({ prefix: 'p/', suffixes: HLS_SUFFIXES }).then(
+      () => null,
+      (err: unknown) => err,
+    );
+
+    expect((e as BizException).code).toBe(EC.OBJECT_STORAGE_NOT_CONFIGURED);
+    expect(awsSts.send).not.toHaveBeenCalled();
+  });
+
+  it('⚠️ 欠配凭据字段时抛错，不返回半张凭证', async () => {
+    awsSts.send.mockResolvedValue({ Credentials: { AccessKeyId: 'only-id' } });
+    const svc = new StsService(fakeCos({ driver: 'aws-s3' }));
+    await expect(svc.signUpload({ prefix: 'p/', suffixes: HLS_SUFFIXES })).rejects.toThrow(
+      /未返回完整临时凭证/,
+    );
+  });
+
+  it('后缀白名单非法 → 抛错，且**没发出任何 AssumeRole**', async () => {
+    const svc = new StsService(fakeCos({ driver: 'aws-s3' }));
+    await expect(svc.signUpload({ prefix: 'p/', suffixes: ['*'] })).rejects.toThrow(
+      /非法的后缀白名单条目/,
+    );
+    expect(awsSts.send).not.toHaveBeenCalled();
+  });
+
+  it('AssumeRole 失败向上抛（云 API 故障不是业务失败，也不吞成 10414）', async () => {
+    awsSts.send.mockRejectedValue(new Error('AccessDenied: not authorized to perform sts:AssumeRole'));
+    const svc = new StsService(fakeCos({ driver: 'aws-s3' }));
+    const e = await svc.signUpload({ prefix: 'p/', suffixes: HLS_SUFFIXES }).then(
+      () => null,
+      (err: unknown) => err,
+    );
+
+    expect(e).toBeInstanceOf(Error);
+    expect(e).not.toBeInstanceOf(BizException);
+  });
+});
+
+describe('StsService.onModuleInit —— 自检探针按 driver 分派', () => {
+  let errorSpy: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    awsSts.send.mockReset();
+    awsSts.destroy.mockReset();
+    awsSts.lastCommand = undefined;
+    awsSts.send.mockResolvedValue(AWS_OK_CREDENTIAL);
+    process.env['AWS_STS_ROLE_ARN'] = AWS_ROLE_ARN;
+    // 探针失败用例会走 logger.error；这里静音，免得测试输出被刷屏
+    errorSpy = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+  });
+
+  afterEach(() => {
+    errorSpy.mockRestore();
+    delete process.env['AWS_STS_ROLE_ARN'];
+  });
+
+  it('AWS：启动探一次 AssumeRole（探针资源落在 __sts_probe__/）', async () => {
+    const svc = new StsService(fakeCos({ driver: 'aws-s3' }));
+    await svc.onModuleInit();
+
+    expect(awsSts.send).toHaveBeenCalledTimes(1);
+    expect(getCredential).not.toHaveBeenCalled();
+
+    const policy = JSON.parse(assumeRoleInput().Policy) as {
+      Statement: Array<{ Resource: string[] }>;
+    };
+    expect(policy.Statement[0]!.Resource[0]).toContain('__sts_probe__/*.probe');
+  });
+
+  it('⚠️ AWS：探针失败**只记日志、不抛错**（网络抖动不该让服务起不来）', async () => {
+    awsSts.send.mockRejectedValue(new Error('AssumeRole 被拒'));
+    const svc = new StsService(fakeCos({ driver: 'aws-s3' }));
+
+    await expect(svc.onModuleInit()).resolves.toBeUndefined();
+    expect(errorSpy).toHaveBeenCalled();
+  });
+
+  it('⚠️ AWS：缺 AWS_STS_ROLE_ARN → 跳过探针，也不抛错', async () => {
+    delete process.env['AWS_STS_ROLE_ARN'];
+    const svc = new StsService(fakeCos({ driver: 'aws-s3' }));
+
+    await expect(svc.onModuleInit()).resolves.toBeUndefined();
+    expect(awsSts.send).not.toHaveBeenCalled();
+  });
+
+  it('AWS：未配置对象存储 → 直接跳过（init 本来就 10414）', async () => {
+    const svc = new StsService(fakeCos({ driver: 'aws-s3', configured: false }));
+    await expect(svc.onModuleInit()).resolves.toBeUndefined();
+    expect(awsSts.send).not.toHaveBeenCalled();
+  });
+
+  it('COS：仍然探 qcloud 的 GetFederationToken（既有行为不变）', async () => {
+    const svc = new StsService(fakeCos({ driver: 'tencent-cos' }));
+    await svc.onModuleInit();
+
+    expect(getCredential).toHaveBeenCalledTimes(1);
+    expect(lastOptions!['durationSeconds']).toBe(60);
+    expect(awsSts.send).not.toHaveBeenCalled();
+  });
+});

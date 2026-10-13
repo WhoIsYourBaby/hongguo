@@ -1,9 +1,11 @@
 import { Injectable, Logger, type OnModuleInit } from '@nestjs/common';
+import { AssumeRoleCommand, STSClient } from '@aws-sdk/client-sts';
 import STS from 'qcloud-cos-sts';
 
 import { BizException } from '../exceptions/biz.exception.js';
 import { EC } from '../constants/error-code.js';
 import { CosService } from './cos.service.js';
+import { buildAwsSessionPolicy, buildCosUploadPolicy } from './sts-policy.js';
 
 /** 签发给客户端的临时凭证。**三处接口（`episode/init` 与两个 `/sts`）形状必须一致** */
 export interface StsCredentialVo {
@@ -48,15 +50,17 @@ export interface SignUploadOptions {
 const DURATION_SECONDS = 1800;
 
 /**
- * 单个对象的大小上限（字节）—— 由 **policy 在 COS 侧强制**，不是声明式校验。
- *
- * 实测单片约 2.5 MB（6 秒 @720p），`index.m3u8` 的校验上限是 2 MB
- * （`upload.service.ts` 的 `MAX_PLAYLIST_BYTES`）。
- * 取 64 MB 是**留足余量的兜底**：它拦的不是正常产物，而是「拿凭证往桶里
- * 灌一个几十 GB 的对象」—— 那种情况会直接打爆存储成本，且客户端申报的
- * `size` 根本拦不住（服务端看不到字节）。
+ * 启动自检那次 `AssumeRole` 的有效期（AWS 的 `DurationSeconds` **下限就是 900**）。
+ * 探针只为验证「这对密钥能不能扮演这个角色」，不写任何东西。
  */
-const MAX_OBJECT_BYTES = 64 * 1024 * 1024;
+const AWS_PROBE_DURATION_SECONDS = 900;
+
+/**
+ * 浏览器直传用的 IAM Role。**没有缺省值、也不回退** —— 缺了就直接 10414
+ * （见 `signAwsUpload`）：AWS 侧没有「用桶级密钥签发」这种兜底，
+ * 静默降级只会签出一对**没有 policy 约束**的凭证或干脆失败。
+ */
+const AWS_ROLE_ARN_ENV = 'AWS_STS_ROLE_ARN';
 
 /**
  * 从环境变量读出 STS 密钥。**缺任一项就算未配置。**
@@ -105,40 +109,19 @@ export function readStsConfig(
 }
 
 /**
- * 允许客户端对**上传目录**执行的动作。
+ * 临时凭证（STS）签发。**全项目唯一的签发点**（COS / AWS S3 两个 driver）。
  *
- * ## ⚠️ **只有 `PutObject` —— 三个 `Multipart*` 是刻意删掉的**
+ * ⚠️ **按 driver 分派**（看 `CosService.driver`，进程内不变）：
+ * · `tencent-cos` → `GetFederationToken` + 限定前缀的 COS policy
+ *   （resource 白名单 + 三条 condition，见 `buildCosUploadPolicy`）；
+ * · `aws-s3` → `sts:AssumeRole` + Session Policy（ARN 白名单 + 显式 deny ACL），
+ *   ⚠️ **S3 侧没有 `s3:content-length` 条件键**，单对象大小上限在这一侧丢失
+ *   （见 `sts-policy.ts` 的 `AWS_POLICY_CAPABILITY_NOTE`）。
  *
- * 早先留着它们是因为「`cos-js-sdk-v5` 的大文件会自动走分片上传」。
- * 但分片会打开三条真实的口子：
+ * ⚠️ 两边的返回值形状**必须完全一致**（`StsCredentialVo` 那四个字段）——
+ * `admin-upload.controller` 与前端只认这四个字段。
  *
- * 1. **大小上限被绕过** —— `cos:content-length` 限的是**单次请求**，不是单个
- *    对象。分片下最多可拼出 `10000 × 64MB ≈ 640GB` 的对象，
- *    `MAX_OBJECT_BYTES` 形同虚设（那正是要防的成本攻击）。
- * 2. **`InitiateMultipartUpload` 同样接受 `x-cos-acl`** —— 而那条 condition
- *    是否对该动作求值**未经验证**，是唯一「动作被允许、条件是否生效存疑」的组合。
- * 3. **`UploadPartCopy`** 是另一条服务端复制路径，同样未被实测覆盖。
- *
- * 而这三个动作**本项目根本用不到**：实测单片约 2.5 MB、`index.m3u8` 上限
- * 2 MB —— 客户端用**单对象的 `putObject`** 即可（COS 简单 PUT 支持到 5 GB）。
- *
- * > ⚠️ **客户端必须用 `putObject`，不能用 `cos-js-sdk-v5` 的 `uploadFile`。**
- * > 后者默认 `SliceSize` 是 1 MB，会把每个切片都拆成分片上传 → 全部 403，
- * > 且报错是 `AccessDenied`、看起来像权限没配好。
- *
- * ## 另外三个「没有」同样是有意的
- *
- * - **没有 `GetObject`** —— 校验需要的 m3u8 由**服务端用自己的密钥**读。
- *   给客户端读权限，`x-cos-copy-source` 就能借签名者身份读任意对象。
- * - **没有 `DeleteObject`** —— 删除走服务端接口（`complete` 的校验 12 要删）。
- * - **没有 `ListBucket`** —— 列目录由服务端做。
- */
-const ALLOWED_ACTIONS = ['cos:PutObject'];
-
-/**
- * COS 临时凭证（STS）签发。**全项目唯一的签发点**。
- *
- * ⚠️ 这里签出去的是**限定前缀的写权限**。签发用的那对密钥（`STS_*`，
+ * ⚠️ 这里签出去的是**限定前缀的写权限**。COS 侧签发用的那对密钥（`STS_*`，
  * 缺省回退到 `COS_*`）只在**服务端内部**使用，**不会下发给客户端** ——
  * 客户端拿到的是 policy 限定过的临时凭证。见 `readStsConfig`。
  *
@@ -189,6 +172,14 @@ export class StsService implements OnModuleInit {
    * 是另一条已经写清楚的失败路径。
    */
   async onModuleInit(): Promise<void> {
+    // ⚠️ **探针也要按 driver 分派**：AWS 部署的判据是「AWS 密钥 + 角色 ARN」，
+    //    与 COS 的 `STS_*`/`COS_*` 无关 —— 不分派的话 AWS 部署会静默跳过自检。
+    if (this.cos.driver === 'aws-s3') {
+      await this.probeAwsAssumeRole();
+      return;
+    }
+
+    // ── 以下为 COS 分支（行为逐字不变）──
     if (!this.source || !this.cos.configured || !this.cos.bucket) return;
 
     // 用一个**必然匹配不到任何对象**的资源做探针：只验证「能不能签发」，
@@ -232,6 +223,9 @@ export class StsService implements OnModuleInit {
    * 但策略看起来完全正确。
    */
   async signUpload(opts: SignUploadOptions): Promise<StsCredentialVo> {
+    if (this.cos.driver === 'aws-s3') return this.signAwsUpload(opts);
+
+    // ── 以下为 COS 分支（行为逐字不变）──
     this.assertCosReady();
 
     if (!this.secretId || !this.secretKey) {
@@ -241,119 +235,16 @@ export class StsService implements OnModuleInit {
       );
     }
 
-    // ⚠️ 前缀必须以 `/` 结尾再拼 `*`：少了它 `hls/12/88` 会拼成 `hls/12/88*`，
-    //    而 `*` 跨 `/`（实测）—— 另一集目录 `hls/12/880/…` 会被一并放行。
-    //    归属校验在服务端做，凭证却越了界；调用方忘了给结尾斜杠就这里补上。
-    const declared = opts.resourcePrefix ?? opts.prefix;
-    // 空前缀会拼出谁都匹配不上的策略（该场景每次上传都 403，而策略看起来
-    // 完全正确）—— 与本文件其他守卫同一理由：静默失败换响亮失败
-    if (!declared) {
-      throw new Error('prefix / resourcePrefix 不能为空：会签出一张全拒的凭证');
-    }
-    const resourcePrefix = declared.endsWith('/') ? declared : `${declared}/`;
-    const base = `qcs::cos:${this.cos.region}:uid/${this.cos.appId}:${this.cos.bucket}/${resourcePrefix}`;
-
-    /**
-     * ## ⚠️ 资源是**调用方给定的后缀白名单**，不是 `{prefix}*`
-     *
-     * 早先是 `{prefix}*` —— 那允许往目录里写**任何**文件名，包括
-     * `<videoId>.key`（16 字节裸密钥）与 `*.manifest.json`（本地清单，
-     * 旧版工具里还含 `keyBase64`）。服务端只能在 `complete` 时事后发现并
-     * 删除（校验 12），而那条路径**作用域更窄**：凭证可写「整集」，
-     * 校验 12 只列「当前版本目录」—— 传进同集**其它版本目录**的密钥，
-     * 任何一次 `complete` 都不会列到它。
-     *
-     * 收窄成白名单之后，密钥类文件**根本写不进去**，不依赖任何事后清理。
-     * 真桶实测（`hongguo` 桶，后缀为 `['.ts', 'index.m3u8']`）：
-     *
-     * | 目标 key | 结果 |
-     * |---|---|
-     * | `{版本目录}/seg_0000.ts` | 200 |
-     * | `{版本目录}/index.m3u8` | 200 |
-     * | **另一版本目录**的 `.ts`（重传要用） | 200 |
-     * | `{版本目录}/evil.key` / `.manifest.json` / `movie.mp4` / `other.m3u8` | **403** |
-     *
-     * ⚠️ 白名单**按调用方给**（`suffixes`）：切片是 `.ts` + `index.m3u8`，
-     * 图片场景是 `.jpg` / `.png` / `.webp`。它曾经写死成前一组，于是
-     * 图片场景（`drama_cover` / `feedback_image`）签出来的凭证**一张图都
-     * 传不上去**（每次上传都 403，而服务端看起来一切正常）—— 这正是
-     * `suffixes` 必填、由调用方按场景决定的原因。
-     *
-     * ⚠️ `*` **会跨 `/`**（实测），所以子目录里的 `.ts` 也被放行 —— 可接受，
-     * 校验 2 只认「直接子文件」，子目录里的切片不会污染清单。
-     *
-     * ⚠️ 同理 `*index.m3u8` 是**子串模式**：`evilindex.m3u8` 也会被放行。
-     * 它不含密钥、也没有任何读取路径，可接受；要更紧可把条目换成
-     * `/index.m3u8`，但那会让 6.2 的真桶实测表失效、需要重测（见 `s01-upload` 6.2）。
-     *
-     * ⚠️ 切片路径两个后缀缺一不可：只留 `*.ts` 会让 `index.m3u8` 传不上去。
-     */
-    // ⚠️ 白名单条目会被**原样**拼成 `{base}*{条目}`：空串会退化成裸 `{base}*`
-    //    （正是收窄掉的那个洞 —— 密钥类文件又能写进来了），含 `*` 或 `/` 的
-    //    条目要么把白名单扩大化、要么拼出谁都匹配不上的策略（全 403）。
-    //    两类都是调用方的编码错误：抛出去（500）比静默签一张过宽/全拒的
-    //    凭证强 —— 后者的表现与本次修掉的故障同形，排查成本极高。
-    if (opts.suffixes.length === 0) {
-      throw new Error('后缀白名单不能为空：签一张什么都写不进去的凭证一定是编码错误');
-    }
-    for (const suffix of opts.suffixes) {
-      if (!suffix || suffix.includes('*') || suffix.includes('/')) {
-        throw new Error(
-          `非法的后缀白名单条目 ${JSON.stringify(suffix)}：不得为空、不得含 "*" 或 "/"`,
-        );
-      }
-    }
-
-    const resource = opts.suffixes.map((suffix) => `${base}*${suffix}`);
-
-    const policy = {
-      version: '2.0' as const,
-      statement: [
-        {
-          effect: 'allow' as const,
-          action: ALLOWED_ACTIONS,
-          resource,
-          /**
-           * ⚠️ **这三条 `condition` 是 policy 相对预签名 URL 的核心优势。**
-           *
-           * 预签名 URL 的签名只覆盖「方法 + key + 有效期」，**表达不了任何条件** ——
-           * 这正是当初「换成预签名」那次改动丢掉的东西。有了它们：
-           *
-           * · `cos:content-length` —— **服务端硬限单个对象大小**。
-           *   没有它，客户端申报的 `size` 只是声明，传多大都拦不住。
-           * · `cos:x-cos-acl` —— 把对象 ACL **限制成 private**。
-           *   没有它，持有凭证的人可以用 `x-cos-acl: public-read` 把对象
-           *   改成公有读，**绕开「私有桶 + 签名」整个模型，而且过期也吊销不掉**。
-           * · 五个 `cos:x-cos-grant-*` —— **禁止把权限授予他人**。
-           *   语义同样是「可以不带，带了就必须是空串」。
-           *
-           * 写法与 `pindou_web/webserver` 的 `buildSingleObjectPutPolicy` 一致
-           * （那边已上线验证过）。**改动这里要同步那段**。
-           */
-          condition: {
-            numeric_less_than_equal: {
-              'cos:content-length': MAX_OBJECT_BYTES,
-            },
-            // ⚠️ **必须是 `string_equal_if_exist`，不能用 `string_equal`。**
-            //    两者语义不同，而 `string_equal` 会把**正常上传也堵死**：
-            //      · `string_equal`        = 「必须带这个头，且等于该值」
-            //      · `string_equal_if_exist` = 「可以不带；带了就必须等于该值」
-            //    客户端（cos-js-sdk-v5）默认**不带** `x-cos-acl`，用前者会让
-            //    每一次上传都 403 AccessDenied。**实测确认过**（真桶）：
-            //      string_equal            → 普通 PUT 403
-            //      string_equal_if_exist   → 普通 PUT 200，public-read 403 ✅
-            string_equal_if_exist: {
-              'cos:x-cos-acl': 'private',
-              'cos:x-cos-grant-full-control': '',
-              'cos:x-cos-grant-read': '',
-              'cos:x-cos-grant-write': '',
-              'cos:x-cos-grant-read-acp': '',
-              'cos:x-cos-grant-write-acp': '',
-            },
-          },
-        },
-      ],
-    };
+    // ⚠️ 前缀规整（补结尾 `/`）、空前缀校验、后缀白名单的逐项校验都在
+    //    `buildCosUploadPolicy` 里 —— 与 AWS 分支**共用同一份**判定，
+    //    两边的入参形状不同（`qcs::` vs `arn:aws:s3:::`），校验却必须一致。
+    const policy = buildCosUploadPolicy({
+      region: this.cos.region,
+      appId: this.cos.appId,
+      bucket: this.cos.bucket,
+      resourcePrefix: opts.resourcePrefix ?? opts.prefix,
+      suffixes: opts.suffixes,
+    });
 
     const data = await STS.getCredential({
       secretId: this.secretId,
@@ -374,11 +265,138 @@ export class StsService implements OnModuleInit {
   }
 
   /**
-   * COS 必须先配好 —— 桶名与地域**都从 `CosService` 取**（见上面 `resource`
+   * AWS 侧的签发：`sts:AssumeRole` 换一对带 Session Policy 的临时凭证。
+   *
+   * ⚠️ **缺 `AWS_STS_ROLE_ARN` 时抛 10414，绝不静默降级** ——
+   * 不带 Session Policy 的 `AssumeRole` 会签出「角色有多大权限就有多大权限」
+   * 的凭证，比不签更糟；而「什么都不返回」会让前端拿到 undefined 后
+   * 表现成难以定位的上传失败。宁可在这里响亮失败。
+   *
+   * ⚠️ 返回值映射成与 COS 分支**完全相同的四个字段**：
+   * `Credentials.AccessKeyId/SecretAccessKey/SessionToken` 换个名字，
+   * `Expiration`（`Date`）换成 **Unix 秒** —— 前端只认这四个字段。
+   */
+  private async signAwsUpload(opts: SignUploadOptions): Promise<StsCredentialVo> {
+    this.assertCosReady();
+
+    const roleArn = readEnv(process.env, AWS_ROLE_ARN_ENV);
+    if (!roleArn) {
+      throw new BizException(
+        EC.OBJECT_STORAGE_NOT_CONFIGURED,
+        'AWS 直传凭证未配置（缺少 AWS_STS_ROLE_ARN）',
+      );
+    }
+
+    const policy = buildAwsSessionPolicy({
+      bucket: this.cos.bucket,
+      resourcePrefix: opts.resourcePrefix ?? opts.prefix,
+      suffixes: opts.suffixes,
+    });
+
+    // ⚠️ 凭据走 SDK 的默认链（`AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`）：
+    //    AWS 部署的这两个变量是 `CosService` 判定「已配置」的组成部分，
+    //    未配置时上面那句 `assertCosReady` 已经拦下了。
+    //    端点不带 `AWS_S3_ENDPOINT` —— STS 是 AWS 自己的服务，
+    //    把 S3 的自定义端点塞进来只会把请求打到 MinIO 上。
+    const client = new STSClient({ region: this.cos.region });
+    try {
+      const data = await client.send(
+        new AssumeRoleCommand({
+          RoleArn: roleArn,
+          RoleSessionName: 'hongguo-upload',
+          DurationSeconds: DURATION_SECONDS,
+          // ⚠️ **这里就是 Session Policy 的唯一去处**：`buildAwsSessionPolicy`
+          //    的返回值必须**只含 AWS 认识的字段**，多一个就是
+          //    `MalformedPolicyDocument`（见 `sts-policy.ts`）。
+          Policy: JSON.stringify(policy),
+        }),
+      );
+
+      const creds = data.Credentials;
+      if (
+        !creds?.AccessKeyId ||
+        !creds.SecretAccessKey ||
+        !creds.SessionToken ||
+        !creds.Expiration
+      ) {
+        // 少任何一项都签不出可用的凭证；抛 500 而不是返回半张凭证
+        throw new Error('AWS AssumeRole 未返回完整临时凭证（凭证字段缺失）');
+      }
+
+      return {
+        tmpSecretId: creds.AccessKeyId,
+        tmpSecretKey: creds.SecretAccessKey,
+        sessionToken: creds.SessionToken,
+        // ⚠️ **秒，不是毫秒**（前端用它与本地时间求差定刷新时机）——
+        //    与 COS 分支的 `data.expiredTime` 同一个口径。
+        expiredTime: Math.floor(creds.Expiration.getTime() / 1000),
+      };
+    } finally {
+      // 每次签发建一个客户端只为拿一次凭证；不销毁会留下 keep-alive 连接
+      client.destroy();
+    }
+  }
+
+  /**
+   * AWS 侧的启动自检：**探一次 `AssumeRole`**（与真实签发同一条路径、
+   * 同一个 Session Policy 形状，只是资源落在 `__sts_probe__/` 上）。
+   *
+   * ⚠️ 用 `AssumeRole` 而不是 `GetCallerIdentity`：后者只证明「这对密钥有效」，
+   * 证明不了「它能扮演这个角色」—— 而后者才是上传接口真正依赖的能力。
+   *
+   * ⚠️ **只记日志、不抛错**（与 COS 侧同一理由：一个网络抖动不该让服务起不来）。
+   * 未配置时跳过 —— 那种情况下 `init` 本来就返回 10414。
+   */
+  private async probeAwsAssumeRole(): Promise<void> {
+    if (!this.cos.configured || !this.cos.bucket || !this.cos.region) return;
+
+    const roleArn = readEnv(process.env, AWS_ROLE_ARN_ENV);
+    if (!roleArn) {
+      this.logger.warn(
+        'AWS 直传凭证未配置（缺少 AWS_STS_ROLE_ARN）：上传接口会在 init 时返回 10414',
+      );
+      return;
+    }
+
+    try {
+      const policy = buildAwsSessionPolicy({
+        bucket: this.cos.bucket,
+        resourcePrefix: '__sts_probe__/',
+        suffixes: ['.probe'],
+      });
+      const client = new STSClient({ region: this.cos.region });
+      try {
+        await client.send(
+          new AssumeRoleCommand({
+            RoleArn: roleArn,
+            RoleSessionName: 'hongguo-sts-probe',
+            DurationSeconds: AWS_PROBE_DURATION_SECONDS,
+            Policy: JSON.stringify(policy),
+          }),
+        );
+      } finally {
+        client.destroy();
+      }
+      this.logger.log('STS 签发自检通过（AWS AssumeRole）');
+    } catch (e) {
+      this.logger.error(
+        '⚠️ AWS STS 签发自检**失败**：' +
+          `${e instanceof Error ? e.message : String(e)} —— ` +
+          '上传接口会在 init 时失败。常见原因：这对密钥没有 sts:AssumeRole 权限，' +
+          '或角色的信任策略没有放行它。',
+      );
+    }
+  }
+
+  /**
+   * 对象存储必须先配好 —— 桶名与地域**都从 `CosService` 取**（见上面 `resource`
    * 的拼法），所以「凭证写进桶 A、服务端在桶 B 里 List」这种错配不可能发生。
-   * 但 COS 没配时这两个值都是空串，拼出来的 `resource` 会是一条看起来合法、
+   * 但没配时这两个值都是空串，拼出来的 `resource` 会是一条看起来合法、
    * 实际谁都不匹配的策略 —— 客户端拿到凭证后每个请求都 403。
    * 那种失败在客户端侧，排查成本很高，这里提前拦下。
+   *
+   * ⚠️ **两个 driver 共用这一道守卫**：AWS 侧的 ARN 也是拿 `bucket` 拼的，
+   *    空桶名的后果与 COS 侧逐字相同（一张全拒的凭证 + 客户端 403）。
    */
   private assertCosReady(): void {
     if (!this.cos.configured || !this.cos.bucket || !this.cos.region) {
