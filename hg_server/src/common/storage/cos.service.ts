@@ -4,14 +4,21 @@ import COS from 'cos-nodejs-sdk-v5';
 import { BizException } from '../exceptions/biz.exception.js';
 import { EC } from '../constants/error-code.js';
 
-/** `listObjects` 的返回项。只保留调用方用得到的字段 */
-export interface CosObjectInfo {
-  /** 完整对象键，如 `hls/12/88/1790000000000/seg_0000.ts` */
-  key: string;
-  /** 字节数 */
-  size: number;
-  lastModified: string;
-}
+// ① 供本文件内部使用（`readCosConfig` 的返回类型）。`export ... from` 不引入
+//    本地绑定，所以这一条 import 不能省 —— 删了它会报 `Cannot find name 'CosConfig'`。
+import type { CosConfig, CosObjectInfo } from './storage.types.js';
+
+// ② 供消费方使用 —— 导出名与原来完全一致（`CosConfig` 原本就定义在本文件，
+//    `CosObjectInfo` 亦然），所以 5 个消费方一字不改：
+//    `upload.service.ts` 的 `import { CosService, type CosObjectInfo }`、
+//    `upload.e2e-spec.ts` 的 `import { readCosConfig }`、`sts.service.ts`
+//    的 `CosConfig` 引用，等等。
+export type {
+  CosConfig,
+  CosObjectInfo,
+  ObjectStorage,
+  StorageDriverConfig,
+} from './storage.types.js';
 
 /**
  * 从环境变量读出 COS 配置。**缺任一项就整体算未配置**（不是部分可用）。
@@ -21,14 +28,6 @@ export interface CosObjectInfo {
  * 判定完全同源，否则 `COS_BUCKET=" "` 这类输入会让测试以为可用、
  * 而服务以为不可用 —— 用例会以一个看起来像"功能坏了"的方式失败。
  */
-export interface CosConfig {
-  region: string;
-  bucket: string;
-  appId: string;
-  secretId: string;
-  secretKey: string;
-}
-
 export function readCosConfig(
   env: NodeJS.ProcessEnv = process.env,
 ): CosConfig | null {
