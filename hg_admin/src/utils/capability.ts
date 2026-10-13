@@ -175,7 +175,26 @@ export const CAP = {
   incomeOwn: { perms: ["stats:own"] },
 
   /** 管理员 / 超管看**全站**收入（`stats:review`） */
-  incomeAll: { perms: ["stats:review"] }
+  incomeAll: { perms: ["stats:review"] },
+
+  // ────────────────────────── b05-user（C 端用户管理） ──────────────────────────
+  //
+  // ⚠️ **与 `accountManage` 是不同的东西**：`b02-account` 管 `admin_user`
+  //    （能进后台的账号）→ `account:manage`；本模块管 C 端 `user`
+  //    （App 注册用户）→ `user:manage`。两张表、两个前缀、两个错误码段。
+  //
+  // 服务端 `b05` 的 6 条路由是**类级** `@RequireRole(SUPER_ADMIN)`，
+  // 而 `PERM.USER_MANAGE` 在 `PERMISSIONS_NEVER_FOR_ADMIN` 名单里 ——
+  // 只有超管经通配符展开获得。**没有更细的权限串**，所以本页只有这一条能力项。
+
+  /**
+   * C 端用户管理（列表 / 详情 / 封禁解封 / 订单 / 解锁 / 流水）。
+   *
+   * ⚠️ 用 `user:manage`，**不要借用 `account:manage`** —— 两者今天恰好都是
+   * 「仅超管」，但那是巧合不是约束：将来给某个角色开了其中一个，
+   * 借用的那条会跟着一起打开，而服务端仍然只放行另一个。
+   */
+  userManage: { perms: ["user:manage"] }
 } as const;
 
 export type CapKey = keyof typeof CAP;

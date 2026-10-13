@@ -2,7 +2,7 @@ import { reactive, ref, shallowRef, onMounted } from "vue";
 import { useRoute, useRouter } from "vue-router";
 
 import { message } from "@/utils/message";
-import { pruneEmpty } from "@/utils/query";
+import { pruneEmpty, restoreQueryFromUrl } from "@/utils/query";
 import { httpErrorMessage } from "@/utils/http-error";
 import type { ApiResult, PageData, PageQuery } from "@/api/types";
 
@@ -51,6 +51,25 @@ export interface UsePagedListOptions<T, Q extends PageQuery> {
    * 只有那些**默认值是 `undefined`** 的键（如 `categoryId`）推断不出来，所以要手写。
    */
   numberKeys?: string[];
+  /**
+   * URL 上读回来的值**要转成布尔**的键。
+   *
+   * ⚠️ **必须显式列，且不能靠 `numberKeys` 顶替** —— URL 里只有字符串，
+   * `?isVip=false` 读回来是 `"false"`（**非空字符串，truthy**）。
+   * 不转的后果有两层，都很隐蔽：
+   *
+   * 1. `el-select` 的选项 `:value` 是布尔 `false`，而 `query.isVip` 是字符串
+   *    `"false"` → **选不中**，下拉框显示为空，但列表确实是筛过的；
+   * 2. 请求里 `isVip="false"` —— 服务端把它解析成 `false` 没问题，
+   *    但任何在**前端**判 `if (query.isVip)` 的地方（如文案、列显隐）
+   *    都会因为 `"false"` 是 truthy 而走错分支。
+   *
+   * 症状与 `numberKeys` 那条一模一样：**刷新之后筛选框显示为空**。
+   *
+   * ⚠️ 非法值（既不是 `"true"` 也不是 `"false"`）**丢弃**，退回 `initialQuery`
+   * 的默认值 —— 与数字键「转不出就丢」同一条纪律，坏输入不该让整页不可用。
+   */
+  booleanKeys?: string[];
 }
 
 export function usePagedList<T, Q extends PageQuery>(
@@ -75,38 +94,23 @@ export function usePagedList<T, Q extends PageQuery>(
    * ⚠️ 只认 `initialQuery` 里**声明过的键** —— 否则 URL 上随便挂个 `?foo=1`
    * 都会被塞进请求参数发给服务端。
    */
-  const initial = { ...opts.initialQuery } as Q;
-  if (opts.syncQueryToUrl) {
-    const numKeys = new Set(opts.numberKeys ?? []);
-    for (const k of Object.keys(initial)) {
-      const raw = route.query[k];
-      if (raw === undefined) continue;
-      const v = Array.isArray(raw) ? raw[0] : raw;
-      if (typeof v !== "string" || v === "") continue;
-      // 数字键转数字；其余保持字符串（枚举值本来就是字符串）
-      const isNum = numKeys.has(k) || typeof initial[k] === "number";
-      if (isNum) {
-        /**
-         * ⚠️ **转不出数字就丢弃，别把 `NaN` 塞进 query。**
-         *
-         * `?dramaId=abc` 会被 `Number("abc")` 变成 `NaN`，`qs` 序列化成
-         * `dramaId=NaN`，服务端 `enableImplicitConversion` 转不成整数 →
-         * HTTP 400「请求参数不合法」。症状是「手输一个 URL / 改一下地址栏
-         * 就整页报错」，而且**刷新也修不好**（URL 里还是那个脏值）。
-         *
-         * 丢弃之后它会退回 `initialQuery` 的默认值（通常是 `undefined`），
-         * 页面照常可用 —— 这是「坏输入不该让整页不可用」。
-         */
-        const n = Number(v);
-        if (!Number.isFinite(n)) continue;
-        (initial as Record<string, unknown>)[k] = n;
-      } else {
-        (initial as Record<string, unknown>)[k] = v;
-      }
-    }
-  }
+  /**
+   * 初始值：**URL 优先**（刷新恢复），URL 上没有的键才用 `initialQuery`。
+   *
+   * ⚠️ 只认 `initialQuery` 里**声明过的键** —— 否则 URL 上随便挂个 `?foo=1`
+   * 都会被塞进请求参数发给服务端。
+   *
+   * ⚠️ 数字 / 布尔的转换与「坏输入丢弃」都在 `restoreQueryFromUrl` 里
+   * （纯函数，可单测）—— **不要在这里再抄一份**，两份必然漂移。
+   */
+  const initial = opts.syncQueryToUrl
+    ? restoreQueryFromUrl(opts.initialQuery as object, route.query, {
+        numberKeys: opts.numberKeys,
+        booleanKeys: opts.booleanKeys
+      })
+    : ({ ...opts.initialQuery } as Q);
 
-  const query = reactive(initial) as Q;
+  const query = reactive(initial as Q) as Q;
 
   /** 把当前筛选写回 URL。空的键不写，保持 URL 干净 */
   function syncUrl() {

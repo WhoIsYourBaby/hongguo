@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 项目定位
 
-红果（hongguo）的**后台运营端**，骨架是 `vue-pure-admin` 6.3.0（Vue 3 + Vite 7 + TypeScript + Element Plus + Pinia + Tailwind + vue-i18n），在其上叠加了**七块自研业务模块**：账号管理（b02）、内容管理（b03）、审核中心（b04）、运营配置（b03）、交易管理（b06）、评论与举报（b07）、**创作者收入（b09，只读）**。后端是**同级目录的 `../hg_server`**（默认 3200 端口），前端只服务静态资源（dev server 8848）。
+红果（hongguo）的**后台运营端**，骨架是 `vue-pure-admin` 6.3.0（Vue 3 + Vite 7 + TypeScript + Element Plus + Pinia + Tailwind + vue-i18n），在其上叠加了**七块自研业务模块**：账号管理（b02，菜单下另有 **C 端用户管理 b05** —— 与 b02 是**两张表**，见 `docs/account-management-plan.md` 的边界说明）、内容管理（b03）、审核中心（b04）、运营配置（b03）、交易管理（b06）、评论与举报（b07）、**创作者收入（b09，只读）**。后端是**同级目录的 `../hg_server`**（默认 3200 端口），前端只服务静态资源（dev server 8848）。
 
 仓库里有两份**必须读**的设计文档，各模块的取舍与事故记录都写在里面，比代码注释更完整：
 
@@ -147,7 +147,7 @@ husky + lint-staged 在 pre-commit 跑 prettier/eslint/stylelint；commit-msg �
 
 - **请求序号**：只有最新那次的结果允许写回，否则迟到的响应会覆盖新列表（切 tab / 连点查询都能触发）
 - **`prunedQuery()` 去空串**：`el-input` 的 `clearable` 清空时 emit 空串，`qs` 序列化成 `dramaId=`，服务端 `enableImplicitConversion` 把它转成 `0` → `@Min(1)` 失败 → 400
-- **`syncQueryToUrl`（可选）**：把筛选写回 URL，刷新回到原位置；数字键要显式列在 `numberKeys`，否则「分类筛选」刷新后显示为空
+- **`syncQueryToUrl`（可选）**：把筛选写回 URL，刷新回到原位置；数字键要显式列在 `numberKeys`、**布尔键要显式列在 `booleanKeys`**，否则「分类筛选 / 会员筛选」刷新后**显示为空**（值还在，只是类型不对选不中）。转换逻辑抽在 `utils/query.ts` 的 `restoreQueryFromUrl`（纯函数，`tests/unit/query.test.ts` 守着）
 - **服务端夹取回写**：`page`/`pageSize` 越界时服务端夹取不报错，要把规范化后的值写回 query，否则组件状态与实际生效值不一致
 
 ### 七、上传与预览播放（两个鉴权模型相反的地方）

@@ -83,6 +83,29 @@ const accountRouter = {
         title: "menus.pureAdmins",
         roles: ["SUPER_ADMIN"]
       }
+    },
+    {
+      /**
+       * C 端用户管理（`b05-user`）。
+       *
+       * ⚠️ **与前两个是两张表**：`/account/creators` 与 `/account/admins`
+       * 管 `admin_user`（能进后台的账号），本页管 C 端 `user`（App 注册用户）。
+       * 前缀 `/api/admin/user`、权限串 `user:manage`、错误码 `212xx`。
+       *
+       * ⚠️ `roles` 写在**叶子**上（原因见文件头）：只写父级的话菜单会正确隐藏、
+       * 但**直接输 URL 能进**。服务端同样是 `@RequireRole(SUPER_ADMIN)` 类级门禁。
+       *
+       * 列表里**不设**详情子路由 —— 详情是抽屉（不消耗路由，也就不需要
+       * `keepAlive: false` 和 `activePath` 那一套）。
+       */
+      path: "/account/users",
+      component: "account/users/index",
+      name: "AccountUsers",
+      meta: {
+        icon: "ri:user-line",
+        title: "menus.pureUsers",
+        roles: ["SUPER_ADMIN"]
+      }
     }
   ]
 };

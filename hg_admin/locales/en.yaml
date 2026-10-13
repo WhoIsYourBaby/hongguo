@@ -65,6 +65,8 @@ menus:
   pureAccount: Accounts
   pureCreators: Creators
   pureAdmins: Admins
+  # ── b05 用户管理（仅 SUPER_ADMIN 可见，与上面两个是**两张表**）──
+  pureUsers: Users
   pureContent: Content
   pureDramas: Dramas
   pureEpisodes: Episodes

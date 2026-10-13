@@ -47,3 +47,88 @@ export function pruneEmpty<T extends object>(source: T): Partial<T> {
   }
   return out as Partial<T>;
 }
+
+/** URL 上带值的形态：`vue-router` 的 query 是 `string | null | string[]` */
+export type UrlQuery = Record<string, unknown>;
+
+export interface UrlCoercionKeys {
+  /**
+   * 要转成**数字**的键。
+   *
+   * ⚠️ 必须显式列 —— URL 里全是字符串，而 `el-select` 的 `:value` 是数字，
+   * 不转的话「分类筛选」在刷新后会**显示为空**（值还在，只是选不中）。
+   * 只有默认值是 `undefined` 的键（如 `categoryId`）推断不出来，所以要手写。
+   */
+  numberKeys?: readonly string[];
+  /**
+   * 要转成**布尔**的键。
+   *
+   * ⚠️ **不能靠 `numberKeys` 顶替** —— `?isVip=false` 读回来是字符串
+   * `"false"`，它是**非空字符串，truthy**。不转的后果：
+   * ① 下拉框选项的 `:value` 是布尔 `false`，字符串 `"false"` **选不中**
+   * → 框里显示为空、但列表确实筛过了；② 任何在**前端**判
+   * `if (query.isVip)` 的地方都会走错分支。
+   *
+   * 症状与 `numberKeys` 那条一样：**刷新之后筛选框显示为空**。
+   */
+  booleanKeys?: readonly string[];
+}
+
+/**
+ * 从 URL query 恢复筛选值 —— **URL 优先**，URL 上没有的键保持 `initial` 的原值。
+ *
+ * 从 `usePagedList` 里拎出来的（同 `pruneEmpty` 的理由）：它是个纯函数，
+ * 拎出来才测得了 —— `usePagedList` 顶层就 import 了 `vue` / `vue-router`，
+ * 为了测一个循环去 mock 那一堆不划算。
+ *
+ * ## ⚠️ 只认 `initial` 里**声明过的键**
+ *
+ * 否则 URL 上随便挂个 `?foo=1` 都会被塞进请求参数发给服务端。
+ *
+ * ## ⚠️ 坏输入一律**丢弃**（退回默认值），不是报错也不是原样透传
+ *
+ * `?dramaId=abc` 若原样透传，`qs` 会序列化成 `dramaId=NaN`，服务端
+ * `enableImplicitConversion` 转不成整数 → HTTP 400；而且**刷新也修不好**
+ * （URL 里还是那个脏值）。布尔同理：`?isVip=abc` 丢弃后退回 `undefined`（不筛）。
+ *
+ * @param initial 页面声明的初始筛选（含 `page`/`pageSize`）
+ * @param urlQuery 通常是 `route.query`
+ * @returns 新对象；**不改 `initial`**
+ */
+export function restoreQueryFromUrl<T extends object>(
+  initial: T,
+  urlQuery: UrlQuery,
+  keys: UrlCoercionKeys = {}
+): T {
+  const out = { ...initial } as Record<string, unknown>;
+  const numKeys = new Set(keys.numberKeys ?? []);
+  const boolKeys = new Set(keys.booleanKeys ?? []);
+
+  for (const k of Object.keys(initial)) {
+    const raw = urlQuery[k];
+    if (raw === undefined) continue;
+    const v = Array.isArray(raw) ? raw[0] : raw;
+    if (typeof v !== "string" || v === "") continue;
+
+    // ⚠️ 布尔键**排在数字键之前**判：`typeof initial[k] === "number"` 那条
+    //    兜底对布尔不成立（默认值是 `undefined`，推不出类型）
+    if (boolKeys.has(k)) {
+      if (v === "true") out[k] = true;
+      else if (v === "false") out[k] = false;
+      // 非法值丢弃 → 保持 initial 的默认值（通常是 undefined = 不筛）
+      continue;
+    }
+
+    const isNum = numKeys.has(k) || typeof initial[k as keyof T] === "number";
+    if (isNum) {
+      const n = Number(v);
+      if (!Number.isFinite(n)) continue;
+      out[k] = n;
+    } else {
+      // 其余保持字符串（枚举值本来就是字符串）
+      out[k] = v;
+    }
+  }
+
+  return out as T;
+}
