@@ -19,14 +19,16 @@ import {
  * ## ⚠️ 这一页「同一份代码，两种数据范围」
  *
  * 服务端按**角色**决定看谁的账：`CREATOR` 只拿到**自己名下剧**、
- * `ADMIN` / 超管拿到**全站**（明细里多一列「创作者」）。
+ * 超管拿到**全站**（明细里多一列「创作者」）。
+ * ⚠️ `ADMIN` 在 2026-10-13 被移出本模块（「ADMIN 不看资金聚合」，
+ * `stats:revenue`）—— 他进来会拿到 `20102`，菜单与路由也已同步收紧。
  * 前端**不参与**范围判定，也**不传** `creatorId` —— 传了服务端也会剥掉，
  * 而依赖「前端不发越权参数」本身就是错的假设（`b09` 5.4）。
  * 所以本页只做一件与范围有关的事：**用 `can("incomeAll")` 决定要不要显示「创作者」列**。
  *
- * ⚠️ 权限串是**两个**（`stats:own` 给 CREATOR、`stats:review` 给 ADMIN+），
+ * ⚠️ 权限串是**两个**（`stats:own` 给 CREATOR、`stats:revenue` 给超管），
  * 而 `hasPerms` 对数组是 **AND** 语义 —— 所以是两条能力项取或，
- * 不能写成一条 `perms: ["stats:own", "stats:review"]`（那样谁都不满足）。
+ * 不能写成一条 `perms: ["stats:own", "stats:revenue"]`（那样谁都不满足）。
  *
  * ## ⚠️ 概览与明细是**两次请求**，但共用同一个日期区间
  *
@@ -334,7 +336,7 @@ function shelfText(status: DramaIncomeVo["shelfStatus"]) {
       type="warning"
       :closable="false"
       title="无权限查看收入"
-      description="收入页需要 stats:own（创作者）或 stats:review（管理员）权限。若你确实需要，请联系超级管理员。"
+      description="收入页需要 stats:own（创作者本人）或 stats:revenue（超级管理员）权限。若你确实需要，请联系超级管理员。"
     />
   </div>
 </template>

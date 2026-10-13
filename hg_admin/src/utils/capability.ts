@@ -112,14 +112,21 @@ export const CAP = {
 
   // ────────────────────────── b06 交易管理 ──────────────────────────
   //
-  // 服务端 `admin-trade-order.controller.ts` 是类级
-  // `@RequireRole(SUPER_ADMIN, ADMIN)`，对应权限串 `order:read` / `stats:review`
-  // （两者都在 ADMIN 的权限数组里）。
+  // ⚠️ 2026-10-13「ADMIN 不看资金聚合」后，订单控制器是**类级 + 方法级混用**：
+  //    三条订单明细 = 类级 `@RequireRole(SUPER_ADMIN, ADMIN)` → `order:read`；
+  //    `/stats`（收入概览）= **方法级** `@RequireRole(SUPER_ADMIN)`
+  //    → `stats:revenue`（仅超管）。
 
   /** 订单三个查询（`/vip-orders`、`/coin-orders`、`/orders/:orderNo`） */
   tradeOrders: { perms: ["order:read"] },
-  /** 收入概览（`/stats`） */
-  tradeStats: { perms: ["stats:review"] },
+  /**
+   * 收入概览（`/stats`）—— **资金聚合，仅超管**。
+   *
+   * ⚠️ 权限串是 `stats:revenue`（不是 `stats:review`）：后者已被收紧为
+   * 「全站**非资金**视角」。借 `stats:review` 会让 ADMIN 看到一个点了必
+   * `20102` 的入口 —— 服务端才是边界，前端只是别造死按钮。
+   */
+  tradeStats: { perms: ["stats:revenue"] },
 
   /**
    * 套餐与档位的**读**（`GET /vip-plans`、`GET /coin-plans`）。
@@ -160,12 +167,13 @@ export const CAP = {
 
   // ────────────────────────── b09 创作者收入 ──────────────────────────
   //
-  // ⚠️ 本模块两条路由是类级 `@RequireRole(SUPER_ADMIN, ADMIN, CREATOR)`，
-  //    但对应的权限串是**两个**：`stats:own`（CREATOR）与 `stats:review`（ADMIN+）。
+  // ⚠️ 本模块两条路由是类级 `@RequireRole(SUPER_ADMIN, CREATOR)` ——
+  //    2026-10-13 起 `ADMIN` 被移出（「ADMIN 不看资金聚合」，`stats:revenue`）。
+  //    对应的权限串仍是**两个**：`stats:own`（CREATOR）与 `stats:revenue`（超管）。
   //
   // ⚠️ **必须拆成两条，调用处取或** —— `hasPerms` 对数组是
   //    `isIncludeAllChildren`（**AND** 语义）。写成一条
-  //    `perms: ["stats:own", "stats:review"]` 会让**所有角色都不满足**，
+  //    `perms: ["stats:own", "stats:revenue"]` 会让**所有角色都不满足**，
   //    页面永远显示「无权限」，而服务端其实是放行的。
   //
   // 两者都不是「按钮能力」，而是**数据范围**：
@@ -174,8 +182,8 @@ export const CAP = {
   /** 创作者看**自己**名下剧的收入（`stats:own`） */
   incomeOwn: { perms: ["stats:own"] },
 
-  /** 管理员 / 超管看**全站**收入（`stats:review`） */
-  incomeAll: { perms: ["stats:review"] },
+  /** 超管看**全站**收入（`stats:revenue`，仅超管） */
+  incomeAll: { perms: ["stats:revenue"] },
 
   // ────────────────────────── b05-user（C 端用户管理） ──────────────────────────
   //
@@ -194,7 +202,34 @@ export const CAP = {
    * 「仅超管」，但那是巧合不是约束：将来给某个角色开了其中一个，
    * 借用的那条会跟着一起打开，而服务端仍然只放行另一个。
    */
-  userManage: { perms: ["user:manage"] }
+  userManage: { perms: ["user:manage"] },
+
+  // ────────────────────────── b08 系统与看板 ──────────────────────────
+  //
+  // ⚠️ 本模块的权限是**逐方法**的（`admin-system.controller.ts`）：
+  //    配置 / 日志 / 重算 = 仅超管（`system:manage`）；
+  //    看板三条 = 三角色，**数据范围由服务端按角色收敛**。
+  //
+  // ⚠️ 看板的「能看到多少钱」取决于**两个不同的权限串**，不要合并：
+  //    · `stats:revenue`（仅超管）= 全站**含资金**
+  //    · `stats:review`（ADMIN+）= 全站**非资金**（内容 / 审核 / 互动）
+  //    ADMIN 有后者、没有前者 —— 所以他的资金卡片是 `null`（不是 0），
+  //    收入趋势 / 收入榜的入口也必须对他隐藏（否则点了必 `20102`）。
+
+  /** 系统配置（读 + 改，`b08` 的 `/configs`）—— 仅超管 */
+  systemConfig: { perms: ["system:manage"] },
+
+  /** 操作日志查询（`/logs`）—— 仅超管：审计凭证含操作人 IP 与变更前后值 */
+  systemLogs: { perms: ["system:manage"] },
+
+  /** 冗余计数重算（`/stats/rebuild-counts`）—— 仅超管，唯一会改全站数据的看板接口 */
+  systemRebuild: { perms: ["system:manage"] },
+
+  /** 看板**含资金**的全站视角（`stats:revenue`，仅超管）：用户 / 会员 / 收入 / 付费率 / 收入榜 */
+  statsGlobal: { perms: ["stats:revenue"] },
+
+  /** 看板**非资金**的全站视角（`stats:review`，ADMIN+）：内容 / 审核 / 互动 / 播放 */
+  statsAudit: { perms: ["stats:review"] }
 } as const;
 
 export type CapKey = keyof typeof CAP;

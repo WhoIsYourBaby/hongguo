@@ -5,6 +5,7 @@ import {
   income,
   interaction,
   operation,
+  system,
   trade
 } from "@/router/enums";
 
@@ -335,7 +336,9 @@ const operationRouter = {
  * 交易管理（`b06-trade`）—— 订单查询、收入概览、套餐（**只读**）。
  *
  * ⚠️ **受众 `SUPER_ADMIN` + `ADMIN`**（与 `b06-trade.md` §二 的接口表一致）：
- * - 订单 3 条 + `/stats`：ADMIN+ 只读（`order:read` / `stats:review`）
+ * - 订单 3 条：ADMIN+ 只读（`order:read`，客诉要逐单看金额）
+ * - 收入概览 `/stats`：**仅超管**（`stats:revenue`，2026-10-13
+ *   「ADMIN 不看资金聚合」）—— 所以那一个子级单独写 `roles: ["SUPER_ADMIN"]`
  * - 套餐两张列表：服务端 **读 ADMIN+、写仅超管**（Lead 2026-10 裁定）
  *
  * ⚠️ **本页没有任何写操作** —— 订单是只读凭证（不提供退款 / 取消 / 补单），
@@ -388,7 +391,10 @@ const tradeRouter = {
       meta: {
         icon: "ri:line-chart-line",
         title: "menus.pureTradeStats",
-        roles: TRADE_ROLES
+        // ⚠️ **不是 `TRADE_ROLES`**：收入概览是资金聚合，服务端方法级
+        //    `@RequireRole(SUPER_ADMIN)`（`stats:revenue`）。写成 TRADE_ROLES
+        //    会让 ADMIN 看见菜单、点进去必 `20102`。
+        roles: ["SUPER_ADMIN"]
       }
     },
     {
@@ -478,7 +484,12 @@ const interactionRouter = {
  * 叶子必须**自己写 `meta.roles`**：`formatFlatteningRoutes` 会把嵌套路由拍平，
  * 父级 `meta` 不进 `to.matched`（这条由 `tests/unit/routes.test.ts` 全表扫描守着）。
  */
-const INCOME_ROLES = ["SUPER_ADMIN", "ADMIN", "CREATOR"];
+/**
+ * ⚠️ **`ADMIN` 已被移出**（2026-10-13「ADMIN 不看资金聚合」）：
+ * 服务端类级 `@RequireRole(SUPER_ADMIN, CREATOR)`，`ADMIN` 访问两条路由都是
+ * `20102`。留在这里会让 ADMIN 看到一个点进去必失败的菜单。
+ */
+const INCOME_ROLES = ["SUPER_ADMIN", "CREATOR"];
 
 const incomeRouter = {
   path: "/income",
@@ -492,6 +503,71 @@ const incomeRouter = {
   }
 };
 
+/**
+ * 系统与看板（`b08-system`）—— 平台配置、操作日志、数据看板。
+ *
+ * ⚠️ **受众按叶子分档，父级只是并集**（`roles` 必须写在每个叶子上 ——
+ * 父级 meta 拍平后会丢，`tests/unit/routes.test.ts` 全表扫描守着这条）：
+ *
+ * | 叶子 | 角色 | 服务端判据 |
+ * |---|---|---|
+ * | `/system/config` | 仅超管 | `system:manage`（改配置立即全站生效） |
+ * | `/system/logs` | 仅超管 | `system:manage`（审计凭证） |
+ * | `/system/dashboard` | 三角色 | 看板范围由服务端按角色收敛（`scope`） |
+ *
+ * ⚠️ 所以父级 `roles` 是**三者的并集**：创作者进来只会看到「数据看板」
+ * 一个子项（`hasOneShowingChild` 会把父级折叠掉），这是**有意的**
+ * —— 创作者自己的播放 / 收藏数据在同一个看板上。
+ *
+ * ⚠️ `redirect` 必须写，且目标（`/system/dashboard`）必须存在：
+ * `addAsyncRoutes` 会把没写 redirect 的父级指向 `children[0]`，
+ * 而那一步发生在**角色过滤之前**（是角色盲的）。
+ */
+const SYSTEM_ROLES = ["SUPER_ADMIN", "ADMIN", "CREATOR"];
+
+const systemRouter = {
+  path: "/system",
+  redirect: "/system/dashboard",
+  meta: {
+    icon: "ri:settings-3-line",
+    title: "menus.pureSystem",
+    rank: system,
+    roles: SYSTEM_ROLES
+  },
+  children: [
+    {
+      path: "/system/dashboard",
+      component: "system/dashboard/index",
+      name: "SystemDashboard",
+      meta: {
+        icon: "ri:dashboard-3-line",
+        title: "menus.pureDashboard",
+        roles: ["SUPER_ADMIN", "ADMIN", "CREATOR"]
+      }
+    },
+    {
+      path: "/system/config",
+      component: "system/config/index",
+      name: "SystemConfig",
+      meta: {
+        icon: "ri:equalizer-2-line",
+        title: "menus.pureSystemConfig",
+        roles: ["SUPER_ADMIN"]
+      }
+    },
+    {
+      path: "/system/logs",
+      component: "system/logs/index",
+      name: "SystemLogs",
+      meta: {
+        icon: "ri:file-list-3-line",
+        title: "menus.pureSystemLogs",
+        roles: ["SUPER_ADMIN"]
+      }
+    }
+  ]
+};
+
 export const localAsyncRoutes = [
   accountRouter,
   contentRouter,
@@ -499,5 +575,6 @@ export const localAsyncRoutes = [
   operationRouter,
   tradeRouter,
   interactionRouter,
-  incomeRouter
+  incomeRouter,
+  systemRouter
 ];

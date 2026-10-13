@@ -44,6 +44,8 @@ interface Leaf {
   own: readonly string[] | null;
   /** 从父级继承来的 roles（拍平后会**丢失**） */
   inherited: readonly string[] | null;
+  /** `component` 字符串（相对 `src/views` 的路径；函数式组件则是 `null`） */
+  component: string | null;
 }
 
 function collectLeaves(
@@ -54,9 +56,10 @@ function collectLeaves(
   for (const r of routes) {
     const own = (r.meta?.roles as readonly string[] | undefined) ?? null;
     const effective = own ?? inherited;
+    const component = typeof r.component === "string" ? r.component : null;
     const children = r.children as RouteRecordRaw[] | undefined;
     if (children?.length) out.push(...collectLeaves(children, effective));
-    else out.push({ path: r.path, own, inherited });
+    else out.push({ path: r.path, own, inherited, component });
   }
   return out;
 }
@@ -74,6 +77,8 @@ describe("路由表：roles 必须写在每个叶子路由上", () => {
     //    2026-10-09 新增 `/trade`（b06）与 `/interaction`（b07）。
     //    2026-10-12 新增 `/income`（b09）—— 它是**单页叶子**（没有子路由），
     //    受众是三个角色全体（`CREATOR` 也要看自己的收入）。
+    //    2026-10-13 新增 `/system`（b08 系统与看板）—— 三个叶子**受众不同**：
+    //    看板三角色、配置与日志仅超管（父级 roles 是三者的并集）。
     expect((localAsyncRoutes as RouteRecordRaw[]).map(r => r.path)).toEqual([
       "/account",
       "/content",
@@ -81,7 +86,8 @@ describe("路由表：roles 必须写在每个叶子路由上", () => {
       "/operation",
       "/trade",
       "/interaction",
-      "/income"
+      "/income",
+      "/system"
     ]);
   });
 
@@ -149,7 +155,19 @@ describe("路由表：roles 必须写在每个叶子路由上", () => {
     ]);
     expect(byPath("/content/dramas")?.own).toEqual(["SUPER_ADMIN", "CREATOR"]);
     expect(byPath("/audit/recompute")?.own).toEqual(["SUPER_ADMIN"]);
-    expect(byPath("/income")?.own).toEqual(["SUPER_ADMIN", "ADMIN", "CREATOR"]);
+    // ⚠️ 2026-10-13「ADMIN 不看资金聚合」：收入页与收入概览都只剩
+    //    SUPER_ADMIN（+ CREATOR 的「只看自己」），ADMIN 会拿到 20102
+    expect(byPath("/income")?.own).toEqual(["SUPER_ADMIN", "CREATOR"]);
+    expect(byPath("/trade/stats")?.own).toEqual(["SUPER_ADMIN"]);
+    // b08：配置与日志是审计 / 平台级参数（仅超管），看板三角色共用
+    // （范围由服务端 `scope` 收敛，前端不参与判定）
+    expect(byPath("/system/config")?.own).toEqual(["SUPER_ADMIN"]);
+    expect(byPath("/system/logs")?.own).toEqual(["SUPER_ADMIN"]);
+    expect(byPath("/system/dashboard")?.own).toEqual([
+      "SUPER_ADMIN",
+      "ADMIN",
+      "CREATOR"
+    ]);
   });
 
   it("⚠️ 有 `redirect` 的父级：重定向目标必须存在", () => {
@@ -166,6 +184,47 @@ describe("路由表：roles 必须写在每个叶子路由上", () => {
     expect(parents.length).toBeGreaterThan(0); // 同样防空转
     const broken = parents.filter(p => !allPaths.has(p.redirect as string));
     expect(broken.map(p => `${p.path} → ${p.redirect}`)).toEqual([]);
+  });
+
+  it("⚠️ 每个叶子的 `component` 都指向真实存在的页面文件", () => {
+    /**
+     * `router/utils.ts` 用
+     * `modulesRoutesKeys.findIndex(ev => ev.includes(v.component))`
+     * 在 `import.meta.glob("/src/views/**\/*.{vue,tsx}")` 的键里**模糊匹配**。
+     *
+     * 写错一个字母（`system/configs/index`、漏掉 `/index`）不会编译报错、
+     * 也不会在构建期报错 —— `index` 是 `-1`，`component` 变成 `undefined`，
+     * 结果是**点进去白屏**（或整页报错），而菜单、权限、typecheck 全绿。
+     *
+     * ⚠️ 这里**不用 `import.meta.glob`**（本仓既有测试都没用过它，
+     * 类型与解析行为依赖 vite 版本）；直接扫盘即可，反正断言的是路径字符串。
+     */
+    const viewsDir = path.resolve(
+      path.dirname(fileURLToPath(import.meta.url)),
+      "../../src/views"
+    );
+
+    const pages = new Set<string>();
+    const walk = (dir: string, prefix = "") => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        if (entry.name.startsWith(".")) continue;
+        const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+        if (entry.isDirectory()) walk(path.join(dir, entry.name), rel);
+        else if (/\.(vue|tsx)$/.test(entry.name))
+          pages.add(rel.replace(/\.(vue|tsx)$/, ""));
+      }
+    };
+    walk(viewsDir);
+    expect(pages.size).toBeGreaterThan(20); // 防空转：扫不到文件说明目录算错了
+
+    const withComponent = leaves.filter(l => l.component !== null);
+    expect(withComponent.length).toBeGreaterThan(0);
+
+    const broken = withComponent
+      .filter(l => !pages.has(l.component as string))
+      .map(l => `${l.path} → ${l.component}`);
+
+    expect(broken).toEqual([]);
   });
 });
 

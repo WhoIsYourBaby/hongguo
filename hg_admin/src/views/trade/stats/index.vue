@@ -159,7 +159,7 @@ const cards = computed(() => {
       type="warning"
       :closable="false"
       title="无权限查看收入概览"
-      description="收入概览需要 stats:review 权限。若你确实需要，请联系超级管理员。"
+      description="收入概览是资金聚合，需要 stats:revenue 权限（仅超级管理员）。若你确实需要，请联系超级管理员。"
     />
   </div>
 </template>
