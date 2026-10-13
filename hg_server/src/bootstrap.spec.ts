@@ -191,4 +191,44 @@ describe('assertProductionConfig · 按 driver 断言（2026-10-13）', () => {
       expect(() => assertProductionConfig(env), `${key} 全空格却放行了`).toThrow();
     });
   });
+
+  describe('⚠️ 「配了但非法」的项也要拦（静态清单查不出它们）', () => {
+    /**
+     * ⚠️ 这段钉的是一个**真实缺口**（review 时实测发现）：
+     * `assertProductionConfig` 原来只看静态 `required` 清单，而
+     * `AWS_S3_ENDPOINT` 是**可选**变量、不在清单里 —— 于是它写错时生产
+     * **照样成功启动**，然后 `CosService` 判 unconfigured，所有需要对象存储的
+     * 接口返回 `10414`。那正是本函数存在的理由（宁可起不来）。
+     */
+    it('⚠️ AWS_S3_ENDPOINT 漏写 scheme → 生产拒绝启动，并点名它', () => {
+      const env: NodeJS.ProcessEnv = {
+        ...FULL_AWS,
+        AWS_S3_ENDPOINT: 'minio.local:9000',
+      };
+      expect(() => assertProductionConfig(env)).toThrow(/AWS_S3_ENDPOINT/);
+    });
+
+    it('AWS_S3_ENDPOINT 合法（http://host:port）→ 放行', () => {
+      const env: NodeJS.ProcessEnv = {
+        ...FULL_AWS,
+        AWS_S3_ENDPOINT: 'http://minio.local:9000',
+      };
+      expect(() => assertProductionConfig(env)).not.toThrow();
+    });
+
+    it('⚠️ 非生产环境仍然一律不拦（这条新拦截不许把 development 也拦下）', () => {
+      expect(() =>
+        assertProductionConfig({
+          NODE_ENV: 'development',
+          STORAGE_DRIVER: 'aws-s3',
+          AWS_REGION: 'ap-northeast-1',
+          AWS_S3_BUCKET: 'b',
+          AWS_ACCESS_KEY_ID: 'id',
+          AWS_SECRET_ACCESS_KEY: 'key',
+          AWS_S3_ENDPOINT: 'minio.local:9000',
+          PUBLIC_BASE_URL: 'http://localhost:3200',
+        }),
+      ).not.toThrow();
+    });
+  });
 });

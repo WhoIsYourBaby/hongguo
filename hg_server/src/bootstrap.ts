@@ -5,6 +5,7 @@ import { isProduction, readAppEnv } from './common/env.js';
 import {
   DEFAULT_STORAGE_DRIVER,
   readStorageDriver,
+  resolveStorageProfile,
   STORAGE_DRIVERS,
   type StorageDriver,
 } from './common/storage/storage-profile.js';
@@ -205,5 +206,19 @@ export function assertProductionConfig(
   if (missing.length > 0) {
     const detail = missing.map(([k, why]) => `  - ${k}：${why}`).join('\n');
     throw new Error(`生产环境缺少必需配置：\n${detail}`);
+  }
+
+  // ⚠️ **上面那张清单是静态的，查不出「配了但非法」的项** —— 而这类同样会让服务
+  //    带着不可用的对象存储上线：`resolveStorageProfile` 会把它们收集进 `missing`
+  //    （例如 `AWS_S3_ENDPOINT="minio.local:9000"` 漏写 scheme 时会算出 host 为空的
+  //    URL，签名合法但请求必然失败；`CosService` 则直接判 unconfigured，让所有
+  //    需要对象存储的接口返回 `10414`）。**这正是本函数要避免的状态**，必须一并消费。
+  //
+  // ⚠️ 静态清单先判、这里后判，所以既有的「缺 COS_BUCKET 就点名 COS_BUCKET」等断言
+  //    顺序不变；本函数对非生产的早退在这之前，所以这条只在生产生效。
+  const { missing: profileMissing } = resolveStorageProfile(env);
+  if (profileMissing.length > 0) {
+    const detail = profileMissing.map((why) => `  - ${why}`).join('\n');
+    throw new Error(`生产环境对象存储配置非法：\n${detail}`);
   }
 }
