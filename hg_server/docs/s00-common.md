@@ -798,7 +798,6 @@ export const ROLE_PERMISSIONS: Record<AdminRole, string[]> = {
 | `cos-nodejs-sdk-v5` | 服务端读 COS 对象（读 m3u8、列对象、删泄漏的 `.key`） | `s01` / `c05` |
 | `qcloud-cos-sts` | STS 临时凭证签发 | `s01` |
 | `@aws-sdk/client-s3` | S3 数据面（`STORAGE_DRIVER=aws-s3`）：读写对象、列对象、建桶域名 | `s01` / `c05` |
-| `@aws-sdk/client-sts` | `AssumeRole` 签发 S3 直传的 Session Policy | `s01` |
 | `dayjs` | 日期计算（VIP 天数叠加） | `c07` / `b05` |
 | `@nestjs/common` / `@nestjs/core` / `@nestjs/platform-express` | 框架 | 全局 |
 | `@prisma/client` + `@prisma/adapter-mariadb` | ORM（Prisma 7） | 全局 |
@@ -891,16 +890,25 @@ function track(list: number[], res: { body?: { data?: { id?: unknown } } }): num
 | `COS_SECRET_ID` / `COS_SECRET_KEY` | ✅ | **服务端自己的密钥**（读 m3u8、ListObjects），与 STS 临时凭证不同。**切片密钥不经它读写** —— 密钥存 `drama_episode.hls_key`，见 `s01` 0.1 |
 | `COS_APP_ID` | ✅ | 用于拼 STS policy 的 resource |
 | `STS_SECRET_ID` / `STS_SECRET_KEY` | ⭕ | 签发上传临时凭证用的密钥（`s01-upload`）。**缺省回退到 `COS_*`** —— 签发密钥只决定「这次签发能不能成功」，临时凭证的能力**完全由 policy 决定**，所以回退不放大权限。前提是 `COS_*` 能调 `GetFederationToken` |
-| `AWS_REGION` / `AWS_S3_BUCKET` / `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` | ⭕ | **仅 `STORAGE_DRIVER=aws-s3` 时必填**（生产环境缺一**拒绝启动**，判空口径同样是 `trim()`）。数据面与签发**均已接入**：数据面有 `getObject` / `listObjects` / `headObject` / `putObject` / `deleteObject` / `getSignedUrl`，预签名走**自实现的同步 SigV4**（虚拟主机与 path-style 两种寻址，后者给 MinIO）；直传凭证走 **`AssumeRole` + Session Policy** |
-| `AWS_S3_ENDPOINT` | ⭕ | 自定义 S3 端点（MinIO / R2）。**不配走 AWS 官方端点**；配了走 path-style 寻址 |
-| `AWS_STS_ROLE_ARN` | ⭕ | 浏览器直传凭证用的 IAM Role（`AssumeRole` 的目标）。**不配不会降级** —— `init` 直接返回 `10414`，绝不静默换一条更弱的路径。⚠️ 本期**没有**预签名 POST 的替代路径（D6/D7 决策：保后缀白名单、接受大小缺口），所以它是 AWS 部署的**前置条件** |
+| `AWS_REGION` / `AWS_S3_BUCKET` / `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` | ⭕ | **仅 `STORAGE_DRIVER=aws-s3` 时必填**（生产环境缺一**拒绝启动**，判空口径同样是 `trim()`）。数据面有 `getObject` / `listObjects` / `headObject` / `putObject` / `deleteObject` / `getSignedUrl`，预签名下载走**自实现的同步 SigV4**（虚拟主机与 path-style 两种寻址，后者给 MinIO）；**浏览器直传走预签名 POST**（服务端用这两个密钥签 policy，`maxBytes` 取 `MAX_OBJECT_BYTES`）。⚠️ **不需要任何 IAM Role** |
+| `AWS_S3_ENDPOINT` | ⭕ | 自定义 S3 端点（MinIO / R2）。**不配走 AWS 官方端点**；配了走 path-style 寻址（预签名与 POST 共用同一份寻址推导） |
 
-> ⚠️ **S3 侧的能力缺口（D6 已决策接受）**：AWS IAM **没有 `s3:content-length` 这个条件键**，
-> 所以 S3 侧**保住了「密钥类文件写不进桶」**（Session Policy 的 ARN 通配符同样支持后缀白名单），
-> 却**丢掉了 COS 侧「单对象 ≤ 64MB」的 policy 硬限**。缺口在代码里由
-> `src/common/storage/sts-policy.ts` 的 `AWS_POLICY_CAPABILITY_NOTE` 常量承载并有断言，
-> 文档口径见 `s01-upload` 6.2；成本兜底手段是 **S3 Lifecycle 规则（按对象大小过滤后过期）+ 账单告警**，
-> 见 `s01-upload` 6.9。
+> ⚠️ **S3 侧的能力缺口（D9 已决策接受）—— 与 COS 侧是**不同的**一条缺口**
+>
+> 预签名 POST 的 policy **只有 `eq` / `starts-with` / `content-length-range` 三类条件**，
+> **表达不了「后缀必须是 `.ts` / `index.m3u8`」**。于是：
+>
+> | 防护 | 腾讯云 COS | AWS S3 |
+> |---|---|---|
+> | 限定前缀只写 | ✅ `resource` 前缀 | ✅ `starts-with $key <prefix>` |
+> | **拒写密钥类文件** | ✅ policy 后缀白名单 | ❌ **不存在**（这就是缺口） |
+> | 单对象 ≤ 64MB | ✅ `cos:content-length` | ✅ `content-length-range`（POST policy 原生） |
+> | 禁改对象 ACL | ✅ `cos:x-cos-acl = private` | ✅ 桶默认 `Bucket owner enforced`（POST 表单不传 ACL） |
+>
+> 缺口在代码里由 `src/common/storage/s3-post-policy.ts` 的 `S3_POST_CAPABILITY_NOTE`
+> 常量承载并有断言，文档口径见 `s01-upload` 6.2。
+> ⚠️ **S3 侧唯一的兜底是 `complete` 的校验 12，而它作用域更窄**（凭证可写「整集」，
+> 校验 12 只列「当前版本目录」）—— 这一点必须让运维知道，不要写成「有兜底就没事」。
 
 **限流阈值覆盖（可选）** —— 见 `src/common/throttle.ts`，留空用代码内默认值：
 

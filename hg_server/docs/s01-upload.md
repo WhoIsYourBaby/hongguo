@@ -769,34 +769,45 @@ const policy = {
 
 #### AWS S3 的等价物与缺口
 
-S3 侧**不走 `GetFederationToken`，走 `AssumeRole` + Session Policy**
-（`sts-policy.ts` 的 `buildAwsSessionPolicy`）：把上面 COS 的 policy **等价翻译**成 AWS 形状
-（大写 `Version` / `Statement` / `Effect` / `Action` / `Resource`，ARN 前缀 + 后缀白名单），
-再作为 `AssumeRoleCommand.Policy` 传下去。
+S3 侧**不走 `GetFederationToken`，也不走 `AssumeRole`** —— 走**预签名 POST**
+（`s3-post-policy.ts` 的 `buildS3PostPolicy`）：服务端用自己的 `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`
+签一份 POST policy，客户端把表单 POST 到桶上。**因此不需要任何 IAM Role。**
 
-| 防护 | 腾讯云 COS | AWS S3 |
+| 防护 | 腾讯云 COS | AWS S3（预签名 POST） |
 |---|---|---|
-| 限定前缀只写 | ✅ `resource` 前缀 | ✅ ARN 前缀 |
-| 拒写密钥类文件 | ✅ 后缀白名单 | ✅ ARN 通配符同样支持后缀 |
-| **单对象 ≤ 64MB** | ✅ `cos:content-length` 条件键 | ❌ **AWS IAM 没有这个条件键** |
-| 禁改对象 ACL | ✅ `cos:x-cos-acl = private` | ✅ 桶默认 `Bucket owner enforced` + 显式 deny `s3:PutObjectAcl` |
+| 限定前缀只写 | ✅ `resource` 前缀 | ✅ `starts-with $key <prefix>` |
+| **拒写密钥类文件** | ✅ policy 后缀白名单 | ❌ **POST policy 表达不了后缀条件**（见下） |
+| 单对象 ≤ 64MB | ✅ `cos:content-length` 条件键 | ✅ `content-length-range`（POST policy 原生条件） |
+| 禁改对象 ACL | ✅ `cos:x-cos-acl = private` | ✅ 桶默认 `Bucket owner enforced`（POST 表单不传 ACL/Grant） |
 
-- **为什么必须走 `AssumeRole`**：只有 Session Policy 的 ARN 支持后缀通配符，
-  才拿得到「`.key` / `.manifest.json` 写不进桶」这条防护（与 3.4.1 同一件事）。
-  预签名 POST 的 policy 只有 `starts-with` / `content-length-range` 这类，**表达不了后缀条件**。
-- ⚠️ **丢掉的 64MB 上限**：AWS IAM **没有 `s3:content-length`**，所以
-  「拿凭证往桶里灌一个几十 GB 的对象」在 S3 侧**没有 policy 层硬限**。
-  ⚠️ 这一缺口**不能靠往 Session Policy 里塞字段补救** —— `Condition` 里出现不受支持的条件键，
-  整份策略会被判 `MalformedPolicyDocument`，失败只在创建者点上传时才暴露。
-  缺口由 `sts-policy.ts` 的 `AWS_POLICY_CAPABILITY_NOTE` 常量承载（单测有断言），
-  **成本兜底手段是 S3 Lifecycle 规则 + 账单告警，见 6.9**。
-- **ACL 那一列是两条措施叠出来的**：桶级 `Object Ownership = Bucket owner enforced`（禁用 ACL，
-  见 6.9）+ Session Policy 里**显式 deny** `s3:PutObjectAcl` / `s3:PutObjectVersionAcl`。
-  只有其中一条都不够 —— 见 6.9 的说明。
+- ⚠️ **这是 S3 侧唯一的一条能力缺口（D9 已决策接受）**：POST policy 只有
+  `eq` / `starts-with` / `content-length-range` 三类条件，**表达不了「后缀必须是 `.ts`」**，
+  所以 COS 侧那条「`.key` / `.manifest.json` **根本写不进桶**」的防护**在 S3 侧不存在**。
+  唯一的兜底是 `complete` 的校验 12（发现即删除 + 拒绝），而**它作用域更窄**：
+  凭证可写「整集」，校验 12 只列「当前版本目录」—— 传进同集其它版本目录的密钥列不到。
+  缺口由 `s3-post-policy.ts` 的 `S3_POST_CAPABILITY_NOTE` 常量承载（单测有断言）。
+  客户端的 `partitionFiles` 仍会拒绝这两类文件，但那是**客户端自愿**的第一道，不是强制。
+- **`fields.key` 里的 `${filename}` 是字面量占位符，必须由客户端替换（不是拼接）**：
+  服务端返回 `key = "<prefix>${filename}"` 并用 `starts-with $key <prefix>` 约束；
+  客户端要 `form.append("key", fields.key.replace("${filename}", file.name))`。
+  忘了替换 → 桶里出现一个真名叫 `${filename}` 的对象。
+- ⚠️ **别给表单手动设 `Content-Type` 头**：浏览器要自己带
+  `multipart/form-data; boundary=...`，手设会把 boundary 弄丢。
+- ⚠️ **重试必须重建 `FormData`**：它被 `fetch` 消费过就不能复用。
+- **ACL 那一列**靠桶级 `Object Ownership = Bucket owner enforced`（禁用 ACL，见 6.9）。
+  这条比 COS 侧少一层（COS 还有 policy 里的 `cos:x-cos-acl` 条件），但 POST 表单本身不传 ACL/Grant，
+  且 S3 新桶默认禁用 ACL。
 
-> ⚠️ **两侧的 policy 形状不能互相污染**：COS 是小写键 + `condition`，AWS 是大写键、**多一个字段
-> 就是 `MalformedPolicyDocument`**。拼装逻辑集中在 `src/common/storage/sts-policy.ts`
-> （纯函数，可不起 Nest 调用），改动前先看那个文件头的实测记录。
+> ⚠️ **签名公式（施工时踩过，别照抄 GET 预签名那套）**：POST 的待签串**就是 base64 policy 本身**，
+> 没有 `AWS4-HMAC-SHA256\n<date>\n<scope>\n<sha256>` 那四行 ——
+> `signature = hex(HMAC(signingKey, base64Policy))`。写成 GET 那套会让**每一次直传 403
+> `SignatureDoesNotMatch`**，而 URL/policy 形状看起来完全正常。
+> 证据与实测记录见 `src/common/storage/s3-post-policy.ts` 文件头。
+
+> ⚠️ **两侧的 policy 形状不能互相污染**：COS 是小写键 + `condition` 嵌套；
+> S3 的 POST policy 是 `conditions` **数组**（字符串数组与对象混排）+ `expiration`。
+> 拼装逻辑分别集中在 `src/common/storage/sts-policy.ts`（COS）与
+> `src/common/storage/s3-post-policy.ts`（S3），都是纯函数，改动前先看文件头的实测记录。
 
 ### 6.3 `init` 必须校验**归属 + 剧状态**（两道）
 
@@ -1282,22 +1293,29 @@ COS 里那份相对路径的 m3u8 **只被服务端读取**。
 
 #### ⚠️ AWS S3 桶的部署要求（`STORAGE_DRIVER=aws-s3` 时）
 
-上面那张表是 COS 侧的配置；S3 桶除了「私有读写 + CDN 加速 + TypeD 鉴权 + 同样的缓存策略」，
-还有**三项必配**，缺任何一项都会表现成「上传全 403，而 `init` 照常成功」这类难排查的故障：
+上面那张表是 COS 侧的配置；S3 桶除了「私有读写 + CDN 加速 + CloudFront 签名 + 同样的缓存策略」，
+还有**两项必配**，缺任何一项都会表现成「上传全 403，而 `init` 照常成功」这类难排查的故障：
 
 | 项 | 配置 | 漏配的表现 |
 |---|---|---|
-| **CORS** | 放行**后台源的 `POST` / `PUT`**（`AllowedOrigins` 写后台域名，`AllowedHeaders` 至少含 `*` 或 `content-type` / `x-amz-*`），并**暴露 `ETag`** | 预检请求失败 → 浏览器在真正发 PUT 之前就拦下，**所有上传 403**，而 `init` 照常成功（签发不经过浏览器） |
-| **Object Ownership** | **`Bucket owner enforced`**（禁用 ACL） | ⚠️ **不要改回 `ACL enabled`** —— 桶级禁用 ACL 是 6.2 那一列「禁改对象 ACL」的**第一层**：它让 `x-amz-acl: public-read` 这类头**在桶层面就没有意义**，与 Session Policy 的显式 deny 构成纵深防御。改回 ACL 后只剩 policy 一层 |
-| **Lifecycle 规则** | 按**对象大小过滤**后过期（如 `ObjectSizeGreaterThan` 一个明显大于正常切片的阈值 → 到期删除），并配**账单告警** | ⚠️ 这是 **6.2 里丢失的「单对象 ≤ 64MB」的兜底** —— 超大对象不会被拒，但会被 Lifecycle 清掉，成本损失有上界；账单告警负责在上界被触及前通知运维 |
+| **CORS** | 放行**后台源的 `POST`**（预签名 POST 是表单提交，不是 PUT），`AllowedOrigins` 写后台域名，`AllowedHeaders` 至少含 `*` 或 `content-type` / `x-amz-*`，并**暴露 `ETag`** | 预检请求失败 → 浏览器在真正发 POST 之前就拦下，**所有上传 403**，而 `init` 照常成功（签发不经过浏览器） |
+| **Object Ownership** | **`Bucket owner enforced`**（禁用 ACL） | ⚠️ **不要改回 `ACL enabled`** —— 它让 `x-amz-acl: public-read` 这类头**在桶层面就没有意义**。⚠️ 走预签名 POST 之后，**没有** policy 层的显式 deny 兜第二层（表单本身不传 ACL/Grant），所以这一项从「纵深防御之一」变成**唯一一层**，更不能改 |
 
-> ⚠️ **CORS 与桶权限是两件不同的事**：CORS 是**浏览器侧**的准入，Bucket Policy / Session Policy 是
+> ⚠️ **不再需要 Lifecycle 规则来兜「单对象大小」**：`content-length-range` 已经把
+> 64MB 上限做在 policy 里（见 6.2 的对照表）。Lifecycle 仍可用来做过期清理，
+> 但它与 D6/D9 的取舍无关。
+>
+> ⚠️ **反过来，S3 侧现在真正需要注意的是「密钥类文件可以写进桶」**（6.2 的那条缺口）：
+> 运维侧**没有**桶级手段能补上它（S3 不支持按后缀拒绝 `PutObject`），
+> 只能靠 ① 客户端 `partitionFiles` 过滤 ② `complete` 的校验 12（发现即删除+拒绝）。
+> 换云评估时要**显式接受**这条差异，不要以为「AWS 更严格所以没问题」。
+
+> ⚠️ **CORS 与桶权限是两件不同的事**：CORS 是**浏览器侧**的准入，Bucket Policy 是
 > **服务端侧**的授权。只看服务端日志会看到「请求根本没到」，很容易误判成凭证签发错了 ——
 > 所以漏配 CORS 的表现（预检失败、`init` 却成功）写进表里备查。
 >
-> ⚠️ **`AWS_S3_ENDPOINT` 指向 MinIO / R2 时同样要配这三项**，但 `Object Ownership` 在非 AWS 实现上
-> 可能没有对应开关（比如 MinIO 用匿名策略替代），此时「禁改 ACL」**只剩 Session Policy 的显式 deny 一层**，
-> 部署时要显式确认。
+> ⚠️ **`AWS_S3_ENDPOINT` 指向 MinIO / R2 时同样要配这两项**，但 `Object Ownership` 在非 AWS 实现上
+> 可能没有对应开关（比如 MinIO 用匿名策略替代），部署时要显式确认。
 
 ### 6.10 本地开发降级 —— **本期不做**
 
