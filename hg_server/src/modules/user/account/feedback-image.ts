@@ -26,6 +26,8 @@
  *    单测 `feedback-image.spec.ts` 钉住了这个字面量。
  */
 
+import { resolveStorageProfile } from '../../../common/storage/storage-profile.js';
+
 /** 单条反馈最多 3 张图（`docs/c02-account.md` 5.4） */
 export const FEEDBACK_IMAGE_MAX = 3;
 
@@ -35,11 +37,19 @@ export function feedbackImagePrefix(userId: number): string {
 }
 
 /**
- * 允许的图片宿主：COS 默认域名 + `CDN_BASE` + `PUBLIC_BASE_URL` 的主机名。
+ * 允许的图片宿主：**当前 driver 的**对象存储默认域名 + `CDN_BASE` +
+ * `PUBLIC_BASE_URL` 的主机名。
  *
- * ⚠️ **fail-closed**：三个来源都没配时返回空数组 —— 此时任何反馈图都会被拒
- * （而不是「不校验」）。生产环境 `COS_BUCKET` / `COS_REGION` /
- * `PUBLIC_BASE_URL` 由 `assertProductionConfig()` 强制非空，不会走到这里。
+ * ⚠️ **default 域名按 driver 分支**：`tencent-cos` 走
+ * `<bucket>.cos.<region>.myqcloud.com`，`aws-s3` 走
+ * `<bucket>.s3[.<region>].amazonaws.com`（自定义端点则收端点的 hostname）。
+ * driver 一律取自 `resolveStorageProfile(env).driver` —— 与 `CosService`
+ * 的分派**同一个函数**，不在这里自己解析 `STORAGE_DRIVER`（否则就有第二个
+ * 事实来源，「非法值算哪一边」一漂移的表现就是图片被全拒或全放行）。
+ *
+ * ⚠️ **fail-closed**：所有来源都没配时返回空数组 —— 此时任何反馈图都会被拒
+ * （而不是「不校验」）。生产环境的桶 / 地域（按 driver）与 `PUBLIC_BASE_URL`
+ * 由 `assertProductionConfig()` 强制非空，不会走到这里。
  */
 export function feedbackImageAllowedHosts(
   env: NodeJS.ProcessEnv = process.env,
@@ -48,7 +58,29 @@ export function feedbackImageAllowedHosts(
 
   const bucket = env['COS_BUCKET']?.trim();
   const region = env['COS_REGION']?.trim();
-  if (bucket && region) {
+
+  // ⚠️ 用 `resolveStorageProfile(env).driver` —— 与 `CosService` 的分派**同一个函数**。
+  //    自己再解析一遍 `STORAGE_DRIVER` 就有了第二个事实来源，
+  //    而「非法值算哪一边」这种细节一漂移，表现就是图片被全拒或全放行。
+  if (resolveStorageProfile(env).driver === 'aws-s3') {
+    const s3Bucket = env['AWS_S3_BUCKET']?.trim();
+    const s3Region = env['AWS_REGION']?.trim();
+    const endpoint = env['AWS_S3_ENDPOINT']?.trim();
+
+    // ⚠️ 自定义端点优先：图像 URL 的宿主就是它，与 driver 的预签名 host 同源
+    if (endpoint) {
+      try {
+        hosts.add(new URL(endpoint).hostname.toLowerCase());
+      } catch {
+        // 配置写错就不把它当允许来源 —— 与下面 CDN_BASE 的处理同一口径
+      }
+    } else if (s3Bucket && s3Region) {
+      // ⚠️ us-east-1 的默认域名**不带地域**（S3 的历史行为），写错会变成 fail-closed：
+      //    所有反馈图被拒，而表现像「上传坏了」
+      const suffix = s3Region === 'us-east-1' ? '' : `.${s3Region}`;
+      hosts.add(`${s3Bucket}.s3${suffix}.amazonaws.com`.toLowerCase());
+    }
+  } else if (bucket && region) {
     // 腾讯云 COS 默认域名：<bucket>.cos.<region>.myqcloud.com
     hosts.add(`${bucket}.cos.${region}.myqcloud.com`.toLowerCase());
   }

@@ -160,4 +160,37 @@ describe('feedbackImageAllowedHosts', () => {
     } as NodeJS.ProcessEnv);
     expect(hosts).toEqual(['b-1.cos.ap-guangzhou.myqcloud.com']);
   });
+
+  it('driver=aws-s3 → 默认域名是 <bucket>.s3.<region>.amazonaws.com，且不再收 myqcloud', () => {
+    const env = {
+      STORAGE_DRIVER: 'aws-s3',
+      AWS_S3_BUCKET: 'hongguo-media',
+      AWS_REGION: 'ap-northeast-1',
+    } as NodeJS.ProcessEnv;
+
+    expect(feedbackImageAllowedHosts(env)).toEqual([
+      'hongguo-media.s3.ap-northeast-1.amazonaws.com',
+    ]);
+  });
+
+  it('us-east-1 的默认域名**不带地域**（S3 的历史行为）', () => {
+    const env = {
+      STORAGE_DRIVER: 'aws-s3',
+      AWS_S3_BUCKET: 'b-1',
+      AWS_REGION: 'us-east-1',
+    } as NodeJS.ProcessEnv;
+
+    expect(feedbackImageAllowedHosts(env)).toEqual(['b-1.s3.amazonaws.com']);
+  });
+
+  it('自定义端点（MinIO）→ 收端点的 hostname', () => {
+    const env = {
+      STORAGE_DRIVER: 'aws-s3',
+      AWS_S3_BUCKET: 'b-1',
+      AWS_REGION: 'us-east-1',
+      AWS_S3_ENDPOINT: 'https://minio.local:9000',
+    } as NodeJS.ProcessEnv;
+
+    expect(feedbackImageAllowedHosts(env)).toContain('minio.local');
+  });
 });
