@@ -6,6 +6,7 @@ import { CommentTransitionService } from './comment/comment-transition.service.j
 import { SysConfigService } from './config/sys-config.service.js';
 import { SensitiveWordService } from './config/sensitive-word.service.js';
 import { CosService } from './storage/cos.service.js';
+import { StorageStatusService } from './storage/storage-status.service.js';
 import { StsService } from './storage/sts.service.js';
 
 /**
@@ -27,6 +28,7 @@ import { StsService } from './storage/sts.service.js';
     SensitiveWordService,
     CosService,
     StsService,
+    StorageStatusService,
     // 评论状态转移：c06（用户删自己的）与 b07（管理员隐藏/删除/恢复）**共用的唯一实现**。
     // 放全局是刻意的 —— 契约 §5.10 存在的唯一理由就是防止两处各写一份 delta 计算而漂移。
     CommentTransitionService,
@@ -38,6 +40,7 @@ import { StsService } from './storage/sts.service.js';
     SensitiveWordService,
     CosService,
     StsService,
+    StorageStatusService,
     CommentTransitionService,
   ],
 })

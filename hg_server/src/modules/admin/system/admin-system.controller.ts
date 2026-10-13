@@ -14,6 +14,11 @@ import type { CurrentAdminEntity } from '../../../common/auth/current-actor.js';
 import { CurrentAdmin } from '../../../common/decorators/auth.decorators.js';
 import { RequireRole } from '../../../common/decorators/require-role.decorator.js';
 import type { PageResult } from '../../../common/dto/pagination.dto.js';
+import {
+  StorageStatusService,
+  type StorageCheckVo,
+  type StorageInfoVo,
+} from '../../../common/storage/storage-status.service.js';
 import { AdminRole } from '../../../generated/prisma/enums.js';
 import {
   AdminSystemService,
@@ -46,6 +51,7 @@ import {
  * | `GET /configs`、`PUT /configs/:key` | 仅 `SUPER_ADMIN` |
  * | `GET /logs` | 仅 `SUPER_ADMIN`（审计凭证） |
  * | `POST /stats/rebuild-counts` | 仅 `SUPER_ADMIN`（能改全站数据） |
+ * | `GET /storage`、`POST /storage/check` | 仅 `SUPER_ADMIN` |
  * | `GET /stats/overview` / `trend` / `top` | 三角色，**数据范围由 Service 按角色收敛** |
  *
  * ⚠️ 逐方法标注意味着「**漏一个就 opens 一个**」—— 例如漏了 `logs` 的
@@ -62,7 +68,10 @@ import {
  */
 @Controller('admin/system')
 export class AdminSystemController {
-  constructor(private readonly system: AdminSystemService) {}
+  constructor(
+    private readonly system: AdminSystemService,
+    private readonly storage: StorageStatusService,
+  ) {}
 
   // ────────────────────────── 系统配置 ──────────────────────────
 
@@ -86,6 +95,42 @@ export class AdminSystemController {
     @Ip() ip: string,
   ): Promise<ConfigUpdateVo> {
     return this.system.updateConfig(admin, key, dto, ip ?? null);
+  }
+
+  // ────────────────────────── 对象存储 ──────────────────────────
+
+  /**
+   * 当前生效的对象存储配置（**只读**）。
+   *
+   * ⚠️ **不回显任何密钥值**：`credentialIdFingerprint` 取自 **ID**
+   * （`COS_SECRET_ID` / `AWS_ACCESS_KEY_ID`）的末 4 位，密钥本身只回
+   * `secretConfigured` 布尔 —— 见 `storage-profile.ts` 的 `fingerprintOf`。
+   *
+   * ⚠️ 同步返回（只读环境变量，不碰网络），所以不声明为 `Promise`。
+   */
+  @Get('storage')
+  @RequireRole(AdminRole.SUPER_ADMIN)
+  getStorage(): StorageInfoVo {
+    return this.storage.info();
+  }
+
+  /**
+   * 连通性自检：`put → head → get → delete` 一个探针对象。
+   *
+   * ⚠️ **无请求体**：自检的永远是**当前生效配置**。P3 才会加「用候选配置试一次」
+   *    （那时给本方法补可选的 `@Body()`，对现有调用方是兼容扩展）。
+   *
+   * ⚠️ `@HttpCode(200)`：业务响应恒为 200，显式声明是为了不让 Nest 的
+   *    `POST → 201` 默认值随版本变化（与 `rebuildCounts` 同一理由）。
+   *
+   * ⚠️ **不标 `@LogAction`** —— 本模块的规矩是「写操作由 Service 落带
+   *    before/after 的日志」，而自检不改任何业务状态（探针对象随即删除）。
+   */
+  @Post('storage/check')
+  @HttpCode(200)
+  @RequireRole(AdminRole.SUPER_ADMIN)
+  checkStorage(): Promise<StorageCheckVo> {
+    return this.storage.check();
   }
 
   // ────────────────────────── 操作日志 ──────────────────────────

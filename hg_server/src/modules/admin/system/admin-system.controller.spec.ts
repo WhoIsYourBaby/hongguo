@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { LOG_ACTION_KEY } from '../../../common/decorators/log-action.decorator.js';
 import { REQUIRE_ROLE_KEY } from '../../../common/decorators/require-role.decorator.js';
 import type { CurrentAdminEntity } from '../../../common/auth/current-actor.js';
+import type { StorageStatusService } from '../../../common/storage/storage-status.service.js';
 import { AdminRole } from '../../../generated/prisma/enums.js';
 import { AdminSystemController } from './admin-system.controller.js';
 import type { AdminSystemService } from './admin-system.service.js';
@@ -82,6 +83,18 @@ const ROUTES: RouteSpec[] = [
     path: 'stats/rebuild-counts',
     roles: [AdminRole.SUPER_ADMIN],
   },
+  {
+    handler: 'getStorage',
+    method: RequestMethod.GET,
+    path: 'storage',
+    roles: [AdminRole.SUPER_ADMIN],
+  },
+  {
+    handler: 'checkStorage',
+    method: RequestMethod.POST,
+    path: 'storage/check',
+    roles: [AdminRole.SUPER_ADMIN],
+  },
 ];
 
 function handlerOf(name: keyof AdminSystemController): object {
@@ -99,10 +112,15 @@ function makeController() {
     getTop: vi.fn(async () => ({})),
     rebuildCounts: vi.fn(async () => ({})),
   };
+  const storage = {
+    info: vi.fn(() => ({})),
+    check: vi.fn(async () => ({})),
+  };
   const controller = new AdminSystemController(
     system as unknown as AdminSystemService,
+    storage as unknown as StorageStatusService,
   );
-  return { controller, system };
+  return { controller, system, storage };
 }
 
 describe('AdminSystemController · 路由与角色契约', () => {
@@ -188,6 +206,14 @@ describe('AdminSystemController · 参数转发', () => {
     expect(system.getOverview).toHaveBeenCalledWith(creator);
     expect(system.getTrend).toHaveBeenCalledWith(creator, trend);
     expect(system.getTop).toHaveBeenCalledWith(creator, top);
+  });
+
+  it('storage 两条原样转发给 StorageStatusService（控制器不做任何加工）', async () => {
+    const { controller, storage } = makeController();
+    await controller.getStorage();
+    await controller.checkStorage();
+    expect(storage.info).toHaveBeenCalledTimes(1);
+    expect(storage.check).toHaveBeenCalledTimes(1);
   });
 });
 
