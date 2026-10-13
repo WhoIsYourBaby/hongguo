@@ -1,6 +1,7 @@
 import COS from "cos-js-sdk-v5";
 
 import type { StsCredential } from "@/api/upload";
+import { uploadViaAwsSdk } from "@/utils/s3-upload";
 
 /**
  * COS 直传引擎（切片目录 → `hls/{剧}/{集}/{版本}/`）。
@@ -119,6 +120,15 @@ export interface UploadProgress {
 }
 
 export interface UploadOptions {
+  /**
+   * 存储驱动，**由服务端下发**（`init` / `sts` 两个 VO 的 `driver` 字段，
+   * 见 `@/api/upload`）。**必填** —— 缺省不许猜。
+   *
+   * ⚠️ 这里声明成 `string` 而**不是** `"tencent-cos" | "aws-s3"` 联合类型：
+   * 类型层不能替运行层「假装排除」掉未知值。未知/缺省的 driver 必须走到
+   * `pickUploader` 抛错，而不是默默按 COS 传（换云时会全 403）。
+   */
+  driver: string;
   credentials: StsCredential;
   region: string;
   bucket: string;
@@ -137,6 +147,25 @@ export interface UploadOptions {
   signal?: AbortSignal;
 }
 
+/**
+ * 按服务端下发的 `driver` 选实现 —— **驱动名 → 实现的唯一映射**。
+ *
+ * ⚠️ **未知值 / 缺省必须抛错**，不许 fallback 到 COS。静默走错实现的表现是
+ * 整批 `403 AccessDenied`，看起来像「权限没配好」而不是「选错了 SDK」，
+ * 排查成本极高（两条路的网络行为完全不同）。
+ *
+ * D6 已定 `aws-s3` 走 **`AssumeRole` + 单对象 `PutObject`**（不是预签名 POST）。
+ * 若将来改走预签名 POST（P4-3A），在 `uploadFiles` 加第三个分支，
+ * 并同步这里的返回类型与 `cos-upload.test.ts` 的分派断言。
+ */
+export function pickUploader(driver: string): "cos" | "aws-sdk" {
+  if (driver === "tencent-cos") return "cos";
+  if (driver === "aws-s3") return "aws-sdk";
+  throw new Error(
+    `未知的存储驱动：${String(driver)}（服务端下发了不认识的 driver，拒绝按默认实现上传）`
+  );
+}
+
 /** 可重试的错误：网络抖动、限流、5xx。**403/404 不重试**（重试也不会好） */
 function isRetryable(err: unknown): boolean {
   const status = (err as { statusCode?: number })?.statusCode;
@@ -146,6 +175,126 @@ function isRetryable(err: unknown): boolean {
 }
 
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
+
+/** 失败的可读文案：SDK 的 `message` 优先，其次是 COS 的 `error.Code` */
+function errorMessageOf(err: unknown): string {
+  return (
+    (err as { message?: string })?.message ??
+    (err as { error?: { Code?: string } }).error?.Code ??
+    "上传失败"
+  );
+}
+
+/** 一次「发送单个文件」的动作（**不含**重试与并发）。失败要 reject */
+type SendOnce = () => Promise<void>;
+
+/**
+ * **两条路共用**的重试包装：把「发送一次」包成「最多试 `retries + 1` 次」。
+ *
+ * ⚠️ 重试策略（哪些错误可重试、退避多久）只此一份 —— 哪个驱动自己写一份，
+ * 就会和另一条路的语义漂移。`s3-upload.ts` 直接复用它。
+ */
+export function withRetry(
+  name: string,
+  retries: number,
+  send: SendOnce
+): Promise<UploadOutcome> {
+  let attempts = 0;
+
+  const attempt = (): Promise<UploadOutcome> =>
+    new Promise<UploadOutcome>(resolve => {
+      attempts++;
+      send().then(
+        () => resolve({ name, ok: true, attempts }),
+        err => {
+          if (attempts <= retries && isRetryable(err)) {
+            // 线性退避：第 1 次重试等 300ms，第 2 次等 600ms
+            void sleep(300 * attempts)
+              .then(attempt)
+              .then(resolve);
+            return;
+          }
+          resolve({
+            name,
+            ok: false,
+            attempts,
+            message: errorMessageOf(err)
+          });
+        }
+      );
+    });
+
+  return attempt();
+}
+
+/** 单个文件的上传实现：**自行重试**，返回该文件的最终结果 */
+type PutOne = (file: File) => Promise<UploadOutcome>;
+
+/**
+ * **两条路共用**的并发池 + 进度回调 + 结果按原始顺序回填。
+ *
+ * ⚠️ 不要在任何一条驱动里另写一份 —— 「`uploadFile` 分片事故」
+ * （见文件头约束 1）正是「实现各写各的」会重演的地方。
+ * `s3-upload.ts` 直接复用它。
+ */
+export async function runPool(
+  files: File[],
+  opts: Pick<UploadOptions, "concurrency" | "onProgress" | "signal">,
+  putOne: PutOne
+): Promise<UploadOutcome[]> {
+  const { concurrency = 3, onProgress, signal } = opts;
+
+  const outcomes: UploadOutcome[] = [];
+  const running = new Set<string>();
+  const emit = () =>
+    onProgress?.({
+      settled: outcomes.length,
+      total: files.length,
+      ok: outcomes.filter(o => o.ok).length,
+      failed: outcomes.filter(o => !o.ok).length,
+      current: [...running]
+    });
+
+  // ── 并发池：始终保持 `concurrency` 个在跑 ──
+  const queue = [...files];
+  const worker = async () => {
+    for (;;) {
+      if (signal?.aborted) return;
+      const file = queue.shift();
+      if (!file) return;
+      running.add(file.name);
+      emit();
+      const outcome = await putOne(file);
+      running.delete(file.name);
+      outcomes.push(outcome);
+      emit();
+    }
+  };
+
+  await Promise.all(
+    Array.from({ length: Math.min(concurrency, files.length) }, worker)
+  );
+
+  // 按原始顺序返回，方便调用方对照清单展示
+  const byName = new Map(outcomes.map(o => [o.name, o]));
+  return files.map(
+    f =>
+      byName.get(f.name) ?? {
+        name: f.name,
+        ok: false,
+        attempts: 0,
+        message: "未执行"
+      }
+  );
+}
+
+/** 对象名：`objectName` 缺省用文件名本身（两条路共用，别各拼一份） */
+export function objectNameOf(
+  file: File,
+  objectName: UploadOptions["objectName"]
+): string {
+  return objectName?.(file) ?? file.name;
+}
 
 /**
  * 图片场景的 MIME → 扩展名。**与 `hg_server` 的 `upload-scene.ts` 的
@@ -184,10 +333,6 @@ export function buildImageObjectName(
   return `${now.toString(36)}-${rand}.${IMAGE_EXT[key]}`;
 }
 
-/**
- * ContentType 按扩展名给（**不参与签名**，只是让桶里的元数据好看些 ——
- * 但要让对象以后能被当图片渲染，就不能给图片塞 `video/mp2t`）。
- */
 const CONTENT_TYPES: Readonly<Record<string, string>> = {
   ".m3u8": "application/vnd.apple.mpegurl",
   ".ts": "video/mp2t",
@@ -197,33 +342,30 @@ const CONTENT_TYPES: Readonly<Record<string, string>> = {
   ".webp": "image/webp"
 };
 
-function contentTypeOf(name: string): string {
+/**
+ * ContentType 按扩展名给（**不参与签名**，只是让桶里的元数据好看些 ——
+ * 但要让对象以后能被当图片渲染，就不能给图片塞 `video/mp2t`）。
+ *
+ * ⚠️ 两条驱动**共用**（`s3-upload.ts` 也用它）—— 别各写一张表。
+ */
+export function contentTypeOf(name: string): string {
   const dot = name.lastIndexOf(".");
   const ext = dot === -1 ? "" : name.slice(dot).toLowerCase();
   return CONTENT_TYPES[ext] ?? "application/octet-stream";
 }
 
 /**
- * 上传一批文件到 `prefix` 下。
+ * COS 直传实现（`driver = tencent-cos`）。
  *
- * 返回**逐个文件**的结果而不是「成功/失败」—— 少传一个切片时，
- * `complete` 会返回 `10406` + `missing` 列表，客户端要能对照着重传。
+ * ⚠️ 本函数是从原 `uploadFiles` 里**逐字平移**出来的：并发池、重试、
+ * 进度回调、对象名与 ContentType 的算法一条都没变（共用 `runPool` +
+ * `withRetry`），文件头那五条约束一条都没放宽。
  */
-export async function uploadFiles(
+export async function uploadViaCos(
   files: File[],
   opts: UploadOptions
 ): Promise<UploadOutcome[]> {
-  const {
-    credentials,
-    region,
-    bucket,
-    prefix,
-    objectName,
-    concurrency = 3,
-    retries = 2,
-    onProgress,
-    signal
-  } = opts;
+  const { credentials, region, bucket, prefix, objectName, retries = 2 } = opts;
 
   const cos = new COS({
     SecretId: credentials.tmpSecretId,
@@ -231,90 +373,56 @@ export async function uploadFiles(
     SecurityToken: credentials.sessionToken
   });
 
-  const outcomes: UploadOutcome[] = [];
-  const running = new Set<string>();
-  const emit = () =>
-    onProgress?.({
-      settled: outcomes.length,
-      total: files.length,
-      ok: outcomes.filter(o => o.ok).length,
-      failed: outcomes.filter(o => !o.ok).length,
-      current: [...running]
-    });
-
   /** 单个文件：最多试 `retries + 1` 次 */
   const putOne = (file: File): Promise<UploadOutcome> => {
-    const name = objectName?.(file) ?? file.name;
+    const name = objectNameOf(file, objectName);
     const key = `${prefix}${name}`;
-    let attempts = 0;
 
-    const attempt = (): Promise<UploadOutcome> =>
-      new Promise<UploadOutcome>(resolve => {
-        attempts++;
-        cos.putObject(
-          {
-            Bucket: bucket,
-            Region: region,
-            Key: key,
-            Body: file,
-            ContentType: contentTypeOf(name)
-            // ⚠️ **刻意不传 ACL / GrantRead / GrantFullControl 等** ——
-            //    见文件头约束 2，传了就是 403
-          },
-          err => {
-            if (!err) return resolve({ name: file.name, ok: true, attempts });
-            if (attempts <= retries && isRetryable(err)) {
-              // 线性退避：第 1 次重试等 300ms，第 2 次等 600ms
-              void sleep(300 * attempts)
-                .then(attempt)
-                .then(resolve);
-              return;
-            }
-            resolve({
-              name: file.name,
-              ok: false,
-              attempts,
-              message:
-                (err as { message?: string }).message ??
-                (err as { error?: { Code?: string } }).error?.Code ??
-                "上传失败"
-            });
-          }
-        );
-      });
-
-    return attempt();
+    return withRetry(
+      file.name,
+      retries,
+      () =>
+        new Promise<void>((resolve, reject) => {
+          cos.putObject(
+            {
+              Bucket: bucket,
+              Region: region,
+              Key: key,
+              Body: file,
+              ContentType: contentTypeOf(name)
+              // ⚠️ **刻意不传 ACL / GrantRead / GrantFullControl 等** ——
+              //    见文件头约束 2，传了就是 403
+            },
+            err => (err ? reject(err) : resolve())
+          );
+        })
+    );
   };
 
-  // ── 并发池：始终保持 `concurrency` 个在跑 ──
-  const queue = [...files];
-  const worker = async () => {
-    for (;;) {
-      if (signal?.aborted) return;
-      const file = queue.shift();
-      if (!file) return;
-      running.add(file.name);
-      emit();
-      const outcome = await putOne(file);
-      running.delete(file.name);
-      outcomes.push(outcome);
-      emit();
-    }
-  };
+  return runPool(files, opts, putOne);
+}
 
-  await Promise.all(
-    Array.from({ length: Math.min(concurrency, files.length) }, worker)
-  );
-
-  // 按原始顺序返回，方便调用方对照清单展示
-  const byName = new Map(outcomes.map(o => [o.name, o]));
-  return files.map(
-    f =>
-      byName.get(f.name) ?? {
-        name: f.name,
-        ok: false,
-        attempts: 0,
-        message: "未执行"
-      }
-  );
+/**
+ * 上传一批文件到 `prefix` 下。
+ *
+ * 返回**逐个文件**的结果而不是「成功/失败」—— 少传一个切片时，
+ * `complete` 会返回 `10406` + `missing` 列表，客户端要能对照着重传。
+ *
+ * ⚠️ 本函数只做**分派**：按服务端下发的 `driver`（`pickUploader`，
+ * 未知值直接抛错）选一条实现，两条实现**共用**同一份并发池 / 重试 /
+ * 进度回调 / `isUploadable` 过滤（后者在 `partitionFiles`，调用方共用）。
+ */
+export async function uploadFiles(
+  files: File[],
+  opts: UploadOptions
+): Promise<UploadOutcome[]> {
+  // ⚠️ 只有两条路：D6 已定为 AssumeRole + 单对象 PutObject。
+  //    若将来改走预签名 POST（P4-3A），在这里加第三个分支，
+  //    并且要同步 pickUploader 的返回类型与 Step 1 的断言。
+  switch (pickUploader(opts.driver)) {
+    case "cos":
+      return uploadViaCos(files, opts);
+    case "aws-sdk":
+      return uploadViaAwsSdk(files, opts);
+  }
 }

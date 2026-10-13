@@ -282,6 +282,7 @@ async function onStart() {
     // ── ② 并发直传 ──
     phase.value = "uploading";
     outcomes.value = await uploadFiles(picked.value, {
+      driver: s.driver,
       credentials: s.credentials,
       region: s.region,
       bucket: s.bucket,

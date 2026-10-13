@@ -34,6 +34,15 @@ export interface StsCredential {
 export interface InitEpisodeUploadVo {
   episodeId: number;
   /**
+   * 服务端当前生效的存储驱动。**客户端据此选 SDK，不许自己猜**
+   * （`cos-upload.ts` 的 `pickUploader` 认不出来就抛错，不 fallback）。
+   *
+   * ⚠️ 声明成 `string` 而不是 `"tencent-cos" | "aws-s3"` 联合类型：换云 /
+   * 新增驱动时，类型层不能替运行层「假装排除」掉未知值 —— 未知 driver
+   * 必须由 `pickUploader` 抛错暴露，而不是默默按 COS 传（那会全 403）。
+   */
+  driver: string;
+  /**
    * 版本化前缀 `hls/{dramaId}/{episodeId}/{时间戳}-{6位随机}/`。
    *
    * ⚠️ **每次 `init` 都不同**（防 CDN 缓存混播）。所以：
@@ -82,6 +91,11 @@ export interface EpisodeMediaStatusVo {
 
 /** 通用场景（封面等）的签发结果 */
 export interface StsSceneVo {
+  /**
+   * 服务端当前生效的存储驱动（语义与 `InitEpisodeUploadVo.driver` 一致）。
+   * ⚠️ 封面 / 运营位图片走的就是这条链路，漏读它 S3 环境下封面会传不上去。
+   */
+  driver: string;
   /**
    * ⚠️ **客户端应当写入的前缀**（`cover/{adminId}/`），**以 `/` 结尾**。
    *

@@ -10,7 +10,8 @@ vi.mock("cos-js-sdk-v5", () => ({ default: class {} }));
 import {
   IMAGE_EXT,
   IMAGE_MAX_BYTES,
-  buildImageObjectName
+  buildImageObjectName,
+  pickUploader
 } from "@/utils/cos-upload";
 
 /**
@@ -76,5 +77,20 @@ describe("图片白名单常量", () => {
 
   it("大小上限 5 MB（与 hg_server 的 IMAGE_MAX_SIZE 同源）", () => {
     expect(IMAGE_MAX_BYTES).toBe(5 * 1024 * 1024);
+  });
+});
+
+describe("上传引擎 · driver 分派", () => {
+  it("⚠️ driver=tencent-cos 时不碰 S3 那条路（反之亦然）", () => {
+    // 断言的是「选了哪条实现」，不是实现内部 —— 两条路的网络行为完全不同，
+    // 走错的表现是整批 403 AccessDenied，看起来像权限没配好
+    expect(pickUploader("tencent-cos")).toBe("cos");
+    // D6 已定：走 AssumeRole + 单对象 PutObject（不是预签名 POST）
+    expect(pickUploader("aws-s3")).toBe("aws-sdk");
+  });
+
+  it("driver 缺省 / 未知时报错，而不是默默按 COS 传（换云时会全 403）", () => {
+    expect(() => pickUploader(undefined as unknown as string)).toThrow();
+    expect(() => pickUploader("aliyun-oss")).toThrow();
   });
 });

@@ -307,6 +307,7 @@ async function onPickCover(e: Event) {
     // ② 直传。对象名换成生成名：原文件名可能是中文/重名，
     //    且扩展名必须小写（凭证 policy 按后缀白名单放行）
     const [outcome] = await uploadFiles([file], {
+      driver: signed.data.driver,
       credentials: signed.data.credentials,
       region: signed.data.region,
       bucket: signed.data.bucket,
