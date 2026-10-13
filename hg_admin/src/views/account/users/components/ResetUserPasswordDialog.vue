@@ -4,6 +4,7 @@ import type { FormInstance } from "element-plus";
 
 import { message } from "@/utils/message";
 import { httpErrorMessage } from "@/utils/http-error";
+import { generatePassword } from "@/utils/password";
 import { resetUserPassword, type AdminUserVo } from "@/api/admin-user";
 
 /**
@@ -70,7 +71,15 @@ watch(
   () => props.visible,
   v => {
     if (!v) return;
-    form.password = "";
+    /**
+     * ⚠️ 默认**预填一个一定合规的密码**，而不是留空。
+     *
+     * 留空的话操作者每次都要现场现编一个，编出来的往往是 `12345678` ——
+     * 点提交才被 `21206` 拒。预填的值可以直接用，也可以改成自己的。
+     * 这不改变「密码由操作者指定、服务端不生成不回显」的契约：
+     * 值就摆在输入框里、可见可改，保存后系统里再也看不到它。
+     */
+    form.password = generatePassword();
     fieldError.value = undefined;
     formRef.value?.clearValidate();
   }
@@ -161,8 +170,9 @@ async function onSubmit() {
           @input="fieldError = undefined"
         />
         <div class="text-xs text-gray-500 leading-5 mt-1">
-          <strong>请自行记下并转告该用户</strong> —— 保存后系统不会再显示它。
-          至少 8 位，且不能全是数字。
+          <strong>请自行记下并转告该用户</strong> —— 保存后系统不会再显示它。<br />
+          已自动填入一个合规密码（至少 8
+          位、非全数字），可直接使用或改成你自己的。
         </div>
       </el-form-item>
     </el-form>

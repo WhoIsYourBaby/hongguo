@@ -2,6 +2,7 @@
 import { ref, reactive, computed, watch } from "vue";
 import type { FormInstance } from "element-plus";
 import { message } from "@/utils/message";
+import { generatePassword } from "@/utils/password";
 
 import {
   accountApi,
@@ -53,7 +54,13 @@ watch(
   () => props.visible,
   v => {
     if (!v) return;
-    form.password = "";
+    /**
+     * ⚠️ 默认**预填一个一定合规的密码**，而不是留空 ——
+     * 留空的话超管每次都要现编，编出来的往往是 `12345678`，点提交才被
+     * `20306` 拒。预填值可直接用、可改；「密码由超管指定、服务端不生成
+     * 不回显」的契约不变（值就在输入框里可见可改，保存后不再显示）。
+     */
+    form.password = generatePassword();
     serverError.value = undefined;
     formRef.value?.clearValidate();
   }
@@ -140,7 +147,9 @@ async function onSubmit() {
           @input="serverError = undefined"
         />
         <div class="text-xs text-gray-500 leading-5 mt-1">
-          <strong>请自行记下并转告</strong> —— 保存后系统不会再显示它。
+          <strong>请自行记下并转告</strong> —— 保存后系统不会再显示它。<br />
+          已自动填入一个合规密码（至少 8
+          位、非全数字），可直接使用或改成你自己的。
         </div>
       </el-form-item>
     </el-form>

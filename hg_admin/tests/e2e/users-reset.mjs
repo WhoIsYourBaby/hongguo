@@ -48,7 +48,6 @@ const { post } = api();
 const suffix = Date.now().toString(36);
 const USERNAME = `ui_reset_${suffix}`;
 const OLD_PASS = "UiOld12345";
-const NEW_PASS = "UiNew12345";
 
 /** 自建超管（用环境变量给了现成账号时就不建） */
 const useEnvAdmin = Boolean(process.env.HG_ADMIN_USER);
@@ -169,12 +168,16 @@ try {
     const dlg = document.querySelector(".el-dialog");
     if (!dlg) return { open: false };
     const text = dlg.textContent;
+    const input = dlg.querySelector("input[type=password]");
     return {
       open: true,
       // ⚠️ 必须写明「不会让已登录的会话失效」—— 写成止损手段会误导超管
       warnsNoKill: text.includes("不会") && text.includes("会话失效"),
       pointsToBan: text.includes("封禁"),
-      hasInput: Boolean(dlg.querySelector("input[type=password]"))
+      hasInput: Boolean(input),
+      // ⚠️ 默认值必须是**已填好的合规密码**（空输入框时代：运营现场现编，
+      //    编出 12345678 才被 21206 拒）
+      prefilled: input ? input.value : ""
     };
   })()`);
   check("弹窗已打开", dialog?.open === true, JSON.stringify(dialog));
@@ -189,6 +192,25 @@ try {
     JSON.stringify(dialog)
   );
   check("弹窗有密码输入框", dialog?.hasInput === true, JSON.stringify(dialog));
+
+  // 默认值合规性（服务端的规则：≥8 位、不能全是数字、普通 ASCII）
+  const prefilled = String(dialog?.prefilled ?? "");
+  check(
+    "⭐ 新密码输入框**默认已填好**（不再是空的）",
+    prefilled.length > 0,
+    `"${prefilled}"`
+  );
+  check("⭐ 默认值 ≥8 位", prefilled.length >= 8, `长度 ${prefilled.length}`);
+  check(
+    "⭐ 默认值不是全数字（全数字会被服务端 21206 拒）",
+    prefilled.length > 0 && !/^\d+$/.test(prefilled),
+    `"${prefilled}"`
+  );
+  check(
+    "⭐ 默认值只用普通 ASCII 字母数字",
+    /^[a-zA-Z0-9]+$/.test(prefilled),
+    prefilled
+  );
 
   // ────────────────────────── 先撞一次弱密码（字段级错误） ──────────────────────────
 
@@ -254,7 +276,7 @@ try {
   check("弱密码没有改掉密码（仍是旧密码）", (await loginCode(OLD_PASS)) === 0);
 
   // 一改输入，错误要立刻消失（否则提交前一直红着）
-  await browser.evaluate(setPasswordField(NEW_PASS));
+  await browser.evaluate(setPasswordField("TypedByHand1"));
   await browser.sleep(300);
   const cleared = await browser.evaluate(readDialogError);
   check(
@@ -263,11 +285,17 @@ try {
     JSON.stringify(cleared)
   );
 
-  // ────────────────────────── 真的提交一次 ──────────────────────────
+  // ────────────────────────── 用**默认预填的那个密码**直接提交 ──────────────────────────
 
+  /**
+   * ⚠️ 这里故意**不再手动输入**，而是把弹窗预填的值原样提交 ——
+   * 这一条才是「默认值合规」的**端到端**证明：
+   * 运营什么都不改、直接点确认，服务端必须接受（如果预填值是全数字或太短，
+   * 这里会拿到 `21206` 而红）。
+   */
   check(
-    "新密码写进了输入框",
-    (await browser.evaluate(setPasswordField(NEW_PASS))) === "ok"
+    "把默认预填值写回输入框",
+    (await browser.evaluate(setPasswordField(prefilled))) === "ok"
   );
 
   check("点到「确认重置」", (await browser.evaluate(clickConfirm)) === "ok");
@@ -307,8 +335,12 @@ try {
     String(dialogClosed)
   );
 
-  // ⚠️ 断**结果**：密码真的换了
-  check("新密码可以登录（结果）", (await loginCode(NEW_PASS)) === 0);
+  // ⚠️ 断**结果**：密码真的换了 —— 而且换成的就是弹窗**默认预填**的那个值，
+  //    也就是说「什么都不改、直接点确认」这条最常用的路径是通的
+  check(
+    "⭐ 默认预填的密码可以登录（默认值被服务端接受）",
+    (await loginCode(prefilled)) === 0
+  );
   check("旧密码登不进来（结果）", (await loginCode(OLD_PASS)) === 20002);
 
   const errs = [...new Set(browser.consoleErrors)];
