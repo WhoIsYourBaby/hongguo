@@ -67,3 +67,19 @@ describe('错误码表', () => {
     );
   });
 });
+
+describe('对象存储配置码位（b08，2026-10-13）', () => {
+  it('四个码都在 21500-21599 且都有文案', () => {
+    const codes: Array<[string, number]> = [
+      ['STORAGE_CONFIG_INVALID', EC.STORAGE_CONFIG_INVALID],
+      ['STORAGE_CHECK_FAILED', EC.STORAGE_CHECK_FAILED],
+      ['STORAGE_CONFIG_IMMUTABLE', EC.STORAGE_CONFIG_IMMUTABLE],
+      ['STORAGE_DRIVER_UNSUPPORTED', EC.STORAGE_DRIVER_UNSUPPORTED],
+    ];
+    for (const [name, code] of codes) {
+      expect(code, name).toBeGreaterThanOrEqual(21500);
+      expect(code, name).toBeLessThan(21600);
+      expect(ERROR_MESSAGE[code], name).toBeTruthy();
+    }
+  });
+});

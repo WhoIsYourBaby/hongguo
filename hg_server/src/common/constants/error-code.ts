@@ -256,6 +256,25 @@ export const EC = {
    *    `search_hot_word` 的数据只由 `pnpm seed` 播种。码位保留给将来做维护时用。
    */
   HOT_WORD_EXISTS: 21504,
+  /**
+   * 存储配置取值不合法（P3 的 `PUT /storage` 消费）。
+   *
+   * ⚠️ 与 `21501`（业务配置项越界）分开：那条管 `CONFIG_SCHEMA` 里的 7 项，
+   *    这条管 driver / bucket / region 的形态，报错位置与修法都不同。
+   */
+  STORAGE_CONFIG_INVALID: 21505,
+  /** 连通性自检失败（`POST /storage/check`）。原始错误摘要放在 `data.reason` 里 */
+  STORAGE_CHECK_FAILED: 21506,
+  /** ⚠️ 暂无消费方（P3 起）：该环境的存储配置由环境变量锁定，页面不允许改 */
+  STORAGE_CONFIG_IMMUTABLE: 21507,
+  /**
+   * 该存储驱动尚未接入。
+   *
+   * 当前消费方：`POST /storage/check` 在 `driver = aws-s3` 时返回它
+   * （S3 数据面在 P2 交付）。**P2 之后这个码不删** —— 它守的是
+   * 「解析出的 driver 不在已实现集合里」，将来加 OSS / R2 时同样用得上。
+   */
+  STORAGE_DRIVER_UNSUPPORTED: 21508,
 
   // ── b09-creator-income 21600-21699 ──
   //
@@ -433,6 +452,10 @@ export const ERROR_MESSAGE: Readonly<Record<number, string>> = {
   [EC.CONFIG_KEY_NOT_FOUND]: '配置项不存在',
   [EC.CONFIG_KEY_READONLY]: '该配置项不允许修改',
   [EC.HOT_WORD_EXISTS]: '热搜词已存在',
+  [EC.STORAGE_CONFIG_INVALID]: '存储配置取值不合法',
+  [EC.STORAGE_CHECK_FAILED]: '对象存储连通性自检失败',
+  [EC.STORAGE_CONFIG_IMMUTABLE]: '该环境不允许在页面修改存储配置',
+  [EC.STORAGE_DRIVER_UNSUPPORTED]: '该存储驱动尚未接入',
 
   [EC.INTERNAL_ERROR]: '系统繁忙，请稍后重试',
   [EC.DATABASE_ERROR]: '数据库操作异常',
