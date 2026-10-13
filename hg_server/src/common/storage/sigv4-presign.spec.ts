@@ -47,9 +47,9 @@ describe('presignS3GetUrl · 结构', () => {
     expect(new URL(u).pathname).toBe('/cover/1/a%20b%2Bc.jpg');
   });
 
-  it('会话令牌走 query（临时凭证必须带，否则 403）', () => {
-    const u = presignS3GetUrl({ ...BASE, resourcePath: 'k', sessionToken: 'TOKEN+1/2' });
-    expect(new URL(u).searchParams.get('X-Amz-Security-Token')).toBe('TOKEN+1/2');
+  it('⚠️ 不带 X-Amz-Security-Token（临时凭证无消费方，签名一律用长期密钥）', () => {
+    const u = presignS3GetUrl({ ...BASE, resourcePath: 'k' });
+    expect(new URL(u).searchParams.get('X-Amz-Security-Token')).toBeNull();
   });
 });
 
@@ -112,8 +112,14 @@ describe('presignS3GetUrl · 确定性', () => {
  * 排查成本极高。所以下面两条期望值**都不是本项目自己算出来的**：
  *
  * - 第一条来自 **AWS 官方文档发布的测试向量**（题目与签名都是 AWS 写的）；
- * - 第二条来自 **安装的 AWS SDK 现算**（@aws-sdk/s3-request-presigner 3.1150.0，
- *   官方 `getSignedUrl` 内核 `S3RequestPresigner`）。
+ * - 第二条来自**现场** `npx` + `@aws-sdk/s3-request-presigner@3.1150.0` 现算
+ *   （官方 `getSignedUrl` 内核 `S3RequestPresigner`）。
+ *
+ * ⚠️ **@aws-sdk/s3-request-presigner 不在本仓依赖里**（--no-save 装的：
+ * `package.json` / `package-lock.json` 里搜不到，`node_modules` 下也没有
+ * `*presigned*`）。第二条期望值因此**无法只靠本仓库复现**，要重算得自己
+ * 再 `npx` 拉一次；该数值已由一份独立的 Python `hmac` 链（与 TS 侧零共享代码）
+ * 复算一致，所以它不是从被测实现抄回来的。
  *
  * ⚠️ 任何时候都不得把 `presignS3GetUrl` 的输出抄进来当期望值 ——
  * 那会让这道测试失去全部意义。
@@ -143,12 +149,14 @@ describe('presignS3GetUrl · 已知答案（与 AWS 官方对齐）', () => {
     expect(new URL(url).searchParams.get('X-Amz-Signature')).toBe(AWS_DOC_SIGNATURE);
   });
 
-  it('⚠️ 与安装的 AWS SDK 现算结果逐字相同（同形状 + 同一时刻）', () => {
-    // 期望值来源：官方 `S3RequestPresigner`（@aws-sdk/s3-request-presigner 3.1150.0）
-    // 对**同一 canonical request 形状**（5 个 query 参数 / SignedHeaders=host /
-    // payload=UNSIGNED-PAYLOAD）在同一 signingDate 下的输出。
-    // 脚本与原始 stdout 见实施报告；该值与官方 SignatureV4 的
-    // canonicalRequest / stringToSign / signingKey 三段逐字节一致。
+  it('⚠️ 与官方 AWS SDK 现算结果逐字相同（同形状 + 同一时刻）', () => {
+    // 期望值来源：**现场** `npx` + 官方 `S3RequestPresigner`
+    // （@aws-sdk/s3-request-presigner@3.1150.0）对**同一 canonical request 形状**
+    // （5 个 query 参数 / SignedHeaders=host / payload=UNSIGNED-PAYLOAD）
+    // 在同一 signingDate 下的输出。
+    // ⚠️ 该包**不在本仓依赖里**（--no-save 装的，锁文件与 node_modules 里都没有），
+    //    所以这条期望值无法从仓库复现；它另有一份独立的 Python `hmac` 链复算一致
+    //    （见本文件头）。脚本与原始 stdout 见实施报告。
     const SDK_SIGNATURE = '37fcfa0eb03d6ec6c0ed0a606d0607ff8562e014511d5127049108b2f8e8dffc';
 
     const url = presignS3GetUrl({

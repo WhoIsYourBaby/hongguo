@@ -14,8 +14,8 @@ import { createHash, createHmac } from 'node:crypto';
  * - 寻址风格由**调用方**决定（本函数只看 `host` / `resourcePath`）：
  *   · 虚拟主机风格（官方端点）：`https://<bucket>.s3.<region>.amazonaws.com/<resourcePath>`
  *   · path-style（MinIO / 自定义端点）：`http://minio.local:9000/<bucket>/<resourcePath>`
- * - `SignedHeaders` 只有 `host`（临时凭证时 `X-Amz-Security-Token`
- *   作为 **query 参数**参与待签串，不进 SignedHeaders —— 与 AWS SDK 一致）
+ * - `SignedHeaders` 只有 `host` —— 本项目一律用服务端自己的长期密钥签名，
+ *   没有临时凭证，也就没有 `X-Amz-Security-Token`（见 `SigV4GetInput` 的说明）
  * - payload hash 用字面量 `UNSIGNED-PAYLOAD`
  * - 编码规则：RFC3986（`encodeURIComponent` 后再转义 `!'()*`），路径按段编码
  *
@@ -23,8 +23,11 @@ import { createHash, createHmac } from 'node:crypto';
  *
  * - **只实现 GET**。PUT 直传走预签名 POST（policy + `content-length-range`），
  *   见 `s3-post-policy.ts` —— 两条路的**待签串完全不同**，硬合并只会两边都难维护；
- *   但底下的 SigV4 原语（`uriEncode` / `sha256Hex` / `hmac` / `amzDate` /
- *   `deriveSigningKey`）是共用的，本模块把它们导出给 POST 那份，**不复制第二份**。
+ *   但底下有**四个**原语是共用的，本模块把它们导出给 POST 那份，**不复制第二份**：
+ *   `ALGORITHM`（算法字面量）、`amzDate`（`YYYYMMDDTHHMMSSZ`）、`deriveSigningKey`
+ *   （`AWS4<secret>` → date → region → service → `aws4_request`）、`hmac`。
+ *   ⚠️ `uriEncode` / `sha256Hex` **只有本文件用**，所以不导出 ——
+ *   多导出一个没有消费方的函数，下一个人会把它当成一份公共契约去依赖。
  * - 路径段编码对 S3 的「双重编码」规则做了简化：本项目的 key 只含
  *   `[a-z0-9/._-]`（见 `s01-upload` 的前缀规则），够用；若将来 key 允许
  *   `%` 或空格，要回头核对 AWS 的 `UriEncode` 差异。
@@ -45,8 +48,14 @@ export interface SigV4GetInput {
   region: string;
   accessKeyId: string;
   secretAccessKey: string;
-  /** 临时凭证必带 */
-  sessionToken?: string;
+  /**
+   * ⚠️ **这里没有 `sessionToken`（`X-Amz-Security-Token`），因为临时凭证当前
+   * 没有消费方**：`AssumeRole` 已整条删除，两个真实调用方
+   * （`AwsS3Driver.getSignedUrl` / `StsService.signAwsPost`）传的都是服务端长期密钥。
+   *
+   * 将来若改用 Cognito / 实例角色等临时凭证，补回这里：`X-Amz-Security-Token`
+   * 作为 **query 参数**参与待签串，**不进 `SignedHeaders`**（与 AWS SDK 一致）。
+   */
   /** 有效期（秒）。SigV4 上限 7 天 */
   expiresIn: number;
   /** ⚠️ 仅供测试钉住时刻。生产不传 = `new Date()` */
@@ -58,8 +67,9 @@ export const ALGORITHM = 'AWS4-HMAC-SHA256';
 const SERVICE = 's3';
 const MAX_EXPIRES = 604_800;
 
-/** RFC3986 编码（AWS 要求比 `encodeURIComponent` 多转义四个字符） */
-export function uriEncode(value: string): string {
+/** RFC3986 编码（AWS 要求比 `encodeURIComponent` 多转义四个字符）。
+ *  ⚠️ 不导出：只有本文件用（见文件头「已知边界」） */
+function uriEncode(value: string): string {
   return encodeURIComponent(value).replace(
     /[!'()*]/g,
     (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`,
@@ -71,7 +81,8 @@ function encodeResourcePath(resourcePath: string): string {
   return `/${resourcePath.split('/').map(uriEncode).join('/')}`;
 }
 
-export function sha256Hex(value: string): string {
+/** ⚠️ 不导出：只有本文件用（见文件头「已知边界」） */
+function sha256Hex(value: string): string {
   return createHash('sha256').update(value, 'utf8').digest('hex');
 }
 
@@ -103,7 +114,7 @@ export function deriveSigningKey(
 }
 
 export function presignS3GetUrl(input: SigV4GetInput): string {
-  const { host, scheme, resourcePath, region, accessKeyId, secretAccessKey, sessionToken } = input;
+  const { host, scheme, resourcePath, region, accessKeyId, secretAccessKey } = input;
 
   if (!Number.isInteger(input.expiresIn) || input.expiresIn < 1 || input.expiresIn > MAX_EXPIRES) {
     // ⚠️ 响亮失败：0 或超限的 X-Amz-Expires 会被 S3 直接拒（AuthorizationQueryParametersError），
@@ -123,7 +134,8 @@ export function presignS3GetUrl(input: SigV4GetInput): string {
     ['X-Amz-Expires', String(input.expiresIn)],
     ['X-Amz-SignedHeaders', 'host'],
   ];
-  if (sessionToken) params.push(['X-Amz-Security-Token', sessionToken]);
+  // ⚠️ 这里**没有** `X-Amz-Security-Token` 分支：临时凭证无消费方
+  //    （`AssumeRole` 已删除），见 `SigV4GetInput` 的说明。
 
   // SigV4 要求 query 按 **编码后的 key** 字典序排列
   const canonicalQuery = params

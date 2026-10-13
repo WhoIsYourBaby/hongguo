@@ -85,7 +85,16 @@ export interface S3PostPolicyInput {
   prefix: string;
   accessKeyId: string;
   secretAccessKey: string;
-  sessionToken?: string;
+  /**
+   * ⚠️ **这里没有 `sessionToken`（`x-amz-security-token`），因为临时凭证当前
+   * 没有消费方**：`AssumeRole` 已整条删除，唯一签发方 `StsService.signAwsPost`
+   * 传的是服务端长期密钥。
+   *
+   * 将来若改用 Cognito / 实例角色等临时凭证，补回这里，且**两处都要加**：
+   * policy 的 `conditions`（`{ "x-amz-security-token": … }`）与表单 `fields`
+   * （`x-amz-security-token`）—— 只加一处，S3 一律回
+   * `403 Policy Condition failed` / `SignatureDoesNotMatch`。
+   */
   /** 有效期（秒） */
   expiresIn: number;
   /** 单对象上限（字节）。**必须从 `sts-policy.ts` 导入 `MAX_OBJECT_BYTES`**，不许写第二份数字 */
@@ -152,7 +161,7 @@ export function signS3PostPolicy(input: {
 }
 
 export function buildS3PostPolicy(input: S3PostPolicyInput): S3PostPolicy {
-  const { host, bucket, region, prefix, accessKeyId, secretAccessKey, sessionToken } = input;
+  const { host, bucket, region, prefix, accessKeyId, secretAccessKey } = input;
   const scheme = input.scheme ?? 'https';
   const now = input.now ?? new Date();
 
@@ -193,7 +202,8 @@ export function buildS3PostPolicy(input: S3PostPolicyInput): S3PostPolicy {
     { 'x-amz-credential': credential },
     { 'x-amz-date': stamp },
   ];
-  if (sessionToken) conditions.push({ 'x-amz-security-token': sessionToken });
+  // ⚠️ 这里**没有** `{"x-amz-security-token": …}` 条件：临时凭证无消费方
+  //    （`AssumeRole` 已删除），见 `S3PostPolicyInput` 的说明。
 
   // ⚠️ **同一个字符串既做字段又做待签串**：先 stringify 一次拿到 policyJson，
   //    再 base64 它。重新 stringify 一遍对象（哪怕键序相同）都会让签名对不上
@@ -219,7 +229,8 @@ export function buildS3PostPolicy(input: S3PostPolicyInput): S3PostPolicy {
     'x-amz-date': stamp,
     'x-amz-signature': signature,
   };
-  if (sessionToken) fields['x-amz-security-token'] = sessionToken;
+  // ⚠️ 这里**没有** `x-amz-security-token` 字段：临时凭证无消费方
+  //    （`AssumeRole` 已删除），见 `S3PostPolicyInput` 的说明。
 
   const url = `${scheme}://${host}${input.bucketInPath ? `/${bucket}` : ''}`;
 

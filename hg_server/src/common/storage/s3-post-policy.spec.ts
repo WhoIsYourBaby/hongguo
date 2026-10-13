@@ -90,16 +90,6 @@ describe('buildS3PostPolicy · 表单形状', () => {
     });
     expect(policy.conditions).toContainEqual({ 'x-amz-date': '20261013T100000Z' });
   });
-
-  it('临时凭证：字段与 policy 条件同时出现（否则 STS 直传必 403）', () => {
-    const p = buildS3PostPolicy({ ...BASE, sessionToken: 'TOKEN+1/2' });
-    expect(p.fields['x-amz-security-token']).toBe('TOKEN+1/2');
-    expect(JSON.parse(decodePolicy(p.fields)).conditions).toContainEqual({
-      'x-amz-security-token': 'TOKEN+1/2',
-    });
-    // 令牌进了待签串（policy 变了 → 签名必须变）
-    expect(p.fields['x-amz-signature']).not.toBe(fields['x-amz-signature']);
-  });
 });
 
 describe('buildS3PostPolicy · 响亮失败（少一个字符就是线上 403）', () => {
@@ -137,7 +127,6 @@ describe('buildS3PostPolicy · 确定性', () => {
     expect(sig({ bucket: 'other-bucket' })).not.toBe(base);
     expect(sig({ maxBytes: MAX_OBJECT_BYTES - 1 })).not.toBe(base);
     expect(sig({ expiresIn: 60 })).not.toBe(base);
-    expect(sig({ sessionToken: 'T' })).not.toBe(base);
   });
 });
 
@@ -151,7 +140,7 @@ describe('buildS3PostPolicy · 确定性', () => {
  * ⚠️ **POST 的待签串是 base64 policy 本身**，不是 GET 预签名那套
  * `"AWS4-HMAC-SHA256\n" + amzDate + "\n" + scope + "\n" + sha256hex(base64Policy)`
  * 的 4 行格式。下面第三条测试就是钉这条公式（负向控制）。
- * 依据是两处官方实现（本仓库已装 JS SDK，可复现）：
+ * 依据是两处官方实现：
  *
  * - `@aws-sdk/s3-presigned-post` 的 `createPresignedPost()`：
  *   `const signature = await hmac(sha256, signingKey, encodedPolicy);`
@@ -164,6 +153,15 @@ describe('buildS3PostPolicy · 确定性', () => {
  *   与 TS 侧零共享代码）复算一致；
  * - KAT-2 的 policy 原文与签名是**官方 SDK 现算**的（同一次调用成对导出，
  *   脚本见实施报告），本文件只负责用 `signS3PostPolicy` 重放复现。
+ *
+ * ⚠️ **两条 KAT 的期望值都无法只靠本仓库复现**：它们是现场用 `npx` +
+ * `@aws-sdk/s3-presigned-post@3.1150.0` / `@aws-sdk/s3-request-presigner@3.1150.0`
+ * 现算出来的，而**那两个包不在本仓依赖里**（`--no-save` 装的：
+ * `package.json` / `package-lock.json` 里都搜不到，`git log -S"s3-presigned-post"`
+ * 对这两个文件也没有输出），`node_modules` 里同样没有。
+ * 要重算得自己再 `npx` 拉一次；**改动前不要假设「跑一遍测试就能复现」**。
+ * 数值本身另有一份独立的 Python `hmac` 链（见上）作交叉验证，所以它们**不是**
+ * 从被测实现回抄的。
  */
 describe('buildS3PostPolicy · 已知答案（KAT）', () => {
   it('KAT-1 ⚠️ policy 原文逐字固定 + 签名固定（Python 独立复算一致）', () => {
@@ -183,10 +181,13 @@ describe('buildS3PostPolicy · 已知答案（KAT）', () => {
   });
 
   it('KAT-2 ⚠️ 重放官方 SDK 现算的 policy，签名必须与 SDK 逐字相同', () => {
-    // 期望值来源：@aws-sdk/s3-presigned-post@3.1150.0 的 createPresignedPost()
+    // 期望值来源：**现场** `npx` + `@aws-sdk/s3-presigned-post@3.1150.0` 的
+    // createPresignedPost()
     //   { Bucket: 'hongguo-media', Key: 'hls/1/2/${filename}', Expires: 3600,
     //     Conditions: [['content-length-range', 1, 67108864]] }
     // 与它的 X-Amz-Signature 来自**同一次调用**（脚本成对导出，未手工转录）。
+    // ⚠️ 该包**不在本仓依赖里**（--no-save 装的，锁文件里没有），所以这条
+    //    期望值无法只靠仓库复现 —— 重算要自己再 npx 拉一次（见本文件头）。
     // policy 原文与 JS SDK 不同：SDK 用大写 `X-Amz-*` 且条件顺序不同
     // （见 s3-post-policy.ts 文件头「与官方 SDK 的差异」）—— 这正是要重放而不是
     // 直接比对 policy 的原因：这一条只验证**签名链**（密钥派生 + HMAC + hex）。
@@ -226,8 +227,8 @@ describe('buildS3PostPolicy · 已知答案（KAT）', () => {
       .update(stringToSign, 'utf8')
       .digest('hex');
 
-    // 两个都是 64 位 hex，只有一个是 S3 认的
-    expect(fourLineVariant).toMatch(/^[0-9a-f]{64}$/);
+    // 两个都是 64 位 hex（HMAC-SHA256 的输出必然如此，所以不断言形状），
+    // 只有一个是 S3 认的 —— 负向控制就在这一句
     expect(fields['x-amz-signature']).not.toBe(fourLineVariant);
   });
 });
