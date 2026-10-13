@@ -275,3 +275,70 @@ export const rebuildCounts = (scope: RebuildScope = "all") =>
     "/api/admin/system/stats/rebuild-counts",
     { data: { scope } }
   );
+
+// ══════════════════════ 对象存储（/#/system/cos） ══════════════════════
+
+/** `storage-profile.ts` 的 `StorageDriver` 镜像 */
+export type StorageDriver = "tencent-cos" | "aws-s3";
+
+/** `GET /storage` —— ⚠️ 服务端**不回显任何密钥值** */
+export interface StorageInfoVo {
+  driver: StorageDriver;
+  /** `STORAGE_DRIVER` 原样；`null` = 未设（走默认 tencent-cos） */
+  driverEnv: string | null;
+  ready: boolean;
+  region: string | null;
+  bucket: string | null;
+  appId: string | null;
+  endpoint: string | null;
+  credentialIdEnv: string;
+  /** ID 的末 4 位，如 `…1234`；**不是密钥** */
+  credentialIdFingerprint: string | null;
+  credentialKeyEnv: string;
+  /** 密钥是否已配置（值永不回显） */
+  secretConfigured: boolean;
+  /** 缺失 / 非法项的人话描述 */
+  missing: string[];
+  cdnBase: string | null;
+  publicBaseUrl: string | null;
+  driverSupported: boolean;
+  editable: boolean;
+  editableReason: string | null;
+}
+
+export interface StorageCheckStepVo {
+  name: "put" | "head" | "get" | "delete";
+  ok: boolean;
+  ms: number;
+  error: string | null;
+}
+
+/** `POST /storage/check` */
+export interface StorageCheckVo {
+  ok: boolean;
+  driver: StorageDriver;
+  probeKey: string;
+  steps: StorageCheckStepVo[];
+}
+
+/**
+ * 当前生效的对象存储配置（只读诊断）。
+ *
+ * ⚠️ 决策 D1/D5：一个部署环境固定一种云，密钥只来自环境变量 ——
+ * 所以本页**没有保存按钮**，改配置走部署环境变量 + 重启。
+ */
+export const getStorageInfo = () =>
+  http.request<ApiResult<StorageInfoVo>>("get", "/api/admin/system/storage");
+
+/**
+ * 连通性自检（服务端跑 `put → head → get → delete` 四步）。
+ *
+ * ⚠️ 用 `POST` 而不是 `GET`：它有副作用（往桶里写一个探针对象再删掉）。
+ * ⚠️ 无请求体：自检的永远是**当前生效配置**。
+ * ⚠️ 自检失败**不是** HTTP 错误 —— 返回 `ok: false` + 逐步骤原因，要展示给运维。
+ */
+export const checkStorage = () =>
+  http.request<ApiResult<StorageCheckVo>>(
+    "post",
+    "/api/admin/system/storage/check"
+  );

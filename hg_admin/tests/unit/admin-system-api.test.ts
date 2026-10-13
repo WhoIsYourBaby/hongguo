@@ -98,3 +98,20 @@ describe("admin-system API 契约（b08，前缀 /api/admin/system）", () => {
     expect(Object.keys(api).filter(k => /hot|word/i.test(k))).toEqual([]);
   });
 });
+
+describe("对象存储 API 契约（b08，2026-10-13）", () => {
+  it("当前生效配置：GET /storage", () => {
+    api.getStorageInfo();
+
+    expect(request).toHaveBeenCalledWith("get", "/api/admin/system/storage");
+  });
+
+  it("⚠️ 自检是 POST 且**无请求体**（有副作用：写并删探针对象）", () => {
+    api.checkStorage();
+
+    expect(request).toHaveBeenCalledWith(
+      "post",
+      "/api/admin/system/storage/check"
+    );
+  });
+});
