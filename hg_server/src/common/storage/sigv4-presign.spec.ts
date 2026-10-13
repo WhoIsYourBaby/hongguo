@@ -16,14 +16,14 @@ const BASE = {
 
 describe('presignS3GetUrl · 同步性（最硬的一条约束）', () => {
   it('⚠️ 返回**字符串**而不是 Promise（否则 rewritePlaylist 会产出 [object Promise]）', () => {
-    const url = presignS3GetUrl({ ...BASE, key: 'hls/1/2/seg_0000.ts' });
+    const url = presignS3GetUrl({ ...BASE, resourcePath: 'hls/1/2/seg_0000.ts' });
     expect(typeof url).toBe('string');
     expect(url).not.toContain('[object');
   });
 });
 
 describe('presignS3GetUrl · 结构', () => {
-  const url = presignS3GetUrl({ ...BASE, key: 'hls/1/2/seg_0000.ts' });
+  const url = presignS3GetUrl({ ...BASE, resourcePath: 'hls/1/2/seg_0000.ts' });
   const parsed = new URL(url);
 
   it('虚拟主机风格 + 原始 key 路径', () => {
@@ -43,37 +43,64 @@ describe('presignS3GetUrl · 结构', () => {
   });
 
   it('key 里有需要转义的字符时也能编码（空格 / 加号 / 中文）', () => {
-    const u = presignS3GetUrl({ ...BASE, key: 'cover/1/a b+c.jpg' });
+    const u = presignS3GetUrl({ ...BASE, resourcePath: 'cover/1/a b+c.jpg' });
     expect(new URL(u).pathname).toBe('/cover/1/a%20b%2Bc.jpg');
   });
 
   it('会话令牌走 query（临时凭证必须带，否则 403）', () => {
-    const u = presignS3GetUrl({ ...BASE, key: 'k', sessionToken: 'TOKEN+1/2' });
+    const u = presignS3GetUrl({ ...BASE, resourcePath: 'k', sessionToken: 'TOKEN+1/2' });
     expect(new URL(u).searchParams.get('X-Amz-Security-Token')).toBe('TOKEN+1/2');
+  });
+});
+
+describe('presignS3GetUrl · path-style（自定义端点 / MinIO）', () => {
+  it('⚠️ path-style（MinIO）：bucket 必须在路径里，scheme 跟随端点', () => {
+    const u = presignS3GetUrl({
+      ...BASE,
+      host: 'minio.local:9000',
+      scheme: 'http',
+      resourcePath: 'hongguo-media/hls/1/2/seg_0000.ts',
+    });
+    expect(
+      u.startsWith('http://minio.local:9000/hongguo-media/hls/1/2/seg_0000.ts?'),
+    ).toBe(true);
+    expect(new URL(u).searchParams.get('X-Amz-Signature')).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it('⚠️ 虚拟主机风格与 path-style 的签名**不同**（证明路径真的进了待签串）', () => {
+    const sig = (u: string) => new URL(u).searchParams.get('X-Amz-Signature');
+    const virtualHost = presignS3GetUrl({ ...BASE, resourcePath: 'hls/1/x.ts' });
+    const pathStyle = presignS3GetUrl({
+      ...BASE,
+      host: 'minio.local:9000',
+      scheme: 'http',
+      resourcePath: 'hongguo-media/hls/1/x.ts',
+    });
+    expect(sig(virtualHost)).not.toBe(sig(pathStyle));
   });
 });
 
 describe('presignS3GetUrl · 确定性', () => {
   it('同一输入 → 同一签名（不再依赖隐藏状态）', () => {
-    const a = presignS3GetUrl({ ...BASE, key: 'k' });
-    const b = presignS3GetUrl({ ...BASE, key: 'k' });
+    const a = presignS3GetUrl({ ...BASE, resourcePath: 'k' });
+    const b = presignS3GetUrl({ ...BASE, resourcePath: 'k' });
     expect(a).toBe(b);
   });
 
   it('⚠️ 改 key / 改过期时间 / 改 region 都会改变签名（证明它们真的进了待签串）', () => {
-    const base = presignS3GetUrl({ ...BASE, key: 'k' });
+    const base = presignS3GetUrl({ ...BASE, resourcePath: 'k' });
     const sig = (u: string) => new URL(u).searchParams.get('X-Amz-Signature');
 
-    expect(sig(presignS3GetUrl({ ...BASE, key: 'k2' }))).not.toBe(sig(base));
-    expect(sig(presignS3GetUrl({ ...BASE, key: 'k', expiresIn: 60 }))).not.toBe(sig(base));
-    expect(sig(presignS3GetUrl({ ...BASE, key: 'k', region: 'us-east-1' }))).not.toBe(sig(base));
+    expect(sig(presignS3GetUrl({ ...BASE, resourcePath: 'k2' }))).not.toBe(sig(base));
+    expect(sig(presignS3GetUrl({ ...BASE, resourcePath: 'k', expiresIn: 60 }))).not.toBe(sig(base));
+    expect(sig(presignS3GetUrl({ ...BASE, resourcePath: 'k', region: 'us-east-1' }))).not.toBe(sig(base));
   });
 
   it('⚠️ 非法的 expiresIn（0 / 超过 7 天）抛错，而不是算出个看起来正常的 URL', () => {
     // S3 对超限的 X-Amz-Expires 回 AuthorizationQueryParametersError，
     // 而算出来的 URL 形状完全正常 —— 那种失败只有真桶才暴露，所以在这里拦死
-    expect(() => presignS3GetUrl({ ...BASE, key: 'k', expiresIn: 0 })).toThrow();
-    expect(() => presignS3GetUrl({ ...BASE, key: 'k', expiresIn: 604801 })).toThrow();
+    expect(() => presignS3GetUrl({ ...BASE, resourcePath: 'k', expiresIn: 0 })).toThrow();
+    expect(() => presignS3GetUrl({ ...BASE, resourcePath: 'k', expiresIn: 604801 })).toThrow();
   });
 });
 
@@ -105,7 +132,7 @@ describe('presignS3GetUrl · 已知答案（与 AWS 官方对齐）', () => {
 
     const url = presignS3GetUrl({
       host: 'examplebucket.s3.amazonaws.com',
-      key: 'test.txt',
+      resourcePath: 'test.txt',
       region: 'us-east-1',
       accessKeyId: 'AKIAIOSFODNN7EXAMPLE',
       secretAccessKey: 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY',
@@ -126,7 +153,7 @@ describe('presignS3GetUrl · 已知答案（与 AWS 官方对齐）', () => {
 
     const url = presignS3GetUrl({
       host: 'hongguo-media.s3.ap-northeast-1.amazonaws.com',
-      key: 'hls/1/2/seg_0000.ts',
+      resourcePath: 'hls/1/2/seg_0000.ts',
       region: 'ap-northeast-1',
       accessKeyId: 'AKIAIOSFODNN7EXAMPLE',
       secretAccessKey: 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY',

@@ -11,7 +11,9 @@ import { createHash, createHmac } from 'node:crypto';
  *
  * ## 与 SDK 的一致性
  *
- * - 虚拟主机风格寻址：`https://<bucket>.s3.<region>.amazonaws.com/<key>`
+ * - 寻址风格由**调用方**决定（本函数只看 `host` / `resourcePath`）：
+ *   · 虚拟主机风格（官方端点）：`https://<bucket>.s3.<region>.amazonaws.com/<resourcePath>`
+ *   · path-style（MinIO / 自定义端点）：`http://minio.local:9000/<bucket>/<resourcePath>`
  * - `SignedHeaders` 只有 `host`（临时凭证时 `X-Amz-Security-Token`
  *   作为 **query 参数**参与待签串，不进 SignedHeaders —— 与 AWS SDK 一致）
  * - payload hash 用字面量 `UNSIGNED-PAYLOAD`
@@ -26,10 +28,18 @@ import { createHash, createHmac } from 'node:crypto';
  *   `%` 或空格，要回头核对 AWS 的 `UriEncode` 差异。
  */
 export interface SigV4GetInput {
-  /** 虚拟主机：`<bucket>.s3.<region>.amazonaws.com`（自定义端点另算） */
+  /** 端点的 host，**不含 scheme**：`hongguo-media.s3.ap-northeast-1.amazonaws.com` / `minio.local:9000` */
   host: string;
-  /** 对象键，**不带前导 `/`** */
-  key: string;
+  /** 默认 `https`；自定义端点（MinIO）可能是 `http` */
+  scheme?: 'http' | 'https';
+  /**
+   * 资源路径，**不带前导 `/`**，段之间用 `/` 分隔（函数内部逐段 URI 编码）。
+   *
+   * ⚠️ 调用方按**寻址风格**决定要不要带 bucket：
+   * · 虚拟主机风格（官方端点）→ `hls/1/2/seg_0000.ts`
+   * · path-style（自定义端点 / MinIO）→ `hongguo-media/hls/1/2/seg_0000.ts`
+   */
+  resourcePath: string;
   region: string;
   accessKeyId: string;
   secretAccessKey: string;
@@ -54,8 +64,8 @@ function uriEncode(value: string): string {
 }
 
 /** 路径按段编码，保留 `/` */
-function encodeKeyPath(key: string): string {
-  return `/${key.split('/').map(uriEncode).join('/')}`;
+function encodeResourcePath(resourcePath: string): string {
+  return `/${resourcePath.split('/').map(uriEncode).join('/')}`;
 }
 
 function sha256Hex(value: string): string {
@@ -72,7 +82,7 @@ function amzDate(now: Date): string {
 }
 
 export function presignS3GetUrl(input: SigV4GetInput): string {
-  const { host, key, region, accessKeyId, secretAccessKey, sessionToken } = input;
+  const { host, scheme, resourcePath, region, accessKeyId, secretAccessKey, sessionToken } = input;
 
   if (!Number.isInteger(input.expiresIn) || input.expiresIn < 1 || input.expiresIn > MAX_EXPIRES) {
     // ⚠️ 响亮失败：0 或超限的 X-Amz-Expires 会被 S3 直接拒（AuthorizationQueryParametersError），
@@ -101,9 +111,12 @@ export function presignS3GetUrl(input: SigV4GetInput): string {
     .map(([k, v]) => `${k}=${v}`)
     .join('&');
 
+  // 寻址风格体现在路径里（path-style 由调用方把 bucket 也放进 resourcePath）
+  const canonicalUri = encodeResourcePath(resourcePath);
+
   const canonicalRequest = [
     'GET',
-    encodeKeyPath(key),
+    canonicalUri,
     canonicalQuery,
     `host:${host}\n`,
     'host',
@@ -118,5 +131,5 @@ export function presignS3GetUrl(input: SigV4GetInput): string {
   );
   const signature = createHmac('sha256', signingKey).update(stringToSign, 'utf8').digest('hex');
 
-  return `https://${host}${encodeKeyPath(key)}?${canonicalQuery}&X-Amz-Signature=${signature}`;
+  return `${scheme ?? 'https'}://${host}${canonicalUri}?${canonicalQuery}&X-Amz-Signature=${signature}`;
 }
