@@ -5,7 +5,7 @@
 
 ## 〇、实现状态（2026-10-13 交付）
 
-**已实现**（7 条路由，`admin-system.controller.ts`）：
+**已实现**（9 条路由，`admin-system.controller.ts`）：
 
 | 功能块 | 路由数 | 状态 |
 |---|---|---|
@@ -13,6 +13,7 @@
 | 操作日志（只读） | 1 | ✅ |
 | 数据看板（概览 / 趋势 / Top） | 3 | ✅ |
 | 冗余计数重算 | 1 | ✅ |
+| 对象存储（配置状态 / 连通性自检） | 2 | ✅ 2026-10-13 新增，见 `### 对象存储` |
 | **热搜词维护** | 0 | ❌ **MVP 不做**（产品 2026-10-13 裁定） |
 
 三条落地时的说明：
@@ -35,8 +36,12 @@
 
 | 层 | 文件 | 覆盖 |
 |---|---|---|
-| 单测（`pnpm test`，不连库） | `src/modules/admin/system/*.spec.ts` | 63 条：三角色范围隔离、缓存 key 含角色（创作者之间不串）、趋势补 0、重算 SQL 的形状（只写差异行 / 按主键区间分批 / 不碰 `updated_at`）、控制器逐方法角色元数据、模块装配 |
+| 单测（`pnpm test`，不连库） | `src/modules/admin/system/*.spec.ts` | 68 条：三角色范围隔离、缓存 key 含角色（创作者之间不串）、趋势补 0、重算 SQL 的形状（只写差异行 / 按主键区间分批 / 不碰 `updated_at`）、控制器逐方法角色元数据（含 `/storage` 两条）、模块装配 |
 | e2e（**连真实远程 MySQL**） | `test/system.e2e-spec.ts` | 12 条：5 条趋势原生 SQL 与 3 条重算 `UPDATE ... JOIN` **真的能跑**、日期桶是 Asia/Shanghai、真实守卫链拦住 `ADMIN`、日志接口无 DELETE/PUT、被拒的配置修改一行都没写、重算幂等 |
+
+> 对象存储的**解析与自检**逻辑不在本模块：`storage-profile.ts`（12 条）与
+> `storage-status.service.ts`（10 条）的单测在 `src/common/storage/` 下。
+> 本模块只负责两条路由与角色标注。
 
 > e2e 不在 `pnpm test` 里。单跑：
 > `npx vitest run --config ./vitest.config.e2e.ts test/system.e2e-spec.ts`
@@ -191,8 +196,8 @@
 
 | 方法 | 路径 | 角色 | 说明 |
 |---|---|---|---|
-| `GET` | `/storage` | 仅超管 | 当前生效的对象存储配置。**不回显密钥**：只给 ID 末 4 位指纹与「已配置」布尔 |
-| `POST` | `/storage/check` | 仅超管 | 连通性自检：`put → head → get → delete` 探针对象。失败返回 `ok:false` + 逐步骤原因 |
+| GET | `/api/admin/system/storage` | SUPER_ADMIN | 当前生效的对象存储配置（**不回显密钥**：只给 ID 末 4 位指纹与「已配置」布尔） |
+| POST | `/api/admin/system/storage/check` | SUPER_ADMIN | 连通性自检：`put → head → get → delete` 探针对象；失败返回 `ok:false` + 逐步骤原因 |
 
 ### 热搜词 —— ⚠️ MVP 不做
 
