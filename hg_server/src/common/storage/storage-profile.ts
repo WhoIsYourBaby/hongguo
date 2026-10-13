@@ -124,6 +124,29 @@ export function fingerprintOf(value: string): string | null {
 }
 
 /**
+ * `AWS_S3_ENDPOINT`（自定义端点，MinIO / R2）的形态校验 —— **全项目唯一一份**，
+ * 配置层（`resolveStorageProfile` 的 `missing`）与实现层（`resolveS3Target`）
+ * 共用它，避免「什么算合法」出现第二份实现。
+ *
+ * ⚠️ **必须校验，不能只做 `new URL()`**（实测，2026-10-13）：`new URL('minio.local:9000')`
+ * 会把 `minio.local:` 当成 **scheme** 且**不抛** —— `host` 是空串，于是
+ * `AwsS3Driver.getSignedUrl()` 照常算出
+ * `https:///hongguo-media/hls/1/2/seg_0000.ts?...&X-Amz-Signature=…`
+ * （**签名完全合法、host 为空**），`buildS3PostPolicy()` 的 `url` 同样是 `https:///hongguo-media`；
+ * 另一种写法 `s3.example.com` 则抛裸 `Invalid URL`。两者都只在客户端发请求时才暴露。
+ *
+ * 合法 = `http://` / `https://` + **非空 host**。
+ */
+export function isHttpEndpoint(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return (url.protocol === 'http:' || url.protocol === 'https:') && url.host !== '';
+  } catch {
+    return false;
+  }
+}
+
+/**
  * 读出生效的存储 driver。
  *
  * ## 三态语义 —— **这就是它必须独立成一个函数的原因**
@@ -197,6 +220,16 @@ export function resolveStorageProfile(
   if (region === '') missing.push(`${vars.region} 未配置`);
   if (bucket === '') missing.push(`${vars.bucket} 未配置`);
   if (vars.appId && appId === '') missing.push(`${vars.appId} 未配置`);
+  // ⚠️ `AWS_S3_ENDPOINT` 是**可选**的（不配 = AWS 官方端点），但**配了就必须合法**：
+  //    形态错的端点会算出「签名合法、host 为空」的 URL（见 `isHttpEndpoint`），
+  //    而那是在客户端请求时才炸的静默失败，所以在这里就让它进 `missing`
+  //    （页面显示缺失项，`CosService` 也会按未配置处理 —— 不静默降级到官方端点）。
+  if (vars.endpoint && endpoint !== '' && !isHttpEndpoint(endpoint)) {
+    missing.push(
+      `${vars.endpoint}="${endpoint}" 非法：必须写成 http(s)://host[:port]` +
+        '（例如 http://minio.local:9000）',
+    );
+  }
   if (idValue === '') missing.push(`${vars.idEnv} 未配置`);
   if (keyValue === '') missing.push(`${vars.keyEnv} 未配置`);
 

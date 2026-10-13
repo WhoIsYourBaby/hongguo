@@ -3,12 +3,26 @@ import { describe, expect, it, vi } from 'vitest';
 const sent: Array<Record<string, unknown>> = [];
 let handler: (cmd: unknown) => Promise<unknown> = async () => ({});
 
+/**
+ * 每次 `new S3Client(cfg)` 的构造入参。
+ *
+ * ⚠️ **必须有它**：driver 的构造选项（`region` / `credentials` / `endpoint` /
+ * `forcePathStyle`）是「本地能跑、线上跑的是另一个账号」与「自定义端点 path-style」
+ * 这两条关键行为的唯一落点，而它们**只体现在构造参数上** ——
+ * 早先的 mock 是个没有构造器的 class，参数被整个丢弃，于是从这四项里
+ * 删掉任何一项，本文件都照样全绿。
+ */
+const clientConfigs: Array<Record<string, unknown>> = [];
+
 vi.mock('@aws-sdk/client-s3', () => {
   class Cmd {
     constructor(public input: Record<string, unknown>) {}
   }
   return {
     S3Client: class {
+      constructor(public readonly config?: Record<string, unknown>) {
+        clientConfigs.push(config ?? {});
+      }
       async send(cmd: { input: Record<string, unknown>; __name?: string }) {
         sent.push({ name: cmd.__name, ...cmd.input });
         return handler(cmd);
@@ -32,7 +46,7 @@ vi.mock('@aws-sdk/client-s3', () => {
   };
 });
 
-const { AwsS3Driver } = await import('./aws-s3.driver.js');
+const { AwsS3Driver, resolveS3Target } = await import('./aws-s3.driver.js');
 
 const CONFIG = {
   driver: 'aws-s3' as const,
@@ -127,7 +141,7 @@ describe('AwsS3Driver · 数据面语义必须与 COS driver 等价', () => {
     await expect(d.putObject('k', 'v')).rejects.toMatchObject({ code: 10414 });
   });
 
-  it('自定义 endpoint（MinIO）时 host 用它，不用 amazonaws.com', async () => {
+  it('自定义 endpoint（MinIO）时能正常发出请求（寻址断言见下面两条）', async () => {
     sent.length = 0;
     handler = async () => ({});
     const d = new AwsS3Driver({
@@ -135,9 +149,93 @@ describe('AwsS3Driver · 数据面语义必须与 COS driver 等价', () => {
       endpoint: 'http://minio.local:9000',
     });
     await d.putObject('k', 'v');
-    // 端点的断言在 client 构造参数上（见实现里的 host 推导），
-    // 这里只证明它能构造并发出请求
+    // ⚠️ 这条只证明「配了自定义端点后请求发得出去」：端点如何影响寻址由
+    //    `resolveS3Target` / `getSignedUrl` 的用例钉住，client 构造参数由
+    //    下一节的三条用例钉住（本 driver 的 host 推导不靠 SDK）
     expect(sent[0]).toMatchObject({ name: 'PutObject', Bucket: 'hongguo-media' });
+  });
+});
+
+describe('AwsS3Driver · S3Client 构造参数（客户端配置**必须有断言**）', () => {
+  it('⚠️ 自定义端点：显式凭据 + endpoint + forcePathStyle 一个都不能少', () => {
+    clientConfigs.length = 0;
+    new AwsS3Driver({ ...CONFIG, endpoint: 'http://minio.local:9000' });
+
+    // · credentials：不显式传的话 SDK 会去读 ~/.aws/credentials 或实例角色，
+    //   于是「本地能跑、线上跑的是另一个账号」——只在真桶上暴露
+    // · endpoint + forcePathStyle：MinIO 通常不做虚拟主机风格的 DNS 解析
+    //   （`<bucket>.minio.local` 根本不存在），漏了必然 404
+    expect(clientConfigs[0]).toEqual({
+      region: CONFIG.region,
+      credentials: {
+        accessKeyId: CONFIG.accessKeyId,
+        secretAccessKey: CONFIG.secretAccessKey,
+      },
+      endpoint: 'http://minio.local:9000',
+      forcePathStyle: true,
+    });
+  });
+
+  it('⚠️ 官方端点（endpoint 空）：**不带** endpoint / forcePathStyle', () => {
+    clientConfigs.length = 0;
+    new AwsS3Driver(CONFIG);
+
+    expect(clientConfigs[0]).toEqual({
+      region: CONFIG.region,
+      credentials: {
+        accessKeyId: CONFIG.accessKeyId,
+        secretAccessKey: CONFIG.secretAccessKey,
+      },
+    });
+    // `endpoint: ''` 也好、`forcePathStyle: false` 也好，都会覆盖 SDK 的默认寻址
+    //（官方端点给空串会让 SDK 拿不到基址，path-style 会拼出
+    // `<endpoint>/<bucket>` 这种 404 形状）—— 所以是「这两个键根本不出现」
+    expect(clientConfigs[0]).not.toHaveProperty('endpoint');
+    expect(clientConfigs[0]).not.toHaveProperty('forcePathStyle');
+  });
+
+  it('未配置（缺密钥）→ 根本不构造 client（省掉一次无意义的 SDK 初始化）', () => {
+    clientConfigs.length = 0;
+    new AwsS3Driver({ ...CONFIG, secretAccessKey: '' });
+    expect(clientConfigs).toHaveLength(0);
+  });
+});
+
+describe('resolveS3Target · 寻址推导（全项目唯一一份）', () => {
+  it('⚠️ 端点漏写 scheme → 抛错，绝不返回 host=""', () => {
+    const input = { region: 'ap-northeast-1', bucket: 'hongguo-media' };
+
+    // 实测：`new URL('minio.local:9000')` **不抛**（`minio.local:` 被当成 scheme），
+    // 于是旧的实现返回 `{host:'', scheme:'https'}` 并签出
+    // `https:///hongguo-media/hls/...&X-Amz-Signature=…`（签名合法、host 为空）
+    expect(() => resolveS3Target({ ...input, endpoint: 'minio.local:9000' })).toThrow(
+      /http\(s\):\/\/host/,
+    );
+    // 这种写法则在 `new URL` 处抛裸 `Invalid URL` —— 文案必须可读
+    expect(() => resolveS3Target({ ...input, endpoint: 's3.example.com' })).toThrow(
+      /非法的 S3 端点/,
+    );
+    expect(() => resolveS3Target({ ...input, endpoint: 'ftp://minio.local' })).toThrow(
+      /非法的 S3 端点/,
+    );
+  });
+
+  it('合法端点 → host 去 scheme + path-style；空端点 → 官方虚拟主机域名', () => {
+    expect(
+      resolveS3Target({
+        region: 'ap-northeast-1',
+        bucket: 'hongguo-media',
+        endpoint: 'http://minio.local:9000',
+      }),
+    ).toEqual({ host: 'minio.local:9000', scheme: 'http', bucketInPath: true });
+
+    expect(
+      resolveS3Target({ region: 'us-east-1', bucket: 'hongguo-media', endpoint: '' }),
+    ).toEqual({
+      host: 'hongguo-media.s3.amazonaws.com',
+      scheme: 'https',
+      bucketInPath: false,
+    });
   });
 });
 

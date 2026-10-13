@@ -107,6 +107,37 @@ describe('storage-profile · driver 解析', () => {
       ).endpoint,
     ).toBe('https://minio.local');
   });
+
+  it('⚠️ AWS_S3_ENDPOINT 漏写 scheme → 进 missing（否则会签出 host 为空的 URL）', () => {
+    // 实测：`new URL('minio.local:9000')` **不抛**（把 `minio.local:` 当 scheme），
+    // host 为空 → `getSignedUrl` 会产出 `https:///bucket/key?...&X-Amz-Signature=…`
+    // （签名完全合法），`buildS3PostPolicy` 的 url 同样残缺。
+    // `s3.example.com` 那种写法则在 `new URL` 处抛裸 `Invalid URL` —— 两条都要拦在配置层。
+    const p = resolveStorageProfile(
+      envOf({ STORAGE_DRIVER: 'aws-s3', ...FULL_AWS, AWS_S3_ENDPOINT: 'minio.local:9000' }),
+    );
+    expect(p.missing).toHaveLength(1);
+    expect(p.missing[0]).toContain('AWS_S3_ENDPOINT');
+    expect(p.missing[0]).toContain('minio.local:9000');
+    expect(p.missing[0]).toContain('http(s)://host');
+
+    const bare = resolveStorageProfile(
+      envOf({ STORAGE_DRIVER: 'aws-s3', ...FULL_AWS, AWS_S3_ENDPOINT: 's3.example.com' }),
+    );
+    expect(bare.missing.some((m) => m.includes('AWS_S3_ENDPOINT'))).toBe(true);
+  });
+
+  it('AWS_S3_ENDPOINT 的放行口径：http(s) + 非空 host（没配才是合法省略）', () => {
+    const p = (endpoint: string) =>
+      resolveStorageProfile(envOf({ STORAGE_DRIVER: 'aws-s3', ...FULL_AWS, AWS_S3_ENDPOINT: endpoint }));
+
+    for (const ok of ['http://minio.local:9000', 'https://s3.example.com', 'http://10.0.0.1:9000']) {
+      expect(p(ok).missing, `${ok} 被误判为非法`).toEqual([]);
+    }
+    for (const bad of ['ftp://minio.local', 'https://', 'minio.local:9000', 's3.example.com']) {
+      expect(p(bad).missing, `${bad} 被误判为合法`).toHaveLength(1);
+    }
+  });
 });
 
 describe('storage-profile · 凭据只暴露指纹', () => {

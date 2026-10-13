@@ -12,6 +12,7 @@ import { BizException } from '../exceptions/biz.exception.js';
 import { EC } from '../constants/error-code.js';
 
 import { presignS3GetUrl } from './sigv4-presign.js';
+import { isHttpEndpoint } from './storage-profile.js';
 import type {
   CosObjectInfo,
   ObjectStorage,
@@ -49,6 +50,18 @@ export function resolveS3Target(input: {
   endpoint: string;
 }): { host: string; scheme: 'http' | 'https'; bucketInPath: boolean } {
   if (input.endpoint) {
+    // ⚠️ **必须显式校验，不能只 `new URL()`。** SigV4 不覆盖 host，所以
+    //    「host 为空」与「host 写错」算出来的都是**合法签名**：
+    //    `endpoint='minio.local:9000'` 会被 `new URL` 当成 scheme（**不抛**），
+    //    于是返回 `{host:'', scheme:'https'}`，最终产出
+    //    `https:///bucket/key?...&X-Amz-Signature=…` —— 形状像 URL、请求必失败，
+    //    而失败现象发生在浏览器侧（404 / DNS），服务端一片安静。
+    //    判定与配置层同源（`isHttpEndpoint`），不在这里再写一份。
+    if (!isHttpEndpoint(input.endpoint)) {
+      throw new Error(
+        `非法的 S3 端点 "${input.endpoint}"：必须写成 http(s)://host[:port]（缺 scheme 会算出 host 为空的签名 URL）`,
+      );
+    }
     const url = new URL(input.endpoint);
     return {
       host: url.host,
