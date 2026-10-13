@@ -5,7 +5,12 @@ import { Injectable } from '@nestjs/common';
 import { EC } from '../constants/error-code.js';
 import { BizException } from '../exceptions/biz.exception.js';
 import { CosService } from './cos.service.js';
-import { resolveStorageProfile, type StorageDriver } from './storage-profile.js';
+import {
+  IMPLEMENTED_DRIVERS,
+  readStorageDriver,
+  resolveStorageProfile,
+  type StorageDriver,
+} from './storage-profile.js';
 
 /** 探针对象里写的字节。⚠️ 与 `get` 步的比对必须用同一个常量，不许两处各写一遍 */
 const PROBE_BODY = 'hongguo-storage-probe';
@@ -30,7 +35,11 @@ export interface StorageInfoVo {
   missing: string[];
   cdnBase: string | null;
   publicBaseUrl: string | null;
-  /** 该 driver 的数据面是否已接入（P0 只有 tencent-cos） */
+  /**
+   * 该 driver 的数据面是否已接入。判据是 `storage-profile.ts` 的
+   * `IMPLEMENTED_DRIVERS`（**不是**「允许的驱动」`STORAGE_DRIVERS`）——
+   * 两者混用会让新接上的 driver 被谎报成 `false`，页面按钮被禁用。
+   */
   driverSupported: boolean;
   /** 本页是否允许改配置。P0 恒 `false`（D1 + D5：配置来自环境变量） */
   editable: boolean;
@@ -50,9 +59,6 @@ export interface StorageCheckVo {
   probeKey: string;
   steps: StorageCheckStepVo[];
 }
-
-/** P0 已接入数据面的 driver。P2 把 `aws-s3` 加进来 */
-const SUPPORTED_DRIVERS: readonly StorageDriver[] = ['tencent-cos'];
 
 /**
  * 对象存储的**状态与自检** —— 只服务后台 `/#/system/cos` 页面。
@@ -77,6 +83,14 @@ export class StorageStatusService {
   info(): StorageInfoVo {
     const profile = resolveStorageProfile();
 
+    // ⚠️ **`STORAGE_DRIVER` 非法时 `driverSupported` 必须是 `false`。**
+    //    `resolveStorageProfile` 对非法值会**回落**成默认 driver（页面总得有东西
+    //    可显示，见它的说明），而默认 driver 恰好是已接入的那个 —— 只看
+    //    `profile.driver` 会把 `STORAGE_DRIVER=aliyun-oss` 的部署报成
+    //    「驱动已接入」（生产启动断言已经拒了它；非生产则显示了骗人的状态）。
+    //    「什么算合法」只由 `readStorageDriver` 判定，这里不另写一份。
+    const declaredDriver = readStorageDriver();
+
     return {
       driver: profile.driver,
       driverEnv: (process.env['STORAGE_DRIVER'] ?? '').trim() || null,
@@ -92,7 +106,8 @@ export class StorageStatusService {
       missing: profile.missing,
       cdnBase: (process.env['CDN_BASE'] ?? '').trim() || null,
       publicBaseUrl: (process.env['PUBLIC_BASE_URL'] ?? '').trim() || null,
-      driverSupported: SUPPORTED_DRIVERS.includes(profile.driver),
+      driverSupported:
+        declaredDriver !== null && IMPLEMENTED_DRIVERS.includes(profile.driver),
       editable: false,
       editableReason:
         '存储配置由环境变量提供（一个部署环境固定一种云）。要换驱动 / 换桶请改部署环境变量并重启服务。',
@@ -111,15 +126,18 @@ export class StorageStatusService {
    * 只会产出三条同因噪音（真实事故里这会把「凭证过期」淹没）。
    *
    * ⚠️ **不抛 `21506`**：自检失败是**正常结果**（配置错就是该失败），
-   * 页面上要逐步骤展示；只有「驱动压根没接入」（21508）才是错误。
+   * 页面上要逐步骤展示；只有「驱动压根没接入」（21508）才是错误 ——
+   * 判据是 `IMPLEMENTED_DRIVERS`（数据面集合），不是 `STORAGE_DRIVERS`
+   * （允许的驱动集合）：两者混用会把**已接入**的驱动（`aws-s3`）误锁在 21508 上。
    */
   async check(): Promise<StorageCheckVo> {
     const { driver } = resolveStorageProfile();
 
-    if (!SUPPORTED_DRIVERS.includes(driver)) {
+    if (!IMPLEMENTED_DRIVERS.includes(driver)) {
       throw new BizException(
         EC.STORAGE_DRIVER_UNSUPPORTED,
-        `存储驱动 ${driver} 的读写尚未接入（P0 只支持 tencent-cos）`,
+        `存储驱动 ${driver} 的读写尚未接入` +
+          `（已接入：${IMPLEMENTED_DRIVERS.join(' / ')}）`,
       );
     }
 

@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 
 import { AwsS3Driver } from './aws-s3.driver.js';
-import { resolveStorageProfile } from './storage-profile.js';
+import { IMPLEMENTED_DRIVERS, resolveStorageProfile } from './storage-profile.js';
 import { TencentCosDriver, readCosConfig } from './tencent-cos.driver.js';
 
 import type { CosObjectInfo, ObjectStorage } from './storage.types.js';
@@ -51,6 +51,19 @@ export class CosService implements ObjectStorage {
   constructor() {
     const profile = resolveStorageProfile();
     this.driver = profile.driver;
+
+    // ⚠️ **响亮失败：登记了驱动名、却没有数据面实现。**
+    //    `STORAGE_DRIVERS` 是「允许的驱动」，`IMPLEMENTED_DRIVERS` 是「真的能分派到
+    //    一份实现的驱动」—— 只有后者被登记时才能往下走。少了这道闸，
+    //    未接实现的新 driver 会**静默落进下面的 COS 分支**：进程正常启动、
+    //    页面显示新驱动、上传却全部打到 COS（或反过来），全程没有任何报错。
+    //    这是编码错误（忘了接实现），不是环境错误，所以直接抛、不降级。
+    if (!IMPLEMENTED_DRIVERS.includes(profile.driver)) {
+      throw new Error(
+        `存储驱动 "${profile.driver}" 已在 STORAGE_DRIVERS 登记，但数据面未接入：` +
+          `要么在 CosService 里接上实现，要么把它从 IMPLEMENTED_DRIVERS / STORAGE_DRIVERS 里去掉`,
+      );
+    }
 
     if (profile.driver === 'aws-s3') {
       this.impl = new AwsS3Driver(

@@ -268,11 +268,17 @@ export const EC = {
   /** ⚠️ 暂无消费方（P3 起）：该环境的存储配置由环境变量锁定，页面不允许改 */
   STORAGE_CONFIG_IMMUTABLE: 21507,
   /**
-   * 该存储驱动尚未接入。
+   * 该存储驱动尚未接入（数据面）。
    *
-   * 当前消费方：`POST /storage/check` 在 `driver = aws-s3` 时返回它
-   * （S3 数据面在 P2 交付）。**P2 之后这个码不删** —— 它守的是
-   * 「解析出的 driver 不在已实现集合里」，将来加 OSS / R2 时同样用得上。
+   * 消费方：`POST /storage/check` —— 解析出的 driver **不在**
+   * `common/storage/storage-profile.ts` 的 `IMPLEMENTED_DRIVERS` 里时抛它。
+   * ⚠️ 判据是「已接入集合」而不是「允许的驱动集合」（`STORAGE_DRIVERS`）：
+   * 两者混用会把已经接上的驱动（`aws-s3`，P2 交付）误判成「尚未接入」，
+   * 于是它的连通性自检**永远做不了**。
+   *
+   * ⚠️ **这个码保留**：`AssumeRole` / S3 数据面早已交付，它守的是**未来**
+   * 那种错误 —— 「driver 名登记了、实现还没接」。加 OSS / R2 时同样用得上
+   * （`CosService` 构造里也有一道同判据的响亮失败）。
    */
   STORAGE_DRIVER_UNSUPPORTED: 21508,
 

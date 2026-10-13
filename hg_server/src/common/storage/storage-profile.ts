@@ -22,6 +22,31 @@ export type StorageDriver = 'tencent-cos' | 'aws-s3';
 export const STORAGE_DRIVERS: readonly StorageDriver[] = ['tencent-cos', 'aws-s3'];
 
 /**
+ * **数据面已接入**的 driver —— 即「`CosService` 真的能分派到一份实现」。
+ *
+ * ⚠️ **它与「允许的驱动」`STORAGE_DRIVERS` 是两件事，不要合并：**
+ *
+ * | 常量 | 回答的问题 | 消费方 |
+ * |---|---|---|
+ * | `STORAGE_DRIVERS` | `STORAGE_DRIVER` 这个值**合法**吗（能不能启动 / 页面显不显示） | `isStorageDriver`、生产启动断言 |
+ * | `IMPLEMENTED_DRIVERS`（本常量） | 这个合法 driver **有数据面实现**吗（能不能跑自检 / 读写） | `StorageStatusService.info/check`、`CosService` 构造 |
+ *
+ * 两者分开是因为「登记了驱动名」与「接上了实现」是两个动作，而**漂移的代价不对称**：
+ * 往 `STORAGE_DRIVERS` 加一个新值却忘了接实现时，页面会显示「就绪」、
+ * 自检会拿着一个不存在的实现去跑 —— 那些失败看起来像权限 / 网络问题。
+ *
+ * ⚠️ **往 `STORAGE_DRIVERS` 加新值时，必须同时做两件事：**
+ * 1. 在**本常量**里登记它；
+ * 2. 在 `CosService` 的构造里**接上实现**（新 driver 类 + 分派分支）。
+ *
+ * 漏了第 2 步会在 `CosService` 构造时**响亮失败**（不静默落进 COS 分支）；
+ * 漏了第 1 步则会让 `driverSupported` 谎报 `false`、
+ * 让 `StorageStatusService.check()` 误抛 `21508` —— 一个**已经接入**的驱动
+ * 会被判成「尚未接入」（`aws-s3` 上线后就是这么被误锁的：自检永远做不了）。
+ */
+export const IMPLEMENTED_DRIVERS: readonly StorageDriver[] = ['tencent-cos', 'aws-s3'];
+
+/**
  * `STORAGE_DRIVER` 缺省时的 driver。
  *
  * ⚠️ **必须是 tencent-cos**：本变量是为「海外部署选 AWS」新加的，

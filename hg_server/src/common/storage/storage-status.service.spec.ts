@@ -95,12 +95,26 @@ describe('StorageStatusService · info', () => {
     expect(vo.secretConfigured).toBe(false);
   });
 
-  it('STORAGE_DRIVER=aws-s3 时 driverSupported=false（P0 只接了 COS）', () => {
+  it('STORAGE_DRIVER=aws-s3 时 driverSupported=true（S3 数据面 P2 已接入）', () => {
     process.env['STORAGE_DRIVER'] = 'aws-s3';
     const vo = serviceWith(cosStub().stub).info();
     expect(vo.driver).toBe('aws-s3');
     expect(vo.driverEnv).toBe('aws-s3');
+    expect(vo.driverSupported).toBe(true);
+  });
+
+  it('⚠️ STORAGE_DRIVER 是非法值时 driverSupported 绝不报 true（回落口径不谎报）', () => {
+    process.env['STORAGE_DRIVER'] = 'aliyun-oss';
+    const vo = serviceWith(cosStub().stub).info();
+
+    // 页面显示的 driver 是**回落**后的默认值（总得有东西可显示）……
+    expect(vo.driver).toBe('tencent-cos');
+    // ……但它只是显示用的：`STORAGE_DRIVER` 非法 = 服务端未就绪，
+    // 报 true 会让后台页面显示「驱动已接入」而实际分派根本没发生
+    expect(vo.driverEnv).toBe('aliyun-oss');
     expect(vo.driverSupported).toBe(false);
+    expect(vo.ready).toBe(false);
+    expect(vo.missing.join()).toContain('aliyun-oss');
   });
 });
 
@@ -166,11 +180,18 @@ describe('StorageStatusService · check', () => {
     expect(vo.steps[0]!.error).toBe('对象存储未配置');
   });
 
-  it('driver=aws-s3 → 21508（P0 未接入 S3 数据面）', async () => {
+  it('driver=aws-s3 → **不再**抛 21508，而是照常跑四步探针（S3 数据面已接入）', async () => {
     process.env['STORAGE_DRIVER'] = 'aws-s3';
-    const { stub } = cosStub();
-    await expect(serviceWith(stub).check()).rejects.toMatchObject({
-      code: EC.STORAGE_DRIVER_UNSUPPORTED,
-    });
+    const { stub, calls } = cosStub();
+
+    const vo = await serviceWith(stub).check();
+
+    // 判据是 `IMPLEMENTED_DRIVERS`（数据面集合）而不是 `STORAGE_DRIVERS`：
+    // 只要 driver 已接入，自检就该跑 —— 曾经把它锁在 21508 上，
+    // 等于让 AWS 部署**永远做不了连通性自检**（页面按钮也是禁用的）
+    expect(vo.driver).toBe('aws-s3');
+    expect(calls).toEqual(['put', 'head', 'get', 'delete']);
+    expect(vo.steps.map((s) => s.name)).toEqual(['put', 'head', 'get', 'delete']);
+    expect(vo.ok).toBe(true);
   });
 });
