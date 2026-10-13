@@ -44,6 +44,39 @@ function envWithout(...keys: string[]): NodeJS.ProcessEnv {
   return env;
 }
 
+/** `STORAGE_DRIVER=aws-s3` 的完整生产配置（COS_* 一个都不给：这就是「海外部署」） */
+const FULL_AWS: NodeJS.ProcessEnv = {
+  NODE_ENV: 'production',
+  PUBLIC_BASE_URL: 'https://api.example.com',
+  STORAGE_DRIVER: 'aws-s3',
+  AWS_REGION: 'ap-northeast-1',
+  AWS_S3_BUCKET: 'hongguo-media',
+  AWS_ACCESS_KEY_ID: 'AKIA',
+  AWS_SECRET_ACCESS_KEY: 'secret',
+};
+
+/**
+ * AWS 分支的必填项 —— 与 `bootstrap.ts` 里 `driver === 'aws-s3'` 的清单一一对应。
+ *
+ * ⚠️ **只加常量是不够的**：它是 `it.each` 的入参，逐项删一个就会红。
+ * 先前 AWS 侧只有一条手写用例（只覆盖 `AWS_S3_BUCKET`），
+ * 于是把 `AWS_REGION` / `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`
+ * 从断言清单里删掉**不会有任何用例变红** —— 生产环境会带着残缺配置起来，
+ * 表现是「上传 10414 / 读不了 m3u8」，而且只在真桶上暴露。
+ */
+const AWS_REQUIRED = [
+  'AWS_REGION',
+  'AWS_S3_BUCKET',
+  'AWS_ACCESS_KEY_ID',
+  'AWS_SECRET_ACCESS_KEY',
+] as const;
+
+function awsEnvWithout(...keys: string[]): NodeJS.ProcessEnv {
+  const env = { ...FULL_AWS };
+  for (const k of keys) delete env[k];
+  return env;
+}
+
 describe('assertProductionConfig', () => {
   it('配置齐全 → 不抛', () => {
     expect(() => assertProductionConfig(FULL)).not.toThrow();
@@ -121,28 +154,13 @@ describe('assertProductionConfig · 按 driver 断言（2026-10-13）', () => {
   });
 
   it('driver=aws-s3 → 要求 AWS_* 四项，**不**要求 COS_*', () => {
-    const env: NodeJS.ProcessEnv = {
-      NODE_ENV: 'production',
-      PUBLIC_BASE_URL: 'https://api.example.com',
-      STORAGE_DRIVER: 'aws-s3',
-      AWS_REGION: 'ap-northeast-1',
-      AWS_S3_BUCKET: 'hongguo-media',
-      AWS_ACCESS_KEY_ID: 'AKIA',
-      AWS_SECRET_ACCESS_KEY: 'secret',
-    };
-    expect(() => assertProductionConfig(env)).not.toThrow();
+    expect(() => assertProductionConfig(FULL_AWS)).not.toThrow();
   });
 
   it('driver=aws-s3 但缺 AWS_S3_BUCKET → 报 AWS_S3_BUCKET（不是 COS_BUCKET）', () => {
-    const env: NodeJS.ProcessEnv = {
-      NODE_ENV: 'production',
-      PUBLIC_BASE_URL: 'https://api.example.com',
-      STORAGE_DRIVER: 'aws-s3',
-      AWS_REGION: 'ap-northeast-1',
-      AWS_ACCESS_KEY_ID: 'AKIA',
-      AWS_SECRET_ACCESS_KEY: 'secret',
-    };
-    expect(() => assertProductionConfig(env)).toThrow(/AWS_S3_BUCKET/);
+    expect(() => assertProductionConfig(awsEnvWithout('AWS_S3_BUCKET'))).toThrow(
+      /AWS_S3_BUCKET/,
+    );
   });
 
   it('⚠️ STORAGE_DRIVER 写了非法值 → 生产拒绝启动（不许静默按默认起）', () => {
@@ -154,5 +172,23 @@ describe('assertProductionConfig · 按 driver 断言（2026-10-13）', () => {
     expect(() =>
       assertProductionConfig({ NODE_ENV: 'development', STORAGE_DRIVER: 'aliyun-oss' }),
     ).not.toThrow();
+  });
+
+  describe('⚠️ AWS 分支：每一项都是必需的（与 COS 侧同形，缺一项就红）', () => {
+    it.each(AWS_REQUIRED)('缺 %s → 抛错，且错误信息里点名了它', (key) => {
+      let caught: Error | null = null;
+      try {
+        assertProductionConfig(awsEnvWithout(key));
+      } catch (e) {
+        caught = e as Error;
+      }
+      expect(caught, `缺 ${key} 时没有抛错`).not.toBeNull();
+      expect(caught!.message).toContain(key);
+    });
+
+    it.each(AWS_REQUIRED)('%s 全是空格 → 视为缺失', (key) => {
+      const env = { ...FULL_AWS, [key]: '   ' };
+      expect(() => assertProductionConfig(env), `${key} 全空格却放行了`).toThrow();
+    });
   });
 });
