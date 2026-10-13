@@ -13,6 +13,7 @@ import {
   buildImageObjectName,
   pickUploader
 } from "@/utils/cos-upload";
+import { buildPostFormFields } from "@/utils/s3-upload";
 
 /**
  * `buildImageObjectName` —— 封面的对象名。
@@ -85,12 +86,71 @@ describe("上传引擎 · driver 分派", () => {
     // 断言的是「选了哪条实现」，不是实现内部 —— 两条路的网络行为完全不同，
     // 走错的表现是整批 403 AccessDenied，看起来像权限没配好
     expect(pickUploader("tencent-cos")).toBe("cos");
-    // D6 已定：走 AssumeRole + 单对象 PutObject（不是预签名 POST）
-    expect(pickUploader("aws-s3")).toBe("aws-sdk");
+    // D9 已定：走预签名 POST + 裸 fetch（不是 AssumeRole 临时凭证）
+    expect(pickUploader("aws-s3")).toBe("presigned-post");
   });
 
   it("driver 缺省 / 未知时报错，而不是默默按 COS 传（换云时会全 403）", () => {
     expect(() => pickUploader(undefined as unknown as string)).toThrow();
     expect(() => pickUploader("aliyun-oss")).toThrow();
+  });
+});
+
+/**
+ * `buildPostFormFields` —— 预签名 POST 的表单字段（`driver = aws-s3`）。
+ *
+ * ⚠️ 服务端给的 `fields.key` 是**字面量** `"<prefix>${filename}"`，客户端要
+ * **替换**占位符。写成拼接（`prefix + "${filename}" + name`）不会报错 ——
+ * 它会在桶里创建一个真名叫 `${filename}` 的对象，只有 `complete` 的清单校验
+ * 能看到「名字不对」，定位不到漏了这一步。
+ */
+describe("buildPostFormFields", () => {
+  /** 服务端下发的最小表单：除了 key 还有 policy / signature（少一个都签名不符） */
+  const post = {
+    url: "https://bucket.s3.us-east-1.amazonaws.com/",
+    fields: {
+      key: "hls/7/12/v1-ab12cd/${filename}",
+      policy: "BASE64POLICY",
+      "x-amz-signature": "deadbeef",
+      "x-amz-credential": "AKIA/20261013/us-east-1/s3/aws4_request"
+    }
+  };
+
+  it("⚠️ ${filename} 被替换成真实文件名，且**不是拼接**", () => {
+    const pairs = buildPostFormFields(post, "seg_001.ts");
+    expect(pairs).toContainEqual(["key", "hls/7/12/v1-ab12cd/seg_001.ts"]);
+    // 拼接的实现会得到 "…/${filename}seg_001.ts"：占位符还在
+    expect(pairs.find(([k]) => k === "key")?.[1]).not.toContain("${filename}");
+  });
+
+  it("fields 键数正确，其余字段**原样照搬**（改了任何一个都会签名不符）", () => {
+    const pairs = buildPostFormFields(post, "index.m3u8");
+    expect(pairs).toHaveLength(Object.keys(post.fields).length);
+    expect(pairs).toContainEqual(["policy", "BASE64POLICY"]);
+    expect(pairs).toContainEqual(["x-amz-signature", "deadbeef"]);
+    expect(pairs).toContainEqual([
+      "x-amz-credential",
+      "AKIA/20261013/us-east-1/s3/aws4_request"
+    ]);
+  });
+
+  it("⚠️ fields 里没有 key 时抛错（放过去会传出一个键名错的对象）", () => {
+    expect(() =>
+      buildPostFormFields(
+        { ...post, fields: { policy: "P", "x-amz-signature": "S" } },
+        "a.ts"
+      )
+    ).toThrow();
+  });
+
+  it("空串 key 也算「不完整」（真值判断会把它和缺失混为一谈）", () => {
+    expect(() =>
+      buildPostFormFields({ ...post, fields: { ...post.fields, key: "" } }, "a.ts")
+    ).toThrow();
+  });
+
+  it("文件名里含特殊字符时只替占位符，不做转义/改写", () => {
+    const pairs = buildPostFormFields(post, "我的 封面.png");
+    expect(pairs).toContainEqual(["key", "hls/7/12/v1-ab12cd/我的 封面.png"]);
   });
 });

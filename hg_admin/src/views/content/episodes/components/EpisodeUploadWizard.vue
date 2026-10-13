@@ -269,7 +269,14 @@ async function onStart() {
     // ⚠️ **同一会话内复用**（见 `session` 的说明）：补传必须落在**同一个**
     //    版本前缀里，重新 init 会换前缀、让补传永远收敛不了
     let s = session.value;
-    if (!s || s.credentials.expiredTime * 1000 <= Date.now() + 60_000) {
+    // ⚠️ 只有 COS 那条路能读出到期时间：S3 走预签名 POST，服务端不下发
+    //    `expiredTime`（到期时间藏在 `post.fields.policy` 里，不解它）——
+    //    没凭证时按「未过期」沿用，靠重选目录 / 重开向导换会话
+    if (
+      !s ||
+      (s.credentials &&
+        s.credentials.expiredTime * 1000 <= Date.now() + 60_000)
+    ) {
       const init = await initEpisodeUpload(props.episodeId);
       if (!init?.success || !init.data) {
         runError.value = `${init?.message ?? "初始化失败"}（${init?.code}）`;
@@ -283,7 +290,10 @@ async function onStart() {
     phase.value = "uploading";
     outcomes.value = await uploadFiles(picked.value, {
       driver: s.driver,
-      credentials: s.credentials,
+      // ⚠️ 两条 VO 里 credentials / post **恰好一个非空**（由 driver 决定），
+      //    这里照实透传，由 `pickUploader` 决定用哪个（别在这里 if driver 分支）
+      credentials: s.credentials ?? undefined,
+      post: s.post ?? undefined,
       region: s.region,
       bucket: s.bucket,
       prefix: s.prefix,

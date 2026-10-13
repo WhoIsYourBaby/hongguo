@@ -1,7 +1,7 @@
 import COS from "cos-js-sdk-v5";
 
-import type { StsCredential } from "@/api/upload";
-import { uploadViaAwsSdk } from "@/utils/s3-upload";
+import type { PresignedPostVo, StsCredential } from "@/api/upload";
+import { uploadViaPresignedPost } from "@/utils/s3-upload";
 
 /**
  * COS 直传引擎（切片目录 → `hls/{剧}/{集}/{版本}/`）。
@@ -129,7 +129,17 @@ export interface UploadOptions {
    * `pickUploader` 抛错，而不是默默按 COS 传（换云时会全 403）。
    */
   driver: string;
-  credentials: StsCredential;
+  /**
+   * COS 的 STS 临时凭证。**只有 `tencent-cos` 用**（`aws-s3` 时服务端给的是
+   * `post`，见下）—— 两条 VO 里它都是 `StsCredential | null`，**恰好与 `post`
+   * 一个非空**，所以这里也照实收 `? | null`，不许假定非空。
+   */
+  credentials?: StsCredential | null;
+  /**
+   * S3 的预签名 POST。**只有 `aws-s3` 用** —— 与 `credentials` 恰好一个非空
+   * （`driver` 决定）。见 `@/api/upload` 的 `PresignedPostVo`。
+   */
+  post?: PresignedPostVo | null;
   region: string;
   bucket: string;
   /** 服务端给的前缀，**以 `/` 结尾** */
@@ -154,13 +164,13 @@ export interface UploadOptions {
  * 整批 `403 AccessDenied`，看起来像「权限没配好」而不是「选错了 SDK」，
  * 排查成本极高（两条路的网络行为完全不同）。
  *
- * D6 已定 `aws-s3` 走 **`AssumeRole` + 单对象 `PutObject`**（不是预签名 POST）。
- * 若将来改走预签名 POST（P4-3A），在 `uploadFiles` 加第三个分支，
- * 并同步这里的返回类型与 `cos-upload.test.ts` 的分派断言。
+ * D9 已定 `aws-s3` 走**预签名 POST + 裸 `fetch`**（不再是 `AssumeRole` +
+ * `PutObject`，也不再引任何 AWS SDK）。返回的 `'presigned-post'` 就是那个实现
+ * （`s3-upload.ts`），`cos-upload.test.ts` 的分派断言与它对齐。
  */
-export function pickUploader(driver: string): "cos" | "aws-sdk" {
+export function pickUploader(driver: string): "cos" | "presigned-post" {
   if (driver === "tencent-cos") return "cos";
-  if (driver === "aws-s3") return "aws-sdk";
+  if (driver === "aws-s3") return "presigned-post";
   throw new Error(
     `未知的存储驱动：${String(driver)}（服务端下发了不认识的 driver，拒绝按默认实现上传）`
   );
@@ -346,7 +356,9 @@ const CONTENT_TYPES: Readonly<Record<string, string>> = {
  * ContentType 按扩展名给（**不参与签名**，只是让桶里的元数据好看些 ——
  * 但要让对象以后能被当图片渲染，就不能给图片塞 `video/mp2t`）。
  *
- * ⚠️ 两条驱动**共用**（`s3-upload.ts` 也用它）—— 别各写一张表。
+ * ⚠️ 现在**只有 COS 那条路用它**：S3 走预签名 POST，表单字段里塞
+ * `Content-Type` 会与 policy 的条件对不上，而服务端的 policy 没放行它 ——
+ * 所以 S3 侧刻意不发这个字段（见 `s3-upload.ts` 约束 1）。
  */
 export function contentTypeOf(name: string): string {
   const dot = name.lastIndexOf(".");
@@ -366,6 +378,12 @@ export async function uploadViaCos(
   opts: UploadOptions
 ): Promise<UploadOutcome[]> {
   const { credentials, region, bucket, prefix, objectName, retries = 2 } = opts;
+
+  // ⚠️ 走到这里必须有凭证（分派处已拦一次，这里的第二道是为了类型收窄，
+  //    也拦住绕过 `uploadFiles` 直接调本函数的调用方）—— 缺了就是空签名请求
+  if (!credentials) {
+    throw new Error("driver=tencent-cos 但服务端没有下发 credentials");
+  }
 
   const cos = new COS({
     SecretId: credentials.tmpSecretId,
@@ -416,13 +434,17 @@ export async function uploadFiles(
   files: File[],
   opts: UploadOptions
 ): Promise<UploadOutcome[]> {
-  // ⚠️ 只有两条路：D6 已定为 AssumeRole + 单对象 PutObject。
-  //    若将来改走预签名 POST（P4-3A），在这里加第三个分支，
-  //    并且要同步 pickUploader 的返回类型与 Step 1 的断言。
   switch (pickUploader(opts.driver)) {
-    case "cos":
+    case "cos": {
+      // ⚠️ 缺 credentials 就当场抛错，**别默默传 undefined** —— 那会发出一个
+      //    没有任何签名的请求，表现是一整批 403，看起来像「权限没配好」
+      if (!opts.credentials) {
+        throw new Error("driver=tencent-cos 但服务端没有下发 credentials");
+      }
       return uploadViaCos(files, opts);
-    case "aws-sdk":
-      return uploadViaAwsSdk(files, opts);
+    }
+    case "presigned-post":
+      // S3 的表单缺失由 uploadViaPresignedPost 自己拦（同一条纪律）
+      return uploadViaPresignedPost(files, opts);
   }
 }

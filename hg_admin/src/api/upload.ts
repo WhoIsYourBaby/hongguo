@@ -9,8 +9,10 @@ import type { MediaStatus } from "./enums";
  *
  * 1. **`init` 只签发凭证，不建剧集记录** —— 剧集要先由
  *    `POST /dramas/:id/episodes` 建好，这里只对**已存在**的集签发。
- * 2. **凭证是 STS 临时密钥，限定到「整集」前缀**（`hls/{剧}/{集}/`），
- *    客户端拿到后**自己决定传哪些文件** —— 服务端不逐个签发 URL。
+ * 2. **直传凭据的形态由 `driver` 决定，两种 VO 各带一个** —— COS 走
+ *    `credentials`（STS 临时密钥，限定到「整集」前缀），S3 走 `post`
+ *    （预签名 POST：`url` + `fields`）。**两者恰好一个非空**，客户端拿到后
+ *    **自己决定传哪些文件** —— 服务端不逐个签发 URL。
  * 3. **`complete` 要带密钥材料**（加密产物）：密钥的原始字节在创作者本机，
  *    浏览器读不到任意路径，必须由上传端**主动读出来**再放进请求体。
  *    见 `docs/s01-upload.md` §3.4.5。
@@ -18,7 +20,7 @@ import type { MediaStatus } from "./enums";
 
 // ────────────────────────── 类型 ──────────────────────────
 
-/** STS 临时凭证。**三处接口（`init` 与两个 `/sts`）形状一致** */
+/** STS 临时凭证。**只有 COS 那条路用它**（S3 侧不再签发临时凭证） */
 export interface StsCredential {
   tmpSecretId: string;
   tmpSecretKey: string;
@@ -28,6 +30,21 @@ export interface StsCredential {
    * 客户端用它算刷新时机：`expiredTime - now` 就是剩余有效期。
    */
   expiredTime: number;
+}
+
+/**
+ * S3 浏览器直传的**预签名 POST**（`driver === "aws-s3"` 时才有值）。
+ *
+ * ⚠️ **`fields.key` 里的 `${filename}` 必须由客户端替换成真实文件名**，
+ * 不是拼接 —— 服务端给的是字面量 `"<prefix>${filename}"`。忘了替换**不会报错**：
+ * 它会在桶里创建一个**名叫 `${filename}`** 的对象，而 `complete` 的清单校验
+ * 只看到「对象名不对」，定位不到漏了这一步（见 `s3-upload.ts`）。
+ */
+export interface PresignedPostVo {
+  /** 表单 POST 的目标地址 */
+  url: string;
+  /** 直接塞进 FormData 的字段（含 `policy` / `x-amz-signature` / `key`） */
+  fields: Record<string, string>;
 }
 
 /** `POST /admin/upload/episode/init` 的返回 */
@@ -55,7 +72,17 @@ export interface InitEpisodeUploadVo {
   /** ⚠️ 桶名与地域**由服务端给**，不要在前端硬编码 */
   region: string;
   bucket: string;
-  credentials: StsCredential;
+  /**
+   * COS 直传凭证。**与 `post` 恰好一个非空，由 `driver` 决定**：
+   * `driver === "tencent-cos"` 时为它，`aws-s3` 时为 `null`（S3 侧不再有
+   * `AssumeRole` 临时凭证）。客户端要按 `driver` 取用，不能假定它非空。
+   */
+  credentials: StsCredential | null;
+  /**
+   * S3 直传用的预签名 POST。**与 `credentials` 恰好一个非空，由 `driver` 决定**：
+   * `driver === "aws-s3"` 时为它，`tencent-cos` 时为 `null`。
+   */
+  post: PresignedPostVo | null;
 }
 
 /** 密钥材料。见 `docs/s01-upload.md` §3.4.3 */
@@ -105,7 +132,16 @@ export interface StsSceneVo {
   prefix: string;
   region: string;
   bucket: string;
-  credentials: StsCredential;
+  /**
+   * COS 直传凭证。**与 `post` 恰好一个非空，由 `driver` 决定**：
+   * `driver === "tencent-cos"` 时为它，`aws-s3` 时为 `null`。
+   */
+  credentials: StsCredential | null;
+  /**
+   * S3 直传用的预签名 POST。**与 `credentials` 恰好一个非空，由 `driver` 决定**：
+   * `driver === "aws-s3"` 时为它，`tencent-cos` 时为 `null`。
+   */
+  post: PresignedPostVo | null;
   /** 该场景的公开访问域名，没配时为 `null` */
   publicUrl: string | null;
 }

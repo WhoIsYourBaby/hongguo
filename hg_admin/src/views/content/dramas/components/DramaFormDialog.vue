@@ -308,7 +308,10 @@ async function onPickCover(e: Event) {
     //    且扩展名必须小写（凭证 policy 按后缀白名单放行）
     const [outcome] = await uploadFiles([file], {
       driver: signed.data.driver,
-      credentials: signed.data.credentials,
+      // ⚠️ credentials / post **恰好一个非空**（由 driver 决定），照实透传：
+      //    S3 环境（driver=aws-s3）走 post，漏传它封面就传不上去
+      credentials: signed.data.credentials ?? undefined,
+      post: signed.data.post ?? undefined,
       region: signed.data.region,
       bucket: signed.data.bucket,
       prefix: signed.data.prefix,

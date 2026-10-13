@@ -1,7 +1,5 @@
-import { PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
-
+import type { PresignedPostVo } from "@/api/upload";
 import {
-  contentTypeOf,
   objectNameOf,
   runPool,
   withRetry,
@@ -10,36 +8,96 @@ import {
 } from "@/utils/cos-upload";
 
 /**
- * S3 直传引擎（`driver = aws-s3`）。D6 定的是 **`AssumeRole` 临时凭证 +
- * 单对象 `PutObject`**（既不是预签名 POST，也不是 `lib-storage` 分片）。
+ * S3 直传引擎（`driver = aws-s3`）。D9 定的是 **预签名 POST + 裸 `fetch`**
+ * （既不是 `AssumeRole` 临时凭证，也不是 `lib-storage` 分片）。
  *
- * ## ⚠️ 三条**必须**遵守的约束（每条都对应一个真实事故）
+ * ## ⚠️ 四条**必须**遵守的约束（每条都对应一个真实事故）
  *
- * ### 1. 只能用 `PutObjectCommand`，**绝不能用 `Upload`（`@aws-sdk/lib-storage`）**
+ * ### 1. **绝不手动设 `Content-Type` 头**
  *
- * 服务端签发的 Session Policy **只放行 `s3:PutObject` 一个动作**
- * （分片要用的 `s3:CreateMultipartUpload` / `s3:UploadPart` /
- * `s3:CompleteMultipartUpload` 是刻意删掉的 —— 分片会让单对象大小上限
- * 形同虚设）。而 `Upload` 默认按 **5MB** 分片 → **全部 403 `AccessDenied`**，
- * 报错只有一句 `AccessDenied`，看起来像「权限没配好」。
+ * multipart 的 `Content-Type` 必须带 `boundary`，而 boundary 是**浏览器
+ * 构造 `FormData` 时自己生成的**。手动写 `Content-Type: multipart/form-data`
+ * 会把 boundary 一起抹掉 → S3 解不出表单 → `MalformedPOSTRequest`。
+ * 交给浏览器（`fetch(url, { body: form })` 会自动补全带 boundary 的头）。
  *
- * 这与 COS 侧「禁用 `uploadFile`」是**同一个坑的两次出现**
- * （见 `cos-upload.ts` 文件头约束 1，以及 `hg_server` 的 `sts.service.ts`）。
+ * ⚠️ 同理**不发 `Content-Type` 表单字段**（COS 侧那条 `ContentType` 在这里没有
+ * 对应物）：POST policy 的规则是「除 `file` / `policy` / `x-amz-signature` 外，
+ * 每个表单字段都必须出现在 `conditions` 里」，而服务端的 policy 没放行它 ——
+ * 发了就是 403。对象因此落成 `binary/octet-stream`，对 HLS 播放无影响。
  *
- * ### 2. 临时凭证**三个字段都要传**，尤其 `sessionToken`
+ * ### 2. **每次重试都要重建 `FormData`**
  *
- * `accessKeyId` / `secretAccessKey` / `sessionToken` **缺一不可** ——
- * 这是 STS 的临时密钥，**漏了 `sessionToken` 就是 403**（签名不完整）。
- * 映射关系：`tmpSecretId → accessKeyId`、`tmpSecretKey → secretAccessKey`、
- * `sessionToken → sessionToken`（与 COS 那条路是同一组字段）。
+ * `FormData` 被 `fetch` 消费过之后**不能复用**（body 已被读空），
+ * 第二次尝试会发出一个空 body。重试是常态（见 `withRetry`），
+ * 所以重建必须发生在 `withRetry` 的**回调内部**，而不是外面。
  *
- * ### 3. 桶上必须配 CORS 规则（否则**所有上传都失败**）
+ * ### 3. `fields.key` 里的 `${filename}` 要**替换**，不是拼接
+ *
+ * 服务端给的 `fields.key` 是字面量 `"<prefix>${filename}"`。见
+ * `buildPostFormFields`：拼成 `prefix + ${filename} + name` 会在桶里创建一个
+ * 名字完全不对的对象，且**不会报错**。
+ *
+ * ### 4. 桶上必须配 CORS 规则（否则**所有上传都失败**）
  *
  * 与 COS 同一个坑：浏览器直传是跨源请求，预检（OPTIONS）与响应都要回
  * CORS 头。桶没配 / 没放行本后台的**源**时，表现是 403 + 控制台一条
  * CORS error，而 `init` 照常成功，看起来像「权限没配好」。
  * （COS 侧的实际事故见 `cos-upload.ts` 约束 5。）
+ *
+ * ⚠️ 单对象 64 MB 上限由 policy 的 `content-length-range` 兜底，超了会回
+ * `EntityTooLarge` —— 这里**不做**客户端预检（服务端才是边界）。
  */
+
+/**
+ * 把 `post.fields` + 真实文件名转成要 append 进 `FormData` 的键值对（纯函数）。
+ *
+ * ⚠️ **只做 `key` 的 `${filename}` → `name` 替换**，其余字段**原样**照搬
+ * （`policy` / `x-amz-signature` / `x-amz-credential` ... 少一个都会签名不符）。
+ *
+ * ⚠️ `fields` 里**没有 `key` 就抛错** —— 那说明服务端给的表单不完整，
+ * 此时若放过去，会传出一个「键名错的对象」（或被 S3 回一句看不懂的 403），
+ * 比当场失败更难查。
+ */
+export function buildPostFormFields(
+  post: PresignedPostVo,
+  name: string
+): Array<[string, string]> {
+  const { fields } = post;
+  // ⚠️ 用 `Object.hasOwn` 而不是 `fields.key` 的真值判断：
+  //    空串 `key` 同样是「不完整」，要一起拒掉
+  if (!Object.hasOwn(fields, "key") || !fields.key) {
+    throw new Error("预签名 POST 缺少 key 字段（服务端表单不完整）");
+  }
+  return Object.entries(fields).map(([k, v]) => [
+    k,
+    k === "key" ? v.replace("${filename}", name) : v
+  ]);
+}
+
+/**
+ * 尽量把 S3 回的 XML 错误（`<Code>` / `<Message>`）转成可读文案。
+ *
+ * ⚠️ 拿不到就**退化成 HTTP 状态码** —— 绝不能吞掉失败（那会变成
+ * 「传完了但桶里没有」）。读 body 失败（流已被消费 / 网络断）同样退化。
+ *
+ * ⚠️ 状态码要挂在错的 **`statusCode`** 属性上：`cos-upload.ts` 的
+ * `isRetryable` 只认这个字段 —— 裸 `fetch` 抛的 `Error` 没有它，会被当成
+ * 「网络层错误」**一律重试**，于是 403（post 过期 / policy 不符）白重试两次。
+ */
+async function postError(res: Response): Promise<Error> {
+  const fallback = `上传失败（HTTP ${res.status}）`;
+  let message = fallback;
+  try {
+    const text = await res.text();
+    const code = /<Code>([^<]*)<\/Code>/.exec(text)?.[1];
+    const msg = /<Message>([^<]*)<\/Message>/.exec(text)?.[1];
+    const detail = [code, msg].filter(Boolean).join(": ");
+    if (detail) message = detail;
+  } catch {
+    // 读不出 body 就用状态码兜底（message 已是 fallback）
+  }
+  return Object.assign(new Error(message), { statusCode: res.status });
+}
 
 /**
  * 上传一批文件到 `prefix` 下（S3 路径）。
@@ -47,39 +105,36 @@ import {
  * ⚠️ 并发池 / 重试 / 进度回调与 COS 路径是**同一份实现**
  * （`cos-upload.ts` 的 `runPool` + `withRetry` + `objectNameOf`）——
  * 不要在本地再写一份，「实现各写各的」正是分片事故的重演条件。
+ *
+ * ⚠️ **不使用任何 AWS SDK** —— 预签名 POST 就是一次普通表单提交，
+ * 浏览器原生 `fetch` 足够；引 SDK 只会把 `lib-storage` 的分片坑带回来
+ * （S3 policy 里根本没有 `s3:CreateMultipartUpload`）。
  */
-export async function uploadViaAwsSdk(
+export async function uploadViaPresignedPost(
   files: File[],
   opts: UploadOptions
 ): Promise<UploadOutcome[]> {
-  const { credentials, region, bucket, prefix, objectName, retries = 2 } = opts;
+  const { post, objectName, retries = 2 } = opts;
 
-  const client = new S3Client({
-    region,
-    credentials: {
-      accessKeyId: credentials.tmpSecretId,
-      secretAccessKey: credentials.tmpSecretKey,
-      // ⚠️ 临时凭证必带，漏了就是 403（见文件头约束 2）
-      sessionToken: credentials.sessionToken
-    }
-  });
+  if (!post) {
+    throw new Error("driver=aws-s3 但服务端没有下发预签名 POST（post 为空）");
+  }
 
   /** 单个文件：最多试 `retries + 1` 次 */
   const putOne = (file: File): Promise<UploadOutcome> => {
     const name = objectNameOf(file, objectName);
-    const key = `${prefix}${name}`;
 
     return withRetry(file.name, retries, async () => {
-      // 单对象 putObject —— **与 COS 侧那条约束 1 完全同构**：
-      // 绝不能用会分片的 MultipartUpload（Session Policy 只放行 s3:PutObject）
-      await client.send(
-        new PutObjectCommand({
-          Bucket: bucket,
-          Key: key,
-          Body: file,
-          ContentType: contentTypeOf(name)
-        })
-      );
+      // ⚠️ FormData 在**每次尝试内**重建（约束 2：被 fetch 消费过就不能复用）
+      const form = new FormData();
+      for (const [k, v] of buildPostFormFields(post, name)) form.append(k, v);
+      // ⚠️ 文件字段名固定是 `file`（S3 POST 的约定），且必须在所有表单字段**之后**
+      form.append("file", file);
+
+      // ⚠️ **绝不设 `Content-Type`**（约束 1）：boundary 由浏览器生成
+      const res = await fetch(post.url, { method: "POST", body: form });
+      // 失败要 reject（带可读 message + statusCode）—— withRetry 靠它判重试
+      if (!res.ok) throw await postError(res);
     });
   };
 
