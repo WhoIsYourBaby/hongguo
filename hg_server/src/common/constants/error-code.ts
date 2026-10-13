@@ -325,7 +325,10 @@ export const ERROR_MESSAGE: Readonly<Record<number, string>> = {
   // ⚠️ 是「**上传清单**」不是「切片目录」—— 本地切片目录里**本来就有**一个
   //    `<videoId>.key`（工具就是这么设计的），服务端根本看不到它。
   //    这条检查的是 ListObjects 拿到的 COS 清单。
-  [EC.KEY_FILE_IN_UPLOAD]: '上传清单里出现了 .key 文件（密钥不应上传）',
+  // ⚠️ **一个码管两类文件**：`*.key`（16 字节裸密钥）与 `*.manifest.json`
+  //    （本地清单、旧版工具里还含 `keyBase64`）。它们是**同一个事故** ——
+  //    把密钥材料传上了 CDN 前缀下的桶 —— 所以不拆成两个码。
+  [EC.KEY_FILE_IN_UPLOAD]: '上传清单里出现了密钥类文件（.key 或 .manifest.json，密钥不应上传）',
   [EC.KEY_MATERIAL_INVALID]: '密钥材料非法（需为标准 base64 的 16 字节）',
 
   [EC.USERNAME_TAKEN]: '用户名已存在',

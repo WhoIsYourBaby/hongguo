@@ -92,7 +92,10 @@ KEY_MATERIAL_INVALID: 10421,
 // ⚠️ 是「**上传清单**」不是「切片目录」—— 本地切片目录里**本来就有**一个
 //    `<videoId>.key`（工具就是这么设计的），服务端根本看不到它。
 //    这条检查的是 `ListObjects` 拿到的 COS 清单（见 6.4 #12）。
-[EC.KEY_FILE_IN_UPLOAD]: '上传清单里出现了 .key 文件（密钥不应上传）',
+// ⚠️ **一个码管两类文件**：`*.key` 与 `*.manifest.json` 是同一个事故
+//    （把密钥材料传上了 CDN 前缀下的桶），所以不给 manifest 另开码 ——
+//    文案也要覆盖两类，否则前端只能把 manifest 泄漏提示成「.key 文件」。
+[EC.KEY_FILE_IN_UPLOAD]: '上传清单里出现了密钥类文件（.key 或 .manifest.json，密钥不应上传）',
 [EC.KEY_MATERIAL_INVALID]: '密钥材料非法（需为标准 base64 的 16 字节）',
 ```
 
@@ -489,18 +492,41 @@ m3u8 里的 `IV`、提交的 `ivHex`、以及切片确实是加密的。分两�
 // ① POST /admin/upload/episode/init
 //    ⚠️ episodeId 由 b03-content 的「新增集」接口先创建，本接口不建记录
 { "episodeId": 88 }
-// → { "code": 0, "data": {
+// → { "code": 0, "data": {                        // tencent-cos 部署
 //     "episodeId": 88,
 //     "prefix": "hls/12/88/1790000000000-a1b2c3/",  // ← 时间戳+随机，见 6.7
 //     "uploadToken": "eyJhbGciOi...",             // ← complete 时回传，见 6.4.1
 //     "region": "ap-guangzhou",
 //     "bucket": "hongguo-media-1300000000",
-//     "credentials": {
+//     "driver": "tencent-cos",     // ← **客户端据此选 SDK，不许自己猜**（见 6.2 的「AWS S3 的等价物与缺口」）
+//     "credentials": {             // ← 与 post **恰好一个非空，由 driver 决定**
 //       "tmpSecretId": "...", "tmpSecretKey": "...", "sessionToken": "...",
 //       "expiredTime": 1790000000        // 30 分钟
-//     } } }
+//     },
+//     "post": null                 // ← tencent-cos 部署恒为 null
+//   } }
 
-// ② 客户端用 cos-js-sdk-v5 并发上传整个目录到 prefix
+// 同一个接口在 aws-s3 部署下的返回值（**字段集合完全相同**，只有这两个字段换位）：
+// → { "code": 0, "data": {
+//     "episodeId": 88,
+//     "prefix": "hls/12/88/1790000000000-a1b2c3/",
+//     "uploadToken": "eyJhbGciOi...",
+//     "region": "ap-northeast-1",
+//     "bucket": "hongguo-media",
+//     "driver": "aws-s3",
+//     "credentials": null,         // ← S3 侧没有 STS 凭证（AssumeRole 已整条删除）
+//     "post": {                    // ← 预签名 POST：url + 表单 fields，见 6.2
+//       "url": "https://hongguo-media.s3.ap-northeast-1.amazonaws.com",
+//       "fields": {
+//         "bucket": "hongguo-media",
+//         "key": "hls/12/88/1790000000000-a1b2c3/${filename}",  // 客户端要 replace
+//         "policy": "...", "x-amz-algorithm": "AWS4-HMAC-SHA256",
+//         "x-amz-credential": "...", "x-amz-date": "...", "x-amz-signature": "..."
+//       } }
+//   } }
+
+// ② 客户端按 driver 选路：tencent-cos 用 cos-js-sdk-v5 并发上传整个目录到 prefix；
+//    aws-s3 走 post.url + post.fields 的表单 POST（每个文件一份 FormData）
 
 // ③ POST /admin/upload/episode/complete
 {
@@ -580,8 +606,18 @@ m3u8 + 多个 ts，**没有单一的 `size` 或 `contentType` 可声明**；
 
 ### `POST /admin/upload/sts` 与 `POST /user/upload/sts`
 
-两端的通用凭证接口。**响应形状与 `episode/init` 的 `credentials` 保持一致**——
-三处字段名必须一样，否则前端要写三套解析。
+两端的通用凭证接口（B 端封面 / 运营位，C 端反馈图）。
+**三处（`episode/init` + 两个 `/sts`）的 `credentials` / `post` 用的是同一对类型**，
+其余字段按端点不同 —— 前端只需要两套解析逻辑（按 `driver` 取 `credentials` 或 `post`）：
+
+| 字段 | `episode/init` | 两个 `/sts`（`/admin` 与 `/user`） |
+|---|---|---|
+| `driver` | ✅ 客户端选 SDK 的**唯一**依据 | ✅ 同 |
+| `credentials` / `post` | ✅ 恰好一个非空（同一对类型） | ✅ 同（`StsCredentialVo` / `S3PostPolicy`） |
+| `prefix` / `region` / `bucket` | ✅ | ✅ |
+| `uploadToken` | ✅（`complete` 回传用） | ❌ |
+| `episodeId` | ✅ | ❌ |
+| `publicUrl` | ❌（对象名由 `prefix` + 文件名拼，见 6.6） | ✅（两个场景目前都是 `null`） |
 
 ```jsonc
 // 请求（两端同形）
@@ -590,17 +626,23 @@ m3u8 + 多个 ts，**没有单一的 `size` 或 `contentType` 可声明**；
   "contentType": "image/jpeg",     // ← 声明字段，见上
   "size": 1048576                  // ← 字节
 }
-// → { "code": 0, "data": {
+// → { "code": 0, "data": {                        // tencent-cos 部署
 //     "prefix": "cover/42/",                        // ← 见 scene 表的「写入前缀」
 //     "region": "ap-guangzhou",
 //     "bucket": "hongguo-media-1300000000",
-//     "credentials": {
+//     "driver": "tencent-cos",                      // ← 客户端据此选 SDK，不许自己猜
+//     "credentials": {                              // ← 与 post 恰好一个非空，由 driver 决定
 //       "tmpSecretId": "...", "tmpSecretKey": "...", "sessionToken": "...",
 //       "expiredTime": 1790000000                    // 30 分钟
 //     },
+//     "post": null,                                 // ← driver=aws-s3 时反过来：credentials 为 null、post 非空
 //     "publicUrl": null            // 该场景有公开访问域名时给出，否则 null
 //   } }
 ```
+
+> ⚠️ **`credentials` 现在可以为 `null`**（而 `post` 那时是预签名 POST 对象）：
+> R-3 之后 `aws-s3` 的直传不再签发临时凭证，**`driver` 是客户端选路的唯一依据**。
+> 照着「`credentials` 恒非空」写的客户端在 AWS 部署上会当场取到 `null`。
 
 ### `GET /admin/upload/episode/:id/status`
 
@@ -612,6 +654,7 @@ m3u8 + 多个 ts，**没有单一的 `size` 或 `contentType` 可声明**；
 //     "segmentCount": 18,
 //     "durationMs": 108000,
 //     "videoSize": 15728640,
+//     "videoUrl": "hls/12/88/1790000000000-a1b2c3/index.m3u8",  // ← 相对路径；未就绪时为 null（见 6.6）
 //     "updatedAt": "2026-09-29T10:00:00.000Z"
 //   } }
 ```
@@ -934,7 +977,7 @@ throw new BizException(EC.KEY_FILE_IN_UPLOAD, undefined, { deleted, failed });
 同名文件落在不同子目录时才分得清是哪一个没删掉：
 
 ```jsonc
-// → { "code": 10420, "message": "上传清单里出现了 .key 文件（密钥不应上传）",
+// → { "code": 10420, "message": "上传清单里出现了密钥类文件（.key 或 .manifest.json，密钥不应上传）",
 //     "data": { "deleted": ["a/k.key"], "failed": ["b/k.key"] } }
 ```
 
@@ -1539,8 +1582,14 @@ res.send(keyBytes);
 | `10420` | 上传清单里出现了 `*.key` 或 `*.manifest.json`（`.key` 是裸密钥；`.manifest.json` 是本地清单、旧版工具里还含密钥。本地切片目录里有它们是正常的，上传端必须过滤掉，见 3.4.1 / 3.4.5） |
 | `10421` | 密钥材料非法（不是合法 base64，或解码后不是 16 字节，见 3.4.4） |
 
-> ⚠️ **`10416`–`10421` 的常量名与文案见 0.2**，要成对补进
-> `EC` 与 `ERROR_MESSAGE`，否则客户端只会收到"操作失败"。
+> ⚠️ **`10416`–`10421` 的常量名与文案见 0.2**（六个常量都在 0.2，
+> 含 `10420`），要成对补进 `EC` 与 `ERROR_MESSAGE`，否则客户端只会收到"操作失败"。
+>
+> ⚠️ **`10420` 是「一个码管两类文件」**：`*.key`（16 字节裸密钥）与
+> `*.manifest.json`（本地清单、旧版工具里还含 `keyBase64`）。所以它的**文案
+> 必须同时覆盖两类**（0.2 给出的就是这条覆盖两类的文案），
+> **不要**为 `.manifest.json` 再开一个码 —— 两者是同一个事故
+> （把密钥材料传上了 CDN 前缀下的桶），拆开只会让「同一个 bug 报两个码」。
 
 **一个已删除的码，以及为什么删：**
 
