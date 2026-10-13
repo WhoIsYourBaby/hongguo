@@ -249,7 +249,12 @@ export const EC = {
   // ── b08-system 21500-21599 ──
   CONFIG_VALUE_INVALID: 21501,
   CONFIG_KEY_NOT_FOUND: 21502,
+  /** ⚠️ 暂无消费方：当前 `CONFIG_SCHEMA` 里没有「系统保留、不允许修改」的项，码位先留着 */
   CONFIG_KEY_READONLY: 21503,
+  /**
+   * ⚠️ **暂无消费方**：热搜词维护被移出 MVP（2026-10-13 产品裁定），
+   *    `search_hot_word` 的数据只由 `pnpm seed` 播种。码位保留给将来做维护时用。
+   */
   HOT_WORD_EXISTS: 21504,
 
   // ── b09-creator-income 21600-21699 ──

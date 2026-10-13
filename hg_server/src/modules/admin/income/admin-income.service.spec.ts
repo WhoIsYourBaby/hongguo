@@ -276,7 +276,12 @@ describe('AdminIncome · 归属隔离（错了不报错，只会多给数据）'
     expect(all.revenueCents).toBe(380 + 9990); // 全站 = 两人之和
   });
 
-  it('⚠️ `ADMIN` / 超管**不带**归属条件（全站视图）', async () => {
+  it('⚠️ 非 CREATOR（当前只剩超管能进本模块）**不带**归属条件（全站视图）', async () => {
+    // ⚠️ admin(2, ADMIN) 也被覆盖：Service **不做角色判断**（守卫才是入口），
+    //    `scopeWhere` 的规则是「CREATOR → 自己，其余 → 全站」。
+    //    ADMIN 进不来是控制器类级 `@RequireRole` 的事
+    //    （`admin-income.controller.spec.ts` 有「ADMIN 访问每条路由 → 20102」），
+    //    **不要**把角色判断搬进这里 —— 那会让归属隔离出现第二处判据。
     for (const who of [superAdmin, normalAdmin]) {
       const { service, aggregate } = makeService({ rows: [unlock()] });
       await service.getOverview(who, rangeQuery());

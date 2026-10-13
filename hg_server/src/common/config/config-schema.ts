@@ -149,8 +149,13 @@ export function validateConfigValue(
   }
 
   if (def.type === 'int') {
-    const n = Number.parseInt(String(value), 10);
-    if (Number.isNaN(n)) return '取值必须是整数';
+    // ⚠️ **不能只判 `Number.parseInt` 的结果** —— `parseInt('12abc')` 是 12，
+    //    于是「12abc」会被判为合法并原样写进库；而读路径的 `coerceConfig`
+    //    只认整串数字，会**静默回落到默认值**：运营看到保存成功、页面刷新
+    //    后却变回默认值，是极难自查的静默失败。写路径必须与读路径同口径。
+    const text = String(value).trim();
+    if (!/^-?\d+$/.test(text)) return '取值必须是整数';
+    const n = Number.parseInt(text, 10);
     if (def.min !== undefined && n < def.min) return `取值不能小于 ${def.min}`;
     if (def.max !== undefined && n > def.max) return `取值不能大于 ${def.max}`;
     return null;

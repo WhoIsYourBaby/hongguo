@@ -126,12 +126,24 @@ COS 是私有桶，m3u8 里的切片行是相对路径、不带签名，**必须
 `user/play`（c05）、`user/interaction`（c06）、`user/trade`（c07）、`user/search`（c08）**、
 **B 端 `admin/auth`（b01）、`admin/account`（b02）、`admin/content`（b03）、`admin/audit`（b04）、
 `admin/trade`（b06）、`admin/interaction`（b07）、`admin/income`（b09，只读创作者收入）、
-`admin/user`（b05，**阶段一 7 条路由已交付**：列表/详情/封禁解封/重置密码/订单/解锁/流水）**
+`admin/user`（b05，**阶段一 7 条路由已交付**：列表/详情/封禁解封/重置密码/订单/解锁/流水）、
+`admin/system`（b08，**7 条路由**：配置列表/改配置、日志查询、看板概览/趋势/Top、计数重算）**
 —— 全部已在 `src/app.module.ts` 注册。
 
-**尚未实现**：`admin/system`（b08 系统配置与看板）—— 它**只有 `docs/` 下的设计文档，
-`src/` 里还没有代码**。在 `docs/` 里读到不等于已实现，
-动手前先对照 `docs/00-OVERVIEW.md` 第六节的施工顺序表。
+> ⚠️ `b08` 的**热搜词维护已移出 MVP**（2026-10-13 产品裁定）：没有
+> `/hot-words` 路由，`search_hot_word` 只由 `pnpm seed` 播种；
+> 错误码 `21504` 与权限串 `hotword:write` 保留定义但暂无消费方。
+>
+> ⚠️ **资金视角 `stats:revenue` 仅超管**（同一天裁定「`ADMIN` 不看资金聚合」）：
+> `b06 /trade/stats` 改**逐方法** `@RequireRole(SUPER_ADMIN)`、
+> `b09 /income/*` 类级踢掉 ADMIN、`b08` 看板资金字段为 `null` 且收入趋势/Top → `20102`。
+> **三处必须同时成立**（消费方清单在 `permissions.ts` 的 `STATS_REVENUE`）；
+> 边界是「**挡聚合、不挡明细**」—— 订单三条仍 `ADMIN+`（客诉要逐单核）。
+> 前端 `CAP.tradeStats` / `CAP.incomeAll` 与两个路由的 `roles` 已同步。
+
+**尚未实现**：`docs/00-OVERVIEW.md` 第六节施工顺序表里的模块已全部落地
+（`b05` 只剩阶段 2 的补偿两条）。在 `docs/` 里读到不等于已实现，
+动手前先对照 `src/modules/` 的实际目录。
 
 > ⚠️ `b05` 的**补偿两条**（`PUT /users/:id/coin`、`/vip`）**尚未实现**（阶段 2）——
 > 错误码 `21201/21203/21204/21205` 已定义但暂无消费方。见 `docs/b05-user.md` 开头的实现状态。

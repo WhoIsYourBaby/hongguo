@@ -2,6 +2,7 @@
 
 > 前缀 `/api/admin/trade` · 目录 `src/modules/admin/trade/`
 > 订单查询：`ADMIN` 只读；**套餐配置（写）：仅 `SUPER_ADMIN`**；套餐**读**：`ADMIN+`（见 §二 的裁定说明）
+> ⚠️ **收入聚合 `/stats`：仅 `SUPER_ADMIN`**（2026-10-13 裁定「ADMIN 不看资金聚合」，见 §二）
 
 ## 一、职责边界
 
@@ -21,7 +22,18 @@
 | GET | `/api/admin/trade/vip-orders` | ADMIN+ | VIP 订单列表 |
 | GET | `/api/admin/trade/coin-orders` | ADMIN+ | 金币订单列表 |
 | GET | `/api/admin/trade/orders/:orderNo` | ADMIN+ | 订单详情 |
-| GET | `/api/admin/trade/stats` | ADMIN+ | 收入概览 |
+| GET | `/api/admin/trade/stats` | **SUPER_ADMIN** | 收入概览（**资金聚合**） |
+
+> ⚠️ **`/stats` 是「资金聚合」，2026-10-13 起仅超管**（权限串 `stats:revenue`）。
+> 实现方式是**方法级** `@RequireRole(SUPER_ADMIN)` 覆盖类级的
+> `SUPER_ADMIN + ADMIN`（`RolesGuard` 用 `getAllAndOverride([handler, class])`）
+> —— 类级不能去掉，否则订单三条会连 ADMIN 一起挡掉。
+>
+> **边界是「挡聚合、不挡明细」**：三条订单接口仍对 ADMIN 开放，客诉要按
+> 订单号逐单核（看得到单笔金额）。残余风险：ADMIN 理论上能翻页自行加总
+> —— 要彻底封死就得连 `order:read` 一起收回，那会让 ADMIN 无法处理订单
+> 客诉，本期不取。同一裁定还落在 `b09 /income/*` 与 `b08` 看板的资金字段上
+> （`permissions.ts` 的 `STATS_REVENUE` 有完整消费方清单）。
 
 ### 套餐配置
 
@@ -182,6 +194,7 @@ MVP 数据量小，直接 `SUM` 没问题。数据涨起来后（订单十万级
 - [ ] `/stats` 的 `vipRevenueCents` 与手工 `SUM` 结果一致
 - [ ] `/stats` 按 `paidAt` 统计，而非 `createdAt`
 - [ ] 用 `ADMIN` 角色新增套餐返回 `20102`；查询订单返回 200；**读两张套餐列表放行（ADMIN+）**
+- [ ] 用 `ADMIN` 角色访问 `/stats` 返回 `20102`（资金聚合仅超管）；超管返回 200
 - [ ] 所有金额字段均为整数（分），无浮点数
 
 ## 八、待确认

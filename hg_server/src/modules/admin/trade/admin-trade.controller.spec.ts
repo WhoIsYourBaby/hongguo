@@ -108,17 +108,29 @@ describe('AdminTrade · 角色边界（真 RolesGuard）', () => {
     }
   });
 
-  it('`ADMIN` 访问订单接口 → 放行（订单查询是 ADMIN+）', () => {
+  it('`ADMIN` 访问**订单明细**三条 → 放行（客诉要逐单看订单号与金额）', () => {
     for (const handler of [
       order.listVipOrders,
       order.listCoinOrders,
       order.getOrder,
-      order.getStats,
     ]) {
       expect(
         guard.canActivate(contextFor(handler, AdminTradeOrderController, 'ADMIN')),
       ).toBe(true);
     }
+  });
+
+  it('⚠️ `ADMIN` 访问 `/trade/stats`（**资金聚合**）→ 20102', () => {
+    // 2026-10-13 裁定「ADMIN 不看资金聚合」：方法级 `@RequireRole(SUPER_ADMIN)`
+    // 覆盖类级的 `SUPER_ADMIN + ADMIN`（`RolesGuard` 用
+    // `getAllAndOverride([handler, class])`）。
+    // 边界是「挡聚合、不挡明细」—— 上一条用例守着明细那半。
+    expectForbidden(() =>
+      guard.canActivate(contextFor(order.getStats, AdminTradeOrderController, 'ADMIN')),
+    );
+    expect(
+      guard.canActivate(contextFor(order.getStats, AdminTradeOrderController, 'SUPER_ADMIN')),
+    ).toBe(true);
   });
 
   it('`CREATOR` 访问订单接口 → 20102（订单与创作者无关）', () => {
@@ -163,6 +175,25 @@ describe('AdminTrade · 角色边界（真 RolesGuard）', () => {
     expect(
       Reflect.getMetadata(REQUIRE_ROLE_KEY, AdminTradePlanController),
     ).toBeUndefined();
+  });
+
+  it('⚠️ `/trade/stats` 的**方法级**角色是仅超管（覆盖类级）', () => {
+    // 类级仍含 ADMIN（订单明细要放行），所以资金视角的收紧**必须**在这一层；
+    // 若谁把这条方法级装饰器删了，ADMIN 会重新看到全站收入 —— 而
+    // 「订单明细放行」的用例仍是绿的，只有这条会红。
+    expect(Reflect.getMetadata(REQUIRE_ROLE_KEY, order.getStats)).toEqual([
+      'SUPER_ADMIN',
+    ]);
+    for (const handler of [
+      order.listVipOrders,
+      order.listCoinOrders,
+      order.getOrder,
+    ]) {
+      expect(
+        Reflect.getMetadata(REQUIRE_ROLE_KEY, handler),
+        '订单明细不该有方法级角色（沿用类级 ADMIN+）',
+      ).toBeUndefined();
+    }
   });
 
   it('⚠️ 套餐控制器的 7 条路由**每条都显式标了** `@RequireRole`，且读/写分离', () => {

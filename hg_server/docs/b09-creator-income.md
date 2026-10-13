@@ -1,7 +1,9 @@
 # b09 · AdminIncomeModule（toB 创作者收入 · 只读）
 
 > 前缀 `/api/admin/income` · 目录 `src/modules/admin/income/`
-> **受众：`CREATOR`（只看自己）+ `ADMIN` / `SUPER_ADMIN`（看全站）**
+> **受众：`CREATOR`（只看自己）+ `SUPER_ADMIN`（看全站）**
+> ⚠️ `ADMIN` 于 2026-10-13 被移出（「ADMIN 不看资金聚合」，`stats:revenue`）——
+> 见 §二 与 `permissions.ts` 的 `STATS_REVENUE`
 >
 > 由来：2026-10-12 产品口径 —— 「创作者在后台只能管理剧，看不到自己的收入」。
 > 产品当场拍板：**只读「概览 + 按剧明细」**、口径**只算金币解锁**，
@@ -24,14 +26,23 @@
 
 | 方法 | 路径 | 角色 | 说明 |
 |---|---|---|---|
-| GET | `/api/admin/income/overview` | `CREATOR` / `ADMIN` / `SUPER_ADMIN` | 收入概览（区间 + 累计） |
+| GET | `/api/admin/income/overview` | `CREATOR` / `SUPER_ADMIN` | 收入概览（区间 + 累计） |
 | GET | `/api/admin/income/dramas` | 同上 | 按剧收入明细（页码分页，按收入降序） |
+
+> ⚠️ **类级 `@RequireRole(SUPER_ADMIN, CREATOR)`** —— `ADMIN` 访问两条路由
+> 都是 `20102`（2026-10-13 裁定：ADMIN 不看资金聚合）。这是**资金边界**
+> 的一部分，与 `b06 /trade/stats`、`b08` 看板的资金字段三处必须同时成立；
+> 完整清单见 `common/constants/permissions.ts` 的 `STATS_REVENUE`。
+>
+> ⚠️ **归属隔离不在这里做**：守卫只决定「能不能进」，`CREATOR` 只看自己
+> 由 Service 的 `scopeWhere` 保证（`role === CREATOR ? 自己 : 全站`）。
+> 现在能进来的「非 CREATOR」只剩超管 —— 改受众时必须同时改这两处。
 
 两条都只接受 `startDate` / `endDate`（可省略，省略 = 全量），`/dramas` 另接受 `page` / `pageSize`。
 
 ```jsonc
 // GET /api/admin/income/overview?startDate=2026-10-01&endDate=2026-10-12
-// → 创作者看到的是自己名下剧；ADMIN / 超管看到的是全站
+// → 创作者看到的是自己名下剧；超管看到的是全站
 {
   "code": 0,
   "message": "success",
@@ -85,8 +96,10 @@
 
 - `PrismaService`（`@Global`）、`SysConfigService`（`common/config`，读 `coin_per_yuan`）
 - 鉴权由全局 `AdminAuthGuard` + `RolesGuard` 承担
-- 权限串：`CREATOR` → `stats:own`、`ADMIN` → `stats:review`（`common/constants/permissions.ts`）。
-  ⚠️ 这两个串**此前没有任何消费方**，本模块是第一个使用者。
+- 权限串：`CREATOR` → `stats:own`、`SUPER_ADMIN` → `stats:revenue`
+  （`common/constants/permissions.ts`）。
+  ⚠️ `stats:own` 此前没有任何消费方，本模块是它的第一个使用者；
+  `stats:revenue` 于 2026-10-13 拆出来后同时被 `b06` / `b08` 使用。
 - 日期区间行为复用 `common/dto/query-transforms.ts` 的 `dateRange()`
   （`endDate` 含当天那条边界与 `b06` 共用一份实现 —— 不要在业务模块里重建副本）
 
@@ -185,8 +198,8 @@ revenueCents = floor( SUM(episode_unlock.coin_cost) × 100 ÷ coin_per_yuan )
 1. **归属**：`creator123` 登录调 `/overview`，`revenueCents` 等于
    「自己名下剧的解锁金币合计 × 10」；把 URL 改成 `?creatorId=<别人的 id>` 后
    **数字不变**（字段被 `whitelist` 剥掉，且 Service 不读它）。
-2. **全站**：`admin123`（ADMIN）调同一接口，数字 = 全部创作者之和；
-   明细里能看到 `creatorNickname`。
+2. **全站**：超管调同一接口，数字 = 全部创作者之和；明细里能看到 `creatorNickname`。
+   ⚠️ `ADMIN` 调同一接口 → `20102`（资金聚合仅超管）。
 3. **口径**：`unlockType = 'VIP'` 的行（若人为插一条）**不进**任何数字。
 4. **区间**：`endDate=2026-10-12` 时，昨天 23:59 的解锁**算在内**、明天 00:01 的不算。
 5. **一致性**：`/dramas` 各剧 `revenueCents` 之和 == `/overview` 的 `revenueCents`

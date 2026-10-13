@@ -33,6 +33,31 @@ describe('权限矩阵', () => {
     expect(roleHasPermission('ADMIN', PERM.INTERACTION_MANAGE)).toBe(true);
   });
 
+  /**
+   * 资金与运营分离（产品裁定 2026-10-13）。
+   *
+   * ⚠️ 这三条断言是**跨模块**的：`stats:revenue` 的消费方是
+   * `b06 /trade/stats`、`b09 /income/*`、`b08` 看板的资金字段。
+   * 谁把它加进 ADMIN 的数组，就必须同时改那三处的 `@RequireRole` /
+   * `SCOPE_BY_ROLE` 与前端 `CAP`，否则会出现「菜单看得见、接口 20102」。
+   */
+  it('ADMIN 不得拥有资金视角（`stats:revenue`）', () => {
+    expect(roleHasPermission('ADMIN', PERM.STATS_REVENUE)).toBe(false);
+    expect(PERMISSIONS_NEVER_FOR_ADMIN).toContain(PERM.STATS_REVENUE);
+  });
+
+  it('`stats:revenue` 只有超管拥有（通配符展开）', () => {
+    expect(roleHasPermission('SUPER_ADMIN', PERM.STATS_REVENUE)).toBe(true);
+    expect(roleHasPermission('CREATOR', PERM.STATS_REVENUE)).toBe(false);
+  });
+
+  it('资金串与内容串是**两条**：ADMIN 有 `stats:review`、没有 `stats:revenue`', () => {
+    expect(roleHasPermission('ADMIN', PERM.STATS_REVIEW)).toBe(true);
+    expect(roleHasPermission('CREATOR', PERM.STATS_REVIEW)).toBe(false);
+    // CREATOR 的收入是「只看自己」，走 stats:own（b09 的 scopeWhere 收窄）
+    expect(roleHasPermission('CREATOR', PERM.STATS_OWN)).toBe(true);
+  });
+
   it('ADMIN 可维护纯运营配置（不涉及内容生产）', () => {
     expect(roleHasPermission('ADMIN', PERM.CATEGORY_WRITE)).toBe(true);
     expect(roleHasPermission('ADMIN', PERM.HOTWORD_WRITE)).toBe(true);

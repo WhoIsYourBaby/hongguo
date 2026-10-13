@@ -33,7 +33,17 @@ export const PERM = {
   HOTWORD_WRITE: 'hotword:write',
   INTERACTION_MANAGE: 'interaction:manage',
   ORDER_READ: 'order:read',
-  /** 收入与数据的**全站**视角。`b06` 的 `/trade/stats`、`b09` 的 `/income/*`（ADMIN 看全站） */
+  /**
+   * **全站「非资金」数据视角**（内容 / 互动 / 审核维度）。
+   *
+   * ⚠️ **2026-10-13 收紧语义**：它以前被当成「收入与数据的全站视角」，
+   * 于是 `b06` 的 `/trade/stats`（收入概览）与 `b09` 的 `/income/*`
+   * 都拿它当 ADMIN 的通行证 —— 而那两块全是钱。现在**资金维度归
+   * `STATS_REVENUE`（仅超管）**，本串只覆盖不含金额的全站数据
+   * （`b08` 看板的 `scope: 'AUDIT'`：内容 / 审核 / 互动 / 播放）。
+   *
+   * 前端 `CAP` 与两处页面（`trade/stats`、`income`）已同步改成 `stats:revenue`。
+   */
   STATS_REVIEW: 'stats:review',
 
   // ── CREATOR ──
@@ -60,13 +70,39 @@ export const PERM = {
   USER_MANAGE: 'user:manage',
   /** 系统配置、操作日志、计数字段重算 */
   SYSTEM_MANAGE: 'system:manage',
+  /**
+   * **全站「资金」视角** —— 收入、金币消耗、解锁金额、付费率、收入榜。
+   *
+   * 产品裁定（2026-10-13）：**仅超管**。消费方三处，必须同时对齐：
+   *
+   * | 消费方 | 判据 |
+   * |---|---|
+   * | `b06` 的 `GET /trade/stats` | 逐方法 `@RequireRole(SUPER_ADMIN)` |
+   * | `b09` 的 `/income/*` | 类级 `@RequireRole(SUPER_ADMIN, CREATOR)`（CREATOR 只看自己） |
+   * | `b08` 看板的资金字段 / 收入趋势 / 收入榜 | `scope: 'GLOBAL'`（仅超管） |
+   *
+   * ⚠️ **订单明细不在此列**：`GET /trade/vip-orders`、`/coin-orders`、
+   * `/orders/:orderNo` 仍是 `ADMIN+`（客诉要逐单看订单号与金额），
+   * 所以这条边界是「**挡聚合、不挡明细**」。
+   * 残余风险：ADMIN 理论上能翻页把明细自己加总 —— 要彻底封死就得连
+   * `ORDER_READ` 一起收回，那会让 ADMIN 无法处理订单客诉，故本期不取。
+   * 详见 `docs/b06-trade.md` §二 与 `docs/b08-system.md` §5.5。
+   */
+  STATS_REVENUE: 'stats:revenue',
 } as const;
 
 /**
  * `ADMIN` **绝对不能拥有**的权限 —— 职责分离的核心。
  *
- * ADMIN 拥有审核权。一旦给他内容生产权，就会出现「自己传、自己审」，
- * 审核制度形同虚设。`permissions.spec.ts` 有一条断言守着这条线。
+ * 两条线：
+ *
+ * 1. **审核与生产分离**：ADMIN 拥有审核权。一旦给他内容生产权，就会出现
+ *    「自己传、自己审」，审核制度形同虚设。
+ * 2. **资金与运营分离**（2026-10-13 新增）：ADMIN 做审核与运营配置，
+ *    **不看全站资金数据**（`stats:revenue`）。给的是「全站经营结果」，
+ *    一旦泄露（离职 / 外包）无法追溯用途。
+ *
+ * `permissions.spec.ts` 有断言守着这两条线。
  */
 export const PERMISSIONS_NEVER_FOR_ADMIN: readonly string[] = [
   PERM.DRAMA_WRITE_OWN,
@@ -77,6 +113,7 @@ export const PERMISSIONS_NEVER_FOR_ADMIN: readonly string[] = [
   PERM.ACCOUNT_MANAGE,
   PERM.USER_MANAGE,
   PERM.SYSTEM_MANAGE,
+  PERM.STATS_REVENUE,
 ];
 
 export type Permission = (typeof PERM)[keyof typeof PERM];

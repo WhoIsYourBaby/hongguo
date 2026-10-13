@@ -40,6 +40,9 @@ import { AdminInteractionModule } from './modules/admin/interaction/admin-intera
 import { AdminIncomeModule } from './modules/admin/income/admin-income.module.js';
 // C 端用户管理（b05-user）—— 6 条路由，5 只读 + 1 写（封禁/解封）；仅超管
 import { AdminUserModule } from './modules/admin/user/admin-user.module.js';
+// 系统与看板（b08-system）—— 配置/日志仅超管、看板三角色（范围由 Service 收敛）
+// ⚠️ 热搜词维护 **MVP 不做**（2026-10-13 裁定），模块里也没有对应路由
+import { AdminSystemModule } from './modules/admin/system/admin-system.module.js';
 
 @Module({
   imports: [
@@ -81,6 +84,9 @@ import { AdminUserModule } from './modules/admin/user/admin-user.module.js';
     AdminIncomeModule,
     // b05-user —— C 端用户管理：查/看/封禁；仅超管（类级 @RequireRole）
     AdminUserModule,
+    // b08-system —— 系统配置 / 操作日志 / 数据看板 / 冗余计数重算
+    // （热搜词维护 MVP 不做；路由的角色是**逐方法**标注的，见该控制器类注释）
+    AdminSystemModule,
   ],
   providers: [
     // ── 全局管道 ──

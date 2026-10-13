@@ -18,23 +18,28 @@ import {
 /**
  * 创作者收入。前缀 `/api/admin/income`（契约 `b09-creator-income.md`，共 2 条路由）。
  *
- * ## 权限：**类级**三个角色，但**数据范围由角色决定**
+ * ## 权限：**类级**两个角色，数据范围由角色决定
  *
  * | 角色 | 能进 | 能看到 |
  * |---|---|---|
- * | `CREATOR` | ✅ | **只有自己名下剧**的收入 |
- * | `ADMIN` / `SUPER_ADMIN` | ✅ | 全站（多一列「创作者」） |
+ * | `CREATOR` | ✅ | **只有自己名下剧**的收入（`stats:own`） |
+ * | `SUPER_ADMIN` | ✅ | 全站，多一列「创作者」（`stats:revenue`） |
+ * | `ADMIN` | ❌ `20102` | —— |
  *
- * ⚠️ **这是本项目第一个「同一接口、不同角色看到不同数据」的模块** ——
- * 前面 8 个模块都是「要么全看得见、要么 `20102`」。所以这里有两件事必须同时成立：
+ * ⚠️ **`ADMIN` 在 2026-10-13 被移出本模块**（产品裁定「ADMIN 不看资金聚合」，
+ * 权限串 `stats:revenue`）。改之前这里是 `SUPER_ADMIN + ADMIN + CREATOR`，
+ * 于是「ADMIN 看不到收入」这条边界在 `b06 /trade/stats` 挡住、在这里漏掉。
+ * **资金边界必须三处同时成立**（`b06` / `b09` / `b08` 看板），
+ * 理由与完整的消费方清单见 `permissions.ts` 的 `STATS_REVENUE`。
+ *
+ * ## ⚠️ 「同一接口、不同角色看到不同数据」的两条铁律
  *
  * 1. 类级 `@RequireRole` 只负责**能不能进**（漏挂就是把全站账本对外开放）；
  * 2. **数据范围一律由 Service 的 `scopeWhere` 决定**，控制器不参与 ——
  *    控制器拿不到「这个创作者有哪些剧」以外的信息，也就不可能写错。
  *
- * 权限串与 `permissions.ts` 对应：`CREATOR` → `stats:own`、
- * `ADMIN` → `stats:review`。这两个串**在此之前没有任何消费方**，
- * 本模块是它们的第一个使用者（前端 `CAP.incomeOwn` / `CAP.incomeAll` 同源）。
+ * ⚠️ 因此 `scopeWhere` 的 `role === CREATOR ? 自己 : 全站` 这行**不要改**：
+ * 现在「非 CREATOR」只剩超管，语义是「能进这个模块的非创作者 = 看全站」。
  *
  * ## ⚠️ 本模块不写库，因此不标 `@LogAction`
  *
@@ -43,7 +48,7 @@ import {
  * 不该在 `admin_operation_log` 里灌十行。
  */
 @Controller('admin/income')
-@RequireRole(AdminRole.SUPER_ADMIN, AdminRole.ADMIN, AdminRole.CREATOR)
+@RequireRole(AdminRole.SUPER_ADMIN, AdminRole.CREATOR)
 export class AdminIncomeController {
   constructor(private readonly income: AdminIncomeService) {}
 
@@ -61,7 +66,7 @@ export class AdminIncomeController {
     return this.income.getOverview(admin, query);
   }
 
-  /** 按剧收入明细（按收入降序，页码分页）。`ADMIN` / 超管会多拿 `creatorNickname` */
+  /** 按剧收入明细（按收入降序，页码分页）。超管会多拿 `creatorNickname` */
   @Get('dramas')
   listDramas(
     @CurrentAdmin() admin: CurrentAdminEntity,

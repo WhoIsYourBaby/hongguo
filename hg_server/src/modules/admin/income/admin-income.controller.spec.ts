@@ -6,6 +6,8 @@ import { describe, expect, it } from 'vitest';
 
 import { LOG_ACTION_KEY } from '../../../common/decorators/log-action.decorator.js';
 import { REQUIRE_ROLE_KEY } from '../../../common/decorators/require-role.decorator.js';
+import { EC } from '../../../common/constants/error-code.js';
+import { BizException } from '../../../common/exceptions/biz.exception.js';
 import { RolesGuard } from '../../../common/guards/roles.guard.js';
 import type { AdminRole } from '../../../generated/prisma/enums.js';
 import { AdminIncomeController } from './admin-income.controller.js';
@@ -48,6 +50,20 @@ function contextFor(
   } as unknown as ExecutionContext;
 }
 
+/** 断言守卫拒绝，且拒绝的原因是业务码 `20102`（不是别的 500） */
+function expectForbidden(fn: () => unknown, hint = ''): void {
+  let error: unknown;
+  try {
+    fn();
+  } catch (e) {
+    error = e;
+  }
+  expect(error, `应当被守卫拒绝${hint ? `（${hint}）` : ''}`).toBeInstanceOf(
+    BizException,
+  );
+  expect(error).toMatchObject({ code: EC.FORBIDDEN });
+}
+
 /** 控制器原型上的全部路由处理器（排除 constructor） */
 function handlersOf(cls: object): Array<[string, unknown]> {
   return Object.getOwnPropertyNames(cls)
@@ -66,20 +82,21 @@ const guard = new RolesGuard(new Reflector());
 const proto = AdminIncomeController.prototype;
 
 describe('AdminIncome · 角色边界（真 RolesGuard）', () => {
-  it('类级 `@RequireRole` = SUPER_ADMIN + ADMIN + **CREATOR**', () => {
+  it('类级 `@RequireRole` = SUPER_ADMIN + **CREATOR**（`ADMIN` 已被移出）', () => {
     // CREATOR 在这里是**必须**的 —— 与 b06/b07 恰好相反，
     // 那两块的类级是 ADMIN+，创作者进去就该 20102。
+    // ⚠️ ADMIN 在 2026-10-13 被移出（「ADMIN 不看资金聚合」）：资金边界
+    // 必须与 b06 /trade/stats、b08 看板三处同时成立。
     expect(Reflect.getMetadata(REQUIRE_ROLE_KEY, AdminIncomeController)).toEqual([
       'SUPER_ADMIN',
-      'ADMIN',
       'CREATOR',
     ]);
   });
 
-  it('三个角色访问**每一条**路由都放行（数据范围由 Service 收窄，不靠守卫）', () => {
+  it('超管与创作者访问**每一条**路由都放行（数据范围由 Service 收窄，不靠守卫）', () => {
     const handlers = handlersOf(proto);
     expect(handlers.length).toBeGreaterThan(0); // 防空转
-    for (const role of ['SUPER_ADMIN', 'ADMIN', 'CREATOR'] as AdminRole[]) {
+    for (const role of ['SUPER_ADMIN', 'CREATOR'] as AdminRole[]) {
       for (const [name, fn] of handlers) {
         expect(
           guard.canActivate(contextFor(fn, AdminIncomeController, role)),
@@ -89,12 +106,23 @@ describe('AdminIncome · 角色边界（真 RolesGuard）', () => {
     }
   });
 
-  it('⚠️ 类级元数据是三元素数组（漏成空数组会被 RolesGuard 当作「没声明」而全放行）', () => {
+  it('⚠️ `ADMIN` 访问每一条路由 → 20102（资金视角仅超管）', () => {
+    const handlers = handlersOf(proto);
+    expect(handlers.length).toBeGreaterThan(0);
+    for (const [name, fn] of handlers) {
+      expectForbidden(
+        () => guard.canActivate(contextFor(fn, AdminIncomeController, 'ADMIN')),
+        `${name} 对 ADMIN 应 20102`,
+      );
+    }
+  });
+
+  it('⚠️ 类级元数据是两元素数组（漏成空数组会被 RolesGuard 当作「没声明」而全放行）', () => {
     const roles = Reflect.getMetadata(
       REQUIRE_ROLE_KEY,
       AdminIncomeController,
     ) as AdminRole[];
-    expect(roles).toHaveLength(3);
+    expect(roles).toHaveLength(2);
   });
 });
 

@@ -522,7 +522,7 @@ URL 字符串，可读性差、且无法区分同路径的不同语义。**显�
 | `REPORT_HANDLE` / `COMMENT_HIDE` / `COMMENT_RESTORE` / `COMMENT_DELETE` / `SENSITIVE_WORD_CREATE` / `SENSITIVE_WORD_DELETE` | `b07-interaction`（后四个 2026-10 实现时补登记；本模块日志**全部由 Service 同事务写**，控制器不标 `@LogAction`） |
 | `CREATE_VIP_PLAN` / `UPDATE_VIP_PLAN` / `CREATE_COIN_PLAN` / `UPDATE_COIN_PLAN` / `TOGGLE_STATUS`（targetType 区分 `vip_plan` / `coin_plan`） | `b06-trade`（2026-10 实现时登记） |
 | `ADJUST_COIN` / `ADJUST_VIP` / `USER_BAN` | `b05-user` |
-| `UPDATE_CONFIG` / `REBUILD_COUNTS` | `b08-system` |
+| `UPDATE_CONFIG` / `REBUILD_COUNTS` | `b08-system`（2026-10-13 交付；两条都由 **Service 显式写**，控制器不标 `@LogAction` —— 改配置要 before/after、重算要结果统计，拦截器只有请求体。`ip` 由控制器 `@Ip()` 传进 Service） |
 
 ---
 
@@ -576,6 +576,11 @@ export class SysConfigService {
 
 **缓存策略双保险**：写操作后立即 `invalidate()` + 5 分钟兜底过期。
 即使某处忘了调用，最多 5 分钟也会生效。
+
+> 唯一的 `invalidate()` 调用方是 `b08-system` 的 `PUT /configs/:key`
+> （2026-10-13 交付）。⚠️ `invalidate()` **刻意不 join 在途刷新**
+> （`ensureFresh()` 的 single-flight）—— join 会把写之前的旧值又写回缓存，
+> 而「改配置 5 秒内生效」的验收标准会在并发下偶发失败。见服务内注释。
 
 ### 7.3 `SensitiveWordService`
 
@@ -736,24 +741,43 @@ export const ROLE_PERMISSIONS: Record<AdminRole, string[]> = {
     'category:write',      // b03-content 分类维护
     'tag:write',           // b03-content 标签维护
     'banner:write',        // b03-content 运营位维护
-    'hotword:write',       // b08-system 热搜词维护
+    'hotword:write',       // b08-system 热搜词维护（⚠️ MVP 未实现，码位/串保留）
     'interaction:manage',  // b07-interaction
-    'order:read',          // b06-trade（**只读**）
-    'stats:review',        // b08-system 审核维度看板
+    'order:read',          // b06-trade 订单明细（**只读**；客诉要逐单看金额）
+    'stats:review',        // b08-system 看板 + b06 订单：**全站「非资金」**视角
   ],
 
   CREATOR: [
     'drama:write:own',     // b03-content 建剧/改剧（仅自己的）
     'episode:write:own',   // b03-content 加集 + s01-upload 传片
     'drama:submit',        // b03-content 提交/撤回审核
-    'stats:own',           // b08-system 仅自己作品的数据
+    'stats:own',           // b08/b09 仅自己作品的数据
   ],
 };
 ```
 
-> ⚠️ **ADMIN 没有 `content:write`、没有 `content:offline`。**
+> ⚠️ **`ADMIN` 没有 `content:write`、没有 `content:offline`。**
 > 前者会让「自己传自己审」成为可能，后者是超管专属。
 > 分类/标签/运营位/热搜词是**纯运营配置**，不涉及内容生产，所以给了 ADMIN。
+
+### 9.1 ⚠️ **资金视角** `stats:revenue` —— 只经超管通配符获得
+
+2026-10-13 裁定「**ADMIN 不看资金聚合**」，于是把它从 `stats:review` 里拆出来。
+**三个消费方必须同时成立**（漏一处 = 收入数字在某页仍能打开，且不会报错）：
+
+| 消费方 | 判据 |
+|---|---|
+| `b06` 的 `GET /trade/stats` | 逐方法 `@RequireRole(SUPER_ADMIN)`（类级仍留 ADMIN 给订单明细） |
+| `b09` 的 `/income/*` | 类级 `@RequireRole(SUPER_ADMIN, CREATOR)` |
+| `b08` 看板 | `scope: 'GLOBAL'` → 资金字段有值；收入趋势 / 收入榜可读 |
+
+**边界是「挡聚合、不挡明细」**：`order:read` 仍留给 ADMIN（客诉要逐单看订单号
+与金额）。残余风险：ADMIN 理论上能翻页把明细自己加总；要彻底封死就得连
+`ORDER_READ` 一起收回，代价是 ADMIN 无法处理订单客诉 —— 本期不取。
+
+⚠️ 回归防线：`permissions.spec.ts` 钉住「ADMIN 不得拥有 `stats:revenue`」，
+`admin-system.service.spec.ts` 钉住「b08 看板资金可见性 ⇔ `stats:revenue`」，
+`test/system.e2e-spec.ts` 用真守卫链验 b06 / b09 两处 + 订单明细那半。
 
 ---
 

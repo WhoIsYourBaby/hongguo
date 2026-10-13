@@ -57,6 +57,23 @@ describe('validateConfigValue', () => {
     expect(validateConfigValue('coin_per_yuan', 'abc')).toBe('取值必须是整数');
   });
 
+  it('int 必须是**整串**数字，前缀匹配不算（写路径不能宽于读路径）', () => {
+    // ⚠️ `Number.parseInt('12abc')` 是 12。早期实现只判 NaN，于是这个值
+    //    会被判合法、原样写进库，而读路径 `coerceConfig` 只认整串数字 →
+    //    **静默回落到默认值**：运营看到保存成功，刷新后却变回默认值。
+    expect(validateConfigValue('comment_max_length', '12abc')).toBe(
+      '取值必须是整数',
+    );
+    expect(validateConfigValue('comment_max_length', '12.5')).toBe(
+      '取值必须是整数',
+    );
+    expect(validateConfigValue('comment_max_length', '')).toBe(
+      '取值必须是整数',
+    );
+    // 两端空白可容忍（与读路径同口径）
+    expect(validateConfigValue('comment_max_length', ' 12 ')).toBeNull();
+  });
+
   it('bool 非法值被拒', () => {
     expect(validateConfigValue('register_enabled', 'yes')).toContain('true');
   });
