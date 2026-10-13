@@ -187,6 +187,8 @@ describe("路由表：roles 必须写在每个叶子路由上", () => {
     // b08：配置与日志是审计 / 平台级参数（仅超管）
     expect(byPath("/system/config")?.own).toEqual(["SUPER_ADMIN"]);
     expect(byPath("/system/logs")?.own).toEqual(["SUPER_ADMIN"]);
+    // 2026-10-13 新增：对象存储配置页与配置 / 日志同属平台级（仅超管）
+    expect(byPath("/system/cos")?.own).toEqual(["SUPER_ADMIN"]);
 
     // ⚠️ 2026-10-13：**看板不再是 `/system` 的子路由** —— `/system/dashboard`
     //    被删除，内容改为首页（`/welcome` → `views/system/dashboard/index.vue`，

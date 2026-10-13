@@ -101,6 +101,7 @@ menus:
   pureDashboard: 数据看板
   pureSystemConfig: 系统配置
   pureSystemLogs: 操作日志（审计）
+  pureSystemCos: 对象存储
   pureHome: 首页
   pureLogin: 登录
   pureEmpty: 无Layout页

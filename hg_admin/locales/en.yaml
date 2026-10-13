@@ -96,6 +96,7 @@ menus:
   pureDashboard: Dashboard
   pureSystemConfig: System Config
   pureSystemLogs: Operation Log
+  pureSystemCos: Object Storage
   pureHome: Home
   pureLogin: Login
   pureEmpty: Empty Page

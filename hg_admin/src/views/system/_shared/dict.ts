@@ -140,3 +140,55 @@ export function overviewValueText(
   if (kind === "rate") return `${(value * 100).toFixed(2)}%`;
   return String(value);
 }
+
+/**
+ * 对象存储驱动选项。
+ *
+ * ⚠️ `value` 刻意声明成 `string`，**不**复用 `@/api/admin-system` 的
+ * `StorageDriver`：本文件是展示层，字典的取值由
+ * `tests/unit/storage-dict.test.ts` 钉死即可；为两值联合类型再拉一条
+ * 编译期依赖并不会多拦住什么，反而让这个纯数据文件多一个 import 边
+ * （`dict.ts` 的既有约定是「不 import store / router」）。
+ * `driverLabel()` 的关键契约是**未知值回落成原值**，不是类型收窄。
+ */
+export interface DriverOption {
+  value: string;
+  label: string;
+  /** 一句话说明，直接显示给运维 */
+  hint: string;
+}
+
+export const DRIVER_OPTIONS: DriverOption[] = [
+  {
+    value: "tencent-cos",
+    label: "腾讯云 COS",
+    hint: "国内部署。STS 临时凭证走 GetFederationToken，桶内资源形如 qcs::cos:..."
+  },
+  {
+    value: "aws-s3",
+    label: "AWS S3",
+    hint: "海外部署。数据面 / 直传凭证的接入进度见改造方案 P2（P0 阶段仅展示）"
+  }
+];
+
+/**
+ * driver → 中文名。
+ *
+ * ⚠️ **未知值回落成原值，不抛也不返回空串**：后端将来加了 OSS / R2 时，
+ * 旧前端应该显示 `aliyun-oss` 让运维看懂，而不是一片空白。
+ */
+export function driverLabel(driver: string): string {
+  return DRIVER_OPTIONS.find(o => o.value === driver)?.label ?? driver;
+}
+
+/** 自检四步的中文名（顺序即展示顺序） */
+export const CHECK_STEP_LABEL: Record<string, string> = {
+  put: "写入探针对象",
+  head: "读取对象元信息",
+  get: "读取对象内容并比对",
+  delete: "删除探针对象"
+};
+
+export function checkStepLabel(name: string): string {
+  return CHECK_STEP_LABEL[name] ?? name;
+}

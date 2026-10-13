@@ -222,6 +222,9 @@ export const CAP = {
   /** 操作日志查询（`/logs`）—— 仅超管：审计凭证含操作人 IP 与变更前后值 */
   systemLogs: { perms: ["system:manage"] },
 
+  /** 对象存储配置（`/system/cos`）—— 仅超管：能改桶就等于能改全站内容地址 */
+  systemCos: { perms: ["system:manage"] },
+
   /** 冗余计数重算（`/stats/rebuild-counts`）—— 仅超管，唯一会改全站数据的看板接口 */
   systemRebuild: { perms: ["system:manage"] },
 

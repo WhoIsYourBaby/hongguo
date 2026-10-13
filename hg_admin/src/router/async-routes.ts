@@ -520,6 +520,7 @@ const incomeRouter = {
  * |---|---|---|
  * | `/system/config` | 仅超管 | `system:manage`（改配置立即全站生效） |
  * | `/system/logs` | 仅超管 | `system:manage`（审计凭证） |
+ * | `/system/cos` | 仅超管 | `system:manage`（对象存储配置，只读诊断） |
  *
  * ⚠️ `redirect` 必须写，且目标（`/system/config`）必须存在：
  * `addAsyncRoutes` 会把没写 redirect 的父级指向 `children[0]`，
@@ -554,6 +555,16 @@ const systemRouter = {
       meta: {
         icon: "ri:file-list-3-line",
         title: "menus.pureSystemLogs",
+        roles: ["SUPER_ADMIN"]
+      }
+    },
+    {
+      path: "/system/cos",
+      component: "system/cos/index",
+      name: "SystemCos",
+      meta: {
+        icon: "ri:database-2-line",
+        title: "menus.pureSystemCos",
         roles: ["SUPER_ADMIN"]
       }
     }
