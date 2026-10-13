@@ -21,8 +21,10 @@ import { createHash, createHmac } from 'node:crypto';
  *
  * ## ⚠️ 已知边界
  *
- * - **只实现 GET**。PUT 直传在 P4 走预签名 POST（policy + `content-length-range`），
- *   不共用本模块 —— 两条路的待签串完全不同，硬合并只会两边都难维护。
+ * - **只实现 GET**。PUT 直传走预签名 POST（policy + `content-length-range`），
+ *   见 `s3-post-policy.ts` —— 两条路的**待签串完全不同**，硬合并只会两边都难维护；
+ *   但底下的 SigV4 原语（`uriEncode` / `sha256Hex` / `hmac` / `amzDate` /
+ *   `deriveSigningKey`）是共用的，本模块把它们导出给 POST 那份，**不复制第二份**。
  * - 路径段编码对 S3 的「双重编码」规则做了简化：本项目的 key 只含
  *   `[a-z0-9/._-]`（见 `s01-upload` 的前缀规则），够用；若将来 key 允许
  *   `%` 或空格，要回头核对 AWS 的 `UriEncode` 差异。
@@ -51,12 +53,13 @@ export interface SigV4GetInput {
   now?: Date;
 }
 
-const ALGORITHM = 'AWS4-HMAC-SHA256';
+/** SigV4 算法标识 —— 预签名 POST（`s3-post-policy.ts`）复用同一个字面量 */
+export const ALGORITHM = 'AWS4-HMAC-SHA256';
 const SERVICE = 's3';
 const MAX_EXPIRES = 604_800;
 
 /** RFC3986 编码（AWS 要求比 `encodeURIComponent` 多转义四个字符） */
-function uriEncode(value: string): string {
+export function uriEncode(value: string): string {
   return encodeURIComponent(value).replace(
     /[!'()*]/g,
     (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`,
@@ -68,17 +71,35 @@ function encodeResourcePath(resourcePath: string): string {
   return `/${resourcePath.split('/').map(uriEncode).join('/')}`;
 }
 
-function sha256Hex(value: string): string {
+export function sha256Hex(value: string): string {
   return createHash('sha256').update(value, 'utf8').digest('hex');
 }
 
-function hmac(key: Buffer | string, value: string): Buffer {
+export function hmac(key: Buffer | string, value: string): Buffer {
   return createHmac('sha256', key).update(value, 'utf8').digest();
 }
 
 /** `YYYYMMDDTHHMMSSZ` */
-function amzDate(now: Date): string {
+export function amzDate(now: Date): string {
   return `${now.toISOString().replace(/[-:]/g, '').slice(0, 15)}Z`;
+}
+
+/**
+ * SigV4 签名密钥派生：`AWS4<secret>` → date → region → service → `aws4_request`。
+ *
+ * ⚠️ 预签名 POST（`s3-post-policy.ts`）与本文件的 query 预签名共用这一条链 ——
+ * 抽出来只为复用，**顺序与嵌套一层都不能动**。
+ */
+export function deriveSigningKey(
+  secretAccessKey: string,
+  dateStamp: string,
+  region: string,
+  service: string = SERVICE,
+): Buffer {
+  return hmac(
+    hmac(hmac(hmac(`AWS4${secretAccessKey}`, dateStamp), region), service),
+    'aws4_request',
+  );
 }
 
 export function presignS3GetUrl(input: SigV4GetInput): string {
@@ -125,10 +146,7 @@ export function presignS3GetUrl(input: SigV4GetInput): string {
 
   const stringToSign = [ALGORITHM, stamp, credentialScope, sha256Hex(canonicalRequest)].join('\n');
 
-  const signingKey = hmac(
-    hmac(hmac(hmac(`AWS4${secretAccessKey}`, dateStamp), region), SERVICE),
-    'aws4_request',
-  );
+  const signingKey = deriveSigningKey(secretAccessKey, dateStamp, region);
   const signature = createHmac('sha256', signingKey).update(stringToSign, 'utf8').digest('hex');
 
   return `${scheme ?? 'https'}://${host}${canonicalUri}?${canonicalQuery}&X-Amz-Signature=${signature}`;

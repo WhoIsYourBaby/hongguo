@@ -22,9 +22,11 @@
  * `size` 根本拦不住（服务端看不到字节）。
  *
  * ⚠️ **AWS 侧没有等价的条件键**（没有 `s3:content-length`），那一侧的缺口
- * 由 `AWS_POLICY_CAPABILITY_NOTE` 记录、由生命周期规则兜底。
+ * 由 `AWS_POLICY_CAPABILITY_NOTE` 记录、由生命周期规则兜底 —— **直到改用
+ * 预签名 POST**：那一侧的 `content-length-range` 条件重新拿到同一个上限
+ * （见 `s3-post-policy.ts`），所以这个数字必须**只有这一份**（故导出）。
  */
-const MAX_OBJECT_BYTES = 64 * 1024 * 1024;
+export const MAX_OBJECT_BYTES = 64 * 1024 * 1024;
 
 /**
  * 允许客户端对**上传目录**执行的动作。
