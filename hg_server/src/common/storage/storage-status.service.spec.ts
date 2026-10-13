@@ -1,0 +1,176 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { EC } from '../constants/error-code.js';
+import { BizException } from '../exceptions/biz.exception.js';
+import type { CosService } from './cos.service.js';
+import { StorageStatusService } from './storage-status.service.js';
+
+/**
+ * ⚠️ **不用真的 COS**：`CosService` 整体换成可编程的桩。
+ *    探针的顺序、短路行为、错误摘要才是本文件的断言对象 ——
+ *    真桶连通性由页面上的手工自检覆盖（那是运维动作，不是单测）。
+ */
+
+const FULL_COS: Record<string, string> = {
+  COS_REGION: 'ap-guangzhou',
+  COS_BUCKET: 'hongguo-1300000000',
+  COS_APP_ID: '1300000000',
+  COS_SECRET_ID: 'AKID-abcdefgh1234',
+  COS_SECRET_KEY: 'super-secret-key-value',
+};
+
+const MANAGED = [
+  ...Object.keys(FULL_COS),
+  'STORAGE_DRIVER',
+  'AWS_REGION',
+  'AWS_S3_BUCKET',
+  'AWS_ACCESS_KEY_ID',
+  'AWS_SECRET_ACCESS_KEY',
+  'CDN_BASE',
+  'PUBLIC_BASE_URL',
+] as const;
+
+function cosStub(over: Partial<Record<keyof CosService, unknown>> = {}) {
+  const calls: string[] = [];
+  const stub = {
+    putObject: vi.fn(async () => void calls.push('put')),
+    headObject: vi.fn(async () => {
+      calls.push('head');
+      return { size: 24 };
+    }),
+    getObject: vi.fn(async () => {
+      calls.push('get');
+      return Buffer.from('hongguo-storage-probe');
+    }),
+    deleteObject: vi.fn(async () => void calls.push('delete')),
+    ...over,
+  };
+  return { stub: stub as unknown as CosService, calls, spies: stub };
+}
+
+function serviceWith(cos: CosService): StorageStatusService {
+  return new StorageStatusService(cos);
+}
+
+beforeEach(() => {
+  for (const k of MANAGED) delete process.env[k];
+  Object.assign(process.env, FULL_COS);
+});
+
+afterEach(() => {
+  for (const k of MANAGED) delete process.env[k];
+});
+
+describe('StorageStatusService · info', () => {
+  it('把解析结果原样带出，并附上 CDN / 公网基址', () => {
+    process.env['CDN_BASE'] = 'https://cdn.example.com';
+    process.env['PUBLIC_BASE_URL'] = 'https://api.example.com';
+    const cos = cosStub();
+    const vo = serviceWith(cos.stub).info();
+
+    expect(vo.driver).toBe('tencent-cos');
+    expect(vo.driverEnv).toBeNull();
+    expect(vo.ready).toBe(true);
+    expect(vo.bucket).toBe('hongguo-1300000000');
+    expect(vo.appId).toBe('1300000000');
+    expect(vo.credentialIdFingerprint).toBe('…1234');
+    expect(vo.secretConfigured).toBe(true);
+    expect(vo.cdnBase).toBe('https://cdn.example.com');
+    expect(vo.publicBaseUrl).toBe('https://api.example.com');
+    expect(vo.driverSupported).toBe(true);
+    expect(vo.editable).toBe(false);
+    expect(vo.editableReason).toContain('环境变量');
+  });
+
+  it('⚠️ 序列化后不含任何密钥值', () => {
+    const vo = serviceWith(cosStub().stub).info();
+    expect(JSON.stringify(vo)).not.toContain('super-secret-key-value');
+  });
+
+  it('缺失时 ready=false，missing 透传', () => {
+    delete process.env['COS_SECRET_KEY'];
+    const vo = serviceWith(cosStub().stub).info();
+    expect(vo.ready).toBe(false);
+    expect(vo.missing).toEqual(['COS_SECRET_KEY 未配置']);
+    expect(vo.secretConfigured).toBe(false);
+  });
+
+  it('STORAGE_DRIVER=aws-s3 时 driverSupported=false（P0 只接了 COS）', () => {
+    process.env['STORAGE_DRIVER'] = 'aws-s3';
+    const vo = serviceWith(cosStub().stub).info();
+    expect(vo.driver).toBe('aws-s3');
+    expect(vo.driverEnv).toBe('aws-s3');
+    expect(vo.driverSupported).toBe(false);
+  });
+});
+
+describe('StorageStatusService · check', () => {
+  it('四步全过 → ok=true，顺序是 put → head → get → delete', async () => {
+    const { stub, calls } = cosStub();
+    const vo = await serviceWith(stub).check();
+
+    expect(vo.ok).toBe(true);
+    expect(calls).toEqual(['put', 'head', 'get', 'delete']);
+    expect(vo.steps.map((s) => s.name)).toEqual(['put', 'head', 'get', 'delete']);
+    expect(vo.steps.every((s) => s.ok)).toBe(true);
+    expect(vo.probeKey.startsWith('__storage_probe__/')).toBe(true);
+    expect(typeof vo.steps[0]!.ms).toBe('number');
+  });
+
+  it('⚠️ 往桶里写的内容与读回来的一致（否则不是"连通"，是"能写不能读"）', async () => {
+    const put = vi.fn(async () => undefined);
+    const get = vi.fn(async () => Buffer.from('别的东西'));
+    const { stub } = cosStub({ putObject: put, getObject: get });
+    const vo = await serviceWith(stub).check();
+
+    expect(vo.ok).toBe(false);
+    expect(vo.steps.find((s) => s.name === 'get')!.error).toContain('不一致');
+  });
+
+  it('⚠️ put 失败即短路：后续步骤标 skipped，不再发请求', async () => {
+    const put = vi.fn(async () => {
+      throw new Error('AccessDenied');
+    });
+    const head = vi.fn(async () => ({ size: 1 }));
+    const del = vi.fn(async () => undefined);
+    const { stub } = cosStub({ putObject: put, headObject: head, deleteObject: del });
+
+    const vo = await serviceWith(stub).check();
+
+    expect(vo.ok).toBe(false);
+    expect(put).toHaveBeenCalledTimes(1);
+    expect(head).not.toHaveBeenCalled();
+    expect(del).not.toHaveBeenCalled();
+    expect(vo.steps.find((s) => s.name === 'put')!.error).toContain('AccessDenied');
+    expect(vo.steps.find((s) => s.name === 'head')!.error).toContain('跳过');
+  });
+
+  it('⚠️ put 成功但 delete 失败时 ok=false（说明凭证缺 DeleteObject，是真的没配好）', async () => {
+    const del = vi.fn(async () => {
+      throw new Error('Denied');
+    });
+    const { stub } = cosStub({ deleteObject: del });
+    const vo = await serviceWith(stub).check();
+    expect(vo.ok).toBe(false);
+    expect(vo.steps.find((s) => s.name === 'delete')!.ok).toBe(false);
+  });
+
+  it('未配置时把 10414 的文案带进第一步的错误里（不是抛 500）', async () => {
+    delete process.env['COS_SECRET_KEY'];
+    const put = vi.fn(async () => {
+      throw new BizException(EC.OBJECT_STORAGE_NOT_CONFIGURED);
+    });
+    const { stub } = cosStub({ putObject: put });
+    const vo = await serviceWith(stub).check();
+    expect(vo.ok).toBe(false);
+    expect(vo.steps[0]!.error).toBe('对象存储未配置');
+  });
+
+  it('driver=aws-s3 → 21508（P0 未接入 S3 数据面）', async () => {
+    process.env['STORAGE_DRIVER'] = 'aws-s3';
+    const { stub } = cosStub();
+    await expect(serviceWith(stub).check()).rejects.toMatchObject({
+      code: EC.STORAGE_DRIVER_UNSUPPORTED,
+    });
+  });
+});
