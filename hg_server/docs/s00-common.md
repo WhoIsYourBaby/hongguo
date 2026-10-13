@@ -882,11 +882,15 @@ function track(list: number[], res: { body?: { data?: { id?: unknown } } }): num
 | `PUBLIC_BASE_URL` | ✅ | **本服务的公网基址**，如 `https://api.example.com`（不带尾斜杠、不含路径）。见 11.2 |
 | `CDN_BASE` | ⭕ | CDN 域名，如 `https://cdn.example.com`（`c05` 5.3）。**可选** —— 没配时切片走 COS 预签名 |
 | `CDN_AUTH_KEY` | ⭕ | CDN TypeD 鉴权密钥（`c05` 5.3）。**仅服务端持有**。与 `CDN_BASE` 同进同出（只配一个等于没配）|
+| `STORAGE_DRIVER` | ⭕ | 对象存储驱动，`tencent-cos`（默认）/ `aws-s3`。**不设 = 腾讯云 COS**。一个部署环境只生效一种；`/#/system/cos` 页面展示当前生效值与连通性自检 |
 | `COS_REGION` | ✅ | 如 `ap-guangzhou` |
 | `COS_BUCKET` | ✅ | 如 `hongguo-media-1300000000` |
 | `COS_SECRET_ID` / `COS_SECRET_KEY` | ✅ | **服务端自己的密钥**（读 m3u8、ListObjects），与 STS 临时凭证不同。**切片密钥不经它读写** —— 密钥存 `drama_episode.hls_key`，见 `s01` 0.1 |
 | `COS_APP_ID` | ✅ | 用于拼 STS policy 的 resource |
 | `STS_SECRET_ID` / `STS_SECRET_KEY` | ⭕ | 签发上传临时凭证用的密钥（`s01-upload`）。**缺省回退到 `COS_*`** —— 签发密钥只决定「这次签发能不能成功」，临时凭证的能力**完全由 policy 决定**，所以回退不放大权限。前提是 `COS_*` 能调 `GetFederationToken` |
+| `AWS_REGION` / `AWS_S3_BUCKET` / `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` | ⭕ | **仅 `STORAGE_DRIVER=aws-s3` 时必填**。数据面与直传凭证的接入分阶段见 `docs/superpowers/plans/2026-10-13-cos-storage-driver-abstraction.md` |
+| `AWS_S3_ENDPOINT` | ⭕ | 自定义 S3 端点（MinIO / R2）。不配走 AWS 官方端点 |
+| `AWS_STS_ROLE_ARN` | ⭕ | 浏览器直传凭证用的 IAM Role。不配则改用预签名 POST |
 
 **限流阈值覆盖（可选）** —— 见 `src/common/throttle.ts`，留空用代码内默认值：
 
