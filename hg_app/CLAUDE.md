@@ -58,6 +58,20 @@ flutter build ios --release            # iOS（需 Xcode；真机安装还要签
 - **业务规则的事实来源是 `docs/specs/`**：23 份页面设计规格（含状态与验收标准），
   改页面前先读对应规格；开工会话的记录在 `docs/01`–`docs/07`。
 - ⚠️ 本机 `flutter`/`dart` 需要写 `~/flutter/bin/cache`（工作区外），在受限沙箱下需授权才能运行。
+- ⚠️ **按钮 `textStyle` 的「inherit 一致性」约定（2026-10-13 定，起因是一次真实崩溃）**：
+  同一个 `children:` 列表里**同为一种 runtimeType** 的按钮（`OutlinedButton` / `TextButton` /
+  `FilledButton` / `ElevatedButton`），`textStyle:` 要么**都传**、要么**都不传**，别一半一半
+  （经由公共 wrapper 的，以 wrapper 里那份为准）。原因：`AppTheme` 的 `outlinedButtonTheme` /
+  `textButtonTheme`（+ 未配置的 `filledButtonTheme`）**都没有 textStyle**，没传的会落到 M3 默认
+  `Theme.of(context).textTheme.labelLarge` —— 它来自排版 geometry 主题、**`inherit: false`**；
+  传了 `TextStyle(...)` 的则是 `inherit: true`（`elevatedButtonTheme` 有 textStyle，故 ElevatedButton 恒为 true）。
+  两者一旦落到**同一个 Element** 上（列表无 key 时按 index 复用 Element，条件展开导致的 index 平移
+  会让同型按钮就地互换），`Material` 内部的 `AnimatedDefaultTextStyle` 就会在两个 inherit 不同的
+  样式间插值 → debug 断言 `Failed to interpolate TextStyles with different inherit values`（红屏 + 刷日志；
+  release 剥掉 assert 只剩约 200ms 字形跳变，属于「开发期必现、发布后静默」）。
+  如果该位置的 child 数量/顺序确实会变，用「恒 1 个 child 的占位壳」而不是 `if (...) ...[...]` ——
+  范式见 `lib/modules/auth/login/login_view.dart` 的 `_ServerErrorSlot`，
+  回归用例 `test/modules/auth/login_view_test.dart`（本条即 2026-10-13 登录页红屏的复盘结论）。
 - ⚠️ **举报入口的位置（2026-10 产品口径，已同步到 specs：`docs/specs/feed_home.yaml`、
   `play_player.yaml`、`content_drama_detail.yaml`）**：推荐流右侧互动栏**只有收藏 / 评论 / 点赞**，
   播放页互动栏**只有收藏 / 评论 / 点赞**（2026-10：原「选集」也整颗移除，选集入口收敛到底栏集号胶囊

@@ -328,15 +328,6 @@ final ButtonStyle tradePrimaryButtonStyle = FilledButton.styleFrom(
   textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
 );
 
-/// 次级按钮（稿子 `.btn`：1px `--line` 描边、透明底）。
-final ButtonStyle tradeOutlineButtonStyle = OutlinedButton.styleFrom(
-  foregroundColor: YemeiColors.text,
-  side: const BorderSide(color: YemeiColors.line),
-  minimumSize: const Size.fromHeight(44),
-  shape: const RoundedRectangleBorder(borderRadius: YemeiRadius.card),
-  textStyle: const TextStyle(fontSize: 14),
-);
-
 /// 幽灵按钮（稿子 `.btn-ghost`）。
 final ButtonStyle tradeGhostButtonStyle = TextButton.styleFrom(
   foregroundColor: YemeiColors.silver,

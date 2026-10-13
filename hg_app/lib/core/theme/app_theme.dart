@@ -76,6 +76,15 @@ class AppTheme {
         errorBorder: _inputBorder(YemeiColors.danger),
         focusedErrorBorder: _inputBorder(YemeiColors.danger),
       ),
+      // ⚠️ 下面三组按钮主题（+ 未配置的 `filledButtonTheme`）的 `textStyle` 要**成组看待**
+      // （2026-10-13 登录页红屏复盘）：`outlinedButtonTheme` / `textButtonTheme` 这里**没有**给
+      // `textStyle`，所以「没传 textStyle」的按钮会落到 M3 默认
+      // `Theme.of(context).textTheme.labelLarge` —— 它来自排版 geometry 主题、**inherit: false**；
+      // 而显式传 `TextStyle(...)` 的按钮是 **inherit: true**（`elevatedButtonTheme` 有 textStyle，
+      // 故 ElevatedButton 恒为 true）。两枚**同 runtimeType** 的按钮若因「列表按 index 复用 Element」
+      // 落到同一个 Element 上，`Material` 的 `AnimatedDefaultTextStyle` 就会在两个 inherit 不同的
+      // 样式间插值，debug 下断言 `Failed to interpolate TextStyles with different inherit values`。
+      // 约定：同一个 `children:` 列表里同型按钮的 `textStyle:` 要么都传、要么都不传 —— 见 `CLAUDE.md`。
       elevatedButtonTheme: ElevatedButtonThemeData(
         style: ElevatedButton.styleFrom(
           backgroundColor: YemeiColors.accent,
