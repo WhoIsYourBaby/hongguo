@@ -358,6 +358,15 @@ export async function openBrowser() {
   /** 网络请求（`REQ URL`）—— ⚠️ 请求与响应要分开记：被 CORS 拦下的请求
    *  **只有请求没有响应**，只记响应会误判成「压根没发」 */
   const requests = [];
+  /**
+   * 请求 + **HTTP 方法**。
+   *
+   * ⚠️ 只在需要区分方法时用它 —— `requests` 里只有 URL，
+   * `GET /vip-plans/1` 与 `PUT /vip-plans/1` 分不开（本仓禁止用
+   * 「数请求」代替「断结果」，但**方法 + 路径**本身是契约的一部分）。
+   * 这是**纯附加**字段，既有套件读 `requests` 的行为一字不变。
+   */
+  const requestLog = [];
   /** 加载失败（CORS 的真实信号在 `corsErrorStatus` 里） */
   const failures = [];
   const consoleErrors = [];
@@ -369,8 +378,13 @@ export async function openBrowser() {
       pending.delete(m.id);
       resolve(m.result);
     }
-    if (m.method === "Network.requestWillBeSent")
+    if (m.method === "Network.requestWillBeSent") {
       requests.push(m.params.request.url);
+      requestLog.push({
+        method: m.params.request.method,
+        url: m.params.request.url
+      });
+    }
     if (m.method === "Network.responseReceived")
       responses.push({
         status: m.params.response.status,
@@ -431,6 +445,7 @@ export async function openBrowser() {
     send,
     evaluate,
     requests,
+    requestLog,
     responses,
     failures,
     consoleErrors,

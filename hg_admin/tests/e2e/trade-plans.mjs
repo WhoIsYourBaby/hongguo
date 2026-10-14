@@ -32,8 +32,7 @@ import {
   createChecker,
   login,
   openBrowser,
-  openDb,
-  pickResponses
+  openDb
 } from "./lib.mjs";
 
 const { check, summary } = createChecker();
@@ -102,6 +101,63 @@ const confirmBox = text => `(() => {
   if (!btn) return "no-confirm";
   btn.click();
   return "ok";
+})()`;
+
+/**
+ * 轮询直到 `fetch()` 返回真值，超时返回 `null`。
+ *
+ * 用来把**固定 sleep** 换成**结果驱动**的等待 —— 实测教训：
+ * `run.sh` 只等 index.html 可达，**不等 vite 把整个 app 编译完**，
+ * 所以单独跑本套件时首次导航可能远超 `visit()` 的 6.5s settle。
+ * 固定 sleep 的表现是「页面上一个按钮都没有」的假红，而且慢机器上必 flaky。
+ *
+ * 优先拿**数据库里的行**当条件（本仓铁律 2：断结果，不断过程）。
+ */
+async function waitForValue(fetch, { timeout = 25000, step = 500 } = {}) {
+  const deadline = Date.now() + timeout;
+  for (;;) {
+    const v = await fetch();
+    if (v) return v;
+    if (Date.now() > deadline) return null;
+    await browser.sleep(step);
+  }
+}
+
+/** 等一个 DOM 条件成立（元素出现 / 文案出现这类，只能看 DOM） */
+async function waitForDom(expr, { timeout = 25000, step = 400 } = {}) {
+  const hit = await waitForValue(
+    async () => ((await browser.evaluate(expr)) === true ? true : null),
+    { timeout, step }
+  );
+  return hit === true;
+}
+
+/** 等某张表里出现指定名字的行 —— **断结果**的等待条件 */
+const waitForRow = fetch => waitForValue(fetch);
+
+/** “页面上有「新增」按钮” —— 它同时证明路由已挂载、权限门控已生效 */
+const CREATE_BUTTON_READY = `[...document.querySelectorAll("button")].some(b =>
+  b.textContent.trim().startsWith("新增")
+)`;
+
+/** 弹窗里的表单项已渲染（`destroy-on-close` 下关闭即消失，比判 display 稳） */
+const DIALOG_FORM_READY = `Boolean(document.querySelector(".el-dialog .el-form-item input"))`;
+
+/** `ElMessageBox` 确认框已弹出 */
+const MSGBOX_OPEN = `Boolean(document.querySelector(".el-message-box"))`;
+
+/**
+ * 某一行内是否存在指定文案的按钮。
+ *
+ * ⚠️ **必须用它等 UI 跟上**：`fetchList()` 是异步的，**数据库已经翻转
+ * ≠ 列表已经重渲染** —— 不等就会点到「文案还没换」的旧按钮
+ * （症状是 `clickRowButton` 返回 `no-btn`，看起来像按钮没渲染）。
+ */
+const rowButton = (rowText, btnText) => `(() => {
+  const rows = [...document.querySelectorAll(".el-table__body tbody tr")];
+  const row = rows.find(r => r.textContent.includes(${JSON.stringify(rowText)}));
+  if (!row) return false;
+  return [...row.querySelectorAll("button")].some(b => b.textContent.trim() === ${JSON.stringify(btnText)});
 })()`;
 
 /**
@@ -181,15 +237,11 @@ try {
   // ────────────────────────── 超管：VIP 新增 ──────────────────────────
 
   await browser.visit(superAdmin, "/trade/plans");
-  const toolbar = await browser.evaluate(`(() => {
-    const btn = [...document.querySelectorAll("button")]
-      .find(b => b.textContent.trim().startsWith("新增"));
-    return btn ? btn.textContent.trim() : null;
-  })()`);
+  // ⚠️ 先等页面**真的挂载**（冷启动时 vite 要现编译整个 app，可能远超
+  //    visit() 的 6.5s settle），再断言按钮 —— 否则会得到「一个按钮都没有」的假红。
   check(
-    "⭐ 超管能看到「新增」按钮",
-    typeof toolbar === "string" && toolbar.includes("新增"),
-    String(toolbar)
+    "⭐ 超管能看到「新增」按钮（等页面挂载后才断言）",
+    (await waitForDom(CREATE_BUTTON_READY)) === true
   );
   check(
     "⚠️ 页面上**没有**任何「编辑」入口（本期不做编辑）",
@@ -205,26 +257,23 @@ try {
       .find(b => b.textContent.trim().startsWith("新增"));
     btn.click(); return "ok";
   })()`);
-  await browser.sleep(800);
-
   check(
-    "弹窗已打开",
-    (await browser.evaluate(
-      `Boolean(document.querySelector(".el-dialog"))`
-    )) === true
+    "新增弹窗已打开（表单已渲染）",
+    (await waitForDom(DIALOG_FORM_READY)) === true
   );
+
   await fillField("名称", VIP_NAME);
   await fillField("会员天数", 7);
   await fillField("价格", 9.9);
   await fillField("展示排序", 9999);
-  await browser.sleep(300);
   check(
     "点到「确定」",
     (await browser.evaluate(clickDialogButton("确定"))) === "ok"
   );
-  await browser.sleep(1800);
 
-  const createdVip = await vipPlanRow(VIP_NAME);
+  // ⚠️ 等**数据库里的行**出现，而不是 sleep(1800)：它同时覆盖
+  //    「请求快慢」与「服务端真的写成功了吗」，慢机器上也不会 flaky。
+  const createdVip = await waitForRow(() => vipPlanRow(VIP_NAME));
   check(
     "⭐ 新增的 VIP 套餐真的落库了",
     Boolean(createdVip),
@@ -248,14 +297,19 @@ try {
   if (createdVip) vipPlanIds.push(createdVip.id);
 
   check(
-    "写请求真的打到了 `POST /api/admin/trade/vip-plans`",
-    pickResponses(browser, "/api/admin/trade/vip-plans").some(
-      r => r.status === 200
-    )
+    "⭐ 创建走的是 `POST /api/admin/trade/vip-plans`（方法 + 路径都钉住）",
+    browser.requestLog.some(
+      r => r.method === "POST" && r.url.endsWith("/api/admin/trade/vip-plans")
+    ),
+    browser.requestLog
+      .filter(r => r.url.includes("vip-plans"))
+      .slice(-3)
+      .map(r => `${r.method} ${r.url}`)
+      .join(" | ")
   );
   check(
     "列表里能看到新行（页面已刷新）",
-    (await browser.evaluate(hasRow(VIP_NAME))) === true
+    (await waitForDom(hasRow(VIP_NAME))) === true
   );
 
   // ────────────────────────── 超管：VIP 停用 / 再启用 ──────────────────────────
@@ -264,43 +318,62 @@ try {
     "点到行内「停用」",
     (await browser.evaluate(clickRowButton(VIP_NAME, "停用"))) === "ok"
   );
-  await browser.sleep(700);
-  check(
-    "启停有二次确认（确认框已弹出并点到确认）",
-    (await browser.evaluate(confirmBox("停用"))) === "ok"
-  );
-  await browser.sleep(1800);
+  check("启停前弹出了二次确认", (await waitForDom(MSGBOX_OPEN)) === true);
+  check("已点到确认", (await browser.evaluate(confirmBox("停用"))) === "ok");
 
-  const disabledVip = await vipPlanRow(VIP_NAME);
+  const disabledVip = await waitForRow(async () => {
+    const r = await vipPlanRow(VIP_NAME);
+    return r?.status === "DISABLED" ? r : null;
+  });
   check(
     "⭐⭐ VIP 停用**真的落库**",
     disabledVip?.status === "DISABLED",
     String(disabledVip?.status)
   );
   check(
-    "启停打的是 `/status` 子路径",
-    browser.requests.some(u =>
-      /\/api\/admin\/trade\/vip-plans\/\d+\/status$/.test(u)
+    "启停打的是 `PUT /vip-plans/:id/status`（方法 + 路径都钉住）",
+    browser.requestLog.some(
+      r =>
+        r.method === "PUT" &&
+        /\/api\/admin\/trade\/vip-plans\/\d+\/status$/.test(r.url)
     ),
-    browser.requests
-      .filter(u => u.includes("vip-plans"))
+    browser.requestLog
+      .filter(r => r.url.includes("vip-plans"))
       .slice(-3)
+      .map(r => `${r.method} ${r.url}`)
       .join(" | ")
   );
   check(
-    "⚠️ 整轮没有出现过不带 `/status` 的 `PUT /vip-plans/:id`（那条是编辑，本期不做；写了也会被 whitelist 静默剥掉 status）",
-    !browser.requests.some(u => /\/api\/admin\/trade\/vip-plans\/\d+$/.test(u)),
-    browser.requests.filter(u => /vip-plans\/\d+$/.test(u)).join(" | ")
+    "⚠️ 整轮没有出现过 `PUT /vip-plans/:id`（编辑语义，本期不做；写了也会被 whitelist 静默剥掉 status）",
+    !browser.requestLog.some(
+      r =>
+        r.method === "PUT" && /\/api\/admin\/trade\/vip-plans\/\d+$/.test(r.url)
+    ),
+    browser.requestLog
+      .filter(r => /vip-plans\/\d+$/.test(r.url))
+      .map(r => `${r.method} ${r.url}`)
+      .join(" | ")
   );
 
+  // ⚠️ 数据库已翻转 ≠ 列表已重渲染（`fetchList()` 是异步的）——
+  //    不等 UI 跟上，下一步会点到「文案还没换」的旧按钮。
+  check(
+    "列表已重渲染（该行按钮变成「启用」）",
+    (await waitForDom(rowButton(VIP_NAME, "启用"))) === true
+  );
   check(
     "点到行内「启用」",
     (await browser.evaluate(clickRowButton(VIP_NAME, "启用"))) === "ok"
   );
-  await browser.sleep(700);
-  await browser.evaluate(confirmBox("启用"));
-  await browser.sleep(1800);
-  const reEnabledVip = await vipPlanRow(VIP_NAME);
+  check("启用确认框已弹出", (await waitForDom(MSGBOX_OPEN)) === true);
+  check(
+    "已点到确认（启用）",
+    (await browser.evaluate(confirmBox("启用"))) === "ok"
+  );
+  const reEnabledVip = await waitForRow(async () => {
+    const r = await vipPlanRow(VIP_NAME);
+    return r?.status === "ENABLED" ? r : null;
+  });
   check(
     "⭐ 再启用也能落库（停用过的套餐必须能重新启用 —— `b06` §七）",
     reEnabledVip?.status === "ENABLED",
@@ -310,21 +383,26 @@ try {
   // ────────────────────────── 超管：金币新增 + 启停 ──────────────────────────
 
   await browser.visit(superAdmin, "/trade/plans?kind=coin");
+  check(
+    "金币 tab 已挂载（「新增」按钮出现）",
+    (await waitForDom(CREATE_BUTTON_READY)) === true
+  );
   await browser.evaluate(`(() => {
     const btn = [...document.querySelectorAll("button")]
       .find(b => b.textContent.trim().startsWith("新增"));
     btn.click(); return "ok";
   })()`);
-  await browser.sleep(800);
+  check(
+    "金币弹窗已打开（表单已渲染）",
+    (await waitForDom(DIALOG_FORM_READY)) === true
+  );
   await fillField("名称", COIN_NAME);
   await fillField("到账金币", 100);
   await fillField("赠送金币", 20);
   await fillField("价格", 6);
-  await browser.sleep(300);
   await browser.evaluate(clickDialogButton("确定"));
-  await browser.sleep(1800);
 
-  const createdCoin = await coinPlanRow(COIN_NAME);
+  const createdCoin = await waitForRow(() => coinPlanRow(COIN_NAME));
   check(
     "金币档位新增落库（金币数**不除 100**）",
     createdCoin?.coin_amount === 100 && createdCoin?.bonus_coin === 20,
@@ -337,15 +415,22 @@ try {
   );
   if (createdCoin) coinPlanIds.push(createdCoin.id);
 
+  // ⚠️ 同理：库里有了这一行 ≠ 列表渲染出来（`onCreated` 里的 `fetchList()` 是异步的）
+  check(
+    "金币新行已渲染出来（行内是「停用」按钮）",
+    (await waitForDom(rowButton(COIN_NAME, "停用"))) === true
+  );
   check(
     "点到行内「停用」",
     (await browser.evaluate(clickRowButton(COIN_NAME, "停用"))) === "ok"
   );
-  await browser.sleep(700);
-  await browser.evaluate(confirmBox("停用"));
-  await browser.sleep(1800);
+  check("确认框已弹出", (await waitForDom(MSGBOX_OPEN)) === true);
+  check("已点到确认", (await browser.evaluate(confirmBox("停用"))) === "ok");
 
-  const disabledCoin = await coinPlanRow(COIN_NAME);
+  const disabledCoin = await waitForRow(async () => {
+    const r = await coinPlanRow(COIN_NAME);
+    return r?.status === "DISABLED" ? r : null;
+  });
   check(
     "⭐⭐ 金币档位停用落库（**没有** `/coin-plans/:id/status` 路由，走 `PUT /coin-plans/:id`）",
     disabledCoin?.status === "DISABLED",
@@ -353,20 +438,29 @@ try {
   );
   check(
     "⚠️ 没有打到不存在的 `/coin-plans/:id/status`",
-    !browser.requests.some(u => /\/coin-plans\/\d+\/status$/.test(u))
+    !browser.requestLog.some(r => /\/coin-plans\/\d+\/status$/.test(r.url))
   );
   check(
-    "金币启停确实打到了 `PUT /coin-plans/:id`",
-    browser.requests.some(u => /\/api\/admin\/trade\/coin-plans\/\d+$/.test(u)),
-    browser.requests
-      .filter(u => u.includes("coin-plans"))
+    "金币启停确实打到了 `PUT /coin-plans/:id`（方法 + 路径都钉住）",
+    browser.requestLog.some(
+      r =>
+        r.method === "PUT" &&
+        /\/api\/admin\/trade\/coin-plans\/\d+$/.test(r.url)
+    ),
+    browser.requestLog
+      .filter(r => r.url.includes("coin-plans"))
       .slice(-3)
+      .map(r => `${r.method} ${r.url}`)
       .join(" | ")
   );
 
   // ────────────────────────── ADMIN：只读 ──────────────────────────
 
   await browser.visit(admin, "/trade/plans");
+  check(
+    "ADMIN 页面已挂载（列表渲染出来）",
+    (await waitForDom(`Boolean(document.querySelector(".el-table"))`)) === true
+  );
   const adminUi = await browser.evaluate(`(() => {
     const buttons = [...document.querySelectorAll("button")].map(b => b.textContent.trim());
     // ⚠️ 与超管那侧同口径：编辑入口不只看 button，还要扫下拉项 / 链接
