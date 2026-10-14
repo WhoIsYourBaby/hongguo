@@ -105,6 +105,19 @@ const confirmBox = text => `(() => {
 })()`;
 
 /**
+ * 填一个表单项，并**断言它真的被填上了**。
+ *
+ * ⚠️ 原计划这里是 `await browser.evaluate(fill(...))` 而**丢弃返回值** ——
+ * `fill` 认不出表单项时返回 `"no-item"`，脚本会继续跑，然后在
+ * 「落库为空」那一条上失败，报错点离真正原因（label 文案改了 / 选择器不匹配）
+ * 很远。填错字段还可能在提交时被表单校验拦住，表现为「点了确定没反应」。
+ */
+async function fillField(label, value) {
+  const r = await browser.evaluate(fill(label, value));
+  check(`表单项「${label}」已填上`, r === "ok", String(r));
+}
+
+/**
  * 读回库里的行 —— **断结果**的落点。
  *
  * ⚠️ 两张表的列不一样（`vip_plan` 没有 `coin_amount`），所以拆成两个函数；
@@ -143,9 +156,10 @@ try {
       "INSERT INTO admin_user (username, password_hash, nickname, role, status) VALUES (?, ?, ?, ?, 'ACTIVE') ON DUPLICATE KEY UPDATE password_hash = VALUES(password_hash), role = VALUES(role), status = 'ACTIVE'",
       [name, hash, `E2E trade fixture`, role]
     );
-    const [row] = await db.query("SELECT id FROM admin_user WHERE username = ?", [
-      name
-    ]);
+    const [row] = await db.query(
+      "SELECT id FROM admin_user WHERE username = ?",
+      [name]
+    );
     slot.v = Number(row.id);
   }
   check("夹具：超管与 ADMIN 账号已就绪", superId.v > 0 && adminId.v > 0);
@@ -172,12 +186,18 @@ try {
       .find(b => b.textContent.trim().startsWith("新增"));
     return btn ? btn.textContent.trim() : null;
   })()`);
-  check("⭐ 超管能看到「新增」按钮", typeof toolbar === "string" && toolbar.includes("新增"), String(toolbar));
   check(
-    "⚠️ 页面上**没有**「编辑」按钮（本期不做编辑）",
-    (await browser.evaluate(
-      `[...document.querySelectorAll("button")].every(b => b.textContent.trim() !== "编辑")`
-    )) === true
+    "⭐ 超管能看到「新增」按钮",
+    typeof toolbar === "string" && toolbar.includes("新增"),
+    String(toolbar)
+  );
+  check(
+    "⚠️ 页面上**没有**任何「编辑」入口（本期不做编辑）",
+    (await browser.evaluate(`
+      [...document.querySelectorAll('button, a, [role=menuitem], .el-dropdown-menu__item')]
+        .every(n => !n.textContent.includes("编辑"))
+    `)) === true,
+    "⚠️ 只扫 button 会漏掉 el-dropdown-item / <a> / 图标按钮形态的编辑入口 —— 那正是本仓静默入口事故的形态"
   );
 
   await browser.evaluate(`(() => {
@@ -189,24 +209,37 @@ try {
 
   check(
     "弹窗已打开",
-    (await browser.evaluate(`Boolean(document.querySelector(".el-dialog"))`)) === true
+    (await browser.evaluate(
+      `Boolean(document.querySelector(".el-dialog"))`
+    )) === true
   );
-  await browser.evaluate(fill("名称", VIP_NAME));
-  await browser.evaluate(fill("会员天数", 7));
-  await browser.evaluate(fill("价格", 9.9));
-  await browser.evaluate(fill("展示排序", 9999));
+  await fillField("名称", VIP_NAME);
+  await fillField("会员天数", 7);
+  await fillField("价格", 9.9);
+  await fillField("展示排序", 9999);
   await browser.sleep(300);
-  check("点到「确定」", (await browser.evaluate(clickDialogButton("确定"))) === "ok");
+  check(
+    "点到「确定」",
+    (await browser.evaluate(clickDialogButton("确定"))) === "ok"
+  );
   await browser.sleep(1800);
 
   const createdVip = await vipPlanRow(VIP_NAME);
-  check("⭐ 新增的 VIP 套餐真的落库了", Boolean(createdVip), JSON.stringify(createdVip));
+  check(
+    "⭐ 新增的 VIP 套餐真的落库了",
+    Boolean(createdVip),
+    JSON.stringify(createdVip)
+  );
   check(
     "⭐ 9.9 元存成 **990 分**（元→分换算正确）",
     createdVip?.price_cents === 990,
     String(createdVip?.price_cents)
   );
-  check("天数按输入的 7 落库", createdVip?.days === 7, String(createdVip?.days));
+  check(
+    "天数按输入的 7 落库",
+    createdVip?.days === 7,
+    String(createdVip?.days)
+  );
   check(
     "初始状态默认 ENABLED",
     createdVip?.status === "ENABLED",
@@ -216,13 +249,21 @@ try {
 
   check(
     "写请求真的打到了 `POST /api/admin/trade/vip-plans`",
-    pickResponses(browser, "/api/admin/trade/vip-plans").some(r => r.status === 200)
+    pickResponses(browser, "/api/admin/trade/vip-plans").some(
+      r => r.status === 200
+    )
   );
-  check("列表里能看到新行（页面已刷新）", (await browser.evaluate(hasRow(VIP_NAME))) === true);
+  check(
+    "列表里能看到新行（页面已刷新）",
+    (await browser.evaluate(hasRow(VIP_NAME))) === true
+  );
 
   // ────────────────────────── 超管：VIP 停用 / 再启用 ──────────────────────────
 
-  check("点到行内「停用」", (await browser.evaluate(clickRowButton(VIP_NAME, "停用"))) === "ok");
+  check(
+    "点到行内「停用」",
+    (await browser.evaluate(clickRowButton(VIP_NAME, "停用"))) === "ok"
+  );
   await browser.sleep(700);
   check(
     "启停有二次确认（确认框已弹出并点到确认）",
@@ -238,8 +279,13 @@ try {
   );
   check(
     "启停打的是 `/status` 子路径",
-    browser.requests.some(u => /\/api\/admin\/trade\/vip-plans\/\d+\/status$/.test(u)),
-    browser.requests.filter(u => u.includes("vip-plans")).slice(-3).join(" | ")
+    browser.requests.some(u =>
+      /\/api\/admin\/trade\/vip-plans\/\d+\/status$/.test(u)
+    ),
+    browser.requests
+      .filter(u => u.includes("vip-plans"))
+      .slice(-3)
+      .join(" | ")
   );
   check(
     "⚠️ 整轮没有出现过不带 `/status` 的 `PUT /vip-plans/:id`（那条是编辑，本期不做；写了也会被 whitelist 静默剥掉 status）",
@@ -247,7 +293,10 @@ try {
     browser.requests.filter(u => /vip-plans\/\d+$/.test(u)).join(" | ")
   );
 
-  check("点到行内「启用」", (await browser.evaluate(clickRowButton(VIP_NAME, "启用"))) === "ok");
+  check(
+    "点到行内「启用」",
+    (await browser.evaluate(clickRowButton(VIP_NAME, "启用"))) === "ok"
+  );
   await browser.sleep(700);
   await browser.evaluate(confirmBox("启用"));
   await browser.sleep(1800);
@@ -267,10 +316,10 @@ try {
     btn.click(); return "ok";
   })()`);
   await browser.sleep(800);
-  await browser.evaluate(fill("名称", COIN_NAME));
-  await browser.evaluate(fill("到账金币", 100));
-  await browser.evaluate(fill("赠送金币", 20));
-  await browser.evaluate(fill("价格", 6));
+  await fillField("名称", COIN_NAME);
+  await fillField("到账金币", 100);
+  await fillField("赠送金币", 20);
+  await fillField("价格", 6);
   await browser.sleep(300);
   await browser.evaluate(clickDialogButton("确定"));
   await browser.sleep(1800);
@@ -288,7 +337,10 @@ try {
   );
   if (createdCoin) coinPlanIds.push(createdCoin.id);
 
-  check("点到行内「停用」", (await browser.evaluate(clickRowButton(COIN_NAME, "停用"))) === "ok");
+  check(
+    "点到行内「停用」",
+    (await browser.evaluate(clickRowButton(COIN_NAME, "停用"))) === "ok"
+  );
   await browser.sleep(700);
   await browser.evaluate(confirmBox("停用"));
   await browser.sleep(1800);
@@ -306,7 +358,10 @@ try {
   check(
     "金币启停确实打到了 `PUT /coin-plans/:id`",
     browser.requests.some(u => /\/api\/admin\/trade\/coin-plans\/\d+$/.test(u)),
-    browser.requests.filter(u => u.includes("coin-plans")).slice(-3).join(" | ")
+    browser.requests
+      .filter(u => u.includes("coin-plans"))
+      .slice(-3)
+      .join(" | ")
   );
 
   // ────────────────────────── ADMIN：只读 ──────────────────────────
@@ -314,15 +369,27 @@ try {
   await browser.visit(admin, "/trade/plans");
   const adminUi = await browser.evaluate(`(() => {
     const buttons = [...document.querySelectorAll("button")].map(b => b.textContent.trim());
+    // ⚠️ 与超管那侧同口径：编辑入口不只看 button，还要扫下拉项 / 链接
+    const clickables = [...document.querySelectorAll(
+      "button, a, [role=menuitem], .el-dropdown-menu__item"
+    )].map(n => n.textContent);
     return {
       hasTable: Boolean(document.querySelector(".el-table")),
       hasCreate: buttons.some(t => t.startsWith("新增")),
-      hasEdit: buttons.includes("编辑"),
+      hasEdit: clickables.some(t => t.includes("编辑")),
       hasToggle: buttons.some(t => t === "停用" || t === "启用")
     };
   })()`);
-  check("ADMIN 能看到列表（读口径 ADMIN+ 没被收掉）", adminUi?.hasTable === true, JSON.stringify(adminUi));
-  check("⚠️ ADMIN **看不到**「新增」按钮", adminUi?.hasCreate === false, JSON.stringify(adminUi));
+  check(
+    "ADMIN 能看到列表（读口径 ADMIN+ 没被收掉）",
+    adminUi?.hasTable === true,
+    JSON.stringify(adminUi)
+  );
+  check(
+    "⚠️ ADMIN **看不到**「新增」按钮",
+    adminUi?.hasCreate === false,
+    JSON.stringify(adminUi)
+  );
   check(
     "⚠️ ADMIN 看不到操作列的「停用 / 启用」（也没有「编辑」）",
     adminUi?.hasEdit === false && adminUi?.hasToggle === false,
@@ -332,7 +399,11 @@ try {
   const errs = [...new Set(browser.consoleErrors)];
   check("页面无控制台错误", errs.length === 0, errs.slice(0, 3).join(" | "));
 } catch (e) {
-  check("执行未抛异常", false, `${e.message}\n${(e.stack ?? "").split("\n")[1] ?? ""}`);
+  check(
+    "执行未抛异常",
+    false,
+    `${e.message}\n${(e.stack ?? "").split("\n")[1] ?? ""}`
+  );
 } finally {
   browser?.close();
   if (db) {
