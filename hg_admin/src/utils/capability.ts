@@ -140,9 +140,18 @@ export const CAP = {
   tradePlans: { roles: ["SUPER_ADMIN", "ADMIN"] },
 
   /**
-   * 套餐与档位的**写**（新增 / 编辑 / 启停，5 条）。
-   * 服务端仅 `SUPER_ADMIN`，权限串 `plan:write`。本批没有管理页，
-   * 但能力项先登记好，将来做编辑页直接可用。
+   * 套餐与档位的**写**：**新增 + 启停**（服务端共 5 条写接口，本期用其中 4 条）。
+   * 服务端仅 `SUPER_ADMIN`，权限串 `plan:write`。
+   *
+   * 消费方：`views/trade/plans/index.vue`（2026-10-14 起，工具栏「新增」
+   * 与操作列「停用 / 启用」由它门控）。
+   *
+   * ⚠️ **编辑（改价 / 改天数）不在本期范围**：页面没有编辑入口，
+   *    `api/trade.ts` 也不导出 update 函数。别用「服务端有接口」当理由
+   *    把入口放出来 —— 范围是需求方定的，接口存在 ≠ 本期要做。
+   *
+   * ⚠️ 与 `tradePlans`（读）是**两个口径**：读给 `ADMIN+`，写仅超管。
+   *    不要用本项去渲染「整页可见性」，那会让 ADMIN 连对账都做不了。
    */
   tradePlanWrite: { perms: ["plan:write"] },
 
