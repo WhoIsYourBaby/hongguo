@@ -3,25 +3,39 @@ import type { ApiResult, PageQuery, PageResult } from "./types";
 import type { EnabledStatus, OrderStatus, PayChannel } from "./enums";
 
 /**
- * 交易管理（`b06-trade`）—— 订单查询 / 订单详情 / 收入概览 / 套餐只读。
+ * 交易管理（`b06-trade`）—— 订单查询 / 订单详情 / 收入概览 / 套餐与档位的**新增与启停**。
  *
  * 路径**带 `/api` 前缀** = 已迁到 hg_server（代理只转发 `/api`）。
  *
- * | 本文件 | 服务端 |
- * |---|---|
- * | `listVipOrders` | `GET /api/admin/trade/vip-orders` |
- * | `listCoinOrders` | `GET /api/admin/trade/coin-orders` |
- * | `getOrderDetail` | `GET /api/admin/trade/orders/:orderNo` |
- * | `getTradeStats` | `GET /api/admin/trade/stats` |
- * | `listVipPlans` | `GET /api/admin/trade/vip-plans` |
- * | `listCoinPlans` | `GET /api/admin/trade/coin-plans` |
+ * | 本文件 | 服务端 | 角色 |
+ * |---|---|---|
+ * | `listVipOrders` | `GET /api/admin/trade/vip-orders` | ADMIN+ |
+ * | `listCoinOrders` | `GET /api/admin/trade/coin-orders` | ADMIN+ |
+ * | `getOrderDetail` | `GET /api/admin/trade/orders/:orderNo` | ADMIN+ |
+ * | `getTradeStats` | `GET /api/admin/trade/stats` | **仅超管** |
+ * | `listVipPlans` / `listCoinPlans` | `GET /vip-plans`、`GET /coin-plans` | ADMIN+ |
+ * | `createVipPlan` | `POST /vip-plans` | **仅超管** |
+ * | `updateVipPlanStatus` | `PUT /vip-plans/:id/status` | **仅超管** |
+ * | `createCoinPlan` | `POST /coin-plans` | **仅超管** |
+ * | `updateCoinPlanStatus` | `PUT /coin-plans/:id`（只传 `status`） | **仅超管** |
  *
- * ## ⚠️ 全部是**读**接口，本文件里没有 POST / PUT / DELETE
+ * ## ⚠️ 本期**没有编辑**（改价 / 改天数）—— 这是范围，不是遗漏
+ *
+ * 服务端有 `PUT /vip-plans/:id`（编辑套餐）与 `PUT /coin-plans/:id`
+ * （编辑+启停金币档位），仅超管。**需求方 2026-10-14 明确把编辑排除在本期之外**，
+ * 所以本文件**不导出** `updateVipPlan` / `updateCoinPlan` ——
+ * `tests/unit/trade-plans.test.ts` 有断言守着「导出里没有它们」。
+ *
+ * 金币档位的启停被刻意收窄成 `updateCoinPlanStatus(id, status)`（而不是
+ * 一个能改价格和金币数的通用 update），**就是为了让「顺手把编辑放出来」
+ * 在签名层面先被拦一次**。下一期做编辑时，服务端零改动。
+ *
+ * ## ⚠️ 订单恒为**只读**，套餐**没有删除**
  *
  * 订单是**只读凭证**（`b06` §一）：不退款、不取消、不补单、不改状态。
- * 套餐虽然服务端有 5 条写接口（仅超管），但本批**不做管理页** ——
- * 页面上不出现任何「新增 / 编辑 / 启停」入口，只做只读展示。
- * 加写接口之前先过一遍产品口径，别因为「服务端有」就补上。
+ * 套餐**只能停用、不能删除**（§5.1，`vip_order.planId` 是外键）——
+ * 契约里没有 `DELETE` 路由（`DELETE /vip-plans/:id` → 404 + `10002`，
+ * `21302` 因此定义但不可达）。**不要加删除函数。**
  *
  * ## ⚠️ 金额字段全是**整数分**
  *
@@ -240,14 +254,92 @@ export const getTradeStats = (query: TradeStatsQuery = {}) =>
     params: query
   });
 
-/** VIP 套餐列表（**只读**） */
+/** VIP 套餐列表 */
 export const listVipPlans = (query: ListPlansQuery) =>
   http.request<PageResult<VipPlanVo>>("get", "/api/admin/trade/vip-plans", {
     params: query
   });
 
-/** 金币档位列表（**只读**） */
+/** 金币档位列表 */
 export const listCoinPlans = (query: ListPlansQuery) =>
   http.request<PageResult<CoinPlanVo>>("get", "/api/admin/trade/coin-plans", {
     params: query
   });
+
+// ────────────────────────── 写：新增 / 启停（仅超管）──────────────────────────
+
+/**
+ * 新增 VIP 套餐（`POST /vip-plans`）。**仅超管**（权限串 `plan:write`）。
+ *
+ * 金额单位是**分**；`days <= 0` → `21305`、`priceCents < 0` → `21304`
+ * （由服务端 Service 判，不是 `10001`）。
+ */
+export interface CreateVipPlanPayload {
+  /** 1–64 字符，服务端会 trim；超长 → HTTP 400 + `10001` */
+  name: string;
+  days: number;
+  priceCents: number;
+  /** 展示位：升序，小的在前。缺省 0 */
+  sort?: number;
+  /** 初始状态，缺省 `ENABLED`。允许先建停用项、确认后再启用 */
+  status?: EnabledStatus;
+}
+
+export const createVipPlan = (data: CreateVipPlanPayload) =>
+  http.request<ApiResult<VipPlanVo>>("post", "/api/admin/trade/vip-plans", {
+    data
+  });
+
+/**
+ * VIP 套餐**启用 / 停用**。
+ *
+ * ⚠️⚠️ **必须走这条 `/status` 路由**。写成
+ * `PUT /vip-plans/:id` 带 `{status}` 是**静默无效**的：
+ * `UpdateVipPlanDto` 没有 `status` 字段，全局 `ValidationPipe` 的
+ * `whitelist: true` 会把它剥掉 → Service 用一个全 undefined 的 data
+ * 执行 `update` → Prisma 照常成功 → 回 `{code:0}`，**那一行没变**。
+ * 症状是「页面弹已停用、刷新还是启用、零报错」。
+ */
+export const updateVipPlanStatus = (id: number, status: EnabledStatus) =>
+  http.request<ApiResult<VipPlanVo>>(
+    "put",
+    `/api/admin/trade/vip-plans/${id}/status`,
+    { data: { status } }
+  );
+
+/**
+ * 新增金币档位（`POST /coin-plans`）。**仅超管**。
+ *
+ * ⚠️ `coinAmount` 是**金币个数**（不是分）；`<= 0` 会撞服务端 DTO 的
+ * `@Min(1)` → **HTTP 400 + `10001`**（不是 2130x），调用方必须 `.catch`。
+ * `bonusCoin` 是赠送，允许 0。
+ */
+export interface CreateCoinPlanPayload {
+  name: string;
+  coinAmount: number;
+  bonusCoin?: number;
+  priceCents: number;
+  sort?: number;
+  status?: EnabledStatus;
+}
+
+export const createCoinPlan = (data: CreateCoinPlanPayload) =>
+  http.request<ApiResult<CoinPlanVo>>("post", "/api/admin/trade/coin-plans", {
+    data
+  });
+
+/**
+ * 金币档位**启用 / 停用**。
+ *
+ * ⚠️ 服务端**没有** `/coin-plans/:id/status`（`b06` §二 只给了 `GET/POST/PUT`），
+ * 所以这条路是 `PUT /coin-plans/:id` 带 `{status}`。打到 `/status` 会 404 + `10002`。
+ *
+ * ⚠️ **签名刻意只有 `(id, status)`** —— 同一条接口在服务端也能改价格 / 金币数，
+ * 但**本期不做编辑**，所以这里不给那些字段留入口。改名/改价属于下一期。
+ */
+export const updateCoinPlanStatus = (id: number, status: EnabledStatus) =>
+  http.request<ApiResult<CoinPlanVo>>(
+    "put",
+    `/api/admin/trade/coin-plans/${id}`,
+    { data: { status } }
+  );
