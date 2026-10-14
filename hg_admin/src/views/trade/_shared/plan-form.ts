@@ -1,8 +1,5 @@
 import type { EnabledStatus } from "@/api/enums";
-import type {
-  CreateCoinPlanPayload,
-  CreateVipPlanPayload
-} from "@/api/trade";
+import type { CreateCoinPlanPayload, CreateVipPlanPayload } from "@/api/trade";
 
 /**
  * **新增**套餐 / 档位表单的纯逻辑。

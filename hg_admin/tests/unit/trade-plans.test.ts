@@ -60,19 +60,15 @@ describe("套餐写接口的 method / path / body", () => {
       sort: 0,
       status: "ENABLED"
     });
-    expect(request).toHaveBeenCalledWith(
-      "post",
-      "/api/admin/trade/vip-plans",
-      {
-        data: {
-          name: "月卡",
-          days: 30,
-          priceCents: 990,
-          sort: 0,
-          status: "ENABLED"
-        }
+    expect(request).toHaveBeenCalledWith("post", "/api/admin/trade/vip-plans", {
+      data: {
+        name: "月卡",
+        days: 30,
+        priceCents: 990,
+        sort: 0,
+        status: "ENABLED"
       }
-    );
+    });
   });
 
   it("新增金币档位：POST `/coin-plans`", async () => {
@@ -172,7 +168,13 @@ describe("nextStatus", () => {
 describe("创建 payload 构造", () => {
   it("VIP：名称 trim、价格换算成分、带初始状态", () => {
     const p = buildVipCreatePayload(
-      formOf({ name: "  月卡  ", days: 30, priceYuan: 9.9, sort: 2, status: "DISABLED" })
+      formOf({
+        name: "  月卡  ",
+        days: 30,
+        priceYuan: 9.9,
+        sort: 2,
+        status: "DISABLED"
+      })
     );
     expect(p).toEqual({
       name: "月卡",
@@ -185,7 +187,13 @@ describe("创建 payload 构造", () => {
 
   it("金币：金币数**不除 100**，价格才除", () => {
     const p = buildCoinCreatePayload(
-      formOf({ name: "100 金币", coinAmount: 100, bonusCoin: 20, priceYuan: 6, status: "ENABLED" })
+      formOf({
+        name: "100 金币",
+        coinAmount: 100,
+        bonusCoin: 20,
+        priceYuan: 6,
+        status: "ENABLED"
+      })
     );
     expect(p).toEqual({
       name: "100 金币",
@@ -198,7 +206,9 @@ describe("创建 payload 构造", () => {
   });
 
   it("⚠️ 空价格 → `priceCents` 是 NaN（被服务端 `@IsInt` 拒成 10001），不是 0", () => {
-    const p = buildVipCreatePayload(formOf({ name: "月卡", priceYuan: Number.NaN }));
+    const p = buildVipCreatePayload(
+      formOf({ name: "月卡", priceYuan: Number.NaN })
+    );
     expect(Number.isNaN(p.priceCents)).toBe(true);
   });
 });
