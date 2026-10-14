@@ -98,10 +98,18 @@ flutter build ios --release            # iOS（需 Xcode；真机安装还要签
 **后端地址走编译期注入**：`--dart-define=API_BASE_URL=...`；未注入时按平台回退
 （Android 模拟器 `10.0.2.2:3200`、iOS 模拟器 `localhost:3200`，见 `lib/core/constants/app_config.dart`）。
 前缀 `/api` 原样保留（**没有 rewrite**）。**C 端 8 个模块已全部在服务端注册、App 侧全部接上**：
-c01-auth（注册/登录/续签/登出）、`POST /api/user/upload/sts`、
+c01-auth（注册/登录/续签/登出）、
 c02-account（资料/设备/反馈）、c03-content（分类/标签/剧列表/详情/榜单）、
 c04-feed（推荐流）、c05-play（凭证/播放列表/密钥/观看历史）、
 c06-interaction（收藏/点赞/评论/举报）、c07-trade（金币/会员/订单）、c08-search（搜索/热搜/历史）。
+
+> ⚠️ **`POST /api/user/upload/sts` 是唯一的例外：它没有接线**（2026-10-14 核实）。
+> 本文曾把它列进上面这行「App 侧全部接上」，是**错的** —— 来源是
+> `hg_admin/docs/server-integration.md` 一条 2026-10-05 的旧记录，别再照抄。
+> 现状：反馈页的配图入口是**刻意留的空壳**（`feedback_logic.dart` 的 `addImage()`
+> 只弹一句「上传链路尚未接入」，`uploadedImages` 恒为空，界面不假装成功），
+> **用户头像上传同样未做**。三步前端校验（数量 ≤3 / 单张 ≤5MB / jpg·png·webp）
+> 已在 `validatePickedImage` 备好待接。详见 `docs/03-workspace-status-and-gaps.md` §五·2。
 （2026-10-06 更正：本文原写「c02/c06/c07/c08 尚未实现，调用会 404」—— 已过时，四个模块都已实现并注册。）
 
 **目标平台：只做 android / ios（D10，2026-10-05 定）**。`.metadata` 里虽然有 web 平台目录，
