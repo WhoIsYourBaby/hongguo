@@ -120,3 +120,98 @@ describe("本期范围：不导出编辑（改价 / 改天数）函数", () => {
     expect(updateCoinPlanStatus.length).toBe(2);
   });
 });
+
+// ────────────────────────── 创建表单纯逻辑 ──────────────────────────
+
+import {
+  EMPTY_PLAN_FORM,
+  buildCoinCreatePayload,
+  buildVipCreatePayload,
+  nextStatus,
+  planFieldOfErrorCode,
+  yuanToCents,
+  type PlanFormState
+} from "@/views/trade/_shared/plan-form";
+
+const formOf = (over: Partial<PlanFormState> = {}): PlanFormState => ({
+  ...EMPTY_PLAN_FORM,
+  ...over
+});
+
+describe("yuanToCents —— 元 → 分", () => {
+  it("⚠️ 19.99 元 = 1999 分（`Math.trunc(19.99*100)` 会得 1998，少一分）", () => {
+    expect(yuanToCents(19.99)).toBe(1999);
+  });
+
+  it("9.9 元 = 990 分", () => {
+    expect(yuanToCents(9.9)).toBe(990);
+  });
+
+  it("0.1 + 0.2 元 = 30 分（浮点尾巴被抹平）", () => {
+    expect(yuanToCents(0.1 + 0.2)).toBe(30);
+  });
+
+  it("⚠️ 空值返回 NaN，**绝不能是 0** —— 0 会静默变成免费套餐", () => {
+    expect(Number.isNaN(yuanToCents(null))).toBe(true);
+    expect(Number.isNaN(yuanToCents(undefined))).toBe(true);
+    expect(Number.isNaN(yuanToCents(Number.NaN))).toBe(true);
+  });
+
+  it("0 元是合法价格（免费），返回 0 而不是 NaN", () => {
+    expect(yuanToCents(0)).toBe(0);
+  });
+});
+
+describe("nextStatus", () => {
+  it("ENABLED → DISABLED → ENABLED", () => {
+    expect(nextStatus("ENABLED")).toBe("DISABLED");
+    expect(nextStatus("DISABLED")).toBe("ENABLED");
+  });
+});
+
+describe("创建 payload 构造", () => {
+  it("VIP：名称 trim、价格换算成分、带初始状态", () => {
+    const p = buildVipCreatePayload(
+      formOf({ name: "  月卡  ", days: 30, priceYuan: 9.9, sort: 2, status: "DISABLED" })
+    );
+    expect(p).toEqual({
+      name: "月卡",
+      days: 30,
+      priceCents: 990,
+      sort: 2,
+      status: "DISABLED"
+    });
+  });
+
+  it("金币：金币数**不除 100**，价格才除", () => {
+    const p = buildCoinCreatePayload(
+      formOf({ name: "100 金币", coinAmount: 100, bonusCoin: 20, priceYuan: 6, status: "ENABLED" })
+    );
+    expect(p).toEqual({
+      name: "100 金币",
+      coinAmount: 100,
+      bonusCoin: 20,
+      priceCents: 600,
+      sort: 0,
+      status: "ENABLED"
+    });
+  });
+
+  it("⚠️ 空价格 → `priceCents` 是 NaN（被服务端 `@IsInt` 拒成 10001），不是 0", () => {
+    const p = buildVipCreatePayload(formOf({ name: "月卡", priceYuan: Number.NaN }));
+    expect(Number.isNaN(p.priceCents)).toBe(true);
+  });
+});
+
+describe("planFieldOfErrorCode —— 服务端业务码 → 表单字段", () => {
+  it("21304 → 价格；21305 → 天数", () => {
+    expect(planFieldOfErrorCode(21304)).toBe("priceYuan");
+    expect(planFieldOfErrorCode(21305)).toBe("days");
+  });
+
+  it("其余码（含 10001）返回 null —— 10001 是通用校验，指哪个字段不固定", () => {
+    expect(planFieldOfErrorCode(10001)).toBeNull();
+    expect(planFieldOfErrorCode(21301)).toBeNull();
+    expect(planFieldOfErrorCode(undefined)).toBeNull();
+  });
+});
