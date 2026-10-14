@@ -355,10 +355,12 @@ try {
       .join(" | ")
   );
 
-  // ⚠️ 数据库已翻转 ≠ 列表已重渲染（`fetchList()` 是异步的）——
-  //    不等 UI 跟上，下一步会点到「文案还没换」的旧按钮。
+  // A7：把筛选切到「禁用」—— **停用过的套餐必须仍然看得见**，
+  // 否则运营没法确认「哪个套餐已经停用、不要再报了」（`b06` §5.1，
+  // 也是这个页面存在的理由）。这一步同时替我们等到了列表重渲染。
+  await browser.visit(superAdmin, "/trade/plans?kind=vip&status=DISABLED");
   check(
-    "列表已重渲染（该行按钮变成「启用」）",
+    "⭐ 筛选「禁用」后，停用过的套餐仍可见（管理端口径：不带 status 返回全部）",
     (await waitForDom(rowButton(VIP_NAME, "启用"))) === true
   );
   check(
