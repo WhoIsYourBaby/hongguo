@@ -70,6 +70,7 @@ audit.mjs            批 5：审核中心（角色门控、队列切 tab、审�
 preview.mjs          批 6：预览播放器（服务端链路 + 浏览器里真的能播）
 password.mjs         批 6：改密（登录后仅 toast 提示、直达改密页、表单校验、真实调用）
 users-reset.mjs      批 7：C 端用户管理「重置密码」（按钮/弹窗/提交 → 结果：新密码可登录、旧密码失效）
+trade-plans.mjs      批 8：交易管理「套餐与档位」新增 + 启停（超管能建/能停/能再启用 → 断到库里的行；页面上没有编辑入口；ADMIN 看不到写入口）
 fixtures/make-hls.sh 用 ffmpeg 生成**真实**的 MPEG-TS 素材
 run.sh               编排：起测试专用的 vite 与无头 Chrome，跑完收拾干净
 ```
