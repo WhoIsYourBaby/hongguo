@@ -79,6 +79,11 @@ run.sh               编排：起测试专用的 vite 与无头 Chrome，跑完�
 > 默认值可能已过期）。用户名固定 + upsert，跑完**置为 DISABLED 并打乱密码哈希**，
 > 按上面的规则不删账号、不删审计行。要用现成账号就设 `HG_ADMIN_USER` / `HG_ADMIN_PASS`。
 > 服务端那一半（真 MySQL 的密码往返与审计脱敏）在 `hg_server/test/admin-user.e2e-spec.ts`。
+>
+> ⚠️ `trade-plans.mjs` 同理：**自建超管与 ADMIN 两个夹具账号**（固定用户名
+> `e2e_trade_plans_super` / `e2e_trade_plans_admin`，upsert，跑完置 `DISABLED` 并打乱密码哈希
+> —— 它们留下了 `admin_operation_log` 行，审计表 append-only 故不删账号）。
+> 自建的套餐 / 档位行按 id 删净（无订单、无外键指进来；**这只是测试清理，平台没有删除套餐的接口**）。
 
 ## 前置条件
 
