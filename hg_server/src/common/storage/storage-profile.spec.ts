@@ -20,6 +20,10 @@ const MANAGED = [
   'AWS_S3_ENDPOINT',
   'AWS_ACCESS_KEY_ID',
   'AWS_SECRET_ACCESS_KEY',
+  'ALIYUN_OSS_REGION',
+  'ALIYUN_OSS_BUCKET',
+  'ALIYUN_OSS_ACCESS_KEY_ID',
+  'ALIYUN_OSS_ACCESS_KEY_SECRET',
 ] as const;
 
 const FULL_COS: Record<string, string> = {
@@ -35,6 +39,13 @@ const FULL_AWS: Record<string, string> = {
   AWS_S3_BUCKET: 'hongguo-media',
   AWS_ACCESS_KEY_ID: 'AKIAEXAMPLE1234',
   AWS_SECRET_ACCESS_KEY: 'aws-secret-value',
+};
+
+const FULL_ALIYUN: Record<string, string> = {
+  ALIYUN_OSS_REGION: 'ap-southeast-1',
+  ALIYUN_OSS_BUCKET: 'hongguo-media',
+  ALIYUN_OSS_ACCESS_KEY_ID: 'LTAI5tExample1234',
+  ALIYUN_OSS_ACCESS_KEY_SECRET: 'aliyun-secret-value',
 };
 
 function envOf(over: Record<string, string> = {}): NodeJS.ProcessEnv {
@@ -75,11 +86,74 @@ describe('storage-profile · driver 解析', () => {
     expect(p.credentialKeyEnv).toBe('AWS_SECRET_ACCESS_KEY');
   });
 
+  it('STORAGE_DRIVER=aliyun-oss → 只校验 ALIYUN_OSS_* 四项，端点由 region 派生', () => {
+    const p = resolveStorageProfile(
+      envOf({ STORAGE_DRIVER: 'aliyun-oss', ...FULL_ALIYUN }),
+    );
+    expect(p.driver).toBe('aliyun-oss');
+    expect(p.missing).toEqual([]);
+    expect(p.region).toBe('ap-southeast-1');
+    expect(p.bucket).toBe('hongguo-media');
+    // OSS 桶名没有 appid 后缀，也不需要 COS 的 APP_ID
+    expect(p.appId).toBeNull();
+    expect(p.credentialIdEnv).toBe('ALIYUN_OSS_ACCESS_KEY_ID');
+    expect(p.credentialKeyEnv).toBe('ALIYUN_OSS_ACCESS_KEY_SECRET');
+    // ⚠️ 端点**派生**：`https://s3.oss-{region}.aliyuncs.com`
+    expect(p.endpoint).toBe('https://s3.oss-ap-southeast-1.aliyuncs.com');
+  });
+
+  it('⚠️ aliyun-oss 未配置时只报 4 项（不连带刷 COS_* / AWS_*）', () => {
+    const p = resolveStorageProfile(envOf({ STORAGE_DRIVER: 'aliyun-oss' }));
+    expect(p.driver).toBe('aliyun-oss');
+    expect(p.missing).toEqual([
+      'ALIYUN_OSS_REGION 未配置',
+      'ALIYUN_OSS_BUCKET 未配置',
+      'ALIYUN_OSS_ACCESS_KEY_ID 未配置',
+      'ALIYUN_OSS_ACCESS_KEY_SECRET 未配置',
+    ]);
+    // region 缺失 → 派生端点也无从谈起
+    expect(p.endpoint).toBeNull();
+  });
+
+  it('aliyun-oss 两侧空白 / 缺 region 时的端点语义（trim 后判空）', () => {
+    const p = resolveStorageProfile(
+      envOf({ STORAGE_DRIVER: 'aliyun-oss', ...FULL_ALIYUN, ALIYUN_OSS_REGION: '   ' }),
+    );
+    expect(p.region).toBeNull();
+    expect(p.endpoint).toBeNull();
+    expect(p.missing).toContain('ALIYUN_OSS_REGION 未配置');
+
+    const trimmed = resolveStorageProfile(
+      envOf({
+        STORAGE_DRIVER: 'aliyun-oss',
+        ...FULL_ALIYUN,
+        ALIYUN_OSS_REGION: ' ap-southeast-1 ',
+      }),
+    );
+    expect(trimmed.region).toBe('ap-southeast-1');
+    expect(trimmed.endpoint).toBe('https://s3.oss-ap-southeast-1.aliyuncs.com');
+  });
+
+  it('⚠️ aliyun-oss 不读 COS_* / AWS_*（换了 driver 就不许看别的云的变量）', () => {
+    const p = resolveStorageProfile(
+      envOf({ STORAGE_DRIVER: 'aliyun-oss', ...FULL_COS, ...FULL_AWS }),
+    );
+    expect(p.missing).toEqual([
+      'ALIYUN_OSS_REGION 未配置',
+      'ALIYUN_OSS_BUCKET 未配置',
+      'ALIYUN_OSS_ACCESS_KEY_ID 未配置',
+      'ALIYUN_OSS_ACCESS_KEY_SECRET 未配置',
+    ]);
+    expect(p.region).toBeNull();
+    expect(p.bucket).toBeNull();
+  });
+
   it('⚠️ STORAGE_DRIVER 非法 → 回落默认 driver，且**只**报这一条（不连带刷 COS 的缺失）', () => {
-    const p = resolveStorageProfile(envOf({ STORAGE_DRIVER: 'aliyun-oss', ...FULL_COS }));
+    // ⚠️ 非法示例用 `aliyun-cos`（**不是** `aliyun-oss` —— 后者已是合法驱动）。
+    const p = resolveStorageProfile(envOf({ STORAGE_DRIVER: 'aliyun-cos', ...FULL_COS }));
     expect(p.driver).toBe('tencent-cos');
     expect(p.missing).toHaveLength(1);
-    expect(p.missing[0]).toContain('STORAGE_DRIVER="aliyun-oss"');
+    expect(p.missing[0]).toContain('STORAGE_DRIVER="aliyun-cos"');
     expect(p.bucket).toBeNull();
     expect(p.region).toBeNull();
   });
@@ -145,6 +219,13 @@ describe('storage-profile · 凭据只暴露指纹', () => {
     const p = resolveStorageProfile(envOf(FULL_COS));
     expect(p.credentialIdFingerprint).toBe('…1234');
     expect(p.secretConfigured).toBe(true);
+
+    // 阿里云 RAM AccessKey 同样只暴露末 4 位
+    const aliyun = resolveStorageProfile(
+      envOf({ STORAGE_DRIVER: 'aliyun-oss', ...FULL_ALIYUN }),
+    );
+    expect(aliyun.credentialIdFingerprint).toBe('…1234');
+    expect(aliyun.secretConfigured).toBe(true);
   });
 
   it('⚠️ 返回结构里**不含任何密钥值**（序列化后逐字断言）', () => {
@@ -172,10 +253,13 @@ describe('storage-profile · 凭据只暴露指纹', () => {
     expect(fingerprintOf('abcdefgh')).toBe('…efgh');
   });
 
-  it('isStorageDriver 只认登记过的两个值', () => {
+  it('isStorageDriver 只认登记过的三个值', () => {
     expect(isStorageDriver('tencent-cos')).toBe(true);
     expect(isStorageDriver('aws-s3')).toBe(true);
+    expect(isStorageDriver('aliyun-oss')).toBe(true);
+    // 近似值 / 别的云一律不是
     expect(isStorageDriver('aws')).toBe(false);
+    expect(isStorageDriver('aliyun-cos')).toBe(false);
     expect(isStorageDriver('')).toBe(false);
   });
 });
@@ -190,11 +274,13 @@ describe('storage-profile · readStorageDriver', () => {
   it('合法值 → 原样返回', () => {
     expect(readStorageDriver({ STORAGE_DRIVER: 'aws-s3' })).toBe('aws-s3');
     expect(readStorageDriver({ STORAGE_DRIVER: 'tencent-cos' })).toBe('tencent-cos');
+    expect(readStorageDriver({ STORAGE_DRIVER: 'aliyun-oss' })).toBe('aliyun-oss');
     expect(readStorageDriver({ STORAGE_DRIVER: ' aws-s3 ' })).toBe('aws-s3');
   });
 
   it('⚠️ 非法值 → **null**（这是它与「未设」唯一的区别，启动断言靠它拦下）', () => {
-    expect(readStorageDriver({ STORAGE_DRIVER: 'aliyun-oss' })).toBeNull();
+    // `aliyun-oss` 已是合法驱动（见上面那条），非法示例改用 `aliyun-cos`
+    expect(readStorageDriver({ STORAGE_DRIVER: 'aliyun-cos' })).toBeNull();
     expect(readStorageDriver({ STORAGE_DRIVER: 'aws' })).toBeNull();
   });
 });

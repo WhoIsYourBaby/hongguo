@@ -17,9 +17,19 @@
  * 分派也能直接复用它。
  */
 
-export type StorageDriver = 'tencent-cos' | 'aws-s3';
+import type { StorageDriver } from './storage.types.js';
 
-export const STORAGE_DRIVERS: readonly StorageDriver[] = ['tencent-cos', 'aws-s3'];
+// ⚠️ `StorageDriver` 的**定义**在 `storage.types.ts`（零 import），这里只
+//    re-export 一次：消费方（`cos.service.ts` / `bootstrap.ts` /
+//    `storage-status.service.ts`）的 import 路径不变，而 `ObjectStorage` /
+//    `StorageDriverConfig` 也能引用同一个类型（否则会形成循环）。
+export type { StorageDriver } from './storage.types.js';
+
+export const STORAGE_DRIVERS: readonly StorageDriver[] = [
+  'tencent-cos',
+  'aws-s3',
+  'aliyun-oss',
+];
 
 /**
  * **数据面已接入**的 driver —— 即「`CosService` 真的能分派到一份实现」。
@@ -44,7 +54,11 @@ export const STORAGE_DRIVERS: readonly StorageDriver[] = ['tencent-cos', 'aws-s3
  * 让 `StorageStatusService.check()` 误抛 `21508` —— 一个**已经接入**的驱动
  * 会被判成「尚未接入」（`aws-s3` 上线后就是这么被误锁的：自检永远做不了）。
  */
-export const IMPLEMENTED_DRIVERS: readonly StorageDriver[] = ['tencent-cos', 'aws-s3'];
+export const IMPLEMENTED_DRIVERS: readonly StorageDriver[] = [
+  'tencent-cos',
+  'aws-s3',
+  'aliyun-oss',
+];
 
 /**
  * `STORAGE_DRIVER` 缺省时的 driver。
@@ -85,7 +99,30 @@ const DRIVER_VARS: Record<StorageDriver, DriverVars> = {
     idEnv: 'AWS_ACCESS_KEY_ID',
     keyEnv: 'AWS_SECRET_ACCESS_KEY',
   },
+  // ⚠️ **没有 endpoint 环境变量**（决策 A5）：阿里云端点由 region 派生，
+  //    不开放 `-internal` / 加速端点入口 —— 预签名 URL 与浏览器直传必须走
+  //    公网端点，内网端点会让封面/切片在浏览器里打不开。
+  'aliyun-oss': {
+    region: 'ALIYUN_OSS_REGION',
+    bucket: 'ALIYUN_OSS_BUCKET',
+    idEnv: 'ALIYUN_OSS_ACCESS_KEY_ID',
+    keyEnv: 'ALIYUN_OSS_ACCESS_KEY_SECRET',
+  },
 };
+
+/**
+ * 阿里云 OSS 国际站的 **S3 兼容端点**（由 region 派生，**全项目唯一一份**）。
+ *
+ * 形如 `https://s3.oss-ap-southeast-1.aliyuncs.com`；对象访问走虚拟主机
+ * `{bucket}.s3.oss-{region}.aliyuncs.com`（见 `s3-target.ts`）。
+ *
+ * ⚠️ **不提供环境变量入口**（决策 A5）：派生值比「让运维手写」更难配错，
+ *    且预签名 URL / 浏览器直传必须走公网端点 —— 配成内网端点会让
+ *    封面与切片在浏览器里打不开（服务端自检却可能全绿）。
+ */
+export function aliyunOssEndpoint(region: string): string {
+  return `https://s3.oss-${region.trim()}.aliyuncs.com`;
+}
 
 export interface ResolvedStorageProfile {
   driver: StorageDriver;
@@ -93,7 +130,13 @@ export interface ResolvedStorageProfile {
   bucket: string | null;
   /** 仅 `tencent-cos` */
   appId: string | null;
-  /** 仅 `aws-s3`，可选 */
+  /**
+   * 访问端点。
+   * · `tencent-cos` → 恒 `null`（默认域名由 bucket + region 拼，不需要端点）；
+   * · `aws-s3` → `AWS_S3_ENDPOINT`（可选，空 = AWS 官方端点）；
+   * · `aliyun-oss` → **派生值** `https://s3.oss-${region}.aliyuncs.com`，
+   *   region 缺失时为 `null`。
+   */
   endpoint: string | null;
   credentialIdEnv: string;
   /** ID 的末 4 位；值本身永不出服务器 */
@@ -174,7 +217,7 @@ export function readStorageDriver(
  * 解析当前生效的存储 profile。
  *
  * ⚠️ **`STORAGE_DRIVER` 写了非法值时不再解析参数**：只报这一条。
- *    否则一个 `aliyun-oss` 笔误会连带刷出五条「COS_* 未配置」，
+ *    否则一个 `aliyun-cos` 笔误会连带刷出五条「COS_* 未配置」，
  *    把真正的错因埋掉。
  *
  * ⚠️ **「什么算合法」只由 `readStorageDriver` 判定**：本函数对它的 `null`
@@ -212,7 +255,14 @@ export function resolveStorageProfile(
   const region = readEnv(env, vars.region);
   const bucket = readEnv(env, vars.bucket);
   const appId = vars.appId ? readEnv(env, vars.appId) : '';
-  const endpoint = vars.endpoint ? readEnv(env, vars.endpoint) : '';
+  // ⚠️ `aliyun-oss` **没有** endpoint 环境变量：端点由 region 派生（决策 A5）。
+  const endpointEnv = vars.endpoint ? readEnv(env, vars.endpoint) : '';
+  const endpoint =
+    driver === 'aliyun-oss'
+      ? region === ''
+        ? ''
+        : aliyunOssEndpoint(region)
+      : endpointEnv;
   const idValue = readEnv(env, vars.idEnv);
   const keyValue = readEnv(env, vars.keyEnv);
 
@@ -224,9 +274,10 @@ export function resolveStorageProfile(
   //    形态错的端点会算出「签名合法、host 为空」的 URL（见 `isHttpEndpoint`），
   //    而那是在客户端请求时才炸的静默失败，所以在这里就让它进 `missing`
   //    （页面显示缺失项，`CosService` 也会按未配置处理 —— 不静默降级到官方端点）。
-  if (vars.endpoint && endpoint !== '' && !isHttpEndpoint(endpoint)) {
+  //    `aliyun-oss` 的端点是派生值，不走这段校验（派生值恒为 `https://` + 非空 host）。
+  if (vars.endpoint && endpointEnv !== '' && !isHttpEndpoint(endpointEnv)) {
     missing.push(
-      `${vars.endpoint}="${endpoint}" 非法：必须写成 http(s)://host[:port]` +
+      `${vars.endpoint}="${endpointEnv}" 非法：必须写成 http(s)://host[:port]` +
         '（例如 http://minio.local:9000）',
     );
   }

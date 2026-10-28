@@ -77,6 +77,35 @@ function awsEnvWithout(...keys: string[]): NodeJS.ProcessEnv {
   return env;
 }
 
+/** `STORAGE_DRIVER=aliyun-oss` 的完整生产配置（COS_* / AWS_* 一个都不给） */
+const FULL_ALIYUN: NodeJS.ProcessEnv = {
+  NODE_ENV: 'production',
+  PUBLIC_BASE_URL: 'https://api.example.com',
+  STORAGE_DRIVER: 'aliyun-oss',
+  ALIYUN_OSS_REGION: 'ap-southeast-1',
+  ALIYUN_OSS_BUCKET: 'hongguo-media',
+  ALIYUN_OSS_ACCESS_KEY_ID: 'LTAI5tExample1234',
+  ALIYUN_OSS_ACCESS_KEY_SECRET: 'aliyun-secret',
+};
+
+/**
+ * 阿里云分支的必填项 —— 与 `bootstrap.ts` 里 `driver === 'aliyun-oss'` 的清单
+ * 一一对应。⚠️ **只加常量不够**：它是 `it.each` 的入参，逐项删一个就会红；
+ * 手写单个用例会漏掉其余三项（AWS 侧就踩过这个坑）。
+ */
+const ALIYUN_REQUIRED = [
+  'ALIYUN_OSS_REGION',
+  'ALIYUN_OSS_BUCKET',
+  'ALIYUN_OSS_ACCESS_KEY_ID',
+  'ALIYUN_OSS_ACCESS_KEY_SECRET',
+] as const;
+
+function aliyunEnvWithout(...keys: string[]): NodeJS.ProcessEnv {
+  const env = { ...FULL_ALIYUN };
+  for (const k of keys) delete env[k];
+  return env;
+}
+
 describe('assertProductionConfig', () => {
   it('配置齐全 → 不抛', () => {
     expect(() => assertProductionConfig(FULL)).not.toThrow();
@@ -164,14 +193,55 @@ describe('assertProductionConfig · 按 driver 断言（2026-10-13）', () => {
   });
 
   it('⚠️ STORAGE_DRIVER 写了非法值 → 生产拒绝启动（不许静默按默认起）', () => {
-    const env = { ...FULL, STORAGE_DRIVER: 'aliyun-oss' };
+    // ⚠️ 非法示例用 `aliyun-cos`（`aliyun-oss` 已是合法驱动，见下面阿里云那组）
+    const env = { ...FULL, STORAGE_DRIVER: 'aliyun-cos' };
     expect(() => assertProductionConfig(env)).toThrow(/STORAGE_DRIVER/);
   });
 
   it('非生产环境一律不拦', () => {
     expect(() =>
-      assertProductionConfig({ NODE_ENV: 'development', STORAGE_DRIVER: 'aliyun-oss' }),
+      assertProductionConfig({ NODE_ENV: 'development', STORAGE_DRIVER: 'aliyun-cos' }),
     ).not.toThrow();
+  });
+
+  describe('⚠️ 阿里云 OSS 分支（aliyun-oss）', () => {
+    it('driver=aliyun-oss → 要求 ALIYUN_OSS_* 四项，**不**要求 COS_* / AWS_* / STS_* / CDN_*', () => {
+      // 端点由 region 派生（无环境变量入口）、直传走预签名 POST（无 STS）、
+      // CDN 鉴权适配不在本期 —— 这四项齐了就该放行
+      expect(() => assertProductionConfig(FULL_ALIYUN)).not.toThrow();
+    });
+
+    it.each(ALIYUN_REQUIRED)('缺 %s → 抛错，且错误信息里点名了它', (key) => {
+      let caught: Error | null = null;
+      try {
+        assertProductionConfig(aliyunEnvWithout(key));
+      } catch (e) {
+        caught = e as Error;
+      }
+      expect(caught, `缺 ${key} 时没有抛错`).not.toBeNull();
+      expect(caught!.message).toContain(key);
+      // 不连带刷别的云的缺失项（错因要一眼可见）
+      expect(caught!.message).not.toContain('COS_BUCKET');
+      expect(caught!.message).not.toContain('AWS_S3_BUCKET');
+    });
+
+    it.each(ALIYUN_REQUIRED)('%s 全是空格 → 视为缺失（trim 口径与消费方同源）', (key) => {
+      const env = { ...FULL_ALIYUN, [key]: '   ' };
+      expect(() => assertProductionConfig(env), `${key} 全空格却放行了`).toThrow();
+    });
+
+    it('⚠️ 缺两项 → 一次性列全（不是报一个改一个）', () => {
+      let caught: Error | null = null;
+      try {
+        assertProductionConfig(
+          aliyunEnvWithout('ALIYUN_OSS_BUCKET', 'ALIYUN_OSS_ACCESS_KEY_SECRET'),
+        );
+      } catch (e) {
+        caught = e as Error;
+      }
+      expect(caught!.message).toContain('ALIYUN_OSS_BUCKET');
+      expect(caught!.message).toContain('ALIYUN_OSS_ACCESS_KEY_SECRET');
+    });
   });
 
   describe('⚠️ AWS 分支：每一项都是必需的（与 COS 侧同形，缺一项就红）', () => {

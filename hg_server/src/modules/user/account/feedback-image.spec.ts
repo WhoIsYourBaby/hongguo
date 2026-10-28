@@ -193,4 +193,53 @@ describe('feedbackImageAllowedHosts', () => {
 
     expect(feedbackImageAllowedHosts(env)).toContain('minio.local');
   });
+
+  it('driver=aliyun-oss → 默认域名是 <bucket>.s3.oss-<region>.aliyuncs.com', () => {
+    const env = {
+      STORAGE_DRIVER: 'aliyun-oss',
+      ALIYUN_OSS_REGION: 'ap-southeast-1',
+      ALIYUN_OSS_BUCKET: 'hongguo-media',
+    } as NodeJS.ProcessEnv;
+
+    // 与预签名 host / 直传 host **同源**（都走 resolveS3Target），且不掺 myqcloud
+    expect(feedbackImageAllowedHosts(env)).toEqual([
+      'hongguo-media.s3.oss-ap-southeast-1.aliyuncs.com',
+    ]);
+  });
+
+  it('⚠️ aliyun host 放行（正确前缀）；其余归属规则不放宽', () => {
+    const env = {
+      STORAGE_DRIVER: 'aliyun-oss',
+      ALIYUN_OSS_REGION: 'ap-southeast-1',
+      ALIYUN_OSS_BUCKET: 'hongguo-media',
+    } as NodeJS.ProcessEnv;
+    const hosts = feedbackImageAllowedHosts(env);
+    const host = hosts[0]!;
+
+    const mine = `https://${host}/feedback/7/shot-1.jpg?X-Amz-Signature=abc`;
+    expect(feedbackImageProblem(mine, 7, hosts)).toBeNull();
+
+    // 不放宽：别人的目录 / 站外 host / 拿封面冒充，照旧全拒
+    expect(
+      feedbackImageProblem(`https://${host}/feedback/8/shot-1.jpg`, 7, hosts),
+    ).toContain('自己的目录');
+    expect(
+      feedbackImageProblem(`https://${host}/cover/7/shot-1.jpg`, 7, hosts),
+    ).not.toBeNull();
+    expect(
+      feedbackImageProblem('https://evil.example.com/feedback/7/a.jpg', 7, hosts),
+    ).toContain('对象存储');
+    // 允许列表恰好只有这一个 host —— 不许因为换云而变宽
+    expect(hosts).toHaveLength(1);
+  });
+
+  it('⚠️ aliyun 配置残缺（缺 region → 派生不出端点）→ fail-closed', () => {
+    const env = {
+      STORAGE_DRIVER: 'aliyun-oss',
+      ALIYUN_OSS_BUCKET: 'hongguo-media',
+    } as NodeJS.ProcessEnv;
+
+    // 端点由 region 派生，region 缺失时推导抛错 → 忽略该来源（不抛异常）
+    expect(feedbackImageAllowedHosts(env)).toEqual([]);
+  });
 });

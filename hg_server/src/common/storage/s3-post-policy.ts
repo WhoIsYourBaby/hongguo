@@ -87,7 +87,7 @@ export interface S3PostPolicyInput {
   secretAccessKey: string;
   /**
    * ⚠️ **这里没有 `sessionToken`（`x-amz-security-token`），因为临时凭证当前
-   * 没有消费方**：`AssumeRole` 已整条删除，唯一签发方 `StsService.signAwsPost`
+   * 没有消费方**：`AssumeRole` 已整条删除，唯一签发方 `StsService.signPresignedPost`
    * 传的是服务端长期密钥。
    *
    * 将来若改用 Cognito / 实例角色等临时凭证，补回这里，且**两处都要加**：

@@ -127,7 +127,7 @@ function makeService(
     verifyError?: unknown;
     findError?: unknown;
     /** 覆盖 `CosService.driver`；默认 `tencent-cos` */
-    driver?: 'tencent-cos' | 'aws-s3';
+    driver?: 'tencent-cos' | 'aws-s3' | 'aliyun-oss';
   } = {},
 ) {
   const update = vi.fn(
@@ -177,7 +177,7 @@ function makeService(
 
   // ⚠️ `key` 必须由**入参 prefix** 拼出（不能写死）—— 新用例要断言
   //    「fields.key 以本次下发的前缀开头」，写死的话那条断言是恒真的
-  const signAwsPost = vi.fn(async (args: { prefix: string }) => ({
+  const signPresignedPost = vi.fn(async (args: { prefix: string }) => ({
     url: 'https://hongguo-1300000000.s3.ap-guangzhou.amazonaws.com/',
     fields: {
       bucket: 'hongguo-1300000000',
@@ -204,7 +204,7 @@ function makeService(
       putObject,
       configured: true,
     } as never,
-    { signUpload, signAwsPost } as never,
+    { signUpload, signPresignedPost } as never,
   );
 
   return {
@@ -217,7 +217,7 @@ function makeService(
     verifyAsync,
     signAsync,
     signUpload,
-    signAwsPost,
+    signPresignedPost,
   };
 }
 
@@ -405,7 +405,7 @@ describe('initEpisodeUpload', () => {
   it('⚠️ driver=aws-s3 → credentials 为 null、post 非空（S3 直传走预签名 POST）', async () => {
     // S3 侧**不再有 AssumeRole、也没有临时凭证** —— 直传的唯一凭据是
     // 预签名 POST（见 s3-post-policy.ts）。签发时用的就是本次的 prefix。
-    const { service, signAwsPost, signUpload } = makeService({
+    const { service, signPresignedPost, signUpload } = makeService({
       driver: 'aws-s3',
     });
 
@@ -414,13 +414,31 @@ describe('initEpisodeUpload', () => {
     expect(r.driver).toBe('aws-s3');
     expect(r.credentials).toBeNull();
     expect(signUpload).not.toHaveBeenCalled();
-    expect(signAwsPost).toHaveBeenCalledWith({ prefix: r.prefix });
+    expect(signPresignedPost).toHaveBeenCalledWith({ prefix: r.prefix });
 
     expect(r.post).not.toBeNull();
     expect(Object.keys(r.post!.fields)).toEqual(
       expect.arrayContaining(['key', 'policy', 'x-amz-signature']),
     );
     // `key` 是 `<prefix>${filename}`（字面量占位符，客户端自己 replace）
+    expect(r.post!.fields['key'].startsWith(r.prefix)).toBe(true);
+  });
+
+  it('⚠️ driver=aliyun-oss → 同样 credentials=null、post 非空（S3 协议同一条路）', async () => {
+    // 阿里云 OSS 走 OSS 的 S3 兼容协议：与 aws-s3 共用预签名 POST 路径。
+    // ⚠️ 分流判据是 `isS3CompatibleDriver` —— 漏了 aliyun 分支就会去调
+    //    `signUpload`，那条路在非 COS 部署上**故意响亮失败**。
+    const { service, signPresignedPost, signUpload } = makeService({
+      driver: 'aliyun-oss',
+    });
+
+    const r = await service.initEpisodeUpload(CREATOR, { episodeId: EPISODE_ID });
+
+    expect(r.driver).toBe('aliyun-oss');
+    expect(r.credentials).toBeNull();
+    expect(signUpload).not.toHaveBeenCalled();
+    expect(signPresignedPost).toHaveBeenCalledWith({ prefix: r.prefix });
+    expect(r.post).not.toBeNull();
     expect(r.post!.fields['key'].startsWith(r.prefix)).toBe(true);
   });
 });
@@ -1367,7 +1385,7 @@ describe('signAdminScene / signUserScene', () => {
   it('⚠️ driver=aws-s3 → 场景链路同样 credentials 为 null、post 非空', async () => {
     // 同一条分流必须覆盖 `signSceneInternal`（封面 / 反馈图走的是这里）——
     // 漏了它就会去调 `signUpload`，而那条路在 AWS 部署上**故意响亮失败**
-    const { service, signAwsPost, signUpload } = makeService({
+    const { service, signPresignedPost, signUpload } = makeService({
       driver: 'aws-s3',
     });
 
@@ -1376,12 +1394,27 @@ describe('signAdminScene / signUserScene', () => {
     expect(r.driver).toBe('aws-s3');
     expect(r.credentials).toBeNull();
     expect(signUpload).not.toHaveBeenCalled();
-    expect(signAwsPost).toHaveBeenCalledWith({ prefix: `cover/${CREATOR_ID}/` });
+    expect(signPresignedPost).toHaveBeenCalledWith({ prefix: `cover/${CREATOR_ID}/` });
 
     expect(r.post).not.toBeNull();
     expect(Object.keys(r.post!.fields)).toEqual(
       expect.arrayContaining(['key', 'policy', 'x-amz-signature']),
     );
+    expect(r.post!.fields['key'].startsWith(r.prefix)).toBe(true);
+  });
+
+  it('⚠️ driver=aliyun-oss → 场景链路同样 credentials 为 null、post 非空', async () => {
+    const { service, signPresignedPost, signUpload } = makeService({
+      driver: 'aliyun-oss',
+    });
+
+    const r = await service.signAdminScene(CREATOR, dto);
+
+    expect(r.driver).toBe('aliyun-oss');
+    expect(r.credentials).toBeNull();
+    expect(signUpload).not.toHaveBeenCalled();
+    expect(signPresignedPost).toHaveBeenCalledWith({ prefix: `cover/${CREATOR_ID}/` });
+    expect(r.post).not.toBeNull();
     expect(r.post!.fields['key'].startsWith(r.prefix)).toBe(true);
   });
 });

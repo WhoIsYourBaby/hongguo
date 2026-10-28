@@ -1,7 +1,7 @@
-# s01 · UploadModule（共享 · 切片上传 + COS 直传）
+# s01 · UploadModule（共享 · 切片上传 + 对象存储直传）
 
 > 目录 `src/modules/shared/upload/` · **C 端与 B 端共用**
-> 存储：**腾讯云对象存储（COS）**
+> 存储：**腾讯云 COS / AWS S3 / 阿里云 OSS（国际站）** 三选一（`STORAGE_DRIVER`，见 `s00` 第十一节）
 > **服务端不做转码** —— 切片由创作者用离线工具生成
 
 ## 零、⚠️ 施工前必须同步的代码资产
@@ -498,7 +498,7 @@ m3u8 里的 `IV`、提交的 `ivHex`、以及切片确实是加密的。分两�
 //     "uploadToken": "eyJhbGciOi...",             // ← complete 时回传，见 6.4.1
 //     "region": "ap-guangzhou",
 //     "bucket": "hongguo-media-1300000000",
-//     "driver": "tencent-cos",     // ← **客户端据此选 SDK，不许自己猜**（见 6.2 的「AWS S3 的等价物与缺口」）
+//     "driver": "tencent-cos",     // ← **客户端据此选 SDK，不许自己猜**（见 6.2 的「非 COS 的 driver 一律预签名 POST」）
 //     "credentials": {             // ← 与 post **恰好一个非空，由 driver 决定**
 //       "tmpSecretId": "...", "tmpSecretKey": "...", "sessionToken": "...",
 //       "expiredTime": 1790000000        // 30 分钟
@@ -525,8 +525,13 @@ m3u8 里的 `IV`、提交的 `ivHex`、以及切片确实是加密的。分两�
 //       } }
 //   } }
 
+// aliyun-oss 部署与上面的 aws-s3 返回**结构完全相同**（同一个预签名 POST 类型），
+// 只有 region / bucket / post.url 换成 OSS 的：
+//   "region": "ap-southeast-1", "bucket": "hongguo-media",
+//   "post": { "url": "https://hongguo-media.s3.oss-ap-southeast-1.aliyuncs.com", ... }
+
 // ② 客户端按 driver 选路：tencent-cos 用 cos-js-sdk-v5 并发上传整个目录到 prefix；
-//    aws-s3 走 post.url + post.fields 的表单 POST（每个文件一份 FormData）
+//    其余 driver（aws-s3 / aliyun-oss）走 post.url + post.fields 的表单 POST（每个文件一份 FormData）
 
 // ③ POST /admin/upload/episode/complete
 {
@@ -635,14 +640,15 @@ m3u8 + 多个 ts，**没有单一的 `size` 或 `contentType` 可声明**；
 //       "tmpSecretId": "...", "tmpSecretKey": "...", "sessionToken": "...",
 //       "expiredTime": 1790000000                    // 30 分钟
 //     },
-//     "post": null,                                 // ← driver=aws-s3 时反过来：credentials 为 null、post 非空
+//     "post": null,                                 // ← 非 COS 的 driver（aws-s3 / aliyun-oss）时反过来：credentials 为 null、post 非空
 //     "publicUrl": null            // 该场景有公开访问域名时给出，否则 null
 //   } }
 ```
 
 > ⚠️ **`credentials` 现在可以为 `null`**（而 `post` 那时是预签名 POST 对象）：
-> R-3 之后 `aws-s3` 的直传不再签发临时凭证，**`driver` 是客户端选路的唯一依据**。
-> 照着「`credentials` 恒非空」写的客户端在 AWS 部署上会当场取到 `null`。
+> R-3 之后**非 COS 的 driver（`aws-s3` / `aliyun-oss`）直传不再签发临时凭证**，
+> **`driver` 是客户端选路的唯一依据**。照着「`credentials` 恒非空」写的客户端
+> 在 S3 协议驱动部署上会当场取到 `null`。
 
 ### `GET /admin/upload/episode/:id/status`
 
@@ -810,26 +816,35 @@ const policy = {
 > 不是「忽略」。** 忽略等于把密钥静静地留在 CDN 路径上 —— 那正是 3.4.1 要防的事故。
 > 见 6.4 #12。
 
-#### AWS S3 的等价物与缺口
+#### ⚠️ 非 COS 的 driver **一律预签名 POST**（aws-s3 / aliyun-oss）
 
-S3 侧**不走 `GetFederationToken`，也不走 `AssumeRole`** —— 走**预签名 POST**
-（`s3-post-policy.ts` 的 `buildS3PostPolicy`）：服务端用自己的 `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`
-签一份 POST policy，客户端把表单 POST 到桶上。**因此不需要任何 IAM Role。**
+**直传路径只有两条，由 `driver` 决定**：`tencent-cos` 走上文的 STS 临时凭证；
+**其余所有 driver 一律预签名 POST**。`aws-s3` 与 `aliyun-oss` 走的是**同一份实现**
+（`s3-post-policy.ts` 的 `buildS3PostPolicy` + `StsService.signPresignedPost`）：
+服务端用**当前 driver 自己的** AccessKey 签一份 POST policy，客户端把表单 POST 到桶上。
+**因此这两个 driver 都不签发 STS、不需要任何 IAM Role / RAM Role**；
+`aliyun-oss` 的密钥是 `ALIYUN_OSS_ACCESS_KEY_ID` / `ALIYUN_OSS_ACCESS_KEY_SECRET`
+（见 `s00` 第十一节），端点 `url` 由 region 派生为
+`https://{bucket}.s3.oss-{region}.aliyuncs.com`（OSS 只支持虚拟主机风格寻址）。
 
-| 防护 | 腾讯云 COS | AWS S3（预签名 POST） |
+| 防护 | 腾讯云 COS | S3 协议驱动（aws-s3 / aliyun-oss，预签名 POST） |
 |---|---|---|
 | 限定前缀只写 | ✅ `resource` 前缀 | ✅ `starts-with $key <prefix>` |
 | **拒写密钥类文件** | ✅ policy 后缀白名单 | ❌ **POST policy 表达不了后缀条件**（见下） |
 | 单对象 ≤ 64MB | ✅ `cos:content-length` 条件键 | ✅ `content-length-range`（POST policy 原生条件） |
-| 禁改对象 ACL | ✅ `cos:x-cos-acl = private` | ✅ 桶默认 `Bucket owner enforced`（POST 表单不传 ACL/Grant） |
+| 禁改对象 ACL | ✅ `cos:x-cos-acl = private` | ✅ 桶私有 / 禁用 ACL（POST 表单不传 ACL/Grant） |
 
-- ⚠️ **这是 S3 侧唯一的一条能力缺口（D9 已决策接受）**：POST policy 只有
+- ⚠️ **这是 S3 协议驱动唯一的一条能力缺口（D9 已决策接受）**：POST policy 只有
   `eq` / `starts-with` / `content-length-range` 三类条件，**表达不了「后缀必须是 `.ts`」**，
-  所以 COS 侧那条「`.key` / `.manifest.json` **根本写不进桶**」的防护**在 S3 侧不存在**。
+  所以 COS 侧那条「`.key` / `.manifest.json` **根本写不进桶**」的防护
+  **在 `aws-s3` 与 `aliyun-oss` 侧都不存在**。
   唯一的兜底是 `complete` 的校验 12（发现即删除 + 拒绝），而**它作用域更窄**：
   凭证可写「整集」，校验 12 只列「当前版本目录」—— 传进同集其它版本目录的密钥列不到。
   缺口由 `s3-post-policy.ts` 的 `S3_POST_CAPABILITY_NOTE` 常量承载（单测有断言）。
   客户端的 `partitionFiles` 仍会拒绝这两类文件，但那是**客户端自愿**的第一道，不是强制。
+- ⚠️ **OSS 侧同样必须配 CORS 放行 `POST`**：预签名 POST 是**浏览器表单提交**（不是 PUT），
+  OSS 桶的跨域规则要放行后台源的 `POST` 并暴露 `ETag`；漏配的表现与 AWS 完全一致
+  —— 预检失败、**所有上传 403，而 `init` 照常成功**（签发不经过浏览器）。见 6.9。
 - **`fields.key` 里的 `${filename}` 是字面量占位符，必须由客户端替换（不是拼接）**：
   服务端返回 `key = "<prefix>${filename}"` 并用 `starts-with $key <prefix>` 约束；
   客户端要 `form.append("key", fields.key.replace("${filename}", file.name))`。
@@ -837,20 +852,23 @@ S3 侧**不走 `GetFederationToken`，也不走 `AssumeRole`** —— 走**预�
 - ⚠️ **别给表单手动设 `Content-Type` 头**：浏览器要自己带
   `multipart/form-data; boundary=...`，手设会把 boundary 弄丢。
 - ⚠️ **重试必须重建 `FormData`**：它被 `fetch` 消费过就不能复用。
-- **ACL 那一列**靠桶级 `Object Ownership = Bucket owner enforced`（禁用 ACL，见 6.9）。
-  这条比 COS 侧少一层（COS 还有 policy 里的 `cos:x-cos-acl` 条件），但 POST 表单本身不传 ACL/Grant，
-  且 S3 新桶默认禁用 ACL。
+- **ACL 那一列**：`aws-s3` 靠桶级 `Object Ownership = Bucket owner enforced`（禁用 ACL，见 6.9）；
+  `aliyun-oss` 没有这个同名开关，靠把桶 ACL 设为**私有**、不开公共读。
+  两者都比 COS 侧少一层（COS 还有 policy 里的 `cos:x-cos-acl` 条件），
+  但 POST 表单本身不传 ACL/Grant。
 
 > ⚠️ **签名公式（施工时踩过，别照抄 GET 预签名那套）**：POST 的待签串**就是 base64 policy 本身**，
 > 没有 `AWS4-HMAC-SHA256\n<date>\n<scope>\n<sha256>` 那四行 ——
 > `signature = hex(HMAC(signingKey, base64Policy))`。写成 GET 那套会让**每一次直传 403
 > `SignatureDoesNotMatch`**，而 URL/policy 形状看起来完全正常。
 > 证据与实测记录见 `src/common/storage/s3-post-policy.ts` 文件头。
+> ⚠️ **这条 POST 签名是 AWS 风格的表单**，OSS 的 S3 兼容端点是否逐条接受它
+> **尚未在真桶上验证** —— 上线前必须做真桶验收，降级方案见根目录 runbook。
 
 > ⚠️ **两侧的 policy 形状不能互相污染**：COS 是小写键 + `condition` 嵌套；
-> S3 的 POST policy 是 `conditions` **数组**（字符串数组与对象混排）+ `expiration`。
+> S3 协议驱动的 POST policy 是 `conditions` **数组**（字符串数组与对象混排）+ `expiration`。
 > 拼装逻辑分别集中在 `src/common/storage/sts-policy.ts`（COS）与
-> `src/common/storage/s3-post-policy.ts`（S3），都是纯函数，改动前先看文件头的实测记录。
+> `src/common/storage/s3-post-policy.ts`（S3 协议），都是纯函数，改动前先看文件头的实测记录。
 
 ### 6.3 `init` 必须校验**归属 + 剧状态**（两道）
 
@@ -1334,31 +1352,38 @@ COS 里那份相对路径的 m3u8 **只被服务端读取**。
 > 如果将来发现有客户端直连 CDN 拿 m3u8，说明前端接错接口了 ——
 > 那会导致切片无签名，且暴露出可枚举的路径。
 
-#### ⚠️ AWS S3 桶的部署要求（`STORAGE_DRIVER=aws-s3` 时）
+#### ⚠️ S3 协议桶的部署要求（`STORAGE_DRIVER=aws-s3` / `aliyun-oss` 时）
 
-上面那张表是 COS 侧的配置；S3 桶除了「私有读写 + CDN 加速 + CloudFront 签名 + 同样的缓存策略」，
-还有**两项必配**，缺任何一项都会表现成「上传全 403，而 `init` 照常成功」这类难排查的故障：
+上面那张表是 COS 侧的配置；S3 协议桶（`aws-s3` / `aliyun-oss`）同样要求**私有读写 + 同样的缓存策略**，
+另有**两项必配**，缺任何一项都会表现成「上传全 403，而 `init` 照常成功」这类难排查的故障：
 
 | 项 | 配置 | 漏配的表现 |
 |---|---|---|
-| **CORS** | 放行**后台源的 `POST`**（预签名 POST 是表单提交，不是 PUT），`AllowedOrigins` 写后台域名，`AllowedHeaders` 至少含 `*` 或 `content-type` / `x-amz-*`，并**暴露 `ETag`** | 预检请求失败 → 浏览器在真正发 POST 之前就拦下，**所有上传 403**，而 `init` 照常成功（签发不经过浏览器） |
-| **Object Ownership** | **`Bucket owner enforced`**（禁用 ACL） | ⚠️ **不要改回 `ACL enabled`** —— 它让 `x-amz-acl: public-read` 这类头**在桶层面就没有意义**。⚠️ 走预签名 POST 之后，**没有** policy 层的显式 deny 兜第二层（表单本身不传 ACL/Grant），所以这一项从「纵深防御之一」变成**唯一一层**，更不能改 |
+| **CORS** | 放行**后台源的 `POST`**（预签名 POST 是表单提交，不是 PUT），`AllowedOrigins` 写后台域名，`AllowedHeaders` 至少含 `*` 或 `content-type` / `x-amz-*`，并**暴露 `ETag`**。⚠️ `aliyun-oss` 同样要配（OSS 控制台「跨域设置」，字段同义），少了它一样全量 403 | 预检请求失败 → 浏览器在真正发 POST 之前就拦下，**所有上传 403**，而 `init` 照常成功（签发不经过浏览器） |
+| **ACL / 公共访问** | `aws-s3`：**`Object Ownership = Bucket owner enforced`**（禁用 ACL，**别改回 `ACL enabled`**）；`aliyun-oss`：桶 ACL 设为**私有**、**不开公共读** | ⚠️ 走预签名 POST 之后，**没有** policy 层的显式 deny 兜第二层（表单本身不传 ACL/Grant），这一项从「纵深防御之一」变成**唯一一层**，不能改 |
+
+> ⚠️ **CDN 一列按云不同**：`aws-s3` 用 CloudFront 签名 URL / 签名 Cookie ——
+> `CDN_BASE` / `CDN_AUTH_KEY` 实现的是**腾讯云 TypeD**，**不通用**；
+> `aliyun-oss` **本期不配 CDN**（阿里云 CDN 的 URL 鉴权不是 TypeD，适配另立决策），
+> 切片与封面走**当前 driver 的预签名 URL**（见 `c05-play` 5.3）。若在 `aliyun-oss`
+> 部署上误配了 `CDN_BASE` / `CDN_AUTH_KEY`，签出来的地址是 OSS 不认的 TypeD 形态。
 
 > ⚠️ **不再需要 Lifecycle 规则来兜「单对象大小」**：`content-length-range` 已经把
 > 64MB 上限做在 policy 里（见 6.2 的对照表）。Lifecycle 仍可用来做过期清理，
 > 但它与 D6/D9 的取舍无关。
->
-> ⚠️ **反过来，S3 侧现在真正需要注意的是「密钥类文件可以写进桶」**（6.2 的那条缺口）：
-> 运维侧**没有**桶级手段能补上它（S3 不支持按后缀拒绝 `PutObject`），
-> 只能靠 ① 客户端 `partitionFiles` 过滤 ② `complete` 的校验 12（发现即删除+拒绝）。
-> 换云评估时要**显式接受**这条差异，不要以为「AWS 更严格所以没问题」。
 
-> ⚠️ **CORS 与桶权限是两件不同的事**：CORS 是**浏览器侧**的准入，Bucket Policy 是
+> ⚠️ **反过来，S3 协议侧现在真正需要注意的是「密钥类文件可以写进桶」**（6.2 的那条缺口）：
+> 运维侧**没有**桶级手段能补上它（S3 / OSS 的策略条件里都没有「后缀必须是什么」这类条件），
+> 只能靠 ① 客户端 `partitionFiles` 过滤 ② `complete` 的校验 12（发现即删除+拒绝）。
+> 换云评估时要**显式接受**这条差异，不要以为「AWS / 阿里云更严格所以没问题」。
+
+> ⚠️ **CORS 与桶权限是两件不同的事**：CORS 是**浏览器侧**的准入，Bucket Policy / RAM 策略是
 > **服务端侧**的授权。只看服务端日志会看到「请求根本没到」，很容易误判成凭证签发错了 ——
 > 所以漏配 CORS 的表现（预检失败、`init` 却成功）写进表里备查。
 >
 > ⚠️ **`AWS_S3_ENDPOINT` 指向 MinIO / R2 时同样要配这两项**，但 `Object Ownership` 在非 AWS 实现上
 > 可能没有对应开关（比如 MinIO 用匿名策略替代），部署时要显式确认。
+> `aliyun-oss` **没有**自定义端点变量（端点由 region 派生），不需要配 `AWS_S3_ENDPOINT`。
 
 ### 6.10 本地开发降级 —— **本期不做**
 
@@ -1573,7 +1598,7 @@ res.send(keyBytes);
 | `10411` | m3u8 缺少 `#EXT-X-PLAYLIST-TYPE:VOD` |
 | `10412` | m3u8 缺少 `#EXT-X-ENDLIST` |
 | `10413` | 无法从 m3u8 解析出时长 |
-| `10414` | 对象存储未配置（`COS_BUCKET` 为空时调用本模块接口，见 6.10） |
+| `10414` | 对象存储未配置（**当前 driver** 的必填环境变量不齐时调用本模块接口，见 6.10；`tencent-cos` / `aws-s3` / `aliyun-oss` 同码） |
 | `10415` | 当前剧集状态不允许上传（见 6.3 的组合表） |
 | `10416` | m3u8 是加密的，但请求体未提供密钥材料（见 6.12） |
 | `10417` | 请求体提供了密钥，但 m3u8 未加密（不符） |
@@ -1696,10 +1721,12 @@ res.send(keyBytes);
       即不存在「内容公开可播 → 重传」的路径。**这是"密钥放 DB 单行"
       能成立的全部理由**：没有公开流量，就没有"在播会话拿到被覆盖的密钥"。
       若哪天放宽 6.3 允许重传已过审内容，本节需重新评审（见 6.12）
-- [ ] **生产环境缺任一 COS 配置时，服务启动失败**（`assertProductionConfig`）——
+- [ ] **生产环境缺该 driver 的必填配置时，服务启动失败**（`assertProductionConfig`）——
       本期**没有**本地降级模式（见 6.10），所以这些变量缺失不是"少个功能"，
-      而是上传模块整个不可用
-      ⚠️ **`STS_SECRET_ID/KEY` 不在这条里** —— 它们缺省回退到 `COS_*`（见 0.3）。
+      而是上传模块整个不可用。三组必填（`s00` 11.2）：`tencent-cos` 五项 /
+      `aws-s3` 四项 / `aliyun-oss` 四项（`ALIYUN_OSS_*`）
+      ⚠️ **`STS_SECRET_ID/KEY` 不在这条里** —— 它们缺省回退到 `COS_*`（见 0.3），
+      且只有 `tencent-cos` 会签发 STS。
       列成必填会让「只用一把密钥」的部署生产起不来，而那是**合法配置**。
 
 ## 九、待确认

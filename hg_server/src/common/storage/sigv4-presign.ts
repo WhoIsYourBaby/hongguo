@@ -51,7 +51,7 @@ export interface SigV4GetInput {
   /**
    * ⚠️ **这里没有 `sessionToken`（`X-Amz-Security-Token`），因为临时凭证当前
    * 没有消费方**：`AssumeRole` 已整条删除，两个真实调用方
-   * （`AwsS3Driver.getSignedUrl` / `StsService.signAwsPost`）传的都是服务端长期密钥。
+   * （`AwsS3Driver.getSignedUrl` / `StsService.signPresignedPost`）传的都是服务端长期密钥。
    *
    * 将来若改用 Cognito / 实例角色等临时凭证，补回这里：`X-Amz-Security-Token`
    * 作为 **query 参数**参与待签串，**不进 `SignedHeaders`**（与 AWS SDK 一致）。

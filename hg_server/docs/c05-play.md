@@ -226,9 +226,16 @@ const next = await prisma.dramaEpisode.findFirst({
 | 配置 | 走哪条 | 有效期由谁定 |
 |---|---|---|
 | 配了 `CDN_BASE` + `CDN_AUTH_KEY` | **CDN TypeD 签名** | **控制台的「有效时间」**（代码里的 `t` 只是生成时刻） |
-| 没配 | **COS 预签名 URL** | **代码**（`expiresInSeconds` 算进签名里） |
+| 没配 | **当前 driver 的预签名 URL** | **代码**（`expiresInSeconds` 算进签名里） |
 
 开发/演示不必为了跑通播放去配 CDN；生产建议配上（边缘缓存、带宽便宜）。
+
+> ⚠️ **预签名 URL 按 driver 生成**：`slice-url.ts` 只负责选路，真正签名的是注入的
+> `CosService.getSignedUrl`（`cosPresign` 回调），所以 `tencent-cos` 是 COS 预签名、
+> `aws-s3` / `aliyun-oss` 是**同一套自实现的 SigV4 预签名**（host / credential scope 里的
+> region 随 driver 变）。`CDN_BASE` / `CDN_AUTH_KEY` 实现的是**腾讯云 CDN TypeD**，
+> **不适用于 `aliyun-oss`**：该驱动本期不配 CDN（阿里云 CDN 鉴权适配另立决策），
+> 切片与封面都走预签名 URL。见根目录 runbook 与 `b08-system` 的「对象存储」一节。
 
 ### 与 `b04-audit` 共用的改写逻辑（**不在本模块**）
 

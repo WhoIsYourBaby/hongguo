@@ -1,4 +1,28 @@
 /**
+ * 当前支持的存储驱动（一个部署环境固定一种，见 `storage-profile.ts`）。
+ *
+ * ⚠️ **定义在本文件（零 import）**：`storage-profile.ts` 从这里 import 并
+ * re-export，消费方 import 路径不变；而 driver / `ObjectStorage` 又都要用它，
+ * 类型模块零依赖是解开「先有鸡还是先有蛋」的唯一办法。
+ */
+export type StorageDriver = 'tencent-cos' | 'aws-s3' | 'aliyun-oss';
+
+/** 走 **S3 兼容协议**的两个 driver（复用同一份寻址 / 签名 / 数据面实现） */
+export type S3CompatibleDriver = 'aws-s3' | 'aliyun-oss';
+
+/**
+ * 是否是 S3 兼容协议的 driver —— **窄化判据的唯一实现**。
+ *
+ * ⚠️ 调用方一律用它分流，不要自己写 `d === 'aws-s3'`：新增第三个 S3 协议云时，
+ * 漏改一处分支的表现是「走 COS 的 STS 通道」—— 拿空 `appId` 拼出一张
+ * `qcs::cos:...:uid/:bucket/...` 的 policy，服务端看起来一切正常，
+ * 客户端每个请求都 403。
+ */
+export function isS3CompatibleDriver(d: StorageDriver): d is S3CompatibleDriver {
+  return d === 'aws-s3' || d === 'aliyun-oss';
+}
+
+/**
  * 从环境变量读出的 COS 配置。
  *
  * ⚠️ 导出它是为了让**测试与调用方共用同一个判定**：
@@ -31,7 +55,7 @@ export interface CosObjectInfo {
 }
 
 /**
- * 对象存储的**数据面**接口 —— 两个 driver 的唯一契约。
+ * 对象存储的**数据面**接口 —— 三个 driver 的唯一契约。
  *
  * ## 为什么必须抽这一层
  *
@@ -59,7 +83,7 @@ export interface CosObjectInfo {
  */
 export interface ObjectStorage {
   /** driver 标识，供 `StsService` / `feedback-image` 分流 */
-  readonly driver: 'tencent-cos' | 'aws-s3';
+  readonly driver: StorageDriver;
   readonly region: string;
   readonly bucket: string;
   /** 是否已配置。**不要在业务代码里用它做分支** —— 直接调方法，让 10414 抛出来 */
@@ -77,7 +101,7 @@ export interface ObjectStorage {
   deleteObject(key: string): Promise<void>;
 }
 
-/** 两个 driver 的构造入参：**解析好的配置**，不是 `process.env` */
+/** 三个 driver 的构造入参：**解析好的配置**，不是 `process.env` */
 export type StorageDriverConfig =
   | ({ driver: 'tencent-cos' } & CosConfig)
   | {
@@ -87,5 +111,21 @@ export type StorageDriverConfig =
       accessKeyId: string;
       secretAccessKey: string;
       /** 自定义端点（MinIO / R2），空 = AWS 官方端点 */
+      endpoint: string;
+    }
+  | {
+      driver: 'aliyun-oss';
+      region: string;
+      bucket: string;
+      accessKeyId: string;
+      secretAccessKey: string;
+      /**
+       * 派生端点 `https://s3.oss-{region}.aliyuncs.com`，**必非空**。
+       *
+       * ⚠️ OSS 的 S3 兼容协议**只支持虚拟主机风格**，且端点不接受环境变量
+       * （见决策 A5：预签名 URL 与浏览器直传必须走公网端点）。空值意味着
+       * 配置解析 / driver 分派有 bug —— driver 必须把它当「未配置」而不是
+       * 退化成 AWS 官方端点。
+       */
       endpoint: string;
     };

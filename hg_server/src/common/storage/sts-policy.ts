@@ -25,7 +25,7 @@
  * ⚠️ **AWS 侧曾经没有等价的条件键**（没有 `s3:content-length`），那一侧的缺口
  * 由生命周期规则兜底 —— **直到改用预签名 POST**：那一侧的 `content-length-range`
  * 条件重新拿到同一个上限（见 `s3-post-policy.ts`），所以这个数字必须**只有这一份**
- * （故导出；`signAwsPost` 与 `buildS3PostPolicy` 都取它）。
+ * （故导出；`signPresignedPost` 与 `buildS3PostPolicy` 都取它）。
  * ⚠️ 但后缀白名单**没有**跟着过去 —— 代价写在 `S3_POST_CAPABILITY_NOTE` 里。
  */
 export const MAX_OBJECT_BYTES = 64 * 1024 * 1024;

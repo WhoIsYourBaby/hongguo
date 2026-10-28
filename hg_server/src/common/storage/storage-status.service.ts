@@ -86,7 +86,7 @@ export class StorageStatusService {
     // ⚠️ **`STORAGE_DRIVER` 非法时 `driverSupported` 必须是 `false`。**
     //    `resolveStorageProfile` 对非法值会**回落**成默认 driver（页面总得有东西
     //    可显示，见它的说明），而默认 driver 恰好是已接入的那个 —— 只看
-    //    `profile.driver` 会把 `STORAGE_DRIVER=aliyun-oss` 的部署报成
+    //    `profile.driver` 会把 `STORAGE_DRIVER=aliyun-cos` 的部署报成
     //    「驱动已接入」（生产启动断言已经拒了它；非生产则显示了骗人的状态）。
     //    「什么算合法」只由 `readStorageDriver` 判定，这里不另写一份。
     const declaredDriver = readStorageDriver();

@@ -26,9 +26,22 @@ const MANAGED = [
   'AWS_S3_BUCKET',
   'AWS_ACCESS_KEY_ID',
   'AWS_SECRET_ACCESS_KEY',
+  'ALIYUN_OSS_REGION',
+  'ALIYUN_OSS_BUCKET',
+  'ALIYUN_OSS_ACCESS_KEY_ID',
+  'ALIYUN_OSS_ACCESS_KEY_SECRET',
   'CDN_BASE',
   'PUBLIC_BASE_URL',
 ] as const;
+
+/** `STORAGE_DRIVER=aliyun-oss` 的完整配置（端点是派生值，没有 env 入口） */
+const FULL_ALIYUN: Record<string, string> = {
+  STORAGE_DRIVER: 'aliyun-oss',
+  ALIYUN_OSS_REGION: 'ap-southeast-1',
+  ALIYUN_OSS_BUCKET: 'hongguo-media',
+  ALIYUN_OSS_ACCESS_KEY_ID: 'LTAI5tExample1234',
+  ALIYUN_OSS_ACCESS_KEY_SECRET: 'aliyun-secret-value',
+};
 
 function cosStub(over: Partial<Record<keyof CosService, unknown>> = {}) {
   const calls: string[] = [];
@@ -104,17 +117,38 @@ describe('StorageStatusService · info', () => {
   });
 
   it('⚠️ STORAGE_DRIVER 是非法值时 driverSupported 绝不报 true（回落口径不谎报）', () => {
-    process.env['STORAGE_DRIVER'] = 'aliyun-oss';
+    // ⚠️ 非法示例用 `aliyun-cos`（`aliyun-oss` 已是合法驱动，见下面那条）
+    process.env['STORAGE_DRIVER'] = 'aliyun-cos';
     const vo = serviceWith(cosStub().stub).info();
 
     // 页面显示的 driver 是**回落**后的默认值（总得有东西可显示）……
     expect(vo.driver).toBe('tencent-cos');
     // ……但它只是显示用的：`STORAGE_DRIVER` 非法 = 服务端未就绪，
     // 报 true 会让后台页面显示「驱动已接入」而实际分派根本没发生
-    expect(vo.driverEnv).toBe('aliyun-oss');
+    expect(vo.driverEnv).toBe('aliyun-cos');
     expect(vo.driverSupported).toBe(false);
     expect(vo.ready).toBe(false);
-    expect(vo.missing.join()).toContain('aliyun-oss');
+    expect(vo.missing.join()).toContain('aliyun-cos');
+  });
+
+  it('⚠️ STORAGE_DRIVER=aliyun-oss → driverSupported=true，endpoint 是派生值', () => {
+    for (const k of Object.keys(FULL_COS)) delete process.env[k];
+    Object.assign(process.env, FULL_ALIYUN);
+
+    const vo = serviceWith(cosStub().stub).info();
+
+    expect(vo.driver).toBe('aliyun-oss');
+    expect(vo.driverEnv).toBe('aliyun-oss');
+    // 数据面已接入（IMPLEMENTED_DRIVERS 里登记了），页面按钮不能禁用
+    expect(vo.driverSupported).toBe(true);
+    expect(vo.ready).toBe(true);
+    expect(vo.region).toBe('ap-southeast-1');
+    expect(vo.bucket).toBe('hongguo-media');
+    // OSS 桶名无 appid 后缀
+    expect(vo.appId).toBeNull();
+    // ⚠️ 端点**派生**、没有环境变量入口：`https://s3.oss-{region}.aliyuncs.com`
+    expect(vo.endpoint).toBe('https://s3.oss-ap-southeast-1.aliyuncs.com');
+    expect(vo.missing).toEqual([]);
   });
 });
 
@@ -178,6 +212,18 @@ describe('StorageStatusService · check', () => {
     const vo = await serviceWith(stub).check();
     expect(vo.ok).toBe(false);
     expect(vo.steps[0]!.error).toBe('对象存储未配置');
+  });
+
+  it('driver=aliyun-oss → 同样照常跑四步探针（S3 协议数据面已接入）', async () => {
+    for (const k of Object.keys(FULL_COS)) delete process.env[k];
+    Object.assign(process.env, FULL_ALIYUN);
+    const { stub, calls } = cosStub();
+
+    const vo = await serviceWith(stub).check();
+
+    expect(vo.driver).toBe('aliyun-oss');
+    expect(calls).toEqual(['put', 'head', 'get', 'delete']);
+    expect(vo.ok).toBe(true);
   });
 
   it('driver=aws-s3 → **不再**抛 21508，而是照常跑四步探针（S3 数据面已接入）', async () => {

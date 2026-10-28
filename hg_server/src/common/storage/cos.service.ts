@@ -4,7 +4,12 @@ import { AwsS3Driver } from './aws-s3.driver.js';
 import { IMPLEMENTED_DRIVERS, resolveStorageProfile } from './storage-profile.js';
 import { TencentCosDriver, readCosConfig } from './tencent-cos.driver.js';
 
-import type { CosObjectInfo, ObjectStorage } from './storage.types.js';
+import {
+  isS3CompatibleDriver,
+  type CosObjectInfo,
+  type ObjectStorage,
+  type StorageDriver,
+} from './storage.types.js';
 
 // ② 供消费方使用 —— 导出名与原来完全一致（`CosConfig` / `CosObjectInfo` /
 //    `StorageDriverConfig` 都定义在 `storage.types.ts`），所以 5 个消费方一字不改：
@@ -46,7 +51,7 @@ export class CosService implements ObjectStorage {
   private readonly impl: ObjectStorage;
 
   /** 由 `impl` 代理出来，供 `StsService` / `feedback-image` 分流 */
-  readonly driver: 'tencent-cos' | 'aws-s3';
+  readonly driver: StorageDriver;
 
   constructor() {
     const profile = resolveStorageProfile();
@@ -65,15 +70,21 @@ export class CosService implements ObjectStorage {
       );
     }
 
-    if (profile.driver === 'aws-s3') {
+    if (isS3CompatibleDriver(profile.driver)) {
+      // ⚠️ **`driver` 显式传给 driver 构造**：配置不完整时 config 是 `null`，
+      //    但「当前是哪个 S3 协议 driver」仍必须答对 —— 否则未配置的阿里云
+      //    部署会被报成 `aws-s3`（页面 / 日志全在说另一朵云）。
+      // ⚠️ 密钥按 **profile 给出的变量名**读（`AWS_*` / `ALIYUN_OSS_*`）——
+      //    不在这里写死任何一组，换云时漏改会「读错密钥 → 全部 403」。
       this.impl = new AwsS3Driver(
-        profile.missing.length === 0
+        profile.driver,
+        profile.missing.length === 0 && profile.region && profile.bucket
           ? {
-              driver: 'aws-s3',
-              region: profile.region!,
-              bucket: profile.bucket!,
-              accessKeyId: (process.env['AWS_ACCESS_KEY_ID'] ?? '').trim(),
-              secretAccessKey: (process.env['AWS_SECRET_ACCESS_KEY'] ?? '').trim(),
+              driver: profile.driver,
+              region: profile.region,
+              bucket: profile.bucket,
+              accessKeyId: readEnv(profile.credentialIdEnv),
+              secretAccessKey: readEnv(profile.credentialKeyEnv),
               endpoint: profile.endpoint ?? '',
             }
           : null,
@@ -108,12 +119,15 @@ export class CosService implements ObjectStorage {
   }
 
   /**
-   * 自定义端点（MinIO / R2）。**只有 `aws-s3` 可能有值**，且空串 = AWS 官方端点；
-   * `tencent-cos` 恒为空串。
+   * 访问端点。S3 协议 driver 才可能有值：
+   * · `aws-s3` → 自定义端点（MinIO / R2），空串 = AWS 官方端点；
+   * · `aliyun-oss` → **派生值** `https://s3.oss-{region}.aliyuncs.com`（恒非空）；
+   * · `tencent-cos` → 恒空串。
    *
-   * ⚠️ 消费方是 `StsService.signAwsPost`：预签名 POST 的 host / scheme /
+   * ⚠️ 消费方是 `StsService.signPresignedPost`：预签名 POST 的 host / scheme /
    * path-style 全由它经 `resolveS3Target` 推导 —— 与 `AwsS3Driver` 的 GET
-   * 预签名**共用同一份寻址**（两份漂移的表现是「能下载、直传 404」）。
+   * 预签名、`feedback-image` 的允许宿主**共用同一份寻址**（漂移的表现是
+   * 「能下载、直传 404」）。
    */
   get endpoint(): string {
     return this.impl instanceof AwsS3Driver ? this.impl.endpoint : '';
@@ -150,4 +164,9 @@ export class CosService implements ObjectStorage {
   deleteObject(key: string): Promise<void> {
     return this.impl.deleteObject(key);
   }
+}
+
+/** 读环境变量并 trim（与 `storage-profile.ts` 的判空口径同源） */
+function readEnv(name: string): string {
+  return (process.env[name] ?? '').trim();
 }

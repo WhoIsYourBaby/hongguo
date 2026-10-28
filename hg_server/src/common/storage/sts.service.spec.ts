@@ -28,9 +28,12 @@ vi.mock('qcloud-cos-sts', () => ({
 
 const { StsService, readStsConfig } = await import('./sts.service.js');
 
-/** 一个只用到 region/bucket/appId/configured 的假 CosService */
+/** 一个只用到 driver/region/bucket/appId/configured 的假 CosService */
 function fakeCos(over: Partial<Record<string, unknown>> = {}) {
   return {
+    // ⚠️ `driver` 必须给：`signUpload` 的守卫是 `driver !== 'tencent-cos'`，
+    //    缺了它每个用例都会走「响亮失败」分支
+    driver: 'tencent-cos',
     region: 'ap-guangzhou',
     bucket: 'hongguo-1300000000',
     appId: '1300000000',
@@ -77,6 +80,12 @@ afterEach(() => {
   delete process.env['COS_REGION'];
   delete process.env['COS_BUCKET'];
   delete process.env['COS_APP_ID'];
+  // 三个 driver 的选择与 S3 协议的密钥变量（各 describe 会按需设置）
+  delete process.env['STORAGE_DRIVER'];
+  delete process.env['AWS_ACCESS_KEY_ID'];
+  delete process.env['AWS_SECRET_ACCESS_KEY'];
+  delete process.env['ALIYUN_OSS_ACCESS_KEY_ID'];
+  delete process.env['ALIYUN_OSS_ACCESS_KEY_SECRET'];
 });
 
 /** 从抓到的 options 里取 policy 的第一条 statement */
@@ -528,9 +537,13 @@ function decodePolicy(fields: Record<string, string>): {
   };
 }
 
-describe('StsService.signAwsPost —— S3 预签名 POST（driver=aws-s3）', () => {
+describe('StsService.signPresignedPost —— S3 预签名 POST（driver=aws-s3）', () => {
   beforeEach(() => {
     setAwsKeyEnv();
+    // ⚠️ **必须同时设 STORAGE_DRIVER**：签名的密钥变量名由
+    //    `resolveStorageProfile().credentialIdEnv` 决定（不再写死 `AWS_*`），
+    //    env 里没有它时 profile 会回落到 tencent-cos → 读成 COS_SECRET_*
+    process.env['STORAGE_DRIVER'] = 'aws-s3';
     // ⚠️ S3 侧**不依赖**任何 COS / STS 密钥 —— 清掉它们，证明这张 policy 用不到
     setStsEnv(false);
   });
@@ -538,11 +551,12 @@ describe('StsService.signAwsPost —— S3 预签名 POST（driver=aws-s3）', (
   afterEach(() => {
     setAwsKeyEnv(false);
     setStsEnv(false);
+    delete process.env['STORAGE_DRIVER'];
   });
 
   it('⚠️ prefix 透传：policy 的 starts-with 与表单的 key 都用它', async () => {
     const svc = new StsService(fakeAwsCos());
-    const r = await svc.signAwsPost({ prefix: 'hls/12/88/179-a1b2c3/' });
+    const r = await svc.signPresignedPost({ prefix: 'hls/12/88/179-a1b2c3/' });
 
     expect(decodePolicy(r.fields).conditions).toContainEqual([
       'starts-with',
@@ -555,19 +569,19 @@ describe('StsService.signAwsPost —— S3 预签名 POST（driver=aws-s3）', (
 
   it('⚠️ 官方端点：URL 是虚拟主机形式（与 AwsS3Driver 的 GET 预签名**同一份寻址**）', async () => {
     const svc = new StsService(fakeAwsCos());
-    const r = await svc.signAwsPost({ prefix: 'hls/1/2/' });
+    const r = await svc.signPresignedPost({ prefix: 'hls/1/2/' });
     expect(r.url).toBe('https://hongguo-media.s3.ap-northeast-1.amazonaws.com');
   });
 
   it('⚠️ us-east-1 的 host 不带地域（S3 的历史行为，不许两边各写一份）', async () => {
     const svc = new StsService(fakeAwsCos({ region: 'us-east-1' }));
-    const r = await svc.signAwsPost({ prefix: 'hls/1/2/' });
+    const r = await svc.signPresignedPost({ prefix: 'hls/1/2/' });
     expect(r.url).toBe('https://hongguo-media.s3.amazonaws.com');
   });
 
   it('⚠️ 自定义端点（MinIO）：host 用它、bucket 在路径里、scheme 跟随端点', async () => {
     const svc = new StsService(fakeAwsCos({ endpoint: 'http://minio.local:9000' }));
-    const r = await svc.signAwsPost({ prefix: 'hls/1/2/' });
+    const r = await svc.signPresignedPost({ prefix: 'hls/1/2/' });
 
     // ⚠️ 只断言 host 是不够的：SigV4 不覆盖 scheme 与寻址风格 ——
     //    「缺 bucket」或「http 写成 https」的 URL 照样带合法签名，一路静默到 404
@@ -576,7 +590,7 @@ describe('StsService.signAwsPost —— S3 预签名 POST（driver=aws-s3）', (
 
   it('⚠️ 表单字段 7 个：没有临时凭证时**不该**多出第 8 个 x-amz-security-token', async () => {
     const svc = new StsService(fakeAwsCos());
-    const r = await svc.signAwsPost({ prefix: 'hls/1/2/' });
+    const r = await svc.signPresignedPost({ prefix: 'hls/1/2/' });
 
     expect(Object.keys(r.fields).sort()).toEqual([
       'bucket',
@@ -595,7 +609,7 @@ describe('StsService.signAwsPost —— S3 预签名 POST（driver=aws-s3）', (
   it('有效期沿用 DURATION_SECONDS（1800s），单对象上限来自 MAX_OBJECT_BYTES', async () => {
     const before = Date.now();
     const svc = new StsService(fakeAwsCos());
-    const r = await svc.signAwsPost({ prefix: 'hls/1/2/' });
+    const r = await svc.signPresignedPost({ prefix: 'hls/1/2/' });
 
     const policy = decodePolicy(r.fields);
     // ⚠️ 这里用的是真实时钟，所以只验证「落在 1800s 附近（±10s）」而不是钉死时刻
@@ -609,7 +623,7 @@ describe('StsService.signAwsPost —— S3 预签名 POST（driver=aws-s3）', (
 
   it('⚠️ 用的是**服务端自己的** AWS 密钥（AWS_ACCESS_KEY_ID 进 credential scope）', async () => {
     const svc = new StsService(fakeAwsCos());
-    const r = await svc.signAwsPost({ prefix: 'hls/1/2/' });
+    const r = await svc.signPresignedPost({ prefix: 'hls/1/2/' });
 
     expect(r.fields['x-amz-credential']).toContain(`${AWS_ACCESS_KEY_ID}/`);
     expect(r.fields['x-amz-credential']).toContain('/ap-northeast-1/s3/aws4_request');
@@ -621,7 +635,7 @@ describe('StsService.signAwsPost —— S3 预签名 POST（driver=aws-s3）', (
       delete process.env[missing];
 
       const svc = new StsService(fakeAwsCos());
-      const e = await svc.signAwsPost({ prefix: 'hls/1/2/' }).then(
+      const e = await svc.signPresignedPost({ prefix: 'hls/1/2/' }).then(
         () => null,
         (err: unknown) => err,
       );
@@ -637,25 +651,25 @@ describe('StsService.signAwsPost —— S3 预签名 POST（driver=aws-s3）', (
     process.env['AWS_SECRET_ACCESS_KEY'] = '   ';
 
     const svc = new StsService(fakeAwsCos());
-    await expect(svc.signAwsPost({ prefix: 'hls/1/2/' })).rejects.toBeInstanceOf(BizException);
+    await expect(svc.signPresignedPost({ prefix: 'hls/1/2/' })).rejects.toBeInstanceOf(BizException);
   });
 
   it('⚠️ 不碰 qcloud SDK（S3 侧的签发不经过 COS 那条通道）', async () => {
     const svc = new StsService(fakeAwsCos());
-    await svc.signAwsPost({ prefix: 'hls/1/2/' });
+    await svc.signPresignedPost({ prefix: 'hls/1/2/' });
     expect(getCredential).not.toHaveBeenCalled();
   });
 
   it('⚠️ 未就绪（configured=false）→ 10414（空桶名/地域会签出全拒的 policy）', async () => {
     const svc = new StsService(fakeAwsCos({ configured: false }));
-    await expect(svc.signAwsPost({ prefix: 'hls/1/2/' })).rejects.toMatchObject({
+    await expect(svc.signPresignedPost({ prefix: 'hls/1/2/' })).rejects.toMatchObject({
       code: EC.OBJECT_STORAGE_NOT_CONFIGURED,
     });
   });
 
   it('⚠️ prefix 不以 `/` 结尾 → 抛错（starts-with 会放行 hls/1/2evil.ts）', async () => {
     const svc = new StsService(fakeAwsCos());
-    await expect(svc.signAwsPost({ prefix: 'hls/1/2' })).rejects.toThrow(/前缀/);
+    await expect(svc.signPresignedPost({ prefix: 'hls/1/2' })).rejects.toThrow(/前缀/);
   });
 
   it('driver=tencent-cos（显式）→ 仍走 qcloud SDK，不碰这条签名路径', async () => {
@@ -673,8 +687,133 @@ describe('StsService.signAwsPost —— S3 预签名 POST（driver=aws-s3）', (
     // 的 policy —— 服务端看起来一切正常，客户端每个请求都 403
     const svc = new StsService(fakeAwsCos());
     await expect(svc.signUpload({ prefix: 'p/', suffixes: HLS_SUFFIXES })).rejects.toThrow(
-      /signAwsPost/,
+      /signPresignedPost/,
     );
+    expect(getCredential).not.toHaveBeenCalled();
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 阿里云 OSS（driver=aliyun-oss）—— 与 aws-s3 共用**同一条**预签名 POST 路径，
+// 但密钥变量名、端点与寻址全部不同。这一组钉住「换云后这三处都对」。
+// ─────────────────────────────────────────────────────────────────────────────
+
+const ALIYUN_ACCESS_KEY_ID = 'LTAI5tExample1234';
+const ALIYUN_ACCESS_KEY_SECRET = 'aliyun-secret-value';
+
+/** 阿里云部署用的假 `CosService`（端点由 region 派生，恒非空） */
+function fakeAliyunCos(over: Partial<Record<string, unknown>> = {}) {
+  return {
+    driver: 'aliyun-oss',
+    region: 'ap-southeast-1',
+    bucket: 'hongguo-media',
+    endpoint: 'https://s3.oss-ap-southeast-1.aliyuncs.com',
+    configured: true,
+    ...over,
+  } as never;
+}
+
+function setAliyunEnv(on = true): void {
+  if (on) {
+    process.env['STORAGE_DRIVER'] = 'aliyun-oss';
+    process.env['ALIYUN_OSS_ACCESS_KEY_ID'] = ALIYUN_ACCESS_KEY_ID;
+    process.env['ALIYUN_OSS_ACCESS_KEY_SECRET'] = ALIYUN_ACCESS_KEY_SECRET;
+  } else {
+    delete process.env['STORAGE_DRIVER'];
+    delete process.env['ALIYUN_OSS_ACCESS_KEY_ID'];
+    delete process.env['ALIYUN_OSS_ACCESS_KEY_SECRET'];
+  }
+}
+
+describe('StsService.signPresignedPost —— 阿里云 OSS（driver=aliyun-oss）', () => {
+  beforeEach(() => {
+    setAliyunEnv();
+    setStsEnv(false);
+  });
+
+  afterEach(() => {
+    setAliyunEnv(false);
+    setStsEnv(false);
+  });
+
+  it('⚠️ URL 是**虚拟主机** {bucket}.s3.oss-{region}.aliyuncs.com（不是 path-style）', async () => {
+    const svc = new StsService(fakeAliyunCos());
+    const r = await svc.signPresignedPost({ prefix: 'hls/1/2/' });
+
+    // ⚠️ OSS 只支持 virtual-hosted style：bucket 必须在 host 里、**不在路径里**。
+    //    套用 aws 自定义端点的 path-style 逻辑会签出 `.../hongguo-media` —— 请求必 404
+    expect(r.url).toBe(
+      'https://hongguo-media.s3.oss-ap-southeast-1.aliyuncs.com',
+    );
+    expect(r.fields.key).toBe('hls/1/2/${filename}');
+  });
+
+  it('⚠️ 从 ALIYUN_OSS_* 读密钥（credential scope 用 OSS region）', async () => {
+    // 同时把 AWS_* 配成别的值：若实现退回写死的 AWS 变量名，credential 会露馅
+    process.env['AWS_ACCESS_KEY_ID'] = 'AKIA-SHOULD-NOT-BE-USED';
+    process.env['AWS_SECRET_ACCESS_KEY'] = 'aws-secret-should-not-be-used';
+
+    const svc = new StsService(fakeAliyunCos());
+    const r = await svc.signPresignedPost({ prefix: 'hls/1/2/' });
+
+    expect(r.fields['x-amz-credential']).toContain(
+      `${ALIYUN_ACCESS_KEY_ID}/`,
+    );
+    expect(r.fields['x-amz-credential']).toContain('/ap-southeast-1/s3/aws4_request');
+    expect(r.fields['x-amz-credential']).not.toContain('AKIA-SHOULD-NOT-BE-USED');
+    expect(r.fields['x-amz-signature']).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it('⚠️ 缺 ALIYUN_OSS_ACCESS_KEY_ID / SECRET → 10414，且**不签半张 policy**', async () => {
+    for (const missing of [
+      'ALIYUN_OSS_ACCESS_KEY_ID',
+      'ALIYUN_OSS_ACCESS_KEY_SECRET',
+    ] as const) {
+      setAliyunEnv();
+      delete process.env[missing];
+
+      const svc = new StsService(fakeAliyunCos());
+      const e = await svc.signPresignedPost({ prefix: 'hls/1/2/' }).then(
+        () => null,
+        (err: unknown) => err,
+      );
+
+      expect(e, missing).toBeInstanceOf(BizException);
+      expect((e as BizException).code).toBe(EC.OBJECT_STORAGE_NOT_CONFIGURED);
+      expect((e as BizException).message).toContain(missing);
+    }
+  });
+
+  it('⚠️ 全空格的 ALIYUN_OSS 密钥也算未配置（trim 过，与其余配置同一口径）', async () => {
+    process.env['ALIYUN_OSS_ACCESS_KEY_ID'] = '   ';
+    process.env['ALIYUN_OSS_ACCESS_KEY_SECRET'] = '   ';
+
+    const svc = new StsService(fakeAliyunCos());
+    await expect(svc.signPresignedPost({ prefix: 'hls/1/2/' })).rejects.toBeInstanceOf(
+      BizException,
+    );
+  });
+
+  it('⚠️ 在 aliyun-oss 上调 signUpload → **响亮失败**（绝不静默落到 COS 分支）', async () => {
+    const svc = new StsService(fakeAliyunCos());
+    await expect(
+      svc.signUpload({ prefix: 'p/', suffixes: HLS_SUFFIXES }),
+    ).rejects.toThrow(/signPresignedPost/);
+    expect(getCredential).not.toHaveBeenCalled();
+  });
+
+  it('⚠️ 端点为空 → 抛错（响亮失败，绝不静默退化成 AWS 官方端点）', async () => {
+    // 端点由 region 派生，空值说明配置解析 / 分派有 bug；退化成 AWS 官方端点
+    // 会把对象读写到另一朵云上，而签名完全合法。
+    const svc = new StsService(fakeAliyunCos({ endpoint: '' }));
+    await expect(svc.signPresignedPost({ prefix: 'hls/1/2/' })).rejects.toThrow(
+      /aliyun-oss/,
+    );
+  });
+
+  it('⚠️ 不碰 qcloud SDK（S3 协议侧的签发不经过 COS 那条通道）', async () => {
+    const svc = new StsService(fakeAliyunCos());
+    await svc.signPresignedPost({ prefix: 'hls/1/2/' });
     expect(getCredential).not.toHaveBeenCalled();
   });
 });
@@ -692,6 +831,24 @@ describe('StsService.onModuleInit —— AWS 部署不再有任何 STS 自检', 
       expect(
         lines.some((l) =>
           l.includes('driver=aws-s3：直传走预签名 POST，无 AssumeRole 自检'),
+        ),
+      ).toBe(true);
+    } finally {
+      logSpy.mockRestore();
+    }
+  });
+
+  it('⚠️ driver=aliyun-oss → 同样不调 STS，日志点名 aliyun-oss', async () => {
+    const logSpy = vi.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    try {
+      const svc = new StsService(fakeAliyunCos());
+      await expect(svc.onModuleInit()).resolves.toBeUndefined();
+
+      expect(getCredential).not.toHaveBeenCalled();
+      const lines = logSpy.mock.calls.map((call) => String(call[0]));
+      expect(
+        lines.some((l) =>
+          l.includes('driver=aliyun-oss：直传走预签名 POST，无 AssumeRole 自检'),
         ),
       ).toBe(true);
     } finally {

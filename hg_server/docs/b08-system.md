@@ -199,6 +199,32 @@
 | GET | `/api/admin/system/storage` | SUPER_ADMIN | 当前生效的对象存储配置（**不回显密钥**：只给 ID 末 4 位指纹与「已配置」布尔） |
 | POST | `/api/admin/system/storage/check` | SUPER_ADMIN | 连通性自检：`put → head → get → delete` 探针对象；失败返回 `ok:false` + 逐步骤原因 |
 
+页面是后台 `/#/system/cos`（**只读诊断页**，不提供保存 / 切换 / 编辑）—— 它只回答两个问题：
+当前环境生效的是哪朵云、这朵云现在通不通。换云 = 改环境变量 + 重启（见 `s00` 第十一节与根目录 runbook）。
+
+**页面支持展示的驱动**（与 `storage-profile.ts` 的 `IMPLEMENTED_DRIVERS` 一致，三个都已接入数据面）：
+
+| `STORAGE_DRIVER` | 页面标签 | 数据面 | 浏览器直传 | 访问端点 / 寻址 |
+|---|---|---|---|---|
+| `tencent-cos`（不设时的默认值） | 腾讯云 COS | COS SDK（`cos-nodejs-sdk-v5`） | STS 临时凭证 | COS 官方域名；无「访问端点」行（`endpoint` 为 `null`） |
+| `aws-s3` | AWS S3 | `@aws-sdk/client-s3` | 预签名 POST | AWS 官方域名；配了 `AWS_S3_ENDPOINT`（MinIO / R2）时 path-style |
+| `aliyun-oss` | 阿里云 OSS（国际站） | 同上，走**OSS 的 S3 兼容协议** | 预签名 POST（与 `aws-s3` 同一条路） | 端点由 region **派生**：`https://s3.oss-{region}.aliyuncs.com`；**只支持 virtual-hosted** |
+
+> ⚠️ **「访问端点」行**：非 COS 部署上，页面把服务端返回的 `endpoint` 展示为「访问端点」，
+> **不是可编辑项**。`aws-s3` 显示 `AWS_S3_ENDPOINT`（没配时为空，走 AWS 官方端点）；
+> `aliyun-oss` 恒显示派生值 `https://s3.oss-{region}.aliyuncs.com` —— 它**没有对应的
+> 环境变量**（不开放自定义端点，也不提供 `-internal` / 加速端点：预签名与直传必须走公网）。
+> 页面显示的端点与客户端实际签名用的端点**同一份来源**：端点由 region 派生
+> （`aliyunOssEndpoint`），对象 host 再由 `resolveS3Target` 在它前面拼上桶名
+> （`{bucket}.{端点 host}`）；直传 POST 与 GET 预签名共用这份推导。
+> 对象 URL 形态为 `https://{bucket}.s3.oss-{region}.aliyuncs.com/{key}`，
+> **path-style（`.../bucket/key`）会被 OSS 拒绝**。
+
+> ⚠️ **CDN（TypeD）暂不适用于 `aliyun-oss`**：`CDN_BASE` / `CDN_AUTH_KEY` 实现的是
+> **腾讯云 CDN TypeD** 鉴权（`sign=md5(key+uri+ts)`），与阿里云 CDN 的 URL 鉴权不通用。
+> 本期 `aliyun-oss` 部署**不配 CDN**，切片 / 封面走当前 driver 的预签名 URL；
+> 阿里云 CDN 鉴权适配另立决策。`aws-s3` 侧对应的是 CloudFront 签名 URL / 签名 Cookie。
+
 ### 热搜词 —— ⚠️ MVP 不做
 
 原设计（`GET/POST/PUT/DELETE /hot-words`、`reorder`）已移出 MVP，**没有对应路由**。
@@ -567,7 +593,7 @@ for (;;) {
 | `21505` | 存储配置取值不合法 | ⚠️ **暂无消费方**（页面编辑已决策不做，见改造方案 D8） |
 | `21506` | 对象存储连通性自检失败 | ⚠️ **暂无消费方**：`POST /storage/check` 用 `ok:false` + 逐步骤原因表达，不抛码 |
 | `21507` | 该环境不允许在页面修改存储配置 | ⚠️ **暂无消费方**（同上，D8） |
-| `21508` | 该存储驱动尚未接入（**数据面**没实现） | `POST /storage/check`：解析出的 driver **不在 `common/storage/storage-profile.ts` 的 `IMPLEMENTED_DRIVERS`（已接入集合）里**时抛它。⚠️ 判据**不是**「允许的驱动集合」`STORAGE_DRIVERS` —— 两者混用会把已接入的 `aws-s3` 误判成「尚未接入」，让它的连通性自检永远做不了。`aws-s3`（P2）已接入，所以此码现在守的是「driver 名登记了、实现还没接」这种**未来**错误；`CosService` 构造里另有一道同判据的响亮失败（不静默落进 COS 分支） |
+| `21508` | 该存储驱动尚未接入（**数据面**没实现） | `POST /storage/check`：解析出的 driver **不在 `common/storage/storage-profile.ts` 的 `IMPLEMENTED_DRIVERS`（已接入集合）里**时抛它。⚠️ 判据**不是**「允许的驱动集合」`STORAGE_DRIVERS` —— 两者混用会把已接入的 `aws-s3` 误判成「尚未接入」，让它的连通性自检永远做不了。`aws-s3`（P2）与 `aliyun-oss` 均已接入，所以此码现在守的是「driver 名登记了、实现还没接」这种**未来**错误；`CosService` 构造里另有一道同判据的响亮失败（不静默落进 COS 分支） |
 
 > 看板的「该指标你无权看」用的是 `b01` 的 `20102`（不是 400）——
 > 这是**权限问题**，前端据此隐藏入口；`10001` 会被读成「参数写错了」。

@@ -123,7 +123,29 @@ beforeEach(() => {
 
 afterEach(() => {
   clearEnv();
+  clearAliyunEnv();
 });
+
+/** `STORAGE_DRIVER=aliyun-oss` 相关 env（与 COS 那组互不影响） */
+function configureAliyunEnv(): void {
+  process.env['STORAGE_DRIVER'] = 'aliyun-oss';
+  process.env['ALIYUN_OSS_REGION'] = 'ap-southeast-1';
+  process.env['ALIYUN_OSS_BUCKET'] = 'hongguo-media';
+  process.env['ALIYUN_OSS_ACCESS_KEY_ID'] = 'LTAI5tExample1234';
+  process.env['ALIYUN_OSS_ACCESS_KEY_SECRET'] = 'aliyun-secret-value';
+}
+
+function clearAliyunEnv(): void {
+  for (const k of [
+    'STORAGE_DRIVER',
+    'ALIYUN_OSS_REGION',
+    'ALIYUN_OSS_BUCKET',
+    'ALIYUN_OSS_ACCESS_KEY_ID',
+    'ALIYUN_OSS_ACCESS_KEY_SECRET',
+  ]) {
+    delete process.env[k];
+  }
+}
 
 describe('CosService.listObjects', () => {
   it('⚠️ `IsTruncated` 是**字符串** `"true"`，不是布尔', async () => {
@@ -432,5 +454,41 @@ describe('⚠️ 未配置 COS 时', () => {
     expect(svc.configured).toBe(true);
     expect(svc.bucket).toBe('hongguo-1300000000');
     expect(svc.appId).toBe('1300000000');
+  });
+});
+
+describe('⚠️ CosService · aliyun-oss 分派（第三个驱动）', () => {
+  it('aliyun env → 分派到 S3 协议实现，driver / region / bucket / 派生端点全对', () => {
+    clearEnv();
+    configureAliyunEnv();
+
+    const svc = new CosService();
+
+    expect(svc.driver).toBe('aliyun-oss');
+    expect(svc.region).toBe('ap-southeast-1');
+    expect(svc.bucket).toBe('hongguo-media');
+    // OSS 桶名无 appid 后缀 → 不参与 `qcs::` 资源拼接
+    expect(svc.appId).toBe('');
+    // ⚠️ 端点由 region 派生（无环境变量入口），页面「访问端点」显示的就是它
+    expect(svc.endpoint).toBe('https://s3.oss-ap-southeast-1.aliyuncs.com');
+    expect(svc.configured).toBe(true);
+  });
+
+  it('⚠️ 未配置（缺密钥）时 driver 仍然答对，不回落成 aws-s3', () => {
+    clearEnv();
+    configureAliyunEnv();
+    delete process.env['ALIYUN_OSS_ACCESS_KEY_SECRET'];
+
+    const svc = new CosService();
+
+    // `CosService` 传 null config 进 driver，但 driver 由 profile 显式传入 ——
+    // 否则未配置的阿里云部署会被页面 / 日志报成另一朵云
+    expect(svc.driver).toBe('aliyun-oss');
+    expect(svc.configured).toBe(false);
+    // ⚠️ 未配置时 `endpoint` 为空：driver 拿到的是 null 配置，无从暴露端点。
+    //    这不影响正确性 —— 所有消费方（预签名 / 直传）都先被 configured
+    //    守卫拦下（10414）；「当前环境的端点是什么」由状态页读 profile，不读这里。
+    expect(svc.endpoint).toBe('');
+    return expect(svc.getObject('k')).rejects.toBeInstanceOf(BizException);
   });
 });

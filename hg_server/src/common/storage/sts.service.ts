@@ -4,9 +4,11 @@ import STS from 'qcloud-cos-sts';
 import { BizException } from '../exceptions/biz.exception.js';
 import { EC } from '../constants/error-code.js';
 import { CosService } from './cos.service.js';
-import { resolveS3Target } from './aws-s3.driver.js';
+import { resolveS3Target } from './s3-target.js';
 import { buildS3PostPolicy, type S3PostPolicy } from './s3-post-policy.js';
+import { resolveStorageProfile } from './storage-profile.js';
 import { buildCosUploadPolicy, MAX_OBJECT_BYTES } from './sts-policy.js';
+import { isS3CompatibleDriver } from './storage.types.js';
 
 /** 签发给客户端的临时凭证。**三处接口（`episode/init` 与两个 `/sts`）形状必须一致** */
 export interface StsCredentialVo {
@@ -49,17 +51,6 @@ export interface SignUploadOptions {
 
 /** 临时凭证有效期。切片总量不大，30 分钟足够传完一集（见 `s01-upload` 6.2） */
 const DURATION_SECONDS = 1800;
-
-/**
- * AWS 侧预签名 POST 用的**服务端密钥** —— 与 `CosService` 构造 `AwsS3Driver`
- * 时读的是同一对（`storage-profile.ts` 的 `DRIVER_VARS['aws-s3']`）。
- *
- * ⚠️ 缺任一项就抛 `10414`，**绝不签一张半成品 policy**：`accessKeyId` 为空时
- * 签名照样算得出来（64 位 hex，形状完全正常），只是每次直传都被 S3 回
- * `403 SignatureDoesNotMatch` —— 与服务端看起来一切正常同形，极难排查。
- */
-const AWS_ACCESS_KEY_ID_ENV = 'AWS_ACCESS_KEY_ID';
-const AWS_SECRET_ACCESS_KEY_ENV = 'AWS_SECRET_ACCESS_KEY';
 
 /**
  * 从环境变量读出 STS 密钥。**缺任一项就算未配置。**
@@ -108,22 +99,27 @@ export function readStsConfig(
 }
 
 /**
- * 直传凭证/签名的签发。**全项目唯一的签发点**（COS / AWS S3 两个 driver）。
+ * 直传凭证/签名的签发。**全项目唯一的签发点**（COS / AWS S3 / 阿里云 OSS 三个 driver）。
  *
  * ⚠️ **两朵云的直传机制不同，且不再是同一个方法**（看 `CosService.driver`，进程内不变）：
  * · `tencent-cos` → `signUpload`：`GetFederationToken` + 限定前缀的 COS policy
  *   （resource 白名单 + 三条 condition，见 `buildCosUploadPolicy`）；
- * · `aws-s3` → `signAwsPost`：**预签名 POST**（`policy` + `x-amz-signature`，
- *   见 `s3-post-policy.ts`），服务端**不签发任何临时凭证**。
- *   ⚠️ 这条改动丢掉了 S3 侧的后缀白名单（密钥类文件能在桶里写出来了），
+ * · `aws-s3` / `aliyun-oss` → `signPresignedPost`：**预签名 POST**
+ *   （`policy` + `x-amz-signature`，见 `s3-post-policy.ts`），服务端**不签发任何临时凭证**。
+ *   ⚠️ 这条改动丢掉了 S3 协议侧的后缀白名单（密钥类文件能在桶里写出来了），
  *   代价逐字写在 `S3_POST_CAPABILITY_NOTE` 里 —— 别以为它还在。
  *
- * ⚠️ COS 侧签发的返回值（`StsCredentialVo` 那四个字段）与 AWS 侧的
+ * ⚠️ COS 侧签发的返回值（`StsCredentialVo` 那四个字段）与 S3 侧的
  * `S3PostPolicy`（`url` + `fields`）**形状不同**，由各自的消费方按 driver 取用。
  *
  * ⚠️ 这里签出去的临时凭证是**限定前缀的写权限**。COS 侧签发用的那对密钥
  * （`STS_*`，缺省回退到 `COS_*`）只在**服务端内部**使用，**不会下发给客户端** ——
  * 客户端拿到的是 policy 限定过的临时凭证。见 `readStsConfig`。
+ *
+ * ⚠️ **S3 协议侧用的服务端密钥不在这里硬编码变量名**：由
+ * `resolveStorageProfile()` 的 `credentialIdEnv` / `credentialKeyEnv` 决定
+ * （`aws-s3` → `AWS_*`，`aliyun-oss` → `ALIYUN_OSS_*`）。写死任何一组都会在
+ * 换云后「读错密钥 → 全部 403」，而服务端看起来一切正常。
  *
  * 没有本地降级路径 —— 未配置时直接抛 `10414`（见 `s01-upload` 6.10）。
  */
@@ -171,17 +167,19 @@ export class StsService implements OnModuleInit {
    * 未配置 COS 时跳过 —— 那种情况下 `init` 本来就返回 10414，
    * 是另一条已经写清楚的失败路径。
    *
-   * ⚠️ **AWS 部署（`driver=aws-s3`）直接跳过**：那一侧没有 `GetFederationToken`
-   * 也没有 `AssumeRole` 可探，只有一行日志（见方法内注释）。
+   * ⚠️ **非 COS 的 driver（`aws-s3` / `aliyun-oss`）直接跳过**：那一侧没有
+   * `GetFederationToken` 也没有 `AssumeRole` 可探，只有一行日志（见方法内注释）。
    */
   async onModuleInit(): Promise<void> {
-    // ⚠️ **AWS 侧没有可探的东西了**：直传走预签名 POST（见 `signAwsPost`），
-    //    服务端不再有 `sts:AssumeRole` 这条依赖 —— 探针若留着，探的是一个
-    //    已经没有任何消费方的能力（本仓文化：没有消费方的能力要删）。
-    //    数据面连通性不靠这里：它由 `POST /storage/check` 覆盖
+    // ⚠️ **非 COS 的 driver 没有可探的东西了**：直传走预签名 POST
+    //    （见 `signPresignedPost`），服务端不再有 `sts:AssumeRole` 这条依赖 ——
+    //    探针若留着，探的是一个已经没有任何消费方的能力（本仓文化：没有消费方的
+    //    能力要删）。数据面连通性不靠这里：它由 `POST /storage/check` 覆盖
     //    （见 `storage-status.service.ts`），那条路径检查的正是真正要用的东西。
-    if (this.cos.driver === 'aws-s3') {
-      this.logger.log('driver=aws-s3：直传走预签名 POST，无 AssumeRole 自检');
+    if (this.cos.driver !== 'tencent-cos') {
+      this.logger.log(
+        `driver=${this.cos.driver}：直传走预签名 POST，无 AssumeRole 自检`,
+      );
       return;
     }
 
@@ -221,7 +219,8 @@ export class StsService implements OnModuleInit {
 
   /**
    * 签发限定到 `prefix` 的**只写**凭证。**只服务 `tencent-cos`**
-   * （AWS 侧的直传签名是 `signAwsPost`，形状与语义都不同）。
+   * （S3 协议驱动 `aws-s3` / `aliyun-oss` 的直传签名是 `signPresignedPost`，
+   * 形状与语义都不同）。
    *
    * `resource` 的每条是 `{bucket}/{resourcePrefix}*{后缀}` 的形式 ——
    * `{base}` 后面的 `*` 是必须的，少了它只能写
@@ -230,16 +229,16 @@ export class StsService implements OnModuleInit {
    * 但策略看起来完全正确。
    */
   async signUpload(opts: SignUploadOptions): Promise<StsCredentialVo> {
-    // ⚠️ **AWS 侧不再从这里签发**（原来是 `sts:AssumeRole` 的临时凭证）。
-    //    直传改走预签名 POST（`signAwsPost`），两者的返回形状不同，没有可以
+    // ⚠️ **非 COS 的 driver 不再从这里签发**（原来是 `sts:AssumeRole` 的临时凭证）。
+    //    直传改走预签名 POST（`signPresignedPost`），两者的返回形状不同，没有可以
     //    「顺手转发」的路径。这里**必须响亮失败**：放行到下面的 COS 分支会
-    //    拿 AWS 部署里的空 `appId` 拼出一张 `qcs::cos:...:uid/:bucket/...`
-    //    的 COS policy —— 服务端看起来一切正常，客户端每个请求都 403。
+    //    拿空 `appId` 拼出一张 `qcs::cos:...:uid/:bucket/...` 的 COS policy ——
+    //    服务端看起来一切正常，客户端每个请求都 403。
     //    走到这里说明调用方漏了按 driver 分流（编码错误 → 500）。
-    if (this.cos.driver === 'aws-s3') {
+    if (this.cos.driver !== 'tencent-cos') {
       throw new Error(
-        'driver=aws-s3 的直传走预签名 POST（signAwsPost），不再签发临时凭证：' +
-          '调用方必须按 CosService.driver 分流，不能把 signUpload 用在 AWS 部署上',
+        `driver=${this.cos.driver} 的直传走预签名 POST（signPresignedPost），不再签发临时凭证：` +
+          '调用方必须按 CosService.driver 分流，不能把 signUpload 用在 S3 协议部署上',
       );
     }
 
@@ -283,7 +282,11 @@ export class StsService implements OnModuleInit {
   }
 
   /**
-   * AWS 侧的直传签发：**预签名 POST**（`policy` + `x-amz-signature`）。
+   * S3 协议驱动（`aws-s3` / `aliyun-oss`）的直传签发：
+   * **预签名 POST**（`policy` + `x-amz-signature`）。
+   *
+   * ⚠️ 旧名 `signAwsPost` 已改名 —— AWS 与阿里云 OSS 共用同一条预签名 POST
+   * 路径，旧名字会让人以为只服务 AWS。调用方 `upload.service.ts` 两处同步改名。
    *
    * ⚠️ **不再签发临时凭证** —— 原来的 `sts:AssumeRole` 已整条删除（连带
    * `AWS_STS_ROLE_ARN` 与 `@aws-sdk/client-sts`）。预签名 POST **不需要任何
@@ -294,33 +297,49 @@ export class StsService implements OnModuleInit {
    * `content-length-range` 三类条件，表达不了「后缀必须是 `.ts` / `index.m3u8`」。
    * 逐字写在 `s3-post-policy.ts` 的 `S3_POST_CAPABILITY_NOTE` 里 —— 别以为它还在。
    *
-   * ⚠️ **缺 `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` 时抛 10414，绝不静默
-   * 降级、也绝不签半张 policy**：空 `accessKeyId` 同样能算出一个形状完全正常的
-   * 签名（64 位 hex），只是每次直传都被 S3 回 `403 SignatureDoesNotMatch` ——
-   * 与服务端看起来一切正常同形，极难排查。宁可在这里响亮失败。
+   * ⚠️ **缺服务端密钥时抛 10414，绝不静默降级、也绝不签半张 policy**：
+   * 读哪两个变量由 `resolveStorageProfile()` 的 `credentialIdEnv` /
+   * `credentialKeyEnv` 决定（`aws-s3` → `AWS_*`，`aliyun-oss` → `ALIYUN_OSS_*`），
+   * 与 `CosService` 分派到 driver 时读的是**同一对名字**。空 `accessKeyId`
+   * 同样能算出一个形状完全正常的签名（64 位 hex），只是每次直传都被回
+   * `403 SignatureDoesNotMatch` —— 与服务端看起来一切正常同形，极难排查。
    *
    * ⚠️ region / bucket / endpoint **全部从 `CosService` 取**，寻址走
-   * `resolveS3Target` —— 与 `AwsS3Driver` 的 GET 预签名**共用同一份推导**。
-   * 两份实现漂移的表现是「下载地址能拿到、直传 POST 却 404」，而两边各自
-   * 看起来都正常（SigV4 不覆盖 scheme 与寻址风格）。
+   * `resolveS3Target` —— 与 `AwsS3Driver` 的 GET 预签名、`feedback-image` 的
+   * 允许宿主**共用同一份推导**。两份实现漂移的表现是「下载地址能拿到、
+   * 直传 POST 却 404」，而两边各自看起来都正常（SigV4 不覆盖 scheme 与寻址风格）。
    *
    * 有效期沿用 `DURATION_SECONDS`（与 COS 侧同一口径，30 分钟）。
    */
-  async signAwsPost(opts: { prefix: string }): Promise<S3PostPolicy> {
+  async signPresignedPost(opts: { prefix: string }): Promise<S3PostPolicy> {
     this.assertCosReady();
 
-    const accessKeyId = readEnv(process.env, AWS_ACCESS_KEY_ID_ENV);
-    const secretAccessKey = readEnv(process.env, AWS_SECRET_ACCESS_KEY_ENV);
+    // ⚠️ **必须按 driver 窄化**：在 COS 部署上调这里会拿 COS 的「凭证变量名」
+    //    （`COS_SECRET_*`）去签一张 S3 policy —— 签名形状正常、请求全 403。
+    //    走到这里说明调用方漏了按 driver 分流（编码错误 → 500）。
+    const driver = this.cos.driver;
+    if (!isS3CompatibleDriver(driver)) {
+      throw new Error(
+        `driver=${driver} 的直传走临时凭证（signUpload），不是预签名 POST：` +
+          '调用方必须按 CosService.driver 分流',
+      );
+    }
+
+    // ⚠️ 密钥变量名**只有 profile 一个来源**（不在本文件写死 AWS_* / ALIYUN_OSS_*）
+    const profile = resolveStorageProfile();
+    const accessKeyId = readEnv(process.env, profile.credentialIdEnv);
+    const secretAccessKey = readEnv(process.env, profile.credentialKeyEnv);
     if (!accessKeyId || !secretAccessKey) {
       throw new BizException(
         EC.OBJECT_STORAGE_NOT_CONFIGURED,
-        'AWS 直传签名未配置（缺少 AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY）',
+        `${driver} 直传签名未配置（缺少 ${profile.credentialIdEnv} / ${profile.credentialKeyEnv}）`,
       );
     }
 
     return buildS3PostPolicy({
       // ⚠️ host / scheme / path-style 由**唯一一份**寻址推导给出（见 resolveS3Target）
       ...resolveS3Target({
+        driver,
         region: this.cos.region,
         bucket: this.cos.bucket,
         endpoint: this.cos.endpoint,
@@ -343,7 +362,7 @@ export class StsService implements OnModuleInit {
    * 实际谁都不匹配的策略 —— 客户端拿到凭证后每个请求都 403。
    * 那种失败在客户端侧，排查成本很高，这里提前拦下。
    *
-   * ⚠️ **两个 driver 共用这一道守卫**：AWS 侧的 `bucket` / `region` 同样要拼进
+   * ⚠️ **三个 driver 共用这一道守卫**：S3 协议侧的 `bucket` / `region` 同样要拼进
    *    policy（POST policy 的 `{bucket}` 条件与 `starts-with "$key"`），空值的后果
    *    与 COS 侧逐字相同（一张全拒的签名 + 客户端 403）。
    */

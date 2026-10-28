@@ -26,7 +26,9 @@
  *    单测 `feedback-image.spec.ts` 钉住了这个字面量。
  */
 
+import { resolveS3Target } from '../../../common/storage/s3-target.js';
 import { resolveStorageProfile } from '../../../common/storage/storage-profile.js';
+import { isS3CompatibleDriver } from '../../../common/storage/storage.types.js';
 
 /** 单条反馈最多 3 张图（`docs/c02-account.md` 5.4） */
 export const FEEDBACK_IMAGE_MAX = 3;
@@ -40,9 +42,15 @@ export function feedbackImagePrefix(userId: number): string {
  * 允许的图片宿主：**当前 driver 的**对象存储默认域名 + `CDN_BASE` +
  * `PUBLIC_BASE_URL` 的主机名。
  *
- * ⚠️ **default 域名按 driver 分支**：`tencent-cos` 走
- * `<bucket>.cos.<region>.myqcloud.com`，`aws-s3` 走
- * `<bucket>.s3[.<region>].amazonaws.com`（自定义端点则收端点的 hostname）。
+ * ⚠️ **default 域名按 driver 分支，但推导统一走 `resolveS3Target`**：
+ * S3 协议驱动（`aws-s3` / `aliyun-oss`）的 host 与「GET 预签名 URL」「浏览器
+ * 直传 POST」**同源**（`s3-target.ts`，全项目唯一一份寻址推导）。自己再推导
+ * 一遍就有了第二个事实来源 —— 漂移的表现是「图传上去了、提交反馈却被拒」。
+ * · `aws-s3` → 官方端点 `<bucket>.s3[.<region>].amazonaws.com`；自定义端点则
+ *   是端点的 hostname（MinIO）；
+ * · `aliyun-oss` → `<bucket>.s3.oss-<region>.aliyuncs.com`；
+ * · `tencent-cos` → `<bucket>.cos.<region>.myqcloud.com`（COS 不走 S3 寻址）。
+ *
  * driver 一律取自 `resolveStorageProfile(env).driver` —— 与 `CosService`
  * 的分派**同一个函数**，不在这里自己解析 `STORAGE_DRIVER`（否则就有第二个
  * 事实来源，「非法值算哪一边」一漂移的表现就是图片被全拒或全放行）。
@@ -62,23 +70,30 @@ export function feedbackImageAllowedHosts(
   // ⚠️ 用 `resolveStorageProfile(env).driver` —— 与 `CosService` 的分派**同一个函数**。
   //    自己再解析一遍 `STORAGE_DRIVER` 就有了第二个事实来源，
   //    而「非法值算哪一边」这种细节一漂移，表现就是图片被全拒或全放行。
-  if (resolveStorageProfile(env).driver === 'aws-s3') {
-    const s3Bucket = env['AWS_S3_BUCKET']?.trim();
-    const s3Region = env['AWS_REGION']?.trim();
-    const endpoint = env['AWS_S3_ENDPOINT']?.trim();
+  const profile = resolveStorageProfile(env);
 
-    // ⚠️ 自定义端点优先：图像 URL 的宿主就是它，与 driver 的预签名 host 同源
-    if (endpoint) {
+  if (isS3CompatibleDriver(profile.driver)) {
+    // ⚠️ 桶 / 地域缺任一项时**不推导**任何 host（fail-closed，与旧行为一致）：
+    //    带着空值调 `resolveS3Target` 会拼出 `.s3..amazonaws.com` 这种垃圾域名，
+    //    放进允许列表毫无意义 —— 缺失项本身已由状态页 / 生产断言暴露。
+    //    （CDN_BASE / PUBLIC_BASE_URL 的 host 不受影响，下面照常收集。）
+    if (profile.bucket && profile.region) {
       try {
-        hosts.add(new URL(endpoint).hostname.toLowerCase());
+        const target = resolveS3Target({
+          driver: profile.driver,
+          region: profile.region,
+          bucket: profile.bucket,
+          endpoint: profile.endpoint ?? '',
+        });
+        // ⚠️ 允许列表要与 `URL.hostname` 比（**不带端口**），所以这里也取 hostname：
+        //    MinIO 端点 `minio.local:9000` 的 hostname 是 `minio.local`。
+        hosts.add(
+          new URL(`${target.scheme}://${target.host}`).hostname.toLowerCase(),
+        );
       } catch {
-        // 配置写错就不把它当允许来源 —— 与下面 CDN_BASE 的处理同一口径
+        // 端点非法（AWS 自定义端点写错 / aliyun 端点缺失）就不把它当允许来源
+        // —— fail-closed，与下面 CDN_BASE 的处理同一口径（生产由启动断言兜底）
       }
-    } else if (s3Bucket && s3Region) {
-      // ⚠️ us-east-1 的默认域名**不带地域**（S3 的历史行为），写错会变成 fail-closed：
-      //    所有反馈图被拒，而表现像「上传坏了」
-      const suffix = s3Region === 'us-east-1' ? '' : `.${s3Region}`;
-      hosts.add(`${s3Bucket}.s3${suffix}.amazonaws.com`.toLowerCase());
     }
   } else if (bucket && region) {
     // 腾讯云 COS 默认域名：<bucket>.cos.<region>.myqcloud.com

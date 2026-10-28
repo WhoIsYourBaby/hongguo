@@ -797,7 +797,7 @@ export const ROLE_PERMISSIONS: Record<AdminRole, string[]> = {
 | `class-validator` + `class-transformer` | DTO 校验 | 全局 |
 | `cos-nodejs-sdk-v5` | 服务端读 COS 对象（读 m3u8、列对象、删泄漏的 `.key`） | `s01` / `c05` |
 | `qcloud-cos-sts` | STS 临时凭证签发 | `s01` |
-| `@aws-sdk/client-s3` | S3 数据面（`STORAGE_DRIVER=aws-s3`）：读写对象、列对象、建桶域名 | `s01` / `c05` |
+| `@aws-sdk/client-s3` | S3 数据面（`STORAGE_DRIVER=aws-s3` / `aliyun-oss`，两者共用同一份实现）：读写对象、列对象、建桶域名 | `s01` / `c05` |
 | `dayjs` | 日期计算（VIP 天数叠加） | `c07` / `b05` |
 | `@nestjs/common` / `@nestjs/core` / `@nestjs/platform-express` | 框架 | 全局 |
 | `@prisma/client` + `@prisma/adapter-mariadb` | ORM（Prisma 7） | 全局 |
@@ -882,9 +882,9 @@ function track(list: number[], res: { body?: { data?: { id?: unknown } } }): num
 | `JWT_EXPIRES_IN` | ✅ | 默认 `7d` |
 | `PLAYLIST_SECRET` | ✅ | **播放列表 token 密钥**（`c05` 5.3）。**必须与两个 JWT 密钥都不同** |
 | `PUBLIC_BASE_URL` | ✅ | **本服务的公网基址**，如 `https://api.example.com`（不带尾斜杠、不含路径）。见 11.2 |
-| `CDN_BASE` | ⭕ | CDN 域名，如 `https://cdn.example.com`（`c05` 5.3）。**可选** —— 没配时切片走 COS 预签名 |
+| `CDN_BASE` | ⭕ | CDN 域名，如 `https://cdn.example.com`（`c05` 5.3）。**可选** —— 没配时切片走当前 driver 的预签名。⚠️ 实现的是**腾讯云 CDN TypeD**，`aliyun-oss` 部署本期**不配 CDN**（见根目录 runbook） |
 | `CDN_AUTH_KEY` | ⭕ | CDN TypeD 鉴权密钥（`c05` 5.3）。**仅服务端持有**。与 `CDN_BASE` 同进同出（只配一个等于没配）|
-| `STORAGE_DRIVER` | ⭕ | 对象存储驱动，`tencent-cos`（默认）/ `aws-s3`。**不设 = 腾讯云 COS**。一个部署环境只生效一种；`/#/system/cos` 页面展示当前生效值与连通性自检 |
+| `STORAGE_DRIVER` | ⭕ | 对象存储驱动，`tencent-cos`（默认）/ `aws-s3` / `aliyun-oss`（阿里云 OSS 国际站）。**不设 = 腾讯云 COS**。一个部署环境只生效一种；`/#/system/cos` 页面展示当前生效值与连通性自检。⚠️ 写了非法值 = **生产拒绝启动**（非生产按默认值展示但服务端未就绪） |
 | `COS_REGION` | ✅ | 如 `ap-guangzhou` |
 | `COS_BUCKET` | ✅ | 如 `hongguo-media-1300000000` |
 | `COS_SECRET_ID` / `COS_SECRET_KEY` | ✅ | **服务端自己的密钥**（读 m3u8、ListObjects），与 STS 临时凭证不同。**切片密钥不经它读写** —— 密钥存 `drama_episode.hls_key`，见 `s01` 0.1 |
@@ -892,22 +892,35 @@ function track(list: number[], res: { body?: { data?: { id?: unknown } } }): num
 | `STS_SECRET_ID` / `STS_SECRET_KEY` | ⭕ | 签发上传临时凭证用的密钥（`s01-upload`）。**缺省回退到 `COS_*`** —— 签发密钥只决定「这次签发能不能成功」，临时凭证的能力**完全由 policy 决定**，所以回退不放大权限。前提是 `COS_*` 能调 `GetFederationToken` |
 | `AWS_REGION` / `AWS_S3_BUCKET` / `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` | ⭕ | **仅 `STORAGE_DRIVER=aws-s3` 时必填**（生产环境缺一**拒绝启动**，判空口径同样是 `trim()`）。数据面有 `getObject` / `listObjects` / `headObject` / `putObject` / `deleteObject` / `getSignedUrl`，预签名下载走**自实现的同步 SigV4**（虚拟主机与 path-style 两种寻址，后者给 MinIO）；**浏览器直传走预签名 POST**（服务端用这两个密钥签 policy，`maxBytes` 取 `MAX_OBJECT_BYTES`）。⚠️ **不需要任何 IAM Role** |
 | `AWS_S3_ENDPOINT` | ⭕ | 自定义 S3 端点（MinIO / R2）。**不配走 AWS 官方端点**；配了走 path-style 寻址（预签名与 POST 共用同一份寻址推导） |
+| `ALIYUN_OSS_REGION` | ⭕ | **仅 `STORAGE_DRIVER=aliyun-oss` 时必填，生产缺项拒绝启动**（判空口径同样是 `trim()`）。OSS region ID（国际站海外 region，如 `ap-southeast-1`），同时是 SigV4 credential scope 里的 region |
+| `ALIYUN_OSS_BUCKET` | ⭕ | **仅 `aliyun-oss` 时必填，生产缺项拒绝启动**。桶名（OSS 桶名**不带 appid 后缀**）。endpoint 由 region **派生**、没有独立环境变量：`https://s3.oss-{region}.aliyuncs.com`，对象 host 为虚拟主机风格 `{bucket}.s3.oss-{region}.aliyuncs.com`（OSS **只支持** virtual-hosted 寻址，path-style 会被拒） |
+| `ALIYUN_OSS_ACCESS_KEY_ID` | ⭕ | **仅 `aliyun-oss` 时必填，生产缺项拒绝启动**。服务端 RAM 用户的 AccessKey ID，**只用于服务端签名**，不下发、不回显（页面只显示末 4 位指纹） |
+| `ALIYUN_OSS_ACCESS_KEY_SECRET` | ⭕ | **仅 `aliyun-oss` 时必填，生产缺项拒绝启动**。对应 AccessKey Secret，**永不回显**（页面只显示「已配置」）。数据面读写与预签名 POST 都用它；**直传不签发 STS、不需要 RAM Role** |
 
-> ⚠️ **S3 侧的能力缺口（D9 已决策接受）—— 与 COS 侧是**不同的**一条缺口**
+> ⚠️ **`ALIYUN_OSS_*` 四项只在 `STORAGE_DRIVER=aliyun-oss` 时校验** ——
+> 该驱动下**不校验** `COS_*` / `AWS_*` / `STS_*` / `CDN_*`（`aliyun-oss` 也不用
+> `AWS_S3_ENDPOINT`，端点由 region 派生）。反过来 COS / AWS 部署也不受这四项影响。
+> 驱动间的完整取舍见 `s01-upload` 6.2 与根目录 `docs/runbook-storage-migration.md`。
+
+> ⚠️ **「必填」列以默认的 `tencent-cos` 部署为前提**：设了 `STORAGE_DRIVER=aws-s3` /
+> `aliyun-oss` 时，`COS_*` 不再进入必填清单，只要各自那组 4 项 + `PUBLIC_BASE_URL` 齐全即可启动。
+
+> ⚠️ **S3 协议侧的能力缺口（D9 已决策接受）—— 与 COS 侧是**不同的**一条缺口**
 >
-> 预签名 POST 的 policy **只有 `eq` / `starts-with` / `content-length-range` 三类条件**，
+> 预签名 POST 是 `aws-s3` / `aliyun-oss` **共用**的直传路径，policy **只有
+> `eq` / `starts-with` / `content-length-range` 三类条件**，
 > **表达不了「后缀必须是 `.ts` / `index.m3u8`」**。于是：
 >
-> | 防护 | 腾讯云 COS | AWS S3 |
+> | 防护 | 腾讯云 COS | S3 协议（aws-s3 / aliyun-oss，预签名 POST） |
 > |---|---|---|
 > | 限定前缀只写 | ✅ `resource` 前缀 | ✅ `starts-with $key <prefix>` |
 > | **拒写密钥类文件** | ✅ policy 后缀白名单 | ❌ **不存在**（这就是缺口） |
 > | 单对象 ≤ 64MB | ✅ `cos:content-length` | ✅ `content-length-range`（POST policy 原生） |
-> | 禁改对象 ACL | ✅ `cos:x-cos-acl = private` | ✅ 桶默认 `Bucket owner enforced`（POST 表单不传 ACL） |
+> | 禁改对象 ACL | ✅ `cos:x-cos-acl = private` | ✅ 桶私有 / 禁用 ACL（POST 表单不传 ACL） |
 >
 > 缺口在代码里由 `src/common/storage/s3-post-policy.ts` 的 `S3_POST_CAPABILITY_NOTE`
 > 常量承载并有断言，文档口径见 `s01-upload` 6.2。
-> ⚠️ **S3 侧唯一的兜底是 `complete` 的校验 12，而它作用域更窄**（凭证可写「整集」，
+> ⚠️ **S3 协议侧唯一的兜底是 `complete` 的校验 12，而它作用域更窄**（凭证可写「整集」，
 > 校验 12 只列「当前版本目录」）—— 这一点必须让运维知道，不要写成「有兜底就没事」。
 
 **限流阈值覆盖（可选）** —— 见 `src/common/throttle.ts`，留空用代码内默认值：
@@ -922,10 +935,11 @@ function track(list: number[], res: { body?: { data?: { id?: unknown } } }): num
 
 > ⚠️ 这些值在**模块加载时**读取一次，必须在进程启动前设好。
 
-> ⚠️ **`.env.example` 里原有的 `OSS_*` 四个变量已废弃** ——
-> 存储从阿里云 OSS 改成了腾讯云 COS。且其中的注释
+> ⚠️ **`.env.example` 里早期那组 `OSS_*`（无 `ALIYUN_` 前缀的四个变量）已废弃** ——
+> 那是最早接阿里云 OSS 时的残留命名，与本期 `STORAGE_DRIVER=aliyun-oss` 用的
+> `ALIYUN_OSS_*`（见上表）**不是同一组**，不要再按旧名字配。且当时那条注释
 > 「对象存储 M2 接入前可留空」**与 `s01` 的定位矛盾** ——
-> COS 直传是 **MVP 必需**，不是 M2。
+> 对象存储直传是 **MVP 必需**，不是 M2。
 
 ### 11.0 `NODE_ENV` 是安全开关，不是环境标签 ⚠️
 
@@ -1020,14 +1034,21 @@ const KEY_ENDPOINT = `${PUBLIC_BASE_URL}/api/user/play/key`;
 > 表现为**播放列表能取到、密钥取不到**，且两处代码看起来都对。
 > 收敛成一个基址后这种不一致不可能发生。
 
-**启动断言**：`bootstrap.ts` 的 `assertProductionConfig()` 必填清单为
-**六项**：`COS_BUCKET` / `COS_REGION` / `COS_APP_ID` / `COS_SECRET_ID` /
-`COS_SECRET_KEY` / `PUBLIC_BASE_URL`，见 `s01-upload` 第八节最后一条验收。
+**启动断言**：`bootstrap.ts` 的 `assertProductionConfig()` 按 `STORAGE_DRIVER` **三选一**
+（三种情况都必须另有 `PUBLIC_BASE_URL`），见 `s01-upload` 第八节最后一条验收：
+
+| `STORAGE_DRIVER` | 生产必填项 |
+|---|---|
+| 不设 / `tencent-cos` | `COS_BUCKET` / `COS_REGION` / `COS_APP_ID` / `COS_SECRET_ID` / `COS_SECRET_KEY` |
+| `aws-s3` | `AWS_REGION` / `AWS_S3_BUCKET` / `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` |
+| `aliyun-oss` | `ALIYUN_OSS_REGION` / `ALIYUN_OSS_BUCKET` / `ALIYUN_OSS_ACCESS_KEY_ID` / `ALIYUN_OSS_ACCESS_KEY_SECRET` |
 
 ⚠️ **`STS_SECRET_ID` / `STS_SECRET_KEY` 刻意不在清单里** —— 它们缺省时回退到
-`COS_*`（见 `sts.service.ts` 的 `readStsConfig`）。列成必填会让「只用一把密钥」
-的部署直接起不来，而那是合法配置。同理 `CDN_BASE` / `CDN_AUTH_KEY` 也不在
-（没配时切片走 COS 预签名，见 `common/play/slice-url.ts`）。
+`COS_*`（见 `sts.service.ts` 的 `readStsConfig`），且只有 `tencent-cos` 会签发 STS。
+列成必填会让「只用一把密钥」的部署直接起不来，而那是合法配置。同理 `CDN_BASE` /
+`CDN_AUTH_KEY` 也不在（没配时切片走当前 driver 的预签名，见 `common/play/slice-url.ts`）；
+`AWS_S3_ENDPOINT` 同理不在（不配 = AWS 官方端点；`aliyun-oss` 的端点由 region 派生，
+没有对应变量）。
 
 > ⚠️ 上面这几项之所以进必填清单，是因为本期**没有**本地降级模式
 > （`s01-upload` 6.10）：缺任一项不是"少个功能"，而是上传模块整个不可用。

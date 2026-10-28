@@ -12,10 +12,11 @@ import { BizException } from '../exceptions/biz.exception.js';
 import { EC } from '../constants/error-code.js';
 
 import { presignS3GetUrl } from './sigv4-presign.js';
-import { isHttpEndpoint } from './storage-profile.js';
+import { resolveS3Target } from './s3-target.js';
 import type {
   CosObjectInfo,
   ObjectStorage,
+  S3CompatibleDriver,
   StorageDriverConfig,
 } from './storage.types.js';
 
@@ -28,60 +29,44 @@ const MAX_KEYS_PER_PAGE = 1000;
 /** 分页安全上限。防的是「前缀写错成桶根」这类情况下的无界循环 */
 const MAX_LIST_PAGES = 100;
 
-type S3Config = Extract<StorageDriverConfig, { driver: 'aws-s3' }>;
+type S3Config = Extract<StorageDriverConfig, { driver: S3CompatibleDriver }>;
 
 /**
- * S3 的**寻址推导** —— 官方端点走虚拟主机，自定义端点（MinIO）走 path-style。
+ * 「配置齐全」判据 —— 缺任一项就整体算未配置（不是部分可用），
+ * 与 `readCosConfig` 同一口径。
  *
- * ⚠️ **必须是可导出的纯函数，且全项目只有这一份实现。**
- * 现在有两个消费方：`AwsS3Driver.presignTarget`（GET 预签名 URL）与
- * `StsService.signAwsPost`（浏览器直传的预签名 POST）。
- * 两份实现的漂移**不会报错**：SigV4 不覆盖 scheme 与寻址风格，所以
- * host 少一段、bucket 没进路径、`http` 写成 `https` 都能算出**完全合法的签名** ——
- * 表现是「预签名 URL 能下载，直传 POST 却 404」，且两边各自看起来都正常。
+ * ⚠️ **`aliyun-oss` 额外要求端点非空，这一条是防静默跨云的**：
+ * 端点由 region 派生，值缺失说明配置解析 / driver 分派有 bug。此时若只按
+ * region/bucket/密钥判「就绪」，`new S3Client({ region, credentials })`
+ * **不传 endpoint** 会打向 `s3.<region>.amazonaws.com` —— 签名合法、网络可达，
+ * 只是把对象读写到了 AWS 上。那是最难发现的一类事故（自检甚至可能是绿的），
+ * 所以宁可在这里判未配置（调用时抛 `10414`）。
  *
- * ⚠️ 两者不只是 host 不同：path-style 下 **bucket 在路径里**，否则 URL 会指向
- * `<endpoint>/<key>` —— 形状合法、签名也对，但请求必然 404。
- * scheme 也要跟随端点（MinIO 常见 `http`）。
+ * ⚠️ `aws-s3` 的空端点是**合法**的（= AWS 官方端点），不能套用上面这条。
  */
-export function resolveS3Target(input: {
-  region: string;
-  bucket: string;
-  endpoint: string;
-}): { host: string; scheme: 'http' | 'https'; bucketInPath: boolean } {
-  if (input.endpoint) {
-    // ⚠️ **必须显式校验，不能只 `new URL()`。** SigV4 不覆盖 host，所以
-    //    「host 为空」与「host 写错」算出来的都是**合法签名**：
-    //    `endpoint='minio.local:9000'` 会被 `new URL` 当成 scheme（**不抛**），
-    //    于是返回 `{host:'', scheme:'https'}`，最终产出
-    //    `https:///bucket/key?...&X-Amz-Signature=…` —— 形状像 URL、请求必失败，
-    //    而失败现象发生在浏览器侧（404 / DNS），服务端一片安静。
-    //    判定与配置层同源（`isHttpEndpoint`），不在这里再写一份。
-    if (!isHttpEndpoint(input.endpoint)) {
-      throw new Error(
-        `非法的 S3 端点 "${input.endpoint}"：必须写成 http(s)://host[:port]（缺 scheme 会算出 host 为空的签名 URL）`,
-      );
-    }
-    const url = new URL(input.endpoint);
-    return {
-      host: url.host,
-      scheme: url.protocol === 'http:' ? 'http' : 'https',
-      bucketInPath: true,
-    };
-  }
-
-  // ⚠️ us-east-1 的默认域名**不带地域**（S3 的历史行为）
-  const regionPart = input.region === 'us-east-1' ? '' : `.${input.region}`;
-  return {
-    host: `${input.bucket}.s3${regionPart}.amazonaws.com`,
-    scheme: 'https',
-    bucketInPath: false,
-  };
+function isReadyConfig(config: S3Config, driver: S3CompatibleDriver): boolean {
+  return (
+    config.region.trim() !== '' &&
+    config.bucket.trim() !== '' &&
+    config.accessKeyId.trim() !== '' &&
+    config.secretAccessKey.trim() !== '' &&
+    (driver === 'aws-s3' || config.endpoint.trim() !== '')
+  );
 }
 
 /**
- * 对象存储访问（**AWS S3 / 兼容 S3 的端点**）。与 `TencentCosDriver` 是
- * 同一个 `ObjectStorage` 契约下的两个实现，数据面语义**逐条等价**。
+ * 对象存储访问（**S3 兼容协议**：`aws-s3` 与 `aliyun-oss` 两个 driver 共用一份实现）。
+ * 与 `TencentCosDriver` 是同一个 `ObjectStorage` 契约下的两个实现，
+ * 数据面语义**逐条等价**。
+ *
+ * ⚠️ **命名让步**：文件 / 类名仍叫 `AwsS3Driver`（历史方案文档大量引用），
+ * 但行为上承载两个 S3 协议 driver。实现内所有 AWS 专属逻辑都必须按
+ * `driver` 分支（目前只有寻址与 `S3Client` 构造两处）；将来再出现第三朵
+ * S3 协议云时再统一改名。
+ *
+ * ⚠️ **`driver` 由构造入参显式传入，不从 config 推断**：`CosService` 在
+ * 配置不完整时传 `null` config，而「当前是哪个 driver」必须照样能答对 ——
+ * 否则未配置的阿里云部署会被报成 `aws-s3`，页面/日志全都在说另一朵云。
  *
  * ⚠️ 本类是 `CosService`（`@Global` 的 `CommonModule` 导出的 DI 令牌）的
  * **实现体**，由 `CosService` 手动 `new`，自身**不是 DI 令牌** ——
@@ -97,14 +82,18 @@ export function resolveS3Target(input: {
  * 变成 `[object Promise]...`。所以走 P2-1 的 `presignS3GetUrl`。
  */
 export class AwsS3Driver implements ObjectStorage {
-  readonly driver = 'aws-s3' as const;
-
   private readonly logger = new Logger(AwsS3Driver.name);
   private readonly client: S3Client | null;
 
+  /** `aws-s3` 或 `aliyun-oss`，由配置层决定，进程内不变 */
+  readonly driver: S3CompatibleDriver;
   readonly region: string;
   readonly bucket: string;
-  /** 自定义端点（MinIO / R2）；空串 = AWS 官方端点 */
+  /**
+   * 访问端点。
+   * · `aws-s3`：自定义端点（MinIO / R2），空串 = AWS 官方端点；
+   * · `aliyun-oss`：派生端点（**必非空**，空值按未配置处理，见下）。
+   */
   readonly endpoint: string;
 
   /**
@@ -114,38 +103,51 @@ export class AwsS3Driver implements ObjectStorage {
   private readonly accessKeyId: string;
   private readonly secretAccessKey: string;
 
-  constructor(config: S3Config | null) {
+  constructor(driver: S3CompatibleDriver, config: S3Config | null) {
+    this.driver = driver;
     this.region = config?.region ?? '';
     this.bucket = config?.bucket ?? '';
     this.endpoint = config?.endpoint ?? '';
     this.accessKeyId = config?.accessKeyId ?? '';
     this.secretAccessKey = config?.secretAccessKey ?? '';
 
-    // 缺任一项就整体算未配置（不是部分可用）—— 与 `readCosConfig` 同一口径
-    const ready =
-      config !== null &&
-      config.region.trim() !== '' &&
-      config.bucket.trim() !== '' &&
-      config.accessKeyId.trim() !== '' &&
-      config.secretAccessKey.trim() !== '';
-
-    this.client = ready
-      ? new S3Client({
-          region: config.region,
-          // ⚠️ 显式传凭据：不显式的话 SDK 会去读 ~/.aws/credentials 或
-          //    实例角色，于是「本地能跑、线上跑的是另一个账号」——
-          //    这类差异只在真桶上暴露
-          credentials: {
-            accessKeyId: config.accessKeyId,
-            secretAccessKey: config.secretAccessKey,
-          },
-          // 自定义端点（MinIO）必须 path-style：它通常不做虚拟主机风格的
-          // DNS 解析（`<bucket>.minio.local` 根本不存在）
-          ...(config.endpoint.trim()
-            ? { endpoint: config.endpoint, forcePathStyle: true }
-            : {}),
-        })
-      : null;
+    if (config === null || !isReadyConfig(config, driver)) {
+      this.client = null;
+    } else if (driver === 'aliyun-oss') {
+      this.client = new S3Client({
+        region: config.region,
+        // ⚠️ 显式传凭据：不显式的话 SDK 会去读 ~/.aws/credentials 或
+        //    实例角色，于是「本地能跑、线上跑的是另一个账号」——
+        //    这类差异只在真桶上暴露
+        credentials: {
+          accessKeyId: config.accessKeyId,
+          secretAccessKey: config.secretAccessKey,
+        },
+        // ⚠️ **OSS 只支持虚拟主机风格寻址**，所以绝不能 path-style。
+        endpoint: config.endpoint,
+        forcePathStyle: false,
+        // ⚠️ 决策 A7：AWS SDK v3 默认给 PutObject 加
+        //    `x-amz-sdk-checksum-algorithm: CRC32` / `x-amz-checksum-crc32`
+        //    （实测 @aws-sdk/client-s3@3.1150）。OSS 的兼容层不保证接受这两个头，
+        //    而它们**不影响签名形状** —— 失败只发生在真实 PUT 上（403/400），
+        //    服务端看起来一切正常。这两个选项把默认校验关到「协议要求才加」。
+        requestChecksumCalculation: 'WHEN_REQUIRED',
+        responseChecksumValidation: 'WHEN_REQUIRED',
+      });
+    } else {
+      this.client = new S3Client({
+        region: config.region,
+        credentials: {
+          accessKeyId: config.accessKeyId,
+          secretAccessKey: config.secretAccessKey,
+        },
+        // 自定义端点（MinIO）必须 path-style：它通常不做虚拟主机风格的
+        // DNS 解析（`<bucket>.minio.local` 根本不存在）
+        ...(config.endpoint.trim()
+          ? { endpoint: config.endpoint, forcePathStyle: true }
+          : {}),
+      });
+    }
   }
 
   /** 是否已配置。**不要在业务代码里用它做分支** —— 直接调方法，让 10414 抛出来 */
@@ -163,8 +165,9 @@ export class AwsS3Driver implements ObjectStorage {
   }
 
   /**
-   * 预签名的寻址参数。推导本身在 `resolveS3Target`（**与 `StsService.signAwsPost`
-   * 共用同一份**，见那里的说明）；这里只把 `bucketInPath` 落成实际的 `resourcePath`。
+   * 预签名的寻址参数。推导本身在 `resolveS3Target`（`s3-target.ts`，
+   * **与 `StsService.signPresignedPost` / `feedback-image` 共用同一份**，
+   * 见那里的说明）；这里只把 `bucketInPath` 落成实际的 `resourcePath`。
    */
   private presignTarget(key: string): {
     host: string;
@@ -173,6 +176,7 @@ export class AwsS3Driver implements ObjectStorage {
     resourcePath: string;
   } {
     const target = resolveS3Target({
+      driver: this.driver,
       region: this.region,
       bucket: this.bucket,
       endpoint: this.endpoint,

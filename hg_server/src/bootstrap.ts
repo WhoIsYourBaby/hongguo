@@ -147,6 +147,13 @@ export function assertProductionConfig(
    */
   const driver: StorageDriver = readStorageDriver(env) ?? DEFAULT_STORAGE_DRIVER;
 
+  /**
+   * 每个 driver 的**必填清单**（按 driver 三选一，互不牵连）。
+   *
+   * ⚠️ `aliyun-oss` 侧**不要求** `COS_*` / `AWS_*` / `STS_*` / `CDN_*`：
+   * 端点由 region 派生（无环境变量入口，决策 A5），直传走预签名 POST
+   * （不需要 STS / RAM Role），CDN 鉴权适配不在本期（决策 A8）。
+   */
   const storageRequired: Array<[string, string]> =
     driver === 'aws-s3'
       ? [
@@ -155,17 +162,36 @@ export function assertProductionConfig(
           ['AWS_ACCESS_KEY_ID', '服务端 S3 密钥 ID。缺失时读不了 m3u8、列不了对象'],
           ['AWS_SECRET_ACCESS_KEY', '服务端 S3 密钥。缺失时读不了 m3u8、列不了对象'],
         ]
-      : [
-          // ⚠️ 这里**没有"缺失就退化成本地存储"这一项**。
-          //    本地降级模式本期不做（见 docs/s01-upload.md 6.10），
-          //    所以 COS 配不齐时不是"少个功能"，而是上传模块整个不可用
-          //    （接口一律返回 10414）。生产环境宁可起不来。
-          ['COS_BUCKET', '对象存储桶。缺失时上传模块全部接口返回 10414'],
-          ['COS_REGION', 'COS 地域。缺失时 SDK 无法构造桶域名'],
-          ['COS_APP_ID', 'COS APPID。缺失时拼不出 STS 的 Resource 前缀'],
-          ['COS_SECRET_ID', '服务端 COS 密钥。缺失时读不了 m3u8、列不了对象'],
-          ['COS_SECRET_KEY', '服务端 COS 密钥。缺失时读不了 m3u8、列不了对象'],
-        ];
+      : driver === 'aliyun-oss'
+        ? [
+            [
+              'ALIYUN_OSS_REGION',
+              'OSS 地域（如 ap-southeast-1）。缺失时派生不出端点、也列不了对象',
+            ],
+            [
+              'ALIYUN_OSS_BUCKET',
+              'OSS 桶名（无 appid 后缀）。缺失时上传模块全部接口返回 10414',
+            ],
+            [
+              'ALIYUN_OSS_ACCESS_KEY_ID',
+              '服务端 RAM 用户 AccessKey ID。缺失时读不了 m3u8、列不了对象',
+            ],
+            [
+              'ALIYUN_OSS_ACCESS_KEY_SECRET',
+              '服务端 RAM 用户 AccessKey Secret。缺失时读不了 m3u8、列不了对象',
+            ],
+          ]
+        : [
+            // ⚠️ 这里**没有"缺失就退化成本地存储"这一项**。
+            //    本地降级模式本期不做（见 docs/s01-upload.md 6.10），
+            //    所以 COS 配不齐时不是"少个功能"，而是上传模块整个不可用
+            //    （接口一律返回 10414）。生产环境宁可起不来。
+            ['COS_BUCKET', '对象存储桶。缺失时上传模块全部接口返回 10414'],
+            ['COS_REGION', 'COS 地域。缺失时 SDK 无法构造桶域名'],
+            ['COS_APP_ID', 'COS APPID。缺失时拼不出 STS 的 Resource 前缀'],
+            ['COS_SECRET_ID', '服务端 COS 密钥。缺失时读不了 m3u8、列不了对象'],
+            ['COS_SECRET_KEY', '服务端 COS 密钥。缺失时读不了 m3u8、列不了对象'],
+          ];
 
   const required: Array<[string, string]> = [
     ...storageRequired,
@@ -177,10 +203,10 @@ export function assertProductionConfig(
     //    回退不放大权限：签发用的密钥只决定「这次签发能不能成功」，
     //    临时凭证的能力**完全由 policy 决定**（`PutObject` + 三条 condition）。
     // ⚠️ **`AWS_STS_ROLE_ARN` 已随 `sts:AssumeRole` 一起删除** —— S3 直传改走
-    //    **预签名 POST**（`StsService.signAwsPost`），**不需要任何 IAM Role**，
+    //    **预签名 POST**（`StsService.signPresignedPost`），**不需要任何 IAM Role**，
     //    所以它现在既不在必填清单里、也不是任何别的前提。
     //    AWS 部署真正缺不了的是上面那四项：签名要用 `AWS_ACCESS_KEY_ID` /
-    //    `AWS_SECRET_ACCESS_KEY`（缺时 `signAwsPost` 抛 10414、不静默降级），
+    //    `AWS_SECRET_ACCESS_KEY`（缺时 `signPresignedPost` 抛 10414、不静默降级），
     //    驱动要用 `AWS_REGION` / `AWS_S3_BUCKET`。
     // ⚠️ **`CDN_BASE` / `CDN_AUTH_KEY` 不在必填清单里** —— CDN 是**可选的**。
     //    桶是私有读写，切片地址必须带签名，但签名有两种实现
