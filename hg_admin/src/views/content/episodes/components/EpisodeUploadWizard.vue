@@ -275,9 +275,10 @@ async function onStart() {
      *
      * ⚠️ 两条 driver 的到期时间来源不同：
      * · `tencent-cos` → `credentials.expiredTime`（服务端直接下发）
-     * · `aws-s3` → 藏在 `post.fields.policy` 的 base64 JSON 里，由 `postExpiresAt` 解出来
+     * · S3 协议驱动（`aws-s3` / `aliyun-oss`）→ 藏在 `post.fields.policy` 的
+     *   base64 JSON 里，由 `postExpiresAt` 解出来
      *
-     * 不解 S3 那一侧的话，`driver=aws-s3` 的部署下向导**永远认为会话未过期** ——
+     * 不解 S3 那一侧的话，S3 协议驱动的部署下向导**永远认为会话未过期** ——
      * POST 一过期（30 分钟）就是整批 403，用户只能重选目录 / 重开向导才能换会话。
      *
      * ⚠️ 读不出来时**当成未过期**沿用：宁可让服务端拒（403 有明确报错），

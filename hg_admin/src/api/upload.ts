@@ -10,8 +10,9 @@ import type { MediaStatus } from "./enums";
  * 1. **`init` 只签发凭证，不建剧集记录** —— 剧集要先由
  *    `POST /dramas/:id/episodes` 建好，这里只对**已存在**的集签发。
  * 2. **直传凭据的形态由 `driver` 决定，两种 VO 各带一个** —— COS 走
- *    `credentials`（STS 临时密钥，限定到「整集」前缀），S3 走 `post`
- *    （预签名 POST：`url` + `fields`）。**两者恰好一个非空**，客户端拿到后
+ *    `credentials`（STS 临时密钥，限定到「整集」前缀），S3 协议驱动
+ *    （`aws-s3` / `aliyun-oss`）走 `post`（预签名 POST：`url` + `fields`）。
+ *    **两者恰好一个非空**，客户端拿到后
  *    **自己决定传哪些文件** —— 服务端不逐个签发 URL。
  * 3. **`complete` 要带密钥材料**（加密产物）：密钥的原始字节在创作者本机，
  *    浏览器读不到任意路径，必须由上传端**主动读出来**再放进请求体。
@@ -33,7 +34,7 @@ export interface StsCredential {
 }
 
 /**
- * S3 浏览器直传的**预签名 POST**（`driver === "aws-s3"` 时才有值）。
+ * S3 浏览器直传的**预签名 POST**（S3 协议驱动 `aws-s3` / `aliyun-oss` 时才有值）。
  *
  * ⚠️ **`fields.key` 里的 `${filename}` 必须由客户端替换成真实文件名**，
  * 不是拼接 —— 服务端给的是字面量 `"<prefix>${filename}"`。忘了替换**不会报错**：
@@ -54,8 +55,8 @@ export interface InitEpisodeUploadVo {
    * 服务端当前生效的存储驱动。**客户端据此选 SDK，不许自己猜**
    * （`cos-upload.ts` 的 `pickUploader` 认不出来就抛错，不 fallback）。
    *
-   * ⚠️ 声明成 `string` 而不是 `"tencent-cos" | "aws-s3"` 联合类型：换云 /
-   * 新增驱动时，类型层不能替运行层「假装排除」掉未知值 —— 未知 driver
+   * ⚠️ 声明成 `string` 而不是 `"tencent-cos" | "aws-s3" | "aliyun-oss"` 联合类型：
+   * 换云 / 新增驱动时，类型层不能替运行层「假装排除」掉未知值 —— 未知 driver
    * 必须由 `pickUploader` 抛错暴露，而不是默默按 COS 传（那会全 403）。
    */
   driver: string;
@@ -74,13 +75,14 @@ export interface InitEpisodeUploadVo {
   bucket: string;
   /**
    * COS 直传凭证。**与 `post` 恰好一个非空，由 `driver` 决定**：
-   * `driver === "tencent-cos"` 时为它，`aws-s3` 时为 `null`（S3 侧不再有
-   * `AssumeRole` 临时凭证）。客户端要按 `driver` 取用，不能假定它非空。
+   * `driver === "tencent-cos"` 时为它，S3 协议驱动（`aws-s3` / `aliyun-oss`）
+   * 时为 `null`（S3 侧不再有 `AssumeRole` 临时凭证）。客户端要按 `driver`
+   * 取用，不能假定它非空。
    */
   credentials: StsCredential | null;
   /**
    * S3 直传用的预签名 POST。**与 `credentials` 恰好一个非空，由 `driver` 决定**：
-   * `driver === "aws-s3"` 时为它，`tencent-cos` 时为 `null`。
+   * S3 协议驱动（`aws-s3` / `aliyun-oss`）时为它，`tencent-cos` 时为 `null`。
    */
   post: PresignedPostVo | null;
 }
@@ -134,12 +136,12 @@ export interface StsSceneVo {
   bucket: string;
   /**
    * COS 直传凭证。**与 `post` 恰好一个非空，由 `driver` 决定**：
-   * `driver === "tencent-cos"` 时为它，`aws-s3` 时为 `null`。
+   * `driver === "tencent-cos"` 时为它，S3 协议驱动（`aws-s3` / `aliyun-oss`）时为 `null`。
    */
   credentials: StsCredential | null;
   /**
    * S3 直传用的预签名 POST。**与 `credentials` 恰好一个非空，由 `driver` 决定**：
-   * `driver === "aws-s3"` 时为它，`tencent-cos` 时为 `null`。
+   * S3 协议驱动（`aws-s3` / `aliyun-oss`）时为它，`tencent-cos` 时为 `null`。
    */
   post: PresignedPostVo | null;
   /** 该场景的公开访问域名，没配时为 `null` */

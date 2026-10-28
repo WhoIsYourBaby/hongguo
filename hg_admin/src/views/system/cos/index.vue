@@ -172,7 +172,9 @@ function text(value: string | null): string {
         >
           {{ text(info.appId) }}
         </el-descriptions-item>
-        <el-descriptions-item v-else label="自定义端点">
+        <el-descriptions-item v-else label="访问端点">
+          <!-- 非 COS driver 的端点：aws-s3 = 可选的自定义端点；aliyun-oss = 服务端按
+               region 派生的 OSS S3 兼容端点（https://s3.oss-{region}.aliyuncs.com） -->
           {{ text(info.endpoint) }}
         </el-descriptions-item>
 

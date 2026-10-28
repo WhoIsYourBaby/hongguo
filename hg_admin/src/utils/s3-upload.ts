@@ -8,8 +8,12 @@ import {
 } from "@/utils/cos-upload";
 
 /**
- * S3 直传引擎（`driver = aws-s3`）。D9 定的是 **预签名 POST + 裸 `fetch`**
- * （既不是 `AssumeRole` 临时凭证，也不是 `lib-storage` 分片）。
+ * S3 直传引擎（`driver = aws-s3` / `aliyun-oss`：两条 S3 协议驱动共用）。
+ *
+ * D9 定的是 **预签名 POST + 裸 `fetch`**（既不是 `AssumeRole` 临时凭证，
+ * 也不是 `lib-storage` 分片）。阿里云 OSS（国际站）走它的 S3 兼容协议，
+ * 表单字段与签名算法同形，所以本实现**不为 aliyun-oss 单开分支** ——
+ * 端点、虚拟主机寻址等差异全部在服务端（见 `hg_server` 的 `s3-target.ts`）。
  *
  * ## ⚠️ 四条**必须**遵守的约束（每条都对应一个真实事故）
  *
@@ -117,7 +121,9 @@ export async function uploadViaPresignedPost(
   const { post, objectName, retries = 2, signal } = opts;
 
   if (!post) {
-    throw new Error("driver=aws-s3 但服务端没有下发预签名 POST（post 为空）");
+    throw new Error(
+      "S3 协议驱动（aws-s3 / aliyun-oss）但服务端没有下发预签名 POST（post 为空）"
+    );
   }
 
   /** 单个文件：最多试 `retries + 1` 次 */
@@ -171,9 +177,9 @@ export function decodeBase64Utf8(base64: string): string {
  *
  * 服务端的 `post` 里**没有**独立的到期字段 —— 到期时间只存在于
  * `fields.policy` 的 base64 JSON 的 `expiration`（ISO 8601）。不解它的话，
- * `driver=aws-s3` 的部署下向导**永远认为会话未过期**，POST 一过期就是整批 403，
- * 用户只能靠重选目录 / 重开向导换会话（COS 那条路有 `credentials.expiredTime`，
- * 所以这个坑只在 S3 侧出现）。
+ * S3 协议驱动（`aws-s3` / `aliyun-oss`）的部署下向导**永远认为会话未过期** ——
+ * POST 一旦过期就是整批 403，用户只能靠重选目录 / 重开向导换会话
+ * （COS 那条路有 `credentials.expiredTime`，所以这个坑只在 S3 侧出现）。
  *
  * ## ⚠️ 两条刻意的保守设计
  *

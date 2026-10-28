@@ -124,20 +124,22 @@ export interface UploadOptions {
    * 存储驱动，**由服务端下发**（`init` / `sts` 两个 VO 的 `driver` 字段，
    * 见 `@/api/upload`）。**必填** —— 缺省不许猜。
    *
-   * ⚠️ 这里声明成 `string` 而**不是** `"tencent-cos" | "aws-s3"` 联合类型：
-   * 类型层不能替运行层「假装排除」掉未知值。未知/缺省的 driver 必须走到
+   * ⚠️ 这里声明成 `string` 而**不是** `"tencent-cos" | "aws-s3" | "aliyun-oss"`
+   * 联合类型：类型层不能替运行层「假装排除」掉未知值。未知/缺省的 driver 必须走到
    * `pickUploader` 抛错，而不是默默按 COS 传（换云时会全 403）。
    */
   driver: string;
   /**
-   * COS 的 STS 临时凭证。**只有 `tencent-cos` 用**（`aws-s3` 时服务端给的是
-   * `post`，见下）—— 两条 VO 里它都是 `StsCredential | null`，**恰好与 `post`
-   * 一个非空**，所以这里也照实收 `? | null`，不许假定非空。
+   * COS 的 STS 临时凭证。**只有 `tencent-cos` 用**（S3 协议驱动 `aws-s3` /
+   * `aliyun-oss` 时服务端给的是 `post`，见下）—— 两条 VO 里它都是
+   * `StsCredential | null`，**恰好与 `post` 一个非空**，所以这里也照实收
+   * `? | null`，不许假定非空。
    */
   credentials?: StsCredential | null;
   /**
-   * S3 的预签名 POST。**只有 `aws-s3` 用** —— 与 `credentials` 恰好一个非空
-   * （`driver` 决定）。见 `@/api/upload` 的 `PresignedPostVo`。
+   * S3 的预签名 POST。**只有 S3 协议驱动（`aws-s3` / `aliyun-oss`）用** ——
+   * 与 `credentials` 恰好一个非空（`driver` 决定）。见 `@/api/upload` 的
+   * `PresignedPostVo`。
    */
   post?: PresignedPostVo | null;
   region: string;
@@ -164,13 +166,16 @@ export interface UploadOptions {
  * 整批 `403 AccessDenied`，看起来像「权限没配好」而不是「选错了 SDK」，
  * 排查成本极高（两条路的网络行为完全不同）。
  *
- * D9 已定 `aws-s3` 走**预签名 POST + 裸 `fetch`**（不再是 `AssumeRole` +
- * `PutObject`，也不再引任何 AWS SDK）。返回的 `'presigned-post'` 就是那个实现
- * （`s3-upload.ts`），`cos-upload.test.ts` 的分派断言与它对齐。
+ * D9 已定 S3 协议驱动（`aws-s3` / `aliyun-oss`）走**预签名 POST + 裸 `fetch`**
+ * （不再是 `AssumeRole` + `PutObject`，也不再引任何 AWS SDK）。返回的
+ * `'presigned-post'` 就是那个实现（`s3-upload.ts`），`cos-upload.test.ts`
+ * 的分派断言与它对齐。
  */
 export function pickUploader(driver: string): "cos" | "presigned-post" {
   if (driver === "tencent-cos") return "cos";
-  if (driver === "aws-s3") return "presigned-post";
+  // OSS 走的是 S3 兼容协议（预签名 POST 表单同形），与 aws-s3 共用一条实现；
+  // 直传侧不区分两者 —— 寻址差异（虚拟主机风格）全部在服务端
+  if (driver === "aws-s3" || driver === "aliyun-oss") return "presigned-post";
   throw new Error(
     `未知的存储驱动：${String(driver)}（服务端下发了不认识的 driver，拒绝按默认实现上传）`
   );

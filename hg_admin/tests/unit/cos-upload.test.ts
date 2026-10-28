@@ -96,11 +96,14 @@ describe("上传引擎 · driver 分派", () => {
     expect(pickUploader("tencent-cos")).toBe("cos");
     // D9 已定：走预签名 POST + 裸 fetch（不是 AssumeRole 临时凭证）
     expect(pickUploader("aws-s3")).toBe("presigned-post");
+    // 阿里云 OSS（国际站）走 S3 兼容协议，预签名 POST 表单同形 —— 复用同一条路
+    expect(pickUploader("aliyun-oss")).toBe("presigned-post");
   });
 
   it("driver 缺省 / 未知时报错，而不是默默按 COS 传（换云时会全 403）", () => {
     expect(() => pickUploader(undefined as unknown as string)).toThrow();
-    expect(() => pickUploader("aliyun-oss")).toThrow();
+    expect(() => pickUploader("s3-compatible")).toThrow();
+    expect(() => pickUploader("oss")).toThrow();
   });
 });
 

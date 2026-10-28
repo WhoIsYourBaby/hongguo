@@ -279,7 +279,7 @@ export const rebuildCounts = (scope: RebuildScope = "all") =>
 // ══════════════════════ 对象存储（/#/system/cos） ══════════════════════
 
 /** `storage-profile.ts` 的 `StorageDriver` 镜像 */
-export type StorageDriver = "tencent-cos" | "aws-s3";
+export type StorageDriver = "tencent-cos" | "aws-s3" | "aliyun-oss";
 
 /** `GET /storage` —— ⚠️ 服务端**不回显任何密钥值** */
 export interface StorageInfoVo {
