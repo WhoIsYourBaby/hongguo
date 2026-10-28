@@ -32,7 +32,12 @@ import CategoryTagPicker from "../../_shared/CategoryTagPicker.vue";
  * | 内容 | 标题/封面/简介/分类/标签 | `auditStatus ∈ {DRAFT, REJECTED}` |
  * | 钱 | `episodePriceCoin` | 内容组 **且** `publishedAt === null`（否则 `20411`） |
  * | 钱 | `vipDiscount` | 内容组 **且** `publishedAt === null`（否则 `20411`） |
+ * | 钱 | `vipFreeEpisodeCount` | 内容组 **且** `publishedAt === null`（否则 `20411`） |
  * | 钱 | `freeEpisodeCount` | 内容组 **且** `publishedAt === null`（否则 `20410`） |
+ *
+ * ⚠️ `vipFreeEpisodeCount` 的**上限是服务端现算的 `totalEpisodes`**，超出报
+ * `20425`（建剧时不判）—— 前端只提示上限，**不自己编报错文案**，直接显示
+ * 服务端 `message`。
  *
  * ⚠️ **「钱组能不能改」看的是 `publishedAt`（是否曾经上架过），
  * 不是 `shelfStatus === 'ONLINE'`。** 一部「上线过 → 下架」的剧
@@ -108,6 +113,8 @@ const form = reactive<CreateDramaPayload & { tagIds: number[] }>({
   episodePriceCoin: 8,
   // 0 = 会员免费（与存量剧口径一致）
   vipDiscount: 0,
+  // 0 = 关闭 VIP 免费窗口（与存量剧行为逐字一致）
+  vipFreeEpisodeCount: 0,
   freeEpisodeCount: 2
 });
 
@@ -169,6 +176,7 @@ watch(
       tagIds: [],
       episodePriceCoin: 8,
       vipDiscount: 0,
+      vipFreeEpisodeCount: 0,
       freeEpisodeCount: 2
     });
 
@@ -193,6 +201,7 @@ watch(
         tagIds: d.tagIds ?? [],
         episodePriceCoin: d.episodePriceCoin,
         vipDiscount: d.vipDiscount,
+        vipFreeEpisodeCount: d.vipFreeEpisodeCount,
         freeEpisodeCount: d.freeEpisodeCount
       });
     } catch (e) {
@@ -226,6 +235,9 @@ async function onSubmit() {
     if (moneyEditable.value) {
       payload.episodePriceCoin = form.episodePriceCoin;
       payload.vipDiscount = form.vipDiscount;
+      // ⚠️ 必须显式带上 0：`0` = 关闭，不等于「不传」——
+      //    漏传会让服务端保留旧值（关不掉）或落默认值
+      payload.vipFreeEpisodeCount = form.vipFreeEpisodeCount;
       payload.freeEpisodeCount = form.freeEpisodeCount;
     }
 
@@ -368,9 +380,11 @@ async function onPickCover(e: Event) {
       show-icon
       class="mb-3"
     >
-      <template #title>定价、会员折扣与免费集数已永久锁定</template>
-      这部剧<strong>曾经上架过</strong>，定价、会员折扣与免费集数不能再改
-      （免费集数如需调整，只能由超管在剧库列表操作）。其余字段仍可编辑。
+      <template #title>
+        定价、会员折扣、免费集数与 VIP 免费集数已永久锁定
+      </template>
+      这部剧<strong>曾经上架过</strong>，定价、会员折扣、免费集数与 VIP
+      免费集数不能再改（免费集数如需调整，只能由超管在剧库列表操作）。其余字段仍可编辑。
     </el-alert>
 
     <el-form
@@ -499,6 +513,27 @@ async function onPickCover(e: Event) {
             origin?.totalEpisodes ?? "—"
           }}）
         </span>
+      </el-form-item>
+
+      <el-form-item label="VIP 免费集数" prop="vipFreeEpisodeCount">
+        <!-- ⚠️ `:precision="0"` 是必须的（同「会员折扣」）：服务端是 Int（`20425` 校验
+             也按整数比），默认允许小数会让运营点一次错一次 -->
+        <el-input-number
+          v-model="form.vipFreeEpisodeCount"
+          :min="0"
+          :step="1"
+          :precision="0"
+          :disabled="!moneyEditable"
+        />
+        <span class="ml-2 text-xs text-gray-400">
+          VIP 免费截止集号 N：集号 ≤ N 的付费集对<strong>有效 VIP</strong>免费
+        </span>
+        <div class="mt-1 w-full text-xs text-gray-400">
+          0 = 关闭；只对「免费集数」之后的付费集生效，其余集仍按会员折扣 /
+          原价付费；<strong>上线后锁定</strong>。不能超过现有总集数（{{
+            origin?.totalEpisodes ?? "—"
+          }}），超出会被服务端拒绝（<code>20425</code>，文案以服务端为准）。
+        </div>
       </el-form-item>
 
       <!-- 编辑态给一段只读上下文，省得运营为了看状态再回去列表 -->

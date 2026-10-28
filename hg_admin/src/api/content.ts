@@ -26,7 +26,11 @@ import type {
  *    | 标题/简介/封面/分类/标签 | 剧 `auditStatus ∈ {DRAFT, REJECTED}` |
  *    | `episodePriceCoin` | 同上 **且** 从未上架过（`publishedAt IS NULL`），否则 `20411` |
  *    | `vipDiscount` | 同上**且**从未上架过（`publishedAt IS NULL`），否则 `20411` |
+ *    | `vipFreeEpisodeCount` | 同上 **且** 从未上架过（`publishedAt IS NULL`），否则 `20411` |
  *    | `freeEpisodeCount` | 同上 **且** 从未上架过，否则 `20410`（只能走超管接口） |
+ *
+ *    ⚠️ `vipFreeEpisodeCount` 另受 `0 <= N <= totalEpisodes` 约束（`20425`）：
+ *    **建剧时不判**（草稿阶段总集数可能是 0），更新剧 / 提交审核时判。
  *
  *    ⚠️ **`publishedAt` 与 `shelfStatus` 是两件事**：下架过的剧 `shelfStatus`
  *    回到 `OFFLINE`，但定价**永久锁死**。前端判「能不能改价」要看
@@ -67,6 +71,17 @@ export interface DramaVo {
    * ⚠️ 与 `episodePriceCoin` 同组：`publishedAt` 非空后永久锁定（`20411`）。
    */
   vipDiscount: number;
+  /**
+   * **VIP 免费截止集数**：`0` = 关闭（与改动前行为逐字一致）；`> 0` 时
+   * `epNo <= N` 的**付费集**对**有效 VIP** 免费，其余集仍按会员折扣 / 原价付费
+   * （`isFree` 的集本来所有人都能看，与此字段无关）。
+   *
+   * ⚠️ **只读不写**：VIP 窗口内可看不写 `episode_unlock`，VIP 到期立即失效。
+   *
+   * ⚠️ 与 `episodePriceCoin` / `vipDiscount` 同组：`publishedAt` 非空后
+   * **永久锁定**（`20411`）。另外 `N > totalEpisodes` 会被服务端拒（`20425`）。
+   */
+  vipFreeEpisodeCount: number;
   totalEpisodes: number;
   playCount: number;
   likeCount: number;
@@ -161,6 +176,13 @@ export interface CreateDramaPayload {
   episodePriceCoin?: number;
   /** 会员折扣（折，0–10）。不传则取 `sys_config` 的 `default_vip_discount`（0 = 会员免费） */
   vipDiscount?: number;
+  /**
+   * **VIP 免费截止集数**。不传 = 服务端默认 `0`（关闭）；`0` 显式传也是关闭。
+   *
+   * ⚠️ 编辑时 `N > totalEpisodes` 由服务端拒（`20425`），建剧时不校验。
+   * ⚠️ 与 `episodePriceCoin` / `vipDiscount` 同组：上线后锁定（`20411`）。
+   */
+  vipFreeEpisodeCount?: number;
   /** 不传则取 `sys_config` 的默认值（2） */
   freeEpisodeCount?: number;
 }
@@ -386,7 +408,7 @@ export const reorderEpisodes = (dramaId: number, episodeIds: number[]) =>
  * 硬猜字段会让提示标在错误的位置 —— 比不标更让人困惑。
  *
  * 所以下面这些**有意不绑**，一律走服务端文案：
- * · `20411` 定价/会员折扣已锁定 —— **一个码覆盖两个字段**，标哪个都会错
+ * · `20411` 定价/会员折扣/VIP 免费集数已锁定 —— **一个码覆盖三个字段**，标哪个都会错
  * · `20410` 状态不允许该操作 —— 可能是定价、也可能是免费集数，**无法唯一确定**
  * · `20418` 分类或标签无效 —— 一个码覆盖两个字段
  * · `20401` / `20409` / `20402` / `20404` / `20405` —— 都是整单失败，不指向单个输入框
@@ -402,6 +424,9 @@ export function dramaFieldOfErrorCode(code?: number): string | null {
     // 免费集数超过现有总集数
     case 20406:
       return "freeEpisodeCount";
+    // VIP 免费集数超过现有总集数
+    case 20425:
+      return "vipFreeEpisodeCount";
     default:
       return null;
   }
