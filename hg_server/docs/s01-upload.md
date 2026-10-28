@@ -862,8 +862,10 @@ const policy = {
 > `signature = hex(HMAC(signingKey, base64Policy))`。写成 GET 那套会让**每一次直传 403
 > `SignatureDoesNotMatch`**，而 URL/policy 形状看起来完全正常。
 > 证据与实测记录见 `src/common/storage/s3-post-policy.ts` 文件头。
-> ⚠️ **这条 POST 签名是 AWS 风格的表单**，OSS 的 S3 兼容端点是否逐条接受它
-> **尚未在真桶上验证** —— 上线前必须做真桶验收，降级方案见根目录 runbook。
+> ⚠️ **这条 POST 签名是 AWS 风格的表单**，OSS 的 S3 兼容端点接受它这一点
+> **已于 2026-10-28 在真实桶验证通过**（`ap-northeast-1` / bucket `hongguoai`：
+> HTTP 204、对象可读、内容一致；同批验证了 SigV4 预签名 GET）。换 region / 桶 / 账号后
+> 仍要按根目录 runbook 第七节重跑一次（自检四步覆盖不到预签名路径）。
 
 > ⚠️ **两侧的 policy 形状不能互相污染**：COS 是小写键 + `condition` 嵌套；
 > S3 协议驱动的 POST policy 是 `conditions` **数组**（字符串数组与对象混排）+ `expiration`。
