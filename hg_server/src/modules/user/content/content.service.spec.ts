@@ -69,6 +69,8 @@ type DetailRow = {
   freeEpisodeCount: number;
   episodePriceCoin: number;
   vipDiscount: number;
+  /** VIP 免费截止集数；`0` = 关闭（存量剧默认值） */
+  vipFreeEpisodeCount: number;
   finishStatus: 'ONGOING' | 'FINISHED';
   playCount: number;
   favoriteCount: number;
@@ -170,6 +172,8 @@ function detailRow(over: Partial<DetailRow> = {}): DetailRow {
     episodePriceCoin: 38,
     // 0 折 = 会员免费 —— 保持既有「会员通看」断言的语义不变
     vipDiscount: 0,
+    // 0 = 关闭 VIP 免费窗口（存量剧默认值，不改变既有断言语义）
+    vipFreeEpisodeCount: 0,
     finishStatus: 'ONGOING',
     playCount: 1234,
     favoriteCount: 320,
@@ -705,6 +709,51 @@ describe('ContentService.getDrama', () => {
       expect(vo.episodes[0]!.canPlay).toBe(false);
     });
 
+    it('⚠️ VIP 免费窗口（vipFreeEpisodeCount=4）：epNo 3 会员可看、非会员不可看', async () => {
+      const { prisma, service } = makeService();
+      // 10 折 = 会员无折扣 → 只有窗口能放行（证明不是旧的 0 折分支在起作用）
+      prisma.drama.findFirst.mockResolvedValue(
+        detailRow({
+          episodePriceCoin: 88,
+          vipDiscount: 10,
+          vipFreeEpisodeCount: 4,
+        }),
+      );
+      prisma.dramaEpisode.findMany.mockResolvedValue([
+        episodeRow({ id: 7281, epNo: 3, isFree: false }),
+      ]);
+
+      const vip = await service.getDrama(
+        currentUser({ vipExpireAt: new Date(Date.now() + 86_400_000) }),
+        4485,
+      );
+      const anon = await service.getDrama(null, 4485);
+
+      expect(vip.episodes[0]!.canPlay).toBe(true);
+      expect(anon.episodes[0]!.canPlay).toBe(false);
+    });
+
+    it('⚠️ VIP 窗口外（epNo 5 > vipFreeEpisodeCount=4）→ 会员也锁', async () => {
+      const { prisma, service } = makeService();
+      prisma.drama.findFirst.mockResolvedValue(
+        detailRow({
+          episodePriceCoin: 88,
+          vipDiscount: 10,
+          vipFreeEpisodeCount: 4,
+        }),
+      );
+      prisma.dramaEpisode.findMany.mockResolvedValue([
+        episodeRow({ id: 7283, epNo: 5, isFree: false }),
+      ]);
+
+      const vo = await service.getDrama(
+        currentUser({ vipExpireAt: new Date(Date.now() + 86_400_000) }),
+        4485,
+      );
+
+      expect(vo.episodes[0]!.canPlay).toBe(false);
+    });
+
     it('续播位置来自 play_history（无记录时 null）', async () => {
       const { prisma, service } = makeService();
       prisma.drama.findFirst.mockResolvedValueOnce(detailRow());
@@ -740,6 +789,18 @@ describe('ContentService.getDrama', () => {
     expect(vo.episodePriceCoin).toBe(38); // 原价字段语义不变
   });
 
+  it('⚠️ 详情下发 VIP 免费截止集数（客户端据此渲染「会员免费」标记）', async () => {
+    const { prisma, service } = makeService();
+    prisma.drama.findFirst.mockResolvedValueOnce(
+      detailRow({ vipFreeEpisodeCount: 4 }),
+    );
+    prisma.dramaEpisode.findMany.mockResolvedValueOnce([]);
+
+    const vo = await service.getDrama(null, 4485);
+
+    expect(vo.vipFreeEpisodeCount).toBe(4);
+  });
+
   it('详情字段与契约一一对应（不多不少）', async () => {
     const { prisma, service } = makeService();
     prisma.drama.findFirst.mockResolvedValueOnce(detailRow());
@@ -760,6 +821,7 @@ describe('ContentService.getDrama', () => {
       episodePriceCoin: 38,
       // 存量 / 未配置折扣的剧：0 折 = 会员免费（上线前后体验一致）
       vipDiscount: 0,
+      vipFreeEpisodeCount: 0,
       vipPriceCoin: 0,
       finishStatus: 'ONGOING',
       playCount: 1234,

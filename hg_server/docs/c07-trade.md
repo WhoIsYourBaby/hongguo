@@ -365,11 +365,15 @@ await prisma.$transaction(async (tx) => {
 ### 5.5 解锁前必须做三重前置校验
 
 ```ts
-// 1) 已经能播的，不要扣钱（判定顺序：已解锁过 → 免费集 → 会员且折后价为 0）
+// 1) 已经能播的，不要扣钱
+//    判定顺序：已解锁过 → 免费集 → 会员且在 VIP 免费窗口内 → 会员且折后价为 0
 if (canPlay(user, episode, unlockedIds, pricing)) {
   if (existingUnlock) return { unlocked: true, coinCost: 0, balance };  // 已解锁过，幂等返回
   if (episode.isFree) throw new BizException(21003);                    // 免费集无需购买
-  // 走到这里只剩「会员 + 折后价为 0（含折后不足 1 金币）」一种情况
+  // 走到这里只剩「会员福利」两种情况：
+  //   ① 有效会员且 epNo <= vipFreeEpisodeCount（VIP 免费窗口）
+  //   ② 会员 + 折后价为 0（含折后不足 1 金币）
+  // 两者都**不扣费、不写 episode_unlock**，统一回 21004
   throw new BizException(21004);
 }
 
@@ -381,7 +385,7 @@ if (canPlay(user, episode, unlockedIds, pricing)) {
 
 // 3) 价格以服务端为准：非会员 = 原价，会员 = 折后价（向下取整）
 const price = coinPriceForUser(pricing, isVip(user));
-//                                ↑ pricing = { episodePriceCoin, vipDiscount }
+//                                ↑ pricing = { episodePriceCoin, vipDiscount, vipFreeEpisodeCount }
 ```
 
 > ⚠️ **顺序不能颠倒**（`existingUnlock` 必须在最前）：会员按折后价**买过**的集，
@@ -392,6 +396,14 @@ const price = coinPriceForUser(pricing, isVip(user));
 > **会员有效 且 折后价 = 0** 才走它。折后价 > 0 的会员与普通用户一样正常扣费
 > （按 `floor(episodePriceCoin × vipDiscount / 10)`），并写
 > `episode_unlock`（`unlockType = 'COIN'`、`coinCost` = 折后价快照）。
+>
+> ⚠️ **2026-10-28 三档定价后 `21004` 覆盖面扩大**：**有效会员且
+> `epNo <= vipFreeEpisodeCount`（VIP 免费窗口）** 的解锁请求也走它 ——
+> 窗口内不该产生任何 `episode_unlock` / `coin_ledger` 记录（VIP 到期就失效，
+> 落记录等于白送）。解锁前置查询必须 select 出 `episode.epNo` 与
+> `drama.vipFreeEpisodeCount`，否则 `canPlay` 会把窗口判成「不在窗口内」并扣费。
+> 窗口用**集号**判定，与 `isFree`（由 `freeEpisodeCount` 派生）是两件事：
+> 免费集走 `21003`，窗口内的会员集走 `21004`。
 
 **绝不能接受客户端传入的价格**——那是把收银台交给用户。
 
@@ -459,10 +471,12 @@ MVP 明确不做这三件事。这避免了资金合规问题。
 | `21008` | 套餐不存在或已下架 |
 | `21009` | 订单金额异常 |
 
-> ⚠️ **`21004` 的适用范围（2026-10 剧级会员折扣）**：文案字面仍是
-> 「您是会员，可直接观看」（与 `ERROR_MESSAGE[EC.UNLOCK_BY_VIP]` **逐字一致**），
-> 但它只在 **会员有效 且 折后价 = 0** 时抛出。折后价 > 0 的会员走正常扣费链路
-> （见 5.5），不再报这个码。
+> ⚠️ **`21004` 的适用范围（2026-10 剧级会员折扣 + 2026-10-28 三档定价）**：
+> 文案字面仍是「您是会员，可直接观看」（与 `ERROR_MESSAGE[EC.UNLOCK_BY_VIP]`
+> **逐字一致**），但它只在两种情况下抛出：
+> ① **会员有效 且 `epNo <= vipFreeEpisodeCount`**（VIP 免费窗口）；
+> ② **会员有效 且 折后价 = 0**（含折后不足 1 金币）。
+> 折后价 > 0 且不在窗口内的会员走正常扣费链路（见 5.5），不再报这个码。
 
 ## 七、验收标准
 
@@ -479,6 +493,13 @@ MVP 明确不做这三件事。这避免了资金合规问题。
 - [ ] `vipDiscount = 9`、定价 38 的剧，VIP 解锁 → 扣 **34**（34.2 截断），
       `episode_unlock.coinCost = 34`、`unlockType = 'COIN'`
 - [ ] **折后价算出 0（如 8 × 1 折 = 0.8）的剧，VIP 解锁同样返回 `21004`，零写库**
+- [ ] **三档定价 · VIP 免费窗口内**：`vipFreeEpisodeCount=4, vipDiscount=10,
+      episodePriceCoin=88` 的剧，VIP 解锁 **epNo 3/4** → `21004`，
+      `coin_account` 不变、`episode_unlock` 与 `coin_ledger` **零新增**
+- [ ] **三档定价 · 窗口外**：同一部剧 VIP 解锁 **epNo 5** → 按折后价正常扣费
+      （10 折 = 88）并写 `COIN` 解锁记录
+- [ ] **窗口只对有效 VIP 生效**：非会员解锁窗口内的 epNo 3 → 按原价 88 正常扣费
+- [ ] VIP 到期后解锁原窗口内的集 → 按折后价正常扣费（窗口实时失效，无历史白送）
 - [ ] 解锁后 `c05-play` 的该集 `canPlay` 立即为 `true`
 - [ ] 用别人的 `orderNo` 调 `mock-pay` 返回 `21006`
 - [ ] 篡改请求体里的价格为 0，实际扣费仍按服务端的 `episodePriceCoin`

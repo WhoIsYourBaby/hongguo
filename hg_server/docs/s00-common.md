@@ -530,11 +530,25 @@ URL 字符串，可读性差、且无法区分同路径的不同语义。**显�
 
 ### 7.1 `can-play.ts`（**纯函数，不是 Service**）
 
+**三档定价**（2026-10-28 新增 VIP 免费截止集数，契约见
+`docs/superpowers/plans/2026-10-28-vip-free-episodes-field.md` §1）：
+
+| 条件（按顺序判定，不可调换） | 结果 |
+|---|---|
+| `episode.isFree` | 所有人可看（由 `freeEpisodeCount` 派生） |
+| `episode_unlock` 里已有该集 | 该用户可看（永久，与 VIP 是否到期无关） |
+| 有效 VIP **且** `episode.epNo <= drama.vipFreeEpisodeCount` | 可看，**不写 `episode_unlock`** |
+| 有效 VIP 且 `floor(episodePriceCoin × vipDiscount / 10) === 0` | 可看（既有规则） |
+| 其它 | 付费墙 |
+
+`vipFreeEpisodeCount = 0`（存量剧默认值）= **关闭窗口**，行为与加字段前逐字一致。
+
 ```ts
 /** 剧级定价上下文（整剧统一，不是逐集） */
 export interface DramaPricing {
-  episodePriceCoin: number;   // drama.episode_price_coin
-  vipDiscount: number;        // drama.vip_discount（折，0–10）
+  episodePriceCoin: number;      // drama.episode_price_coin
+  vipDiscount: number;           // drama.vip_discount（折，0–10）
+  vipFreeEpisodeCount: number;   // drama.vip_free_episode_count（0 = 关闭 VIP 免费窗口）
 }
 
 /** 会员实付单价 = floor(episodePriceCoin × vipDiscount / 10)，**向下取整** */
@@ -545,13 +559,17 @@ export function coinPriceForUser(pricing: DramaPricing, userIsVip: boolean): num
 
 export function canPlay(
   user: { vipExpireAt: Date | null } | null,
-  episode: { isFree: boolean; id: number },
+  // ⚠️ `epNo` 必填（VIP 免费窗口判定离不开集号），不给默认值兜底
+  episode: { isFree: boolean; id: number; epNo: number },
   unlockedEpisodeIds: Set<number>,
   pricing: DramaPricing,      // ⚠️ 第 4 参**必填**（漏传的调用点编译不过）
   now = new Date(),
 ): boolean {
   if (episode.isFree) return true;
   if (unlockedEpisodeIds.has(episode.id)) return true;              // 永久，与 VIP 无关
+  // ③ VIP 免费窗口：`vipFreeEpisodeCount = 0` 时窗口为空（关闭），回落旧行为
+  if (isVip(user, now) && pricing.vipFreeEpisodeCount > 0
+      && episode.epNo <= pricing.vipFreeEpisodeCount) return true;  // 只读不写
   if (isVip(user, now) && vipCoinPrice(pricing) === 0) return true; // 会员仅折后价为 0 时免费
   return false;
 }
@@ -559,6 +577,10 @@ export function canPlay(
 
 **被 `c03-content`（详情页锁图标）、`c05-play`（播放闸门）、`c07-trade`（解锁前置校验）共用。**
 做成纯函数而非 Service，是为了让两个模块互不依赖、各自查表。
+
+> ⚠️ **VIP 免费窗口只读不写** `episode_unlock` —— 会员到期立即失效，与 `00-OVERVIEW`「会员免费观看不写 `EpisodeUnlock`」的铁律一致。
+> 所有调用点必须显式查出 `vipFreeEpisodeCount` 并传入 `epNo`（编译期强制，见
+> `c03-content` / `c05-play` / `c07-trade` 的查询 `select`）。
 
 ### 7.2 `SysConfigService`
 

@@ -78,6 +78,7 @@ interface LedgerRow {
 interface EpisodeRow {
   id: number;
   dramaId: number;
+  epNo: number;
   isFree: boolean;
   shelfStatus: 'ONLINE' | 'OFFLINE';
   auditStatus: 'APPROVED' | 'PENDING';
@@ -87,6 +88,8 @@ interface EpisodeRow {
     auditStatus: 'APPROVED' | 'PENDING';
     episodePriceCoin: number;
     vipDiscount: number;
+    /** VIP 免费截止集数；`0` = 关闭（存量剧默认值） */
+    vipFreeEpisodeCount: number;
   };
 }
 
@@ -377,6 +380,7 @@ function makeFake(store: Store, opts: FakeOptions = {}) {
     dramaEpisode: {
       findFirst: async ({
         where,
+        select,
       }: {
         where: {
           id: number;
@@ -385,6 +389,7 @@ function makeFake(store: Store, opts: FakeOptions = {}) {
           mediaStatus?: string;
           drama?: { shelfStatus?: string; auditStatus?: string };
         };
+        select?: Record<string, unknown>;
       }) => {
         const row = store.episodes.get(where.id);
         if (!row) return null;
@@ -395,7 +400,23 @@ function makeFake(store: Store, opts: FakeOptions = {}) {
         // ⚠️ 剧级（双保险）——漏了它，"剧被下架"的用例会假绿
         if (where.drama?.shelfStatus && row.drama.shelfStatus !== where.drama.shelfStatus) return null;
         if (where.drama?.auditStatus && row.drama.auditStatus !== where.drama.auditStatus) return null;
-        return { id: row.id, dramaId: row.dramaId, isFree: row.isFree, drama: { ...row.drama } };
+        // ⚠️ **按 `select` 投影**（同真实 Prisma）：服务层漏选 `epNo` /
+        //    `vipFreeEpisodeCount` 时，VIP 免费窗口的用例会真的失败，
+        //    而不是靠 fake 把整行都返回而假绿。
+        const flat = {
+          id: row.id,
+          dramaId: row.dramaId,
+          epNo: row.epNo,
+          isFree: row.isFree,
+        };
+        if (!select) return { ...flat, drama: { ...row.drama } };
+        const out = project(flat, select as Record<string, boolean>);
+        const dramaSelect = (select['drama'] as { select?: Record<string, boolean> } | undefined)
+          ?.select;
+        out['drama'] = dramaSelect
+          ? project(row.drama as unknown as Record<string, unknown>, dramaSelect)
+          : { ...row.drama };
+        return out;
       },
     },
     /** 幂等分支的**当前读**（`SELECT … FOR UPDATE`）—— fake 里等价于读最新值 */
@@ -477,6 +498,7 @@ function seed(store: Store) {
   store.episodes.set(11, {
     id: 11,
     dramaId: 4485,
+    epNo: 1,
     isFree: false,
     shelfStatus: 'ONLINE',
     auditStatus: 'APPROVED',
@@ -487,11 +509,14 @@ function seed(store: Store) {
       episodePriceCoin: 8,
       // 0 折 = 会员免费 —— 保持既有「会员通看」断言的语义不变
       vipDiscount: 0,
+      // 0 = 关闭 VIP 免费窗口（存量剧默认值）
+      vipFreeEpisodeCount: 0,
     },
   });
   store.episodes.set(12, {
     id: 12,
     dramaId: 4485,
+    epNo: 2,
     isFree: true,
     shelfStatus: 'ONLINE',
     auditStatus: 'APPROVED',
@@ -502,6 +527,8 @@ function seed(store: Store) {
       episodePriceCoin: 8,
       // 0 折 = 会员免费 —— 保持既有「会员通看」断言的语义不变
       vipDiscount: 0,
+      // 0 = 关闭 VIP 免费窗口（存量剧默认值）
+      vipFreeEpisodeCount: 0,
     },
   });
 }
@@ -900,6 +927,62 @@ describe('UserTradeService · unlock', () => {
     expect(store.unlocks.size).toBe(0);
   });
 
+  it('⚠️ 有效会员 + VIP 免费窗口内（epNo ≤ vipFreeEpisodeCount）→ 21004，不扣费、不写解锁', async () => {
+    // 10 折 = 会员无折扣：只有「VIP 免费窗口」能解释放行（证明不是旧的 0 折分支）
+    const store = emptyStore();
+    seed(store);
+    store.users.get(1)!.vipExpireAt = new Date(Date.now() + 86_400_000);
+    store.episodes.get(11)!.drama.vipDiscount = 10;
+    store.episodes.get(11)!.drama.vipFreeEpisodeCount = 4;
+
+    await expectBiz(makeService(store).unlock(1, unlockDto(11)), EC.UNLOCK_BY_VIP);
+
+    // 三档定价的铁律：窗口内**只读不写**（VIP 到期立即失效，不能靠解锁记录白送）
+    expect(store.accounts.get(1)!.balance).toBe(600);
+    expect(store.unlocks.size).toBe(0);
+    expect(store.ledger).toHaveLength(0);
+  });
+
+  it('⚠️ 窗口上限边界：epNo == vipFreeEpisodeCount → 仍不扣费', async () => {
+    const store = emptyStore();
+    seed(store);
+    store.users.get(1)!.vipExpireAt = new Date(Date.now() + 86_400_000);
+    store.episodes.get(11)!.epNo = 4;
+    store.episodes.get(11)!.drama.vipDiscount = 10;
+    store.episodes.get(11)!.drama.vipFreeEpisodeCount = 4;
+
+    await expectBiz(makeService(store).unlock(1, unlockDto(11)), EC.UNLOCK_BY_VIP);
+    expect(store.accounts.get(1)!.balance).toBe(600);
+  });
+
+  it('⚠️ 窗口外（epNo > vipFreeEpisodeCount）→ 会员按折后价正常扣费', async () => {
+    const store = emptyStore();
+    seed(store);
+    store.users.get(1)!.vipExpireAt = new Date(Date.now() + 86_400_000);
+    store.accounts.get(1)!.balance = 100;
+    store.episodes.get(11)!.epNo = 5;
+    store.episodes.get(11)!.drama.episodePriceCoin = 15;
+    store.episodes.get(11)!.drama.vipDiscount = 9;
+    store.episodes.get(11)!.drama.vipFreeEpisodeCount = 4;
+
+    const res = await makeService(store).unlock(1, unlockDto(11));
+
+    // floor(15 × 9 / 10) = 13；窗口外没有白看的余地
+    expect(res).toEqual({ unlocked: true, coinCost: 13, balance: 87 });
+    expect(store.unlocks.size).toBe(1);
+  });
+
+  it('⚠️ 非会员不受窗口影响：窗口只对有效 VIP 生效', async () => {
+    const store = emptyStore();
+    seed(store);
+    store.episodes.get(11)!.drama.vipDiscount = 10;
+    store.episodes.get(11)!.drama.vipFreeEpisodeCount = 4;
+
+    const res = await makeService(store).unlock(1, unlockDto(11));
+
+    expect(res).toEqual({ unlocked: true, coinCost: 8, balance: 592 });
+  });
+
   it('⚠️ 会员买过的集再调 unlock → 幂等返回（不再 21004）', async () => {
     const store = emptyStore();
     seed(store);
@@ -976,8 +1059,8 @@ describe('UserTradeService · unlock', () => {
       { shelfStatus: 'OFFLINE' as const },
       { auditStatus: 'PENDING' as const },
       { mediaStatus: 'PENDING' as const },
-      { drama: { shelfStatus: 'OFFLINE' as const, auditStatus: 'APPROVED' as const, episodePriceCoin: 8, vipDiscount: 0 } },
-      { drama: { shelfStatus: 'ONLINE' as const, auditStatus: 'PENDING' as const, episodePriceCoin: 8, vipDiscount: 0 } },
+      { drama: { shelfStatus: 'OFFLINE' as const, auditStatus: 'APPROVED' as const, episodePriceCoin: 8, vipDiscount: 0, vipFreeEpisodeCount: 0 } },
+      { drama: { shelfStatus: 'ONLINE' as const, auditStatus: 'PENDING' as const, episodePriceCoin: 8, vipDiscount: 0, vipFreeEpisodeCount: 0 } },
     ]) {
       const store = emptyStore();
       seed(store);

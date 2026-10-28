@@ -67,6 +67,11 @@ export interface DramaVo {
   episodePriceCoin: number;
   /** 会员折扣（折，0–10）。`0` = 会员免费看该剧 */
   vipDiscount: number;
+  /**
+   * VIP 免费截止集数：有效 VIP 且 `epNo <= 本值` 的付费集对会员免费。
+   * `0` = 关闭（存量剧默认 0）。与定价同组同锁（`20411`）。
+   */
+  vipFreeEpisodeCount: number;
   totalEpisodes: number;
   playCount: number;
   likeCount: number;
@@ -438,6 +443,9 @@ export class AdminContentService {
           //    此刻一集都没有（分母 0），校验会把「先建剧再传片」这条
           //    正常流程整个堵死。提交审核时才校验（20406）。
           freeEpisodeCount: dto.freeEpisodeCount ?? defaultFree,
+          // VIP 免费截止集数不取 sys_config 默认值：`0` = 关闭该功能，
+          // 正是存量剧的语义（与加字段前逐字一致）。
+          vipFreeEpisodeCount: dto.vipFreeEpisodeCount ?? 0,
           // 出生即草稿。schema 的默认值也是 DRAFT，显式写出是为了让规则可见
           auditStatus: 'DRAFT',
           shelfStatus: 'OFFLINE',
@@ -480,6 +488,8 @@ export class AdminContentService {
       dto.episodePriceCoin !== undefined ||
       // 会员折扣与定价同属钱组：内容组门禁（auditStatus）同样要拦它
       dto.vipDiscount !== undefined ||
+      // VIP 免费截止集数也属于钱组（决定哪些集对会员免费）
+      dto.vipFreeEpisodeCount !== undefined ||
       dto.freeEpisodeCount !== undefined
     ) {
       this.assertDramaContentEditable(drama);
@@ -495,11 +505,26 @@ export class AdminContentService {
       // ⚠️ 与定价共用 20411：同属「钱组」，判据同样是 `publishedAt`
       this.assertPriceLocked(drama);
     }
+    if (dto.vipFreeEpisodeCount !== undefined) {
+      // ⚠️ 同样与定价共用 20411：它决定「哪些集对会员免费」，
+      //    与 `episodePriceCoin` / `vipDiscount` 是同一笔生意，同组同锁。
+      this.assertPriceLocked(drama);
+    }
     if (dto.freeEpisodeCount !== undefined) {
       // ⚠️ 免费集数被拒时报 **`20410` 而不是 `20411`**（见 5.1 的加注）：
       //    `20411` 的文案是「定价已锁定」，与「免费集数只能走超管接口」
       //    是两回事，客户端按码分支会走错。
       this.assertFreeCountEditable(drama);
+    }
+    if (dto.vipFreeEpisodeCount !== undefined) {
+      // ⚠️ 上限**现算**（不读派生列 `totalEpisodes`，同 20406/20425 的口径）：
+      //    派生列没同步时拿它当校验依据会误判。
+      const total = await this.prisma.dramaEpisode.count({
+        where: { dramaId: id },
+      });
+      if (dto.vipFreeEpisodeCount > total) {
+        throw new BizException(EC.DRAMA_VIP_FREE_EPISODES_EXCEED_TOTAL);
+      }
     }
     if (dto.categoryId !== undefined || dto.tagIds !== undefined) {
       await this.assertTaxonomyExists(dto.categoryId, dto.tagIds);
@@ -527,6 +552,9 @@ export class AdminContentService {
               : {}),
             ...(dto.vipDiscount !== undefined
               ? { vipDiscount: dto.vipDiscount }
+              : {}),
+            ...(dto.vipFreeEpisodeCount !== undefined
+              ? { vipFreeEpisodeCount: dto.vipFreeEpisodeCount }
               : {}),
             ...(dto.freeEpisodeCount !== undefined
               ? { freeEpisodeCount: dto.freeEpisodeCount }
@@ -759,7 +787,7 @@ export class AdminContentService {
       // ⚠️ **删集绝不允许让剧上线。**
       //    反例：剧有 E1(已过审)、E2(被驳回)，剧是 REJECTED。创作者删掉 E2 →
       //    计数变成 approved=1、其余全 0 → 分支 ⑤ 命中 → **剧自动上线**，
-      //    而 §5.4 的六项提交前置一道都没跑；`publishedAt` 一落库，
+      //    而 §5.4 的七项提交前置一道都没跑；`publishedAt` 一落库，
       //    定价又被硬规则 2 永久锁死。**删一集不该产生不可逆的副作用。**
       await this.dramaStatus.recompute(tx, dramaId, { allowPublish: false });
     });
@@ -770,7 +798,7 @@ export class AdminContentService {
   /**
    * 提交审核。`POST /dramas/:id/submit`。
    *
-   * **六项前置校验**（见 5.4）。其中 `20404`（切片就绪）尤其重要 ——
+   * **七项前置校验**（见 5.4）。其中 `20404`（切片就绪）尤其重要 ——
    * 不校验的话会出现「审核通过但用户点开播不了」，这类问题在线上极难排查。
    *
    * ⚠️ **必须同步把剧集置为 `PENDING`**。只改剧不改集的话，审核队列里
@@ -791,7 +819,7 @@ export class AdminContentService {
       );
     }
 
-    // ── 六项前置 ──
+    // ── 七项前置 ──
     //
     // ⚠️ **分母是现算的**，不读 `drama.totalEpisodes` —— 那个列的默认值是 0，
     //    按字面比较 `2 <= 0` 会让**新建的剧第一次提交就返回 20406，永远提交不了**。
@@ -837,13 +865,17 @@ export class AdminContentService {
     if (drama.freeEpisodeCount > total) {
       throw new BizException(EC.FREE_EPISODES_EXCEED_TOTAL);
     }
+    // VIP 免费截止集数同样按**现算的 total** 校验（建剧时不校验，见 §1）
+    if (drama.vipFreeEpisodeCount > total) {
+      throw new BizException(EC.DRAMA_VIP_FREE_EPISODES_EXCEED_TOTAL);
+    }
     if (drama.categoryId === null) {
       throw new BizException(EC.DRAMA_CATEGORY_REQUIRED);
     }
 
     // ⚠️ **只推进「刚才校验过的那批 id」。**
     //
-    //    六项校验在事务外，而校验里夹着 `assertCoverUsable`（一次 COS HEAD 往返，
+    //    七项校验在事务外，而校验里夹着 `assertCoverUsable`（一次 COS HEAD 往返，
     //    几十毫秒）。并发发起「提交」与「新增集」时，新集会在校验之后、写入之前
     //    落库 —— 只按 `{dramaId, auditStatus}` 匹配的话，那个**还没传切片的新集**
     //    会被一起扫进 `PENDING`，审核员点通过必定命中 `20504`，
@@ -866,7 +898,7 @@ export class AdminContentService {
       });
 
       // ⚠️ **`allowPublish: true`** —— 提交是创作者的**显式发布意图**，
-      //    而这一刻刚跑完上面六项前置。这是唯一允许上线的两条路之一（见 5.15）
+      //    而这一刻刚跑完上面七项前置。这是唯一允许上线的两条路之一（见 5.15）
       const status = await this.dramaStatus.recompute(tx, id, {
         allowPublish: true,
       });
@@ -1513,6 +1545,7 @@ function toDramaVo(d: DramaVo): DramaVo {
     freeEpisodeCount: d.freeEpisodeCount,
     episodePriceCoin: d.episodePriceCoin,
     vipDiscount: d.vipDiscount,
+    vipFreeEpisodeCount: d.vipFreeEpisodeCount,
     totalEpisodes: d.totalEpisodes,
     playCount: d.playCount,
     likeCount: d.likeCount,

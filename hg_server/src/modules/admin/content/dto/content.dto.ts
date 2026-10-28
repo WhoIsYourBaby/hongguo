@@ -95,6 +95,19 @@ export class CreateDramaDto {
   @IsInt()
   @Min(0)
   freeEpisodeCount?: number;
+
+  /**
+   * VIP 免费截止集数：有效 VIP 且 `epNo <= 本值` 的付费集对会员免费。
+   * `0` = 关闭该功能；**不传也落 0**（无 `sys_config` 默认值，存量剧语义即 0）。
+   *
+   * ⚠️ 不加上限 —— 上限是「现算的 `totalEpisodes`」，只能在 Service 判并抛
+   *    `20425`；写进 DTO 会变成通用的 `10001`（400）。建剧时**不校验**
+   *    （此刻一集都没有，同 `freeEpisodeCount` 的现状）。
+   */
+  @IsOptionalButNotNull()
+  @IsInt()
+  @Min(0)
+  vipFreeEpisodeCount?: number;
 }
 
 /**
@@ -107,6 +120,7 @@ export class CreateDramaDto {
  * | `title` / `description` / `cover` / `categoryId` / `tagIds` | 剧 `auditStatus ∈ {DRAFT, REJECTED}` |
  * | `episodePriceCoin` | 同上 **且** `publishedAt IS NULL`（硬规则 2，否则 `20411`） |
  * | `vipDiscount` | 同 `episodePriceCoin` —— 同属钱组、**共用 `20411`** |
+ * | `vipFreeEpisodeCount` | 同 `episodePriceCoin` —— 同属钱组、**共用 `20411`**；另限 `<= totalEpisodes`（`20425`） |
  * | `freeEpisodeCount` | 同上 **且** `publishedAt IS NULL`（否则 `20410`，只能走超管接口） |
  */
 export class UpdateDramaDto {
@@ -156,6 +170,17 @@ export class UpdateDramaDto {
   @IsInt()
   @Min(0)
   freeEpisodeCount?: number;
+
+  /**
+   * VIP 免费截止集数（同 `CreateDramaDto`）。
+   *
+   * ⚠️ 与 `episodePriceCoin` / `vipDiscount` **同组同锁**：`publishedAt` 非空后
+   *    改它报 `20411`（永久锁定，没有超管后门接口）。
+   */
+  @IsOptionalButNotNull()
+  @IsInt()
+  @Min(0)
+  vipFreeEpisodeCount?: number;
 }
 
 /** 剧列表查询 */

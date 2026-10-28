@@ -257,7 +257,7 @@ describe('DramaStatusService.recompute', () => {
      *
      * 反例（M2）：剧有 E1(已过审)、E2(被驳回)，剧是 `REJECTED`。
      * 创作者删掉 E2 → 计数变成 approved=1、其余全 0 → 分支 ⑤ 命中
-     * → **剧自动上线**，而 §5.4 的六项提交前置一道都没跑；
+     * → **剧自动上线**，而 §5.4 的七项提交前置一道都没跑；
      * `publishedAt` 一落库，定价又被硬规则 2 永久锁死。
      */
     it('⚠️ 全部集都已过审，但 `allowPublish: false` → **不上线**', async () => {

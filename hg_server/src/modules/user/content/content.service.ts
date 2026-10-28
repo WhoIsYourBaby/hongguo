@@ -179,6 +179,17 @@ export interface DramaDetailVo {
    */
   vipDiscount: number;
   /**
+   * VIP 免费截止集数：有效 VIP 且 `epNo <= 本值` 的付费集对会员免费。
+   *
+   * `0` = 关闭该功能（存量剧默认 0）。与 `episodePriceCoin` / `vipDiscount`
+   * 同属钱组、同组同锁（`publishedAt` 非空后不可改）。
+   *
+   * ⚠️ 客户端据此渲染「会员免费」标记；**不要**把它与 `freeEpisodeCount` 合并 ——
+   *    免费集是 `epNo <= freeEpisodeCount`（所有人可看），窗口是
+   *    `epNo <= vipFreeEpisodeCount`（仅有效 VIP），两个字段的受众不同。
+   */
+  vipFreeEpisodeCount: number;
+  /**
    * 会员折后单价（**金币，服务端已按 `floor` 取整**）。
    *
    * ⚠️ 与 `episodePriceCoin` 的分工：后者是**原价**（所有人看的价），
@@ -425,6 +436,8 @@ export class ContentService {
     const pricing = {
       episodePriceCoin: drama.episodePriceCoin,
       vipDiscount: drama.vipDiscount,
+      // VIP 免费窗口：0 = 关闭，逐字回落旧行为
+      vipFreeEpisodeCount: drama.vipFreeEpisodeCount,
     };
 
     const [episodes, favorite, unlockRows, history, likeRows] = await Promise.all([
@@ -489,6 +502,7 @@ export class ContentService {
       freeEpisodeCount: drama.freeEpisodeCount,
       episodePriceCoin: drama.episodePriceCoin,
       vipDiscount: drama.vipDiscount,
+      vipFreeEpisodeCount: drama.vipFreeEpisodeCount,
       // ⚠️ 价格由服务端算好下发，客户端不得自己乘折扣
       vipPriceCoin: vipCoinPrice(pricing),
       finishStatus: drama.finishStatus,

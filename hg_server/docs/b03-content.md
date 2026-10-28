@@ -157,6 +157,19 @@ DRAMA_TAXONOMY_INVALID: 20418,
 > 「已停用」），避免码值被别的模块复用时语义漂移；`ERROR_MESSAGE` 的同步表
 > 不做删除。**后续 reviewer 不要把它当"漏接的码"报回来。**
 
+> ### 2026-10-28 新增：`DRAMA_VIP_FREE_EPISODES_EXCEED_TOTAL`（三档定价）
+>
+> ```ts
+> // ── 2026-10-28：VIP 免费截止集数上限（见 5.1 / 5.4）──
+> DRAMA_VIP_FREE_EPISODES_EXCEED_TOTAL: 20425,   // 'VIP 免费集数不能超过总集数'
+> ```
+>
+> 消费方只有两处：`PUT /dramas/:id`（更新）与 `POST /dramas/:id/submit`
+> （提交审核）；`0 <= vipFreeEpisodeCount <= totalEpisodes`（`total` **现算**）。
+> ⚠️ **不复用 `20406`**：两个字段的上限判定会让客户端分不清该改哪个字段；
+> ⚠️ **建剧时不校验**（此刻总集数为 0，与 `freeEpisodeCount` 的现状同口径）。
+> 契约见 `docs/superpowers/plans/2026-10-28-vip-free-episodes-field.md` §1、§2。
+
 > **`20418` 是把 500 转成业务码的必需步骤**：`drama.category_id` 与
 > `drama_tag.tag_id` 都是必填外键，**插入不存在的 id 会撞 `P2003`**
 > → 全局过滤器映射成 `90002` + HTTP 500。
@@ -322,6 +335,7 @@ DRAMA_TAXONOMY_INVALID: 20418,
 | `categoryId` / tags | ✅ | 🔒 | ✅ | 🔒 | 🔒 先撤回 |
 | **`episodePriceCoin`（定价）** | ✅ | 🔒 | ✅ | 🔒 **永久锁定** | 🔒 先撤回 |
 | **`vipDiscount`（会员折扣）** | ✅ | 🔒 | ✅ | 🔒 **永久锁定**（同定价） | 🔒 先撤回 |
+| **`vipFreeEpisodeCount`（VIP 免费截止集数）** | ✅ | 🔒 | ✅ | 🔒 **永久锁定**（同定价） | 🔒 先撤回 |
 | `freeEpisodeCount` | ✅ 创作者 | 🔒 | ✅ 创作者 | ✅ **仅超管** ᵇ | ✅ **仅超管** ᵇ |
 | **新增剧集** | ✅ | 🔒 | ✅ | ✅ | ✅ |
 | **替换视频** | ✅ | 🔒 | ✅ | ⚠️ **仅未过审的集** ᵃ | 🔒 见 5.1 的护栏 |
@@ -350,17 +364,19 @@ DRAMA_TAXONOMY_INVALID: 20418,
 > **「下架中」= `APPROVED + OFFLINE`**（超管下架后的状态）。
 > 这是「上线后想改内容」的唯一合法入口。
 
-> ### ⚠️ 钱组的两条判据是**合取**，不是二选一
+> ### ⚠️ 钱组的判据是**合取**，不是二选一
 >
 > 「内容字段」（`title` / `cover` / `categoryId` / `tagIds`…）与「钱字段」
-> （`episodePriceCoin` / `vipDiscount` / `freeEpisodeCount`）分组只是**为了用不同的错误码**，
-> 不代表判据互斥。**每一组都必须先过 `auditStatus ∈ {DRAFT, REJECTED}`**：
+> （`episodePriceCoin` / `vipDiscount` / `vipFreeEpisodeCount` / `freeEpisodeCount`）
+> 分组只是**为了用不同的错误码**，不代表判据互斥。**每一组都必须先过
+> `auditStatus ∈ {DRAFT, REJECTED}`**：
 >
 > | 字段 | 判据 |
 > |---|---|
 > | 内容字段 | `auditStatus ∈ {DRAFT, REJECTED}` → 否则 `20410` |
 > | `episodePriceCoin` | 同上 **且** `publishedAt IS NULL` → 否则 **`20411`** |
 > | `vipDiscount` | 同上 **且** `publishedAt IS NULL` → 否则 **`20411`**（与定价**共用同一个码**：判据相同、文案相同，只有字段名不同） |
+> | `vipFreeEpisodeCount` | 同上 **且** `publishedAt IS NULL` → 否则 **`20411`**（同钱组）；另加 `<= totalEpisodes` → 否则 **`20425`** |
 > | `freeEpisodeCount` | 同上 **且** `publishedAt IS NULL` → 否则 **`20410`** |
 >
 > ⚠️ **把它当成互斥的两条判据会开一个不可逆的口子**：
@@ -379,6 +395,7 @@ DRAMA_TAXONOMY_INVALID: 20418,
 > |---|---|
 > | `episodePriceCoin` | **`publishedAt` 非空则恒 `20411`**，与当前状态无关（硬规则 2） |
 > | `vipDiscount` | **`publishedAt` 非空则恒 `20411`**，与当前状态无关（同硬规则 2，同锁同码） |
+> | `vipFreeEpisodeCount` | **`publishedAt` 非空则恒 `20411`**，与当前状态无关（同硬规则 2，同锁同码）；上限 `20425` 同样在锁之后判 |
 > | `freeEpisodeCount` | **`publishedAt` 非空则只能走超管的 `PUT /dramas/:id/free-episodes`**；在 `PUT /dramas/:id` 的 DTO 里出现且 `publishedAt` 非空 → `20410` |
 >
 > 也就是说：矩阵里 `freeEpisodeCount` 那一行写的「✅ 创作者」**指的是从未上线过的剧**
@@ -404,6 +421,13 @@ DRAMA_TAXONOMY_INVALID: 20418,
 **2026-09-30 产品决策：维持现状，不加上限。** 理由：免费几集是创作者
 （在上线前）的营销自由，平台通过「上线后锁定 + 超管可调」来做兜底，
 而不是在入口设一道硬闸。
+
+> ⚠️ **`vipFreeEpisodeCount` 不套用这条「不设上限」** —— 它有独立的上限
+> `≤ totalEpisodes`（`20425`，见 5.4）。它降低的是**会员**的付费集数，
+> 设成 999 等于「会员整剧免费」，与「freeEpisodeCount 设满 = 所有人免费」
+> 是两种不同的白送。但两者都**没有比例上限**（2026-10-28 契约冻结）：
+> 只要 `≤ totalEpisodes`，会员整剧免费仍被允许。
+> 契约见 `docs/superpowers/plans/2026-10-28-vip-free-episodes-field.md` §1。
 
 > ⚠️ **后续的 reviewer / 实现者请不要再把这条当漏洞报一遍** ——
 > 它是**已知并接受**的。要改的话是产品决策，不是缺陷修复。
@@ -433,6 +457,13 @@ DRAMA_TAXONOMY_INVALID: 20418,
    ⚠️ **会员折扣 `vipDiscount` 与定价同组同锁**：判据与错误码完全一样
    （`publishedAt` 非空 → `20411`），实现里由同一个 `assertPriceLocked(drama)`
    兜住 —— 两处分别写判据必然漂移。见 §5.1 的可编辑性矩阵与 5.17 速查表。
+
+   ⚠️ **VIP 免费截止集数 `vipFreeEpisodeCount` 也在这条硬规则里**（2026-10-28
+   新增的三档定价字段）：`publishedAt` 非空后改它同样是 `20411`，**没有超管
+   后门接口**（`free-episodes` 只管 `freeEpisodeCount`）。另有两个它独有的点：
+   - **建剧时不校验上限**（此刻总集数为 0，与 `freeEpisodeCount` 同口径）；
+   - **更新 / 提交审核**时校验 `≤ totalEpisodes`（**现算**）→ `20425`。
+   契约见 `docs/superpowers/plans/2026-10-28-vip-free-episodes-field.md` §1。
 
    > **错误码一律用 `EC.XXX` 常量，不写字面量。** `error-code.ts` 的契约是
    > 「`EC` 与 `ERROR_MESSAGE` 一一对应，`error-code.spec.ts` 守着」——
@@ -604,6 +635,12 @@ async syncFreeFlags(tx, dramaId, freeCount) {
 
 抽一个 `syncFreeFlags(tx, dramaId, freeCount)` 出来，上面四处共用。
 
+> ⚠️ **`vipFreeEpisodeCount` 不参与 `isFree` 同步**（2026-10-28 新增字段）：
+> 免费集是「所有人可看」、VIP 免费窗口是「仅有效 VIP 可看」，两者受众不同。
+> 窗口是**判定期实时读 `drama.vip_free_episode_count`** 的（`can-play.ts` ③），
+> 不落任何集级标记 —— 因此改它**不需要**、也**不应该**重跑 `syncFreeFlags`。
+> 把它写进 `isFree` 会让非会员也能看窗口内的集（资损）。
+
 ### 5.3 创作者数据隔离 ⚠️ 最容易出安全漏洞的地方
 
 创作者 A **绝对不能**读到或改到创作者 B 的剧。做法：
@@ -713,6 +750,7 @@ if (eps.length !== new Set(ids).size) {
 | **所有剧集切片就绪**（`mediaStatus === READY` 且 `videoUrl` 非空） | `20404` |
 | 定价已填（`episodePriceCoin > 0`） | `20405` |
 | 免费集数 **≤** 总集数（**现算**，见下） | `20406` |
+| VIP 免费截止集数 **≤** 总集数（**现算**，同 `20406` 口径） | `20425` |
 | 有分类 | `20407` |
 
 `20404` 尤其重要——不校验的话会出现「审核通过但用户点开播不了」，
@@ -733,6 +771,13 @@ if (eps.length !== new Set(ids).size) {
 > const total = await tx.dramaEpisode.count({ where: { dramaId: id } });  // ← 现算
 > if (drama.freeEpisodeCount > total) throw new BizException(EC.FREE_EPISODES_EXCEED_TOTAL);
 > ```
+>
+> ⚠️ **`20425` 用同一个现算的 `total`，不要另查一次**（同一条提交请求里两次
+> `count` 在并发下可能读到不同的分母）。边界同样是 `≤`：
+> `vipFreeEpisodeCount === total` 合法（整剧对会员免费）。
+>
+> `PUT /dramas/:id` 更新时也校验同一条件（`20425`），但**建剧时不做**
+> （此刻一集都没有，会把「先建剧再传片」堵死 —— 与 `20406` 同口径）。
 
 #### ⚠️ 提交时必须**同步剧集状态**
 
@@ -1407,7 +1452,7 @@ await prisma.$transaction(async (tx) => {
   await this.refreshTotalEpisodes(tx, dramaId);   // 见 5.13
   // ⚠️ **`allowPublish: false`** —— 删集绝不能让剧上线，
   //    否则「删掉最后一个被驳回的集」会让一部从未通过的剧自动发布，
-  //    而 §5.4 的六项前置一道都没跑。见 5.15「上线必须经过审核」。
+  //    而 §5.4 的七项前置一道都没跑。见 5.15「上线必须经过审核」。
   await this.dramaStatus.recompute(tx, dramaId, { allowPublish: false });
 });
 ```
@@ -1643,7 +1688,7 @@ async recompute(tx: Tx, dramaId: number): Promise<DramaStatusVo> {
 ① 剧有 E1(已过审)、E2(被驳回)，剧是 REJECTED，publishedAt = null
 ② 创作者删掉 E2（合法：它没播出过、无用户数据）
 ③ 计数变成 approved=1、其余全 0 → 分支 ⑤ 命中 → **剧自动上线**
-   → 而 §5.4 的六项提交前置（封面/切片/定价/分类…）一道都没跑
+   → 而 §5.4 的七项提交前置（封面/切片/定价/分类…）一道都没跑
    → publishedAt 落库 → 定价被硬规则 2 **永久锁死**
 ```
 
@@ -1654,7 +1699,7 @@ async recompute(tx: Tx, dramaId: number): Promise<DramaStatusVo> {
 | 调用方 | `allowPublish` | 为什么 |
 |---|---|---|
 | `b04-audit` 的 `review`（通过） | **`true`** | 这就是审核，是唯一的显式发布意图 |
-| `b03` 的 `POST /dramas/:id/submit` | **`true`** | 创作者显式请求发布；**且这一刻会跑完整的六项前置校验** |
+| `b03` 的 `POST /dramas/:id/submit` | **`true`** | 创作者显式请求发布；**且这一刻会跑完整的七项前置校验** |
 | `b03` 的新增集 / 删除集 | **`false`** | 内容编辑只允许把剧状态**往下推**，永远不往上 |
 
 > ⚠️ **传 `false` 而分支 ⑤ 本来会命中时，剧状态不动**（走分支 ⑥）——
@@ -1794,7 +1839,7 @@ before/after 的操作**由 Service 显式写带完整 detail 的日志**。
 | 2 | `PENDING` | `OFFLINE` | null | null | `PENDING` | 首次提审中 | **只读**，改动一律先 `withdraw` |
 | 3 | `REJECTED` | `OFFLINE` | null | null | `REJECTED`/`DRAFT` | 首次被驳回 | 自由编辑、加集、删集、重新提交（**删剧恒被拒**） |
 | 4 | `REJECTED` | `OFFLINE` | null | **非空** | `APPROVED` | **部分通过**被驳回的剧（审核员只批了一部分） | 已过审的集**锁定**；未过审的可改可删 |
-| 5 | `APPROVED` | `ONLINE` | 非空 | 非空 | `APPROVED` | 正常在线 | 只能加集；已有集全锁；定价与会员折扣均锁（`20411`） |
+| 5 | `APPROVED` | `ONLINE` | 非空 | 非空 | `APPROVED` | 正常在线 | 只能加集；已有集全锁；定价、会员折扣与 VIP 免费集数均锁（`20411`） |
 | 6 | `APPROVED` | `OFFLINE` | 非空 | 非空 | `APPROVED` | 超管下架 | 同 #5 + 可 `withdraw` 去改内容 |
 | 7 | `APPROVED` | `ONLINE` | 非空 | 非空 | `APPROVED` + 个别 `REJECTED` | 某集被举报下架 | 同 #5；**被举报的那集可换片**（它已离线），改完须重审；**但不可删**（`approvedAt` 非空） |
 | 8 | `DRAFT` | `OFFLINE` | **非空** | **非空**（撤回前已过审的集）/ `null`（增量集） | `DRAFT` | **下架 + 撤回**（返工中） | 自由编辑（**定价除外**）—— 这是「改已播出内容」的唯一通道 |
@@ -1823,7 +1868,7 @@ before/after 的操作**由 Service 显式写带完整 detail 的日志**。
 - **⚠️ #11 是修好 §5.15 分支 ① 之后才出现的状态**（上一轮复核发现），
   也是 5.5 必须允许从 `REJECTED` 撤回的原因 —— 否则它是个死胡同。
 - **⚠️ #11 与 #12 的「允许的操作」列对钱的两格不适用**：它们
-  `publishedAt` 非空，所以定价与会员折扣恒 `20411`、免费集数只能走超管接口。
+  `publishedAt` 非空，所以定价、会员折扣与 VIP 免费集数恒 `20411`、免费集数只能走超管接口。
   这对 §5.1 矩阵的 **`REJECTED` 列**同样成立（早期只给 `DRAFT` 列加了注）。
 
 ### 5.18 运营位（Banner）
@@ -1960,6 +2005,7 @@ C 端的口径（只返回 `ENABLED` 且在窗口内的）在 `c03-content` 侧�
 | `20422` | 结束时间必须晚于开始时间（**新增**，批 3） |
 | `20423` | 运营位图片不可用（**新增**，批 3。⚠️ **不复用通用的 `10001`** —— 那个码在 DTO 校验失败时是 HTTP 400、在 Service 里抛时是 200，按状态码分派的客户端会走错分支） |
 | `20424` | **剧不允许删除，请改用下架**（**新增**，2026-10。`DELETE /dramas/:id` 保留路由但**恒定拒绝**，任何角色任何状态都是这个码 —— 见 5.9） |
+| `20425` | **VIP 免费集数不能超过总集数**（**新增**，2026-10-28 三档定价。消费方：`PUT /dramas/:id` 与 `POST /dramas/:id/submit`；分母**现算**；建剧时不校验 —— 见 5.4） |
 
 ## 七、验收标准
 
@@ -1995,6 +2041,10 @@ C 端的口径（只返回 `ENABLED` 且在窗口内的）在 `c03-content` 侧�
 - [ ] **`vipDiscount: 11` → HTTP 400 / `10001`**（DTO 越界拦在管道里，**不是** `20411`）
 - [ ] **⚠️「下架 + 撤回」后剧变 `DRAFT`，此时改 `episodePriceCoin` 仍必须 `20411`**（判据是 `publishedAt`，不是当前状态）
 - [ ] **「下架 + 撤回」后剧变 `DRAFT`，此时改 `vipDiscount` 仍必须 `20411`**（同上）
+- [ ] 剧上线后改 `vipFreeEpisodeCount` → `20411`（与定价同组同锁）
+- [ ] 从未上线过时改 `vipFreeEpisodeCount` 且超过总集数 → `20425`；正好等于总集数 → 成功（边界 `≤`）
+- [ ] 新建剧不传 `vipFreeEpisodeCount` → 落库 `0`；传 4 → 落 4；建剧传 999（0 集）也不报 `20425`（建剧不校验上限）
+- [ ] **「下架 + 撤回」后剧变 `DRAFT`，此时改 `vipFreeEpisodeCount` 仍必须 `20411`**（同上）
 - [ ] **「下架 + 撤回」后通过 `PUT /dramas/:id` 传 `freeEpisodeCount` → `20410`**（它只能走超管接口）
 - [ ] **在架的集（`auditStatus = APPROVED`）替换视频 → `10415`**
 - [ ] **⚠️ 被举报下架（b07 处置，集 `REJECTED` + `OFFLINE`）的集替换视频 → 成功**
@@ -2027,7 +2077,7 @@ C 端的口径（只返回 `ENABLED` 且在窗口内的）在 `c03-content` 侧�
 - [ ] 剧从 `REJECTED` 重新提交后，`drama.auditRemark` 被清空（不显示过期的驳回理由）
 - [ ] **⚠️ 删掉「最后一个被驳回的集」后剧上不了线**：剧仍是 `REJECTED` + `OFFLINE`，
       且 `publishedAt` **仍为 `null`**（删集不得产生不可逆副作用，见 5.15）
-- [ ] 上一条之后重新 `submit` → 剧上线（**这是唯一出路，且会跑完整六项前置**）
+- [ ] 上一条之后重新 `submit` → 剧上线（**这是唯一出路，且会跑完整七项前置**）
 
 ### 提交审核
 
@@ -2036,6 +2086,8 @@ C 端的口径（只返回 `ENABLED` 且在窗口内的）在 `c03-content` 侧�
 - [ ] **⚠️「下架重审被驳回」（剧 `REJECTED` + `publishedAt` 非空）时 `withdraw` 成功、剧回到 `DRAFT`**（§5.17 #11 的唯一出路）
 - [ ] **`mediaStatus = INVALID` 的集：`POST /episodes/submit` → `20414`**；重新 `init`+`complete` 成功后能提交
 - [ ] **只有 2 集的剧配免费 2 集，提交审核成功**（`20406` 边界是 `≤`）
+- [ ] **VIP 免费集数超过总集数 → 提交审核返回 `20425`**；等于总集数 → 成功（边界同为 `≤`）
+- [ ] **`vipFreeEpisodeCount = 0` 的存量剧提交审核成功**（0 是合法值，不是「未配置」）
 - [ ] **新建的剧（`totalEpisodes` 初始为 0）配默认免费 2 集，提交成功**
       —— 断言 `20406` 用的是现算的集数，不是 `totalEpisodes` 列（见 5.4）
 - [ ] 调整 `freeEpisodeCount` 超出总集数 → `20406`

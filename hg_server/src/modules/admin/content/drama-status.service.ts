@@ -37,7 +37,7 @@ export interface RecomputeOptions {
    * ⚠️ **传 `false` 而分支 ⑤ 本来会命中时，剧状态不动**（走分支 ⑥）——
    * 它会停在 `REJECTED` 且所有集已过审。这不是死锁：
    * 创作者重新 `POST /dramas/:id/submit` 即可上线，
-   * 而那一次会跑完整的六项提交前置校验（封面/切片/定价/分类…）。
+   * 而那一次会跑完整的七项提交前置校验（封面/切片/定价/分类…）。
    */
   allowPublish: boolean;
 }
@@ -169,7 +169,7 @@ export class DramaStatusService {
     //
     // ⚠️ **`opts.allowPublish` 这一道不能省** —— 见它的文档。
     //    漏掉的话，「删掉一个被驳回的集」会让一部从未提交过的剧
-    //    **自动上线**，而 §5.4 的六项提交前置一道都没跑；
+    //    **自动上线**，而 §5.4 的七项提交前置一道都没跑；
     //    且 `publishedAt` 一落库，定价就被永久锁死。
     if (approved > 0 && opts.allowPublish) {
       return toVo(

@@ -43,6 +43,8 @@ interface FakeDrama {
   episodePriceCoin: number;
   /** 会员折扣（折，0–10）。`0` = 会员免费 */
   vipDiscount: number;
+  /** VIP 免费截止集数；`0` = 关闭（存量剧默认值） */
+  vipFreeEpisodeCount: number;
   categoryId: number | null;
   cover: string;
   title: string;
@@ -76,6 +78,7 @@ function dramaRow(over: Partial<FakeDrama> = {}): FakeDrama {
     freeEpisodeCount: 2,
     episodePriceCoin: 8,
     vipDiscount: 0,
+    vipFreeEpisodeCount: 0,
     categoryId: 1,
     cover: 'cover/42/a.jpg',
     title: '逆袭人生',
@@ -613,6 +616,110 @@ describe('可编辑性矩阵（5.1）', () => {
       expect(dramaUpdate).not.toHaveBeenCalled();
     });
   });
+
+  describe('⚠️ VIP 免费截止集数（`vipFreeEpisodeCount`）：三档定价 + 同组同锁 + 20425', () => {
+    /** 读 `tx.drama.create` 首次调用带上的 `data` */
+    const createdData = (tx: unknown): Record<string, unknown> => {
+      const create = (tx as { drama: { create: ReturnType<typeof vi.fn> } }).drama
+        .create;
+      return (create.mock.calls[0]![0] as { data: Record<string, unknown> }).data;
+    };
+
+    it('新建剧不传 → 落 **0**（关闭该功能，与加字段前逐字一致）', async () => {
+      const { service, tx } = makeService();
+      await service.createDrama(CREATOR, { title: '新剧' });
+      expect(createdData(tx)['vipFreeEpisodeCount']).toBe(0);
+    });
+
+    it('新建剧传 4 → 落 4', async () => {
+      const { service, tx } = makeService();
+      await service.createDrama(CREATOR, {
+        title: '新剧',
+        vipFreeEpisodeCount: 4,
+      });
+      expect(createdData(tx)['vipFreeEpisodeCount']).toBe(4);
+    });
+
+    it('⚠️ **建剧时不校验上限**（此刻一集都没有，同 freeEpisodeCount 的现状）', async () => {
+      // 若建剧就卡 `<= totalEpisodes`，「先建剧再传片」的正常流程会被堵死
+      const { service, tx } = makeService({ totalEpisodes: 0 });
+      await expect(
+        service.createDrama(CREATOR, { title: '新剧', vipFreeEpisodeCount: 999 }),
+      ).resolves.toBeDefined();
+      expect(createdData(tx)['vipFreeEpisodeCount']).toBe(999);
+    });
+
+    it('⚠️ 曾经上线过 → 改它报 **20411**（与定价同组同锁，永久锁定）', async () => {
+      const { service, dramaUpdate } = makeService({
+        drama: dramaRow({ publishedAt: new Date('2026-01-01') }),
+      });
+      await expectBiz(
+        service.updateDrama(CREATOR, 12, { vipFreeEpisodeCount: 4 }),
+        EC.DRAMA_PRICE_LOCKED,
+      );
+      expect(dramaUpdate).not.toHaveBeenCalled();
+    });
+
+    it('在审核中（PENDING）且从未上线过 → 报 20410（钱组同样过内容组门禁）', async () => {
+      const { service, dramaUpdate } = makeService({
+        drama: dramaRow({ auditStatus: 'PENDING', publishedAt: null }),
+      });
+      await expectBiz(
+        service.updateDrama(CREATOR, 12, { vipFreeEpisodeCount: 4 }),
+        EC.DRAMA_STATE_FORBIDS_OPERATION,
+      );
+      expect(dramaUpdate).not.toHaveBeenCalled();
+    });
+
+    it('从未上线过且 ≤ 总集数 → 写库', async () => {
+      const { service, dramaUpdate } = makeService({
+        episodeList: [episodeRow(), episodeRow({ id: 89, epNo: 2 })],
+      });
+      await service.updateDrama(CREATOR, 12, { vipFreeEpisodeCount: 2 });
+      expect(dramaUpdate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ vipFreeEpisodeCount: 2 }),
+        }),
+      );
+    });
+
+    it('⚠️ 超过总集数 → **20425**（不是通用的 10001）', async () => {
+      const { service, dramaUpdate } = makeService({
+        episodeList: [episodeRow(), episodeRow({ id: 89, epNo: 2 })],
+      });
+      await expectBiz(
+        service.updateDrama(CREATOR, 12, { vipFreeEpisodeCount: 3 }),
+        EC.DRAMA_VIP_FREE_EPISODES_EXCEED_TOTAL,
+      );
+      expect(dramaUpdate).not.toHaveBeenCalled();
+    });
+
+    it('⚠️ 边界 `≤`：正好等于总集数 → 放行', async () => {
+      const { service } = makeService({
+        episodeList: [episodeRow(), episodeRow({ id: 89, epNo: 2 })],
+      });
+      await expect(
+        service.updateDrama(CREATOR, 12, { vipFreeEpisodeCount: 2 }),
+      ).resolves.toBeDefined();
+    });
+
+    it('⚠️ 上限的**分母现算**（派生列 `totalEpisodes` 停在 0 也不误判）', async () => {
+      const { service } = makeService({
+        drama: dramaRow({ totalEpisodes: 0 } as never),
+        episodeList: [episodeRow(), episodeRow({ id: 89, epNo: 2 })],
+        totalEpisodes: 2,
+      });
+      await expect(
+        service.updateDrama(CREATOR, 12, { vipFreeEpisodeCount: 2 }),
+      ).resolves.toBeDefined();
+    });
+
+    it('⚠️ 改它**不需要重跑** `isFree` 同步（窗口只读，不落集标记）', async () => {
+      const { service, updateMany } = makeService();
+      await service.updateDrama(CREATOR, 12, { vipFreeEpisodeCount: 0 });
+      expect(updateMany).not.toHaveBeenCalled();
+    });
+  });
 });
 
 // ══════════════════════════ 封面契约 ══════════════════════════
@@ -1085,7 +1192,7 @@ describe('submit（5.4）', () => {
       episodeList: [episodeRow(), episodeRow({ id: 89, epNo: 2 })],
     });
 
-  it('六项前置全过 → 剧变 PENDING', async () => {
+  it('七项前置全过 → 剧变 PENDING', async () => {
     const { service } = OK();
     const r = await service.submitDrama(CREATOR, 12);
     expect(r.auditStatus).toBe('PENDING');
@@ -1097,6 +1204,7 @@ describe('submit（5.4）', () => {
     ['20407 没有分类', { drama: dramaRow({ categoryId: null }) }, EC.DRAMA_CATEGORY_REQUIRED],
     ['20405 定价为 0', { drama: dramaRow({ episodePriceCoin: 0 }) }, EC.DRAMA_PRICE_REQUIRED],
     ['20406 免费集数超总数', { drama: dramaRow({ freeEpisodeCount: 9 }) }, EC.FREE_EPISODES_EXCEED_TOTAL],
+    ['20425 VIP 免费集数超总数', { drama: dramaRow({ vipFreeEpisodeCount: 9 }) }, EC.DRAMA_VIP_FREE_EPISODES_EXCEED_TOTAL],
     // ⚠️ 这里**不能加 `as const`** —— 它会把 `episodeList: []` 推成
     //    `readonly []`，与 `makeService` 要的 `FakeEpisode[]` 不兼容（TS2345）。
     //    元组的元素类型用显式泛型给，效果一样且不冻结字面量
@@ -1150,6 +1258,20 @@ describe('submit（5.4）', () => {
     const { service } = makeService({
       drama: dramaRow({ auditStatus: 'DRAFT', freeEpisodeCount: 2 }),
       episodeList: [episodeRow(), episodeRow({ id: 89, epNo: 2 })],
+    });
+    await expect(service.submitDrama(CREATOR, 12)).resolves.toBeDefined();
+  });
+
+  it('⚠️ `20425` 的分母也是**现算**的；`vipFreeEpisodeCount = 0` 恒合法', async () => {
+    const { service } = makeService({
+      drama: dramaRow({
+        auditStatus: 'DRAFT',
+        freeEpisodeCount: 2,
+        vipFreeEpisodeCount: 2,
+        totalEpisodes: 0,
+      } as never),
+      episodeList: [episodeRow(), episodeRow({ id: 89, epNo: 2 })],
+      totalEpisodes: 2,
     });
     await expect(service.submitDrama(CREATOR, 12)).resolves.toBeDefined();
   });
@@ -1854,6 +1976,14 @@ describe('⚠️ 覆盖率补强（这些守卫此前**变异存活**）', () =>
     const { service } = makeService({ drama: dramaRow({ publishedAt: when }) });
     const vo = await service.getDrama(CREATOR, 12);
     expect(vo).toHaveProperty('publishedAt', when);
+  });
+
+  it('⚠️ `vipFreeEpisodeCount` 出现在 VO 里（后台表单要回填）', async () => {
+    const { service } = makeService({
+      drama: dramaRow({ vipFreeEpisodeCount: 4 }),
+    });
+    const vo = await service.getDrama(CREATOR, 12);
+    expect(vo.vipFreeEpisodeCount).toBe(4);
   });
 });
 

@@ -45,6 +45,7 @@
 //     "categoryId": 1, "categoryName": "逆袭", "tags": [{"id":3,"name":"爽剧"}],
 //     "totalEpisodes": 100, "freeEpisodeCount": 2, "episodePriceCoin": 8,
 //     "vipDiscount": 0,                         // 会员折扣（折，0–10）：0 = 会员免费，10 = 全额付费
+//     "vipFreeEpisodeCount": 0,                 // VIP 免费截止集数：有效 VIP 且 epNo <= 本值可看；0 = 关闭（存量剧默认）
 //     "vipPriceCoin": 0,                        // 会员折后单价＝floor(episodePriceCoin × vipDiscount / 10)，服务端已取整
 //     "finishStatus": "FINISHED", "playCount": 15230,
 //     "favoriteCount": 320,                     // 整剧收藏总数，与列表卡片同义
@@ -238,19 +239,24 @@
 ```ts
 /** 剧级定价上下文（整剧统一，不是逐集） */
 export interface DramaPricing {
-  episodePriceCoin: number;   // drama.episode_price_coin
-  vipDiscount: number;        // drama.vip_discount（折，0–10）
+  episodePriceCoin: number;      // drama.episode_price_coin
+  vipDiscount: number;           // drama.vip_discount（折，0–10）
+  vipFreeEpisodeCount: number;   // drama.vip_free_episode_count（0 = 关闭 VIP 免费窗口）
 }
 
 export function canPlay(
   user: { vipExpireAt: Date | null } | null,
-  episode: { isFree: boolean; id: number },
+  // ⚠️ `epNo` 必填（VIP 免费窗口判定离不开集号），不设默认值
+  episode: { isFree: boolean; id: number; epNo: number },
   unlockedEpisodeIds: Set<number>,
   pricing: DramaPricing,      // ⚠️ 第 4 参**必填**（不设默认值，漏传的调用点编译不过）
   now = new Date(),
 ): boolean {
   if (episode.isFree) return true;
   if (unlockedEpisodeIds.has(episode.id)) return true;   // 解锁永久有效，与 VIP 无关
+  // ③ VIP 免费窗口：0 = 关闭；只读不写 episode_unlock（会员到期立即失效）
+  if (isVip(user, now) && pricing.vipFreeEpisodeCount > 0
+      && episode.epNo <= pricing.vipFreeEpisodeCount) return true;
   if (isVip(user, now) && vipCoinPrice(pricing) === 0) return true;   // 会员仅折后价为 0 时免费
   return false;
 }
@@ -260,6 +266,12 @@ export function canPlay(
 （= `Math.floor(episodePriceCoin × vipDiscount / 10)`，**向下取整**）/
 `coinPriceForUser(pricing, userIsVip)` 提供；详情接口下发的 `vipPriceCoin`
 就是 `vipCoinPrice(pricing)`，**客户端不得自己乘折扣**。
+
+> **VIP 免费窗口（2026-10-28 新增三档定价）**：`freeEpisodeCount` 管「所有人免费」，
+> `vipFreeEpisodeCount` 管「有效 VIP 免费」—— 两者不要混用。窗口的判定是
+> **实时读剧级字段 + 集号**，不落任何集级标记，所以 VIP 到期后立即失效。
+> 详情响应必须带 `vipFreeEpisodeCount`（客户端据此渲染「会员免费」标记），
+> 逐集 `canPlay` 的入参必须带 `epNo`（编译期强制）。
 
 **为什么是纯函数而不是 Service**：`c03-content` 和 `c05-play` 互相不需要依赖，
 各自查自己需要的表，共用同一份判定。避免循环依赖。
@@ -364,6 +376,10 @@ const dramas = await prisma.drama.findMany({
 - [ ] `vipDiscount = 0` 的剧：VIP 用户调详情，所有非免费集 `canPlay = true`
 - [ ] `vipDiscount = 9` 的剧：VIP 用户调详情，非免费集 `canPlay = false`，
       且 `vipPriceCoin = floor(episodePriceCoin × 0.9)`（原价字段 `episodePriceCoin` 语义不变）
+- [ ] **三档定价**：`freeEpisodeCount=2, vipFreeEpisodeCount=4, episodePriceCoin=88, vipDiscount=10`
+      的剧 —— VIP 用户对 epNo 3/4 的 `canPlay = true`、epNo 5 的 `canPlay = false`；
+      非 VIP 对 epNo 3 的 `canPlay = false`；详情响应带 `vipFreeEpisodeCount = 4`
+- [ ] **`vipFreeEpisodeCount = 0` 的存量剧行为不变**：`vipDiscount = 10` 时 VIP 对非免费集仍 `canPlay = false`
 - [ ] VIP 到期后（改库模拟）再调，非免费集 `canPlay = false`（验证判定是实时的，不是缓存的）
 - [ ] 用金币解锁某集后，详情接口该集 `canPlay` 立即变 `true`
 - [ ] 剧列表接口在 20 条数据下，SQL 查询次数是常数（不是 1+20）

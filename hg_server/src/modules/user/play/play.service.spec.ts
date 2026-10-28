@@ -54,11 +54,16 @@ const KEY_BYTES = Buffer.from('0123456789abcdef', 'utf8'); // 恰好 16 字节
 /**
  * 夹具形状 = `assertPlayable` 的返回。
  *
- * ⚠️ 该查询带 `include: { drama: { select: { episodePriceCoin, vipDiscount } } }` ——
- *    闸门要从 `ep.drama` 取剧级定价，夹具漏了 `drama` 会让 `vipCoinPrice` 得到 `NaN`。
+ * ⚠️ 该查询带 `include: { drama: { select: { episodePriceCoin, vipDiscount,
+ *    vipFreeEpisodeCount } } }` —— 闸门要从 `ep.drama` 取剧级定价，
+ *    夹具漏了 `drama` 会让 `vipCoinPrice` 得到 `NaN`。
  */
 type EpisodeRow = DramaEpisode & {
-  drama: { episodePriceCoin: number; vipDiscount: number };
+  drama: {
+    episodePriceCoin: number;
+    vipDiscount: number;
+    vipFreeEpisodeCount: number;
+  };
 };
 
 function episode(over: Partial<EpisodeRow> = {}): EpisodeRow {
@@ -85,7 +90,8 @@ function episode(over: Partial<EpisodeRow> = {}): EpisodeRow {
     createdAt: new Date(),
     updatedAt: new Date(),
     // 0 折 = 会员免费 —— 保持既有「会员通看」断言的语义不变
-    drama: { episodePriceCoin: 38, vipDiscount: 0 },
+    // vipFreeEpisodeCount=0 = 关闭 VIP 窗口（存量剧默认值）
+    drama: { episodePriceCoin: 38, vipDiscount: 0, vipFreeEpisodeCount: 0 },
     ...over,
   } as unknown as EpisodeRow;
 }
@@ -105,7 +111,12 @@ interface Fakes {
 
 function makeService(opts: {
   episode?: EpisodeRow | null;
-  drama?: { title: string; episodePriceCoin: number; vipDiscount: number } | null;
+  drama?: {
+    title: string;
+    episodePriceCoin: number;
+    vipDiscount: number;
+    vipFreeEpisodeCount: number;
+  } | null;
   vipPlan?: Record<string, unknown> | null;
   user?: { id: number; vipExpireAt: Date | null } | null;
   unlocked?: number[];
@@ -116,7 +127,12 @@ function makeService(opts: {
     dramaEpisodeFindFirst: vi.fn(async () => opts.episode ?? null),
     dramaFindUnique: vi.fn(
       async () =>
-        opts.drama ?? { title: '逆袭人生', episodePriceCoin: 38, vipDiscount: 0 },
+        opts.drama ?? {
+          title: '逆袭人生',
+          episodePriceCoin: 38,
+          vipDiscount: 0,
+          vipFreeEpisodeCount: 0,
+        },
     ),
     vipPlanFindFirst: vi.fn(
       async () =>
@@ -306,9 +322,9 @@ describe('UserPlayService.issuePlayback · 付费闸门', () => {
     const { service } = makeService({
       episode: episode({
         isFree: false,
-        drama: { episodePriceCoin: 38, vipDiscount: 9 },
+        drama: { episodePriceCoin: 38, vipDiscount: 9, vipFreeEpisodeCount: 0 },
       }),
-      drama: { title: '逆袭人生', episodePriceCoin: 38, vipDiscount: 9 },
+      drama: { title: '逆袭人生', episodePriceCoin: 38, vipDiscount: 9, vipFreeEpisodeCount: 0 },
     });
 
     const vo = await service.issuePlayback(user, 11);
@@ -328,9 +344,9 @@ describe('UserPlayService.issuePlayback · 付费闸门', () => {
     const { service } = makeService({
       episode: episode({
         isFree: false,
-        drama: { episodePriceCoin: 38, vipDiscount: 9 },
+        drama: { episodePriceCoin: 38, vipDiscount: 9, vipFreeEpisodeCount: 0 },
       }),
-      drama: { title: '逆袭人生', episodePriceCoin: 38, vipDiscount: 9 },
+      drama: { title: '逆袭人生', episodePriceCoin: 38, vipDiscount: 9, vipFreeEpisodeCount: 0 },
     });
 
     const vo = await service.issuePlayback(null, 11);
@@ -420,6 +436,104 @@ describe('UserPlayService.issuePlayback · 付费闸门', () => {
 
     const vo = await service.issuePlayback({ id: 7, vipExpireAt: null }, 11);
     expect(vo.canPlay).toBe(true);
+  });
+
+  it('⚠️ VIP 免费窗口内（epNo 3 ≤ vipFreeEpisodeCount 4）→ canPlay:true，paywall null', async () => {
+    // 10 折 = 会员无折扣：只有「VIP 免费窗口」能放行，证明新规则真的生效了
+    const { service } = makeService({
+      episode: episode({
+        isFree: false,
+        epNo: 3,
+        drama: {
+          episodePriceCoin: 88,
+          vipDiscount: 10,
+          vipFreeEpisodeCount: 4,
+        },
+      }),
+    });
+
+    const vo = await service.issuePlayback(
+      { id: 7, vipExpireAt: new Date(Date.now() + 86_400_000) },
+      11,
+    );
+
+    expect(vo.canPlay).toBe(true);
+    expect(vo.playUrl).not.toBeNull();
+    expect(vo.paywall).toBeNull();
+  });
+
+  it('⚠️ VIP 免费窗口外（epNo 5 > 4）→ 会员也撞付费墙（10 折，无会员价优惠）', async () => {
+    const { service } = makeService({
+      episode: episode({
+        isFree: false,
+        epNo: 5,
+        drama: {
+          episodePriceCoin: 88,
+          vipDiscount: 10,
+          vipFreeEpisodeCount: 4,
+        },
+      }),
+      drama: {
+        title: '逆袭人生',
+        episodePriceCoin: 88,
+        vipDiscount: 10,
+        vipFreeEpisodeCount: 4,
+      },
+    });
+
+    const vo = await service.issuePlayback(
+      { id: 7, vipExpireAt: new Date(Date.now() + 86_400_000) },
+      11,
+    );
+
+    expect(vo.canPlay).toBe(false);
+    expect(vo.paywall).toMatchObject({ priceCoin: 88, isVip: true });
+  });
+
+  it('⚠️ 非会员在窗口内**不**放行（窗口只对有效 VIP 生效）', async () => {
+    const { service } = makeService({
+      episode: episode({
+        isFree: false,
+        epNo: 3,
+        drama: {
+          episodePriceCoin: 88,
+          vipDiscount: 10,
+          vipFreeEpisodeCount: 4,
+        },
+      }),
+    });
+
+    const vo = await service.issuePlayback(null, 11);
+    expect(vo.canPlay).toBe(false);
+  });
+
+  it('⚠️ 闸门查询必须带回 `vipFreeEpisodeCount`（漏了窗口就永远判不出来）', async () => {
+    const { service, fakes } = makeService({ episode: episode() });
+    await service.issuePlayback(null, 11);
+    const args = fakes.dramaEpisodeFindFirst.mock.calls[0]?.[0] as {
+      include: { drama: { select: Record<string, boolean> } };
+    };
+    expect(args.include.drama.select).toEqual({
+      episodePriceCoin: true,
+      vipDiscount: true,
+      vipFreeEpisodeCount: true,
+    });
+  });
+
+  it('⚠️ 付费墙查询也必须带回 `vipFreeEpisodeCount`（`DramaPricing` 必填）', async () => {
+    const { service, fakes } = makeService({
+      episode: episode({ isFree: false }),
+    });
+    await service.issuePlayback(null, 11);
+    const args = fakes.dramaFindUnique.mock.calls[0]?.[0] as {
+      select: Record<string, boolean>;
+    };
+    expect(args.select).toEqual({
+      title: true,
+      episodePriceCoin: true,
+      vipDiscount: true,
+      vipFreeEpisodeCount: true,
+    });
   });
 
   it('解锁的是**别的集** → 仍然付费墙（Set.has 不是「有记录就放行」）', async () => {
@@ -526,6 +640,44 @@ describe('UserPlayService.servePlaylist · 改写与重校验', () => {
     });
     // token 里记的是 uid=7（签发时还是 VIP），有效期 2 小时
     const token = await signToken(jwt, { eid: 11, uid: 7 });
+    await expectBiz(service.servePlaylist(11, token), EC.PLAY_NOT_AVAILABLE);
+  });
+
+  it('⚠️ VIP 免费窗口内重校验放行（放行了才下发 m3u8）', async () => {
+    const { service, jwt } = makeService({
+      episode: episode({
+        isFree: false,
+        epNo: 3,
+        drama: {
+          episodePriceCoin: 88,
+          vipDiscount: 10,
+          vipFreeEpisodeCount: 4,
+        },
+      }),
+      user: { id: 7, vipExpireAt: new Date(Date.now() + 86_400_000) },
+      raw: M3U8_PLAIN,
+    });
+    const token = await signToken(jwt, { eid: 11, uid: 7 });
+
+    const out = await service.servePlaylist(11, token);
+    expect(out.startsWith('#EXTM3U')).toBe(true);
+  });
+
+  it('⚠️ VIP 免费窗口外重校验 → 20801（token 有效但不能白看）', async () => {
+    const { service, jwt } = makeService({
+      episode: episode({
+        isFree: false,
+        epNo: 5,
+        drama: {
+          episodePriceCoin: 88,
+          vipDiscount: 10,
+          vipFreeEpisodeCount: 4,
+        },
+      }),
+      user: { id: 7, vipExpireAt: new Date(Date.now() + 86_400_000) },
+    });
+    const token = await signToken(jwt, { eid: 11, uid: 7 });
+
     await expectBiz(service.servePlaylist(11, token), EC.PLAY_NOT_AVAILABLE);
   });
 

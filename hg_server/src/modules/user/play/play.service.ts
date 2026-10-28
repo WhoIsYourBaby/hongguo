@@ -44,7 +44,12 @@ export interface PlayUser {
 
 /** `assertPlayable` 的返回：集本身够用，但闸门还需要**剧级定价**（会员折扣在这里） */
 type PlayableEpisode = DramaEpisode & {
-  drama: { episodePriceCoin: number; vipDiscount: number };
+  drama: {
+    episodePriceCoin: number;
+    vipDiscount: number;
+    /** VIP 免费截止集数：0 = 关闭功能 */
+    vipFreeEpisodeCount: number;
+  };
 };
 
 /** 播放凭证 TTL。与 CDN 签名、播放列表 token、密钥 token **三者一致**（2 小时） */
@@ -217,6 +222,7 @@ export class UserPlayService {
 
     const uid = user?.id ?? 0;
     const unlockedIds = await this.loadUnlockedIds(user?.id ?? null);
+    // ⚠️ `ep` 自带 `epNo`（VIP 免费窗口判定必需）与 `isFree`/`id`；剧级定价在 `ep.drama`
     const allowed = canPlay(user, ep, unlockedIds, ep.drama);
 
     // ⚠️ `nextEpisodeId` **与能否播放无关，照常给**（见 2 的计算规则）：
@@ -298,6 +304,7 @@ export class UserPlayService {
           });
 
     // 规则 2：`canPlay` 重校验一律以**路径参数的剧集**为准
+    // ⚠️ `ep.epNo` 参与 VIP 免费窗口判定；`ep.drama` 是三档定价上下文
     const ep = await this.assertPlayable(episodeId);
     const unlockedIds = await this.loadUnlockedIds(user?.id ?? null);
     if (!canPlay(user, ep, unlockedIds, ep.drama)) {
@@ -532,7 +539,13 @@ export class UserPlayService {
       },
       // ⚠️ 闸门要剧级定价，一次查回来 —— 别再单独查一次 drama（高频接口）
       include: {
-        drama: { select: { episodePriceCoin: true, vipDiscount: true } },
+        drama: {
+          select: {
+            episodePriceCoin: true,
+            vipDiscount: true,
+            vipFreeEpisodeCount: true,
+          },
+        },
       },
     });
     if (!ep) throw new BizException(EC.PLAY_NOT_AVAILABLE);
@@ -575,8 +588,14 @@ export class UserPlayService {
     const [drama, account, vipPlan] = await Promise.all([
       this.prisma.drama.findUnique({
         where: { id: dramaId },
-        // 原价与折扣都要：前者给「原价 Y」，后者算会员价
-        select: { title: true, episodePriceCoin: true, vipDiscount: true },
+        // 原价与折扣都要：前者给「原价 Y」，后者算会员价；
+        // VIP 免费截止集数只是 `DramaPricing` 的必填上下文（付费墙 VO 不新增字段）
+        select: {
+          title: true,
+          episodePriceCoin: true,
+          vipDiscount: true,
+          vipFreeEpisodeCount: true,
+        },
       }),
       user === null
         ? Promise.resolve(null)
@@ -596,6 +615,8 @@ export class UserPlayService {
       episodePriceCoin: drama?.episodePriceCoin ?? 0,
       // 剧不存在时兜底 0 折（会员免费），与「空值不抛错」的既有口径一致
       vipDiscount: drama?.vipDiscount ?? 0,
+      // 0 = 关闭 VIP 免费窗口（仅为满足 `DramaPricing` 的必填约束，不参与价格计算）
+      vipFreeEpisodeCount: drama?.vipFreeEpisodeCount ?? 0,
     };
     // ⚠️ 只判一次：`priceCoin` 与 `isVip` 必须同源，否则会出现
     //    「按折后价收钱、却说用户不是会员」这种自相矛盾的付费墙

@@ -155,6 +155,16 @@ export const EC = {
   // ⚠️ 路由**保留但恒定拒绝** —— 老客户端 / 脚本 / 运维工具拿到明确业务原因，
   //    而不是框架级 404；也留了一处可断言的点守住这条规则。
   DRAMA_DELETE_FORBIDDEN: 20424,
+  /**
+   * VIP 免费截止集数超过总集数（`0 <= vipFreeEpisodeCount <= totalEpisodes`）。
+   *
+   * 消费方：`PUT /dramas/:id`（更新）与 `POST /dramas/:id/submit`（提交审核）。
+   * ⚠️ **建剧时不校验**（此刻 `totalEpisodes` 为 0，会堵死「先建剧再传片」），
+   *    与 `FREE_EPISODES_EXCEED_TOTAL(20406)` 的现状同口径。
+   * ⚠️ 不复用 `20406`：两个字段的上限判定文案与客户端处置不同（一个改免费集数，
+   *    一个改 VIP 免费集数），复用会让「改哪个字段」不可判断。
+   */
+  DRAMA_VIP_FREE_EPISODES_EXCEED_TOTAL: 20425,
 
   // ── b04-audit 20500-20599 ──
   AUDIT_REMARK_REQUIRED: 20501,
@@ -377,6 +387,7 @@ export const ERROR_MESSAGE: Readonly<Record<number, string>> = {
   [EC.DRAMA_NOT_RETRACTABLE]: '当前状态不允许撤回审核（需先下架）',
   [EC.EPISODE_ALREADY_APPROVED]: '该剧集已过审，不允许修改或删除',
   [EC.DRAMA_DELETE_FORBIDDEN]: '剧不允许删除，请改用下架',
+  [EC.DRAMA_VIP_FREE_EPISODES_EXCEED_TOTAL]: 'VIP 免费集数不能超过总集数',
   [EC.EPISODE_MEDIA_NOT_UPLOADED]: '该剧集尚未上传切片文件',
   [EC.EPISODE_NO_CONFLICT]: '剧集序号分配冲突，请重试',
   [EC.ADMIN_EPISODE_NOT_FOUND_OR_FORBIDDEN]: '剧集不存在或无权访问',

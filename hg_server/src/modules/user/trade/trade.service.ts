@@ -457,7 +457,8 @@ export class UserTradeService {
    * 1. **剧集级 + 剧级双层状态 + 切片就绪** → 不满足一律 `21005`
    *    （只校验剧集级会导致「用户为已下架的剧付费」—— 资损 + 客诉）
    * 2. **已经能播的都不扣钱**（判定顺序：已解锁过 → 幂等返回；免费集 → `21003`；
-   *    **会员且折后价为 0** → `21004`）
+   *    **会员且折后价为 0，或有效会员且 `epNo <= vipFreeEpisodeCount`（VIP 免费窗口）**
+   *    → `21004`，**不写 `episode_unlock`**）
    * 3. 价格只取服务端：**非会员 `drama.episodePriceCoin`；会员
    *    `floor(episodePriceCoin × vipDiscount / 10)`**（绝不接受客户端传价）
    * 4. 一个事务里：条件扣款（`balance >= price`）→ 写流水 → 写解锁记录
@@ -482,8 +483,16 @@ export class UserTradeService {
       select: {
         id: true,
         dramaId: true,
+        // ⚠️ `epNo` 必须查：VIP 免费窗口按 `epNo <= vipFreeEpisodeCount` 判定
+        epNo: true,
         isFree: true,
-        drama: { select: { episodePriceCoin: true, vipDiscount: true } },
+        drama: {
+          select: {
+            episodePriceCoin: true,
+            vipDiscount: true,
+            vipFreeEpisodeCount: true,
+          },
+        },
       },
     });
     if (!episode) throw new BizException(EC.TRADE_TARGET_UNAVAILABLE);
@@ -500,12 +509,13 @@ export class UserTradeService {
       select: { id: true },
     });
     const unlockedIds = new Set<number>(existingUnlock ? [episode.id] : []);
-    // ⚠️ 闸门要剧级定价（会员折扣）；扣费价按当前用户身份在下面算
+    // ⚠️ 闸门要剧级定价（会员折扣 + VIP 免费窗口）；
+    //    `canPlay` 的集参数用 `episode`（自带 `epNo`/`isFree`/`id`）
     const pricing = episode.drama;
     const member = isVip(user);
 
     if (canPlay(user, episode, unlockedIds, pricing)) {
-      // ⚠️ **顺序**：先「买过」再「免费集」再「会员免费」。
+      // ⚠️ **顺序**：先「买过」再「免费集」再「会员福利」。
       //    会员折后价买过的集，canPlay 同样为 true —— 若把 isVip 判在前面会把它
       //    误报成 21004「您是会员，可直接观看」，用户会以为没扣费。
       if (existingUnlock) {
@@ -514,7 +524,8 @@ export class UserTradeService {
         return { unlocked: true, coinCost: 0, balance: account.balance };
       }
       if (episode.isFree) throw new BizException(EC.UNLOCK_FREE_EPISODE);
-      // 走到这里只剩「会员 + 折后价为 0（含折后不足 1 金币）」一种情况
+      // 走到这里只剩「会员福利」两种情况：折后价为 0，或
+      // `epNo <= vipFreeEpisodeCount`（VIP 免费窗口）—— 两者都**不扣费、不写解锁记录**
       throw new BizException(EC.UNLOCK_BY_VIP);
     }
 

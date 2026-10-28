@@ -118,6 +118,11 @@ beforeEach(() => {
   calls.putObject = [];
   calls.deleteObject = [];
   handlers = {};
+  // ⚠️ **先清掉进程环境里的驱动选择**：`test/setup.ts` 会加载 `.env`，
+  //    而开发机把 `STORAGE_DRIVER` 切成 `aliyun-oss` 后，这里的 COS 用例
+  //    会构造出 S3 实现（桩 SDK 打不到），`listObjects` 会静默返回空数组 ——
+  //    用例失败但根因是「测试没隔离环境」，不是实现坏了。
+  clearAliyunEnv();
   configureEnv();
 });
 
