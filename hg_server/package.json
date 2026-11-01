@@ -8,6 +8,7 @@
   "type": "module",
   "scripts": {
     "build": "nest build",
+    "postbuild": "node scripts/prepare-deploy-manifest.mjs",
     "deploy": "nest deploy --entry-file hg_server_dist/main",
     "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\"",
     "start": "nest start",

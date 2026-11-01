@@ -14,7 +14,7 @@ npm install            # 装依赖（postinstall 会自动跑 prisma generate）
 
 pnpm start:dev         # 开发（watch）
 pnpm start             # nest start
-pnpm build             # nest build → hg_server_dist/
+pnpm build             # nest build → hg_server_dist/（postbuild 生成部署清单，见下）
 pnpm start:prod        # node hg_server_dist/main.js
 
 pnpm lint              # oxlint src/ test/
@@ -28,6 +28,8 @@ pnpm test:e2e          # vitest run --config ./vitest.config.e2e.ts（**连真�
 ```
 
 **e2e 会真写数据库**（`test/content.e2e-spec.ts` 连的是远程库，还需要真实 COS 对象），靠 `afterAll` 按登记的 id 列表清理；写用例时遵守「**先登记，后断言**」（`docs/s00-common.md` 10.1 有详细说明与 `track()` 写法）。`vitest.config.e2e.ts` 里 `fileParallelism: false` 且给注册/登录接口放宽了限流阈值。
+
+**部署清单**：`pnpm build` 的 `postbuild`（`scripts/prepare-deploy-manifest.mjs`）会在 `hg_server_dist/` 里生成裁剪版 `package.json`（保留基础字段与 `dependencies`，`start` 直接是 `node main.js`；**没有** devDependencies 和 `postinstall: prisma generate`）并复制 `package-lock.json`。服务器上 `npm ci --omit=dev --ignore-scripts` 即可，不需要上传仓库源码，也不需要重新生成 Prisma Client（已编译在 `generated/prisma/`）。⚠️ `nest-cli.json` 开了 `deleteOutDir`，**`pnpm start:dev` / `pnpm start` / 直接 `nest build` 都会清空 `hg_server_dist/` 且不生成清单** —— 打包上传前的最后一条命令必须是 `pnpm build`。
 
 ### 数据库
 
