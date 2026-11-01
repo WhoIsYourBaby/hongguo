@@ -1,5 +1,6 @@
 # compiled output
 /dist
+/hg_server_dist
 /node_modules
 /build
 

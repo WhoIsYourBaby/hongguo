@@ -14,8 +14,8 @@ npm install            # 装依赖（postinstall 会自动跑 prisma generate）
 
 pnpm start:dev         # 开发（watch）
 pnpm start             # nest start
-pnpm build             # nest build → dist/
-pnpm start:prod        # node dist/main.js
+pnpm build             # nest build → hg_server_dist/
+pnpm start:prod        # node hg_server_dist/main.js
 
 pnpm lint              # oxlint src/ test/
 pnpm typecheck         # tsc --noEmit -p tsconfig.json
