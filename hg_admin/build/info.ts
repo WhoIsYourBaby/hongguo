@@ -25,7 +25,7 @@ export function viteBuildInfo(): Plugin {
     name: "vite:buildInfo",
     configResolved(resolvedConfig) {
       config = resolvedConfig;
-      outDir = resolvedConfig.build?.outDir ?? "dist";
+      outDir = resolvedConfig.build?.outDir ?? "hg_admin_dist";
     },
     buildStart() {
       console.log(boxen(welcomeMessage, boxenOptions));

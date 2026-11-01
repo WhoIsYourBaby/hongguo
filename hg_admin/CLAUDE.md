@@ -19,7 +19,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ```bash
 pnpm install
 pnpm dev                    # vite，8848 端口；/api 代理到 .env.development 的 VITE_PROXY_TARGET（默认 http://localhost:3200）
-pnpm build                  # rimraf dist && vite build && generate-version-file
+pnpm build                  # rimraf hg_admin_dist && vite build && generate-version-file hg_admin_dist
 pnpm build:staging          # vite build --mode staging
 pnpm report                 # 打包分析，产出 report.html
 pnpm preview                # 预览已构建产物
@@ -32,7 +32,7 @@ pnpm svgo                   # 原地优化 svg
 pnpm clean:cache            # ⚠️ 会连 pnpm-lock.yaml 一起删掉，再全量重装
 ```
 
-`pnpm build` 末尾的 `generate-version-file` 来自 `version-rocket` 依赖，产出 `dist/version.json`；`src/App.vue` 用 `checkVersion` 读它来提示「有新版本」。**构建产物 `dist/` 已 gitignore，不要提交。**
+`pnpm build` 末尾的 `generate-version-file` 来自 `version-rocket` 依赖，产出 `hg_admin_dist/version.json`；`src/App.vue` 用 `checkVersion` 读它来提示「有新版本」。**构建产物 `hg_admin_dist/` 已 gitignore，不要提交。**
 
 ### 端到端测试
 
@@ -69,12 +69,12 @@ pnpm test:watch
 
 **跟 e2e 的分工，别搞混：**
 
-| | 单元（`tests/unit/`） | 端到端（`tests/e2e/`） |
-|---|---|---|
-| 跑什么 | 纯函数、纯数据 | 真服务端 + 真数据库 + 真浏览器 |
-| 速度 | 秒级 | 分钟级 |
-| 抓得到 | 分支、边界、**全表扫描**（如路由 `roles`） | 权限门控、跨源、播放器、时序 |
-| 抓不到 | **任何需要真跑起来的东西** | —— |
+|        | 单元（`tests/unit/`）                      | 端到端（`tests/e2e/`）         |
+| ------ | ------------------------------------------ | ------------------------------ |
+| 跑什么 | 纯函数、纯数据                             | 真服务端 + 真数据库 + 真浏览器 |
+| 速度   | 秒级                                       | 分钟级                         |
+| 抓得到 | 分支、边界、**全表扫描**（如路由 `roles`） | 权限门控、跨源、播放器、时序   |
+| 抓不到 | **任何需要真跑起来的东西**                 | ——                             |
 
 ⚠️ 本项目的几个大坑（切 tab 没换请求、预览全绿但一个字节没播、迟到响应覆盖列表）
 **单元测试一个都抓不到** —— 别指望它能替代 e2e，反之亦然。
@@ -118,11 +118,11 @@ husky + lint-staged 在 pre-commit 跑 prettier/eslint/stylelint；commit-msg �
 
 ### 四、权限三层
 
-| 层 | 依据 | 位置 |
-|---|---|---|
-| 菜单可见性 | `meta.roles` ∩ 登录时存的 `roles` | `filterNoPermissionTree`（未拍平的树） |
-| 页面守卫 | `to.meta.roles` | `src/router/index.ts` 的 `beforeEach`，不过 → `/error/403` |
-| 按钮级 | store 里的 `permissions`（`hasPerms`） | `v-perms` 指令 / `can()` |
+| 层         | 依据                                   | 位置                                                       |
+| ---------- | -------------------------------------- | ---------------------------------------------------------- |
+| 菜单可见性 | `meta.roles` ∩ 登录时存的 `roles`      | `filterNoPermissionTree`（未拍平的树）                     |
+| 页面守卫   | `to.meta.roles`                        | `src/router/index.ts` 的 `beforeEach`，不过 → `/error/403` |
+| 按钮级     | store 里的 `permissions`（`hasPerms`） | `v-perms` 指令 / `can()`                                   |
 
 - 按钮能力集中表在 **`src/utils/capability.ts` 的 `CAP`**，与 hg_server 各 controller 的 `@RequireRole` **逐条对齐**。优先用 `perms`（超管的 `*` 已在服务端展开）；只有当服务端「有 `@RequireRole` 但没对应权限串」时才用 `roles` 逃生口，**必须注释原因**，也不要图省事借用语义不同的权限串。
 - `v-perms` 的两个坑（都会静默失效）：加在**根是 Fragment 的组件**上（`el-dropdown-item` 等）是彻底的空操作 —— 要改用 `v-if="can('key')"`；`mounted` 里做的是 `removeChild`，**不能加在 `v-for` 的根元素上**。

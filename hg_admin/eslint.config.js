@@ -10,6 +10,7 @@ export default defineConfig([
   globalIgnores([
     "**/.*",
     "dist/*",
+    "hg_admin_dist/*",
     "*.d.ts",
     "public/*",
     "src/assets/**",

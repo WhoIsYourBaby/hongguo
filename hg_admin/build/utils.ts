@@ -85,7 +85,7 @@ const fileListTotal: number[] = [];
 
 /** 获取指定文件夹中所有文件的总大小 */
 const getPackageSize = options => {
-  const { folder = "dist", callback, format = true } = options;
+  const { folder = "hg_admin_dist", callback, format = true } = options;
   readdir(folder, (err, files: string[]) => {
     if (err) throw err;
     let count = 0;

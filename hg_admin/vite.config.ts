@@ -56,6 +56,8 @@ export default ({ mode }: ConfigEnv): UserConfigExport => {
       exclude
     },
     build: {
+      // 产物目录与仓库同名，避免和 hg_server 的构建产物混淆
+      outDir: "hg_admin_dist",
       // https://cn.vitejs.dev/guide/build.html#browser-compatibility
       target: "es2015",
       sourcemap: false,

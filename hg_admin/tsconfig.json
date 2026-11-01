@@ -49,6 +49,7 @@
   ],
   "exclude": [
     "dist",
+    "hg_admin_dist",
     "**/*.js",
     "node_modules"
   ]

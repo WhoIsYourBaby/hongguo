@@ -1,4 +1,5 @@
 /dist/*
+/hg_admin_dist/*
 /public/*
 public/*
 src/style/reset.scss

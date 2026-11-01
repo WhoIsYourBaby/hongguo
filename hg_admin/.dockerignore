@@ -1,6 +1,7 @@
 node_modules
 .DS_Store
 dist
+hg_admin_dist
 dist-ssr
 *.local
 .eslintcache

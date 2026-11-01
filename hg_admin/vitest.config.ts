@@ -87,6 +87,6 @@ export default defineConfig({
     include: ["tests/unit/**/*.test.ts"],
     // ⚠️ 显式排除 e2e —— 那套是 `node tests/e2e/xxx.mjs` 直接跑的独立脚本，
     //    不是 vitest 用例。不排的话 vitest 会尝试收集它们并报一堆错。
-    exclude: ["node_modules/**", "dist/**", "tests/e2e/**"]
+    exclude: ["node_modules/**", "dist/**", "hg_admin_dist/**", "tests/e2e/**"]
   }
 });

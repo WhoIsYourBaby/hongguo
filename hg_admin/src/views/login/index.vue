@@ -62,7 +62,7 @@ const { locale, translationCh, translationEn } = useTranslationLang();
  *
  * 模板原本预填的是演示账号（`admin` / `admin123`）。我们一度把
  * hg_server seed 的初始超管凭据填了进来方便联调 —— 但那是错的：
- * 这两行会被**打进生产产物**（`dist/static/js/*.js` 里能直接搜到明文），
+ * 这两行会被**打进生产产物**（`hg_admin_dist/static/js/*.js` 里能直接搜到明文），
  * 任何人打开后台页面源码就拿到了一组可用的超管账号密码。
  *
  * 「上线前记得清空」这种约定靠不住，所以这里干脆不填。

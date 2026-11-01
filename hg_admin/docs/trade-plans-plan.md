@@ -14,26 +14,26 @@
 
 `/#/trade/plans` 现在是**纯只读页**，不是漏了按钮，是上一批的**明确范围**。四处代码/注释互相印证：
 
-| 位置 | 原话 |
-|---|---|
+| 位置                                             | 原话                                                                                                                             |
+| ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
 | `hg_admin/src/views/trade/plans/index.vue:18-25` | 「套餐与档位（`/trade/plans`）—— **只读**。⚠️ 一个写入口都没有，这是产品口径……要加之前先补按钮级能力（`CAP.tradePlanWrite`）。」 |
-| `hg_admin/src/api/trade.ts:19-24` | 「⚠️ 全部是**读**接口，本文件里没有 POST / PUT / DELETE」 |
-| `hg_admin/src/router/async-routes.ts:344-347` | 「⚠️ **本页没有任何写操作** …… 本批不做管理页」 |
-| `hg_admin/src/utils/capability.ts:142-147` | 「`tradePlanWrite` … 本批没有管理页，但能力项先登记好，将来做编辑页直接可用」 |
+| `hg_admin/src/api/trade.ts:19-24`                | 「⚠️ 全部是**读**接口，本文件里没有 POST / PUT / DELETE」                                                                        |
+| `hg_admin/src/router/async-routes.ts:344-347`    | 「⚠️ **本页没有任何写操作** …… 本批不做管理页」                                                                                  |
+| `hg_admin/src/utils/capability.ts:142-147`       | 「`tradePlanWrite` … 本批没有管理页，但能力项先登记好，将来做编辑页直接可用」                                                    |
 
 页面上的 `el-alert` 也向用户写了同样的话（「本页为**只读**，新增 / 改价 / 启停由超级管理员在后续版本提供」）。**这一批就是那个「后续版本」的一部分**（新增 + 启停；**改价不在内**），所以那 4 处注释必须同批改掉并写明「编辑仍未提供」，否则下一个人读到的注释与代码互相矛盾。
 
 服务端侧**不需要动**（已交付、已测）：
 
-| 方法 | 路径 | 角色 | 本期是否用 |
-|---|---|---|---|
-| GET | `/api/admin/trade/vip-plans` | ADMIN+ | ✅ 已有 `listVipPlans` |
-| POST | `/api/admin/trade/vip-plans` | **SUPER_ADMIN** | ✅ **新增 VIP** |
-| PUT | `/api/admin/trade/vip-plans/:id` | **SUPER_ADMIN** | ❌ **编辑，本期不用** |
-| PUT | `/api/admin/trade/vip-plans/:id/status` | **SUPER_ADMIN** | ✅ **VIP 启停** |
-| GET | `/api/admin/trade/coin-plans` | ADMIN+ | ✅ 已有 `listCoinPlans` |
-| POST | `/api/admin/trade/coin-plans` | **SUPER_ADMIN** | ✅ **新增金币档位** |
-| PUT | `/api/admin/trade/coin-plans/:id` | **SUPER_ADMIN** | ✅ **金币启停**（⚠️ 它同时是服务端唯一的金币「编辑」接口，本期**只**用它传 `status`） |
+| 方法 | 路径                                    | 角色            | 本期是否用                                                                            |
+| ---- | --------------------------------------- | --------------- | ------------------------------------------------------------------------------------- |
+| GET  | `/api/admin/trade/vip-plans`            | ADMIN+          | ✅ 已有 `listVipPlans`                                                                |
+| POST | `/api/admin/trade/vip-plans`            | **SUPER_ADMIN** | ✅ **新增 VIP**                                                                       |
+| PUT  | `/api/admin/trade/vip-plans/:id`        | **SUPER_ADMIN** | ❌ **编辑，本期不用**                                                                 |
+| PUT  | `/api/admin/trade/vip-plans/:id/status` | **SUPER_ADMIN** | ✅ **VIP 启停**                                                                       |
+| GET  | `/api/admin/trade/coin-plans`           | ADMIN+          | ✅ 已有 `listCoinPlans`                                                               |
+| POST | `/api/admin/trade/coin-plans`           | **SUPER_ADMIN** | ✅ **新增金币档位**                                                                   |
+| PUT  | `/api/admin/trade/coin-plans/:id`       | **SUPER_ADMIN** | ✅ **金币启停**（⚠️ 它同时是服务端唯一的金币「编辑」接口，本期**只**用它传 `status`） |
 
 服务端证据：`hg_server/src/modules/admin/trade/admin-trade-plan.controller.ts`、`dto/plan.dto.ts`、`admin-trade-plan.service.ts`、`test/admin-trade.e2e-spec.ts`（含「ADMIN 写 4 条 PUT/POST + 启停 → 20102 且没改到任何东西」「停用后 C 端不再返回」）。
 
@@ -79,7 +79,7 @@
 ⚠️ **本期把它收窄**：只导出
 
 ```ts
-updateCoinPlanStatus(id, status) // 内部就是 PUT /coin-plans/:id + { status }
+updateCoinPlanStatus(id, status); // 内部就是 PUT /coin-plans/:id + { status }
 ```
 
 而不是 `updateCoinPlan(id, payload)`。这样「改价 / 改天数」在**类型层面**就不存在入口，不会因为「反正同一个接口，顺手把字段加上」而把被否决的范围偷偷做出来。**不要**为了对称去 `PUT /coin-plans/:id/status`（404 + `10002`）。
@@ -107,18 +107,18 @@ updateCoinPlanStatus(id, status) // 内部就是 PUT /coin-plans/:id + { status 
 
 ## 3. 文件结构
 
-| 动作 | 文件 | 职责 |
-|---|---|---|
-| 改 | `hg_admin/src/api/trade.ts` | +3 个写函数（新增 VIP / 启停 VIP / 新增金币）+1 个**只暴露 status** 的金币启停函数、+2 个 payload 类型；重写文件头（去掉「全部是读接口」，写明不做编辑） |
-| 新 | `hg_admin/src/views/trade/_shared/plan-form.ts` | 创建表单纯逻辑：元→分、错误码→字段、表单→payload、`nextStatus`、空表单常量 |
-| 新 | `hg_admin/src/views/trade/plans/components/PlanCreateDialog.vue` | **只负责新增**的弹窗（`kind` 区分两种口径），唯一提交入口 |
-| 改 | `hg_admin/src/views/trade/plans/index.vue` | 工具栏「新增」按钮、操作列「停用 / 启用」、权限门控、alert 文案、接弹窗 |
-| 改 | `hg_admin/src/utils/capability.ts` | 只改注释：`tradePlanWrite` 已被 `/trade/plans` 的新增与启停消费 |
-| 改 | `hg_admin/src/router/async-routes.ts` | 只改注释：b06 块「本页没有任何写操作」→ 「新增与启停已有，编辑仍未提供」 |
-| 新 | `hg_admin/tests/unit/trade-plans.test.ts` | 4 条写接口的 method/path/body 断言 + 「不导出编辑函数」的范围断言 + 纯函数单测 |
-| 新 | `hg_admin/tests/e2e/trade-plans.mjs` | 浏览器 e2e：超管能建 / 能停 / 能再启用 + 页面上没有编辑入口 + ADMIN 看不到写入口 |
-| 改 | `hg_admin/tests/e2e/run.sh` | 默认套件加 `trade-plans` |
-| 改 | `hg_admin/tests/e2e/README.md` | 套件表加一行 |
+| 动作 | 文件                                                             | 职责                                                                                                                                                     |
+| ---- | ---------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 改   | `hg_admin/src/api/trade.ts`                                      | +3 个写函数（新增 VIP / 启停 VIP / 新增金币）+1 个**只暴露 status** 的金币启停函数、+2 个 payload 类型；重写文件头（去掉「全部是读接口」，写明不做编辑） |
+| 新   | `hg_admin/src/views/trade/_shared/plan-form.ts`                  | 创建表单纯逻辑：元→分、错误码→字段、表单→payload、`nextStatus`、空表单常量                                                                               |
+| 新   | `hg_admin/src/views/trade/plans/components/PlanCreateDialog.vue` | **只负责新增**的弹窗（`kind` 区分两种口径），唯一提交入口                                                                                                |
+| 改   | `hg_admin/src/views/trade/plans/index.vue`                       | 工具栏「新增」按钮、操作列「停用 / 启用」、权限门控、alert 文案、接弹窗                                                                                  |
+| 改   | `hg_admin/src/utils/capability.ts`                               | 只改注释：`tradePlanWrite` 已被 `/trade/plans` 的新增与启停消费                                                                                          |
+| 改   | `hg_admin/src/router/async-routes.ts`                            | 只改注释：b06 块「本页没有任何写操作」→ 「新增与启停已有，编辑仍未提供」                                                                                 |
+| 新   | `hg_admin/tests/unit/trade-plans.test.ts`                        | 4 条写接口的 method/path/body 断言 + 「不导出编辑函数」的范围断言 + 纯函数单测                                                                           |
+| 新   | `hg_admin/tests/e2e/trade-plans.mjs`                             | 浏览器 e2e：超管能建 / 能停 / 能再启用 + 页面上没有编辑入口 + ADMIN 看不到写入口                                                                         |
+| 改   | `hg_admin/tests/e2e/run.sh`                                      | 默认套件加 `trade-plans`                                                                                                                                 |
+| 改   | `hg_admin/tests/e2e/README.md`                                   | 套件表加一行                                                                                                                                             |
 
 **不动**：`hg_server/**`（含 `docs/b06-trade.md`）、`hg_admin/src/router/enums.ts`、`locales/**`、`src/api/enums.ts`。
 
@@ -133,7 +133,7 @@ updateCoinPlanStatus(id, status) // 内部就是 PUT /coin-plans/:id + { status 
 - 代理**没有 rewrite**，`/api` 前缀原样带给后端。
 - **前端权限不是安全边界**：前端藏按钮只是避免「点了必 20102」，服务端才是边界。
 - `hg_admin` 的 vitest 环境是 **`node`**（没有 jsdom）：`tests/unit/` 只放纯函数与纯数据；要测组件先问「这段逻辑能不能拎成纯函数」。
-- 提交走 commitlint（conventional commits，header ≤ 108 字符）；`dist/` 不提交；`hg_server` **不要跑 `pnpm install`**。
+- 提交走 commitlint（conventional commits，header ≤ 108 字符）；`hg_admin_dist/` 不提交；`hg_server` **不要跑 `pnpm install`**。
 - e2e 会写真实数据：**必须 `finally` 清理**；**审计表 `admin_operation_log` append-only，一行都不删**；不打印 JWT。
 
 ---
@@ -141,10 +141,12 @@ updateCoinPlanStatus(id, status) // 内部就是 PUT /coin-plans/:id + { status 
 ## Task 1: API 层——新增 + 启停共 4 条路径（含「VIP 启停必须走 /status」与「不导出编辑」两条护栏）
 
 **Files:**
+
 - Modify: `hg_admin/src/api/trade.ts`（文件头注释 `5-31` 行；类型区与接口区追加）
 - Test: `hg_admin/tests/unit/trade-plans.test.ts`（本任务先建文件，只放接口断言；Task 2 再追加纯函数用例）
 
 **Interfaces:**
+
 - Consumes: `@/utils/http` 的 `http.request<T>(method, url, param?, config?)`；`./types` 的 `ApiResult`；`./enums` 的 `EnabledStatus`
 - Produces（后续任务按这些签名调用）：
   - `createVipPlan(data: CreateVipPlanPayload): Promise<ApiResult<VipPlanVo>>`
@@ -221,19 +223,15 @@ describe("套餐写接口的 method / path / body", () => {
       sort: 0,
       status: "ENABLED"
     });
-    expect(request).toHaveBeenCalledWith(
-      "post",
-      "/api/admin/trade/vip-plans",
-      {
-        data: {
-          name: "月卡",
-          days: 30,
-          priceCents: 990,
-          sort: 0,
-          status: "ENABLED"
-        }
+    expect(request).toHaveBeenCalledWith("post", "/api/admin/trade/vip-plans", {
+      data: {
+        name: "月卡",
+        days: 30,
+        priceCents: 990,
+        sort: 0,
+        status: "ENABLED"
       }
-    );
+    });
   });
 
   it("新增金币档位：POST `/coin-plans`", async () => {
@@ -443,10 +441,12 @@ git commit -m "feat(trade): add plan create/status APIs, no edit exports"
 ## Task 2: 创建表单纯逻辑（元→分、payload、错误码→字段）
 
 **Files:**
+
 - Create: `hg_admin/src/views/trade/_shared/plan-form.ts`
 - Test: `hg_admin/tests/unit/trade-plans.test.ts`（追加 describe）
 
 **Interfaces:**
+
 - Consumes: `@/api/trade` 的类型（**只 `import type`** —— 编译期擦除，所以本模块没有 http / store / i18n 的运行时依赖）；`@/api/enums` 的 `EnabledStatus`
 - Produces:
   - `interface PlanFormState { name: string; days: number; coinAmount: number; bonusCoin: number; priceYuan: number; sort: number; status: EnabledStatus }`
@@ -517,7 +517,13 @@ describe("nextStatus", () => {
 describe("创建 payload 构造", () => {
   it("VIP：名称 trim、价格换算成分、带初始状态", () => {
     const p = buildVipCreatePayload(
-      formOf({ name: "  月卡  ", days: 30, priceYuan: 9.9, sort: 2, status: "DISABLED" })
+      formOf({
+        name: "  月卡  ",
+        days: 30,
+        priceYuan: 9.9,
+        sort: 2,
+        status: "DISABLED"
+      })
     );
     expect(p).toEqual({
       name: "月卡",
@@ -530,7 +536,13 @@ describe("创建 payload 构造", () => {
 
   it("金币：金币数**不除 100**，价格才除", () => {
     const p = buildCoinCreatePayload(
-      formOf({ name: "100 金币", coinAmount: 100, bonusCoin: 20, priceYuan: 6, status: "ENABLED" })
+      formOf({
+        name: "100 金币",
+        coinAmount: 100,
+        bonusCoin: 20,
+        priceYuan: 6,
+        status: "ENABLED"
+      })
     );
     expect(p).toEqual({
       name: "100 金币",
@@ -543,7 +555,9 @@ describe("创建 payload 构造", () => {
   });
 
   it("⚠️ 空价格 → `priceCents` 是 NaN（被服务端 `@IsInt` 拒成 10001），不是 0", () => {
-    const p = buildVipCreatePayload(formOf({ name: "月卡", priceYuan: Number.NaN }));
+    const p = buildVipCreatePayload(
+      formOf({ name: "月卡", priceYuan: Number.NaN })
+    );
     expect(Number.isNaN(p.priceCents)).toBe(true);
   });
 });
@@ -575,10 +589,7 @@ Expected: FAIL —— `Failed to resolve import "@/views/trade/_shared/plan-form
 
 ```ts
 import type { EnabledStatus } from "@/api/enums";
-import type {
-  CreateCoinPlanPayload,
-  CreateVipPlanPayload
-} from "@/api/trade";
+import type { CreateCoinPlanPayload, CreateVipPlanPayload } from "@/api/trade";
 
 /**
  * **新增**套餐 / 档位表单的纯逻辑。
@@ -723,9 +734,11 @@ git commit -m "feat(trade): extract create-form logic with yuan/cents guard"
 ## Task 3: 新增弹窗组件（只负责创建）
 
 **Files:**
+
 - Create: `hg_admin/src/views/trade/plans/components/PlanCreateDialog.vue`
 
 **Interfaces:**
+
 - Consumes: Task 1 的 `createVipPlan` / `createCoinPlan`；Task 2 的 `PlanFormState` / `EMPTY_PLAN_FORM` / `buildVipCreatePayload` / `buildCoinCreatePayload` / `planFieldOfErrorCode`；`@/utils/message` 的 `message`；`@/utils/http-error` 的 `httpErrorMessage`
 - Produces（Task 4 依赖的组件契约）：
   - props：`modelValue: boolean`、`kind: PlanKind`（`"vip" | "coin"`）
@@ -795,9 +808,7 @@ const visible = computed({
 });
 
 const isVip = computed(() => props.kind === "vip");
-const title = computed(
-  () => `新增${isVip.value ? "VIP 套餐" : "金币档位"}`
-);
+const title = computed(() => `新增${isVip.value ? "VIP 套餐" : "金币档位"}`);
 
 /**
  * ⚠️ 每次打开都重置成空表单。
@@ -988,9 +999,11 @@ git commit -m "feat(trade): add plan create-only dialog component"
 ## Task 4: 页面接入（工具栏新增 / 操作列启停 / 权限门控 / 文案）
 
 **Files:**
+
 - Modify: `hg_admin/src/views/trade/plans/index.vue`（`<script setup>` 1–85 行；模板 87–201 行）
 
 **Interfaces:**
+
 - Consumes: `CAP.tradePlanWrite`（Task 5 只改它的注释，能力项本身已存在）；`updateVipPlanStatus` / `updateCoinPlanStatus` / `nextStatus`；Task 3 的 `PlanCreateDialog`
 - Produces: 页面行为契约（Task 6 的 e2e 按此断言）：
   - 工具栏出现「新增 VIP 套餐」/「新增金币档位」按钮（**仅超管**）
@@ -1185,7 +1198,7 @@ async function onToggleStatus(row: VipPlanVo | CoinPlanVo) {
 **(a)** `el-alert` 整块（第 89–92 行）替换为：
 
 ```vue
-    <el-alert type="info" :closable="false" class="mb-3">
+<el-alert type="info" :closable="false" class="mb-3">
       套餐<b>只能停用、不能删除</b> —— 历史订单要能追溯「用户当时买的是什么」。
       <template v-if="canWrite">
         本页可<b>新增</b>与<b>启停</b>；<b>改价 / 改天数暂未开放</b>，需要时请联系开发。
@@ -1199,7 +1212,7 @@ async function onToggleStatus(row: VipPlanVo | CoinPlanVo) {
 **(b)** 在查询 `</el-form>` 之后、表格之前插入工具栏：
 
 ```vue
-      <div class="mb-3 flex justify-end">
+<div class="mb-3 flex justify-end">
         <!-- ⚠️ 用 `v-if="canWrite"` 而不是 `v-perms`：本页要同时藏掉整列
              操作按钮，`can()` 一处判断更好审；且 `v-perms` 是 mounted 钩子。 -->
         <el-button v-if="canWrite" type="primary" @click="openCreate">
@@ -1211,15 +1224,10 @@ async function onToggleStatus(row: VipPlanVo | CoinPlanVo) {
 **(c)** 在「创建时间」列之后、`<template #empty>` 之前插入操作列（**只有启停，没有编辑**），并在模板末尾（`</div>` 之前）挂弹窗：
 
 ```vue
-        <!-- ⚠️ 本期**不做编辑**：这一列只有启停按钮。
+<!-- ⚠️ 本期**不做编辑**：这一列只有启停按钮。
              服务端的 `PUT /vip-plans/:id` / `PUT /coin-plans/:id`（编辑语义）
              刻意不接 —— 加「编辑」按钮之前先回去读范围。 -->
-        <el-table-column
-          v-if="canWrite"
-          label="操作"
-          width="120"
-          fixed="right"
-        >
+<el-table-column v-if="canWrite" label="操作" width="120" fixed="right">
           <template #default="{ row }">
             <el-button
               link
@@ -1234,11 +1242,11 @@ async function onToggleStatus(row: VipPlanVo | CoinPlanVo) {
 ```
 
 ```vue
-    <PlanCreateDialog
-      v-model="dialogVisible"
-      :kind="query.kind"
-      @saved="onCreated"
-    />
+<PlanCreateDialog
+  v-model="dialogVisible"
+  :kind="query.kind"
+  @saved="onCreated"
+/>
 ```
 
 - [ ] **Step 3: 类型检查 + lint + 单测**
@@ -1250,6 +1258,7 @@ Expected: 全部退出码 0。
 
 Run: `cd hg_admin && pnpm dev`，用超管登录后访问 `http://localhost:8848/#/trade/plans`
 Expected（对着第 6 节「功能」验收项逐条勾）：
+
 1. 工具栏出现「新增 VIP 套餐」；填名称/天数 7/价格 9.9/排序后确认 → toast「已创建」，列表出现该行，价格显示 **¥9.90**。
 2. **页面上找不到任何「编辑」按钮**（这一条要在 DOM 里真的找一遍）。
 3. 该行「停用」→ 确认框 → 列表状态变「禁用」；把状态筛选切到「禁用」仍能看到它；再点「启用」→ 回到启用。
@@ -1272,6 +1281,7 @@ git commit -m "feat(trade): wire plan create and status toggle entries"
 > （现状：代码已有写入口，而 4 处注释说「本页没有任何写操作」）。
 
 **Files:**
+
 - Modify: `hg_admin/src/utils/capability.ts:142-147`
 - Modify: `hg_admin/src/router/async-routes.ts:336-348`
 - Modify: `hg_admin/tests/e2e/README.md`（套件表，与 Task 6 一起提交）
@@ -1282,30 +1292,30 @@ git commit -m "feat(trade): wire plan create and status toggle entries"
 把
 
 ```ts
-  /**
-   * 套餐与档位的**写**（新增 / 编辑 / 启停，5 条）。
-   * 服务端仅 `SUPER_ADMIN`，权限串 `plan:write`。本批没有管理页，
-   * 但能力项先登记好，将来做编辑页直接可用。
-   */
+/**
+ * 套餐与档位的**写**（新增 / 编辑 / 启停，5 条）。
+ * 服务端仅 `SUPER_ADMIN`，权限串 `plan:write`。本批没有管理页，
+ * 但能力项先登记好，将来做编辑页直接可用。
+ */
 ```
 
 替换为：
 
 ```ts
-  /**
-   * 套餐与档位的**写**：**新增 + 启停**（服务端共 5 条写接口，本期用其中 4 条）。
-   * 服务端仅 `SUPER_ADMIN`，权限串 `plan:write`。
-   *
-   * 消费方：`views/trade/plans/index.vue`（2026-10-14 起，工具栏「新增」
-   * 与操作列「停用 / 启用」由它门控）。
-   *
-   * ⚠️ **编辑（改价 / 改天数）不在本期范围**：页面没有编辑入口，
-   *    `api/trade.ts` 也不导出 update 函数。别用「服务端有接口」当理由
-   *    把入口放出来 —— 范围是需求方定的，接口存在 ≠ 本期要做。
-   *
-   * ⚠️ 与 `tradePlans`（读）是**两个口径**：读给 `ADMIN+`，写仅超管。
-   *    不要用本项去渲染「整页可见性」，那会让 ADMIN 连对账都做不了。
-   */
+/**
+ * 套餐与档位的**写**：**新增 + 启停**（服务端共 5 条写接口，本期用其中 4 条）。
+ * 服务端仅 `SUPER_ADMIN`，权限串 `plan:write`。
+ *
+ * 消费方：`views/trade/plans/index.vue`（2026-10-14 起，工具栏「新增」
+ * 与操作列「停用 / 启用」由它门控）。
+ *
+ * ⚠️ **编辑（改价 / 改天数）不在本期范围**：页面没有编辑入口，
+ *    `api/trade.ts` 也不导出 update 函数。别用「服务端有接口」当理由
+ *    把入口放出来 —— 范围是需求方定的，接口存在 ≠ 本期要做。
+ *
+ * ⚠️ 与 `tradePlans`（读）是**两个口径**：读给 `ADMIN+`，写仅超管。
+ *    不要用本项去渲染「整页可见性」，那会让 ADMIN 连对账都做不了。
+ */
 ```
 
 - [ ] **Step 2: `async-routes.ts` 的 b06 块注释**
@@ -1353,11 +1363,13 @@ git commit -m "docs(trade): update stale read-only claims for create/toggle"
 ## Task 6: 浏览器 e2e（按钮真的在 → 点了真的落库 → 没有编辑入口）
 
 **Files:**
+
 - Create: `hg_admin/tests/e2e/trade-plans.mjs`
 - Modify: `hg_admin/tests/e2e/run.sh`（`SUITES=(audit preview password users-reset)` → 加 `trade-plans`）
 - Modify: `hg_admin/tests/e2e/README.md`（套件表追加一行）
 
 **Interfaces:**
+
 - Consumes: `tests/e2e/lib.mjs` 的 `createChecker` / `login` / `openBrowser` / `openDb` / `SERVER_ROOT`
 - Produces: `node tests/e2e/trade-plans.mjs` 退出码 0/1
 
@@ -1515,9 +1527,10 @@ try {
       "INSERT INTO admin_user (username, password_hash, nickname, role, status) VALUES (?, ?, ?, ?, 'ACTIVE') ON DUPLICATE KEY UPDATE password_hash = VALUES(password_hash), role = VALUES(role), status = 'ACTIVE'",
       [name, hash, `E2E trade fixture`, role]
     );
-    const [row] = await db.query("SELECT id FROM admin_user WHERE username = ?", [
-      name
-    ]);
+    const [row] = await db.query(
+      "SELECT id FROM admin_user WHERE username = ?",
+      [name]
+    );
     slot.v = Number(row.id);
   }
   check("夹具：超管与 ADMIN 账号已就绪", superId.v > 0 && adminId.v > 0);
@@ -1544,7 +1557,11 @@ try {
       .find(b => b.textContent.trim().startsWith("新增"));
     return btn ? btn.textContent.trim() : null;
   })()`);
-  check("⭐ 超管能看到「新增」按钮", typeof toolbar === "string" && toolbar.includes("新增"), String(toolbar));
+  check(
+    "⭐ 超管能看到「新增」按钮",
+    typeof toolbar === "string" && toolbar.includes("新增"),
+    String(toolbar)
+  );
   check(
     "⚠️ 页面上**没有**「编辑」按钮（本期不做编辑）",
     (await browser.evaluate(
@@ -1561,24 +1578,37 @@ try {
 
   check(
     "弹窗已打开",
-    (await browser.evaluate(`Boolean(document.querySelector(".el-dialog"))`)) === true
+    (await browser.evaluate(
+      `Boolean(document.querySelector(".el-dialog"))`
+    )) === true
   );
   await browser.evaluate(fill("名称", VIP_NAME));
   await browser.evaluate(fill("会员天数", 7));
   await browser.evaluate(fill("价格", 9.9));
   await browser.evaluate(fill("展示排序", 9999));
   await browser.sleep(300);
-  check("点到「确定」", (await browser.evaluate(clickDialogButton("确定"))) === "ok");
+  check(
+    "点到「确定」",
+    (await browser.evaluate(clickDialogButton("确定"))) === "ok"
+  );
   await browser.sleep(1800);
 
   const createdVip = await vipPlanRow(VIP_NAME);
-  check("⭐ 新增的 VIP 套餐真的落库了", Boolean(createdVip), JSON.stringify(createdVip));
+  check(
+    "⭐ 新增的 VIP 套餐真的落库了",
+    Boolean(createdVip),
+    JSON.stringify(createdVip)
+  );
   check(
     "⭐ 9.9 元存成 **990 分**（元→分换算正确）",
     createdVip?.price_cents === 990,
     String(createdVip?.price_cents)
   );
-  check("天数按输入的 7 落库", createdVip?.days === 7, String(createdVip?.days));
+  check(
+    "天数按输入的 7 落库",
+    createdVip?.days === 7,
+    String(createdVip?.days)
+  );
   check(
     "初始状态默认 ENABLED",
     createdVip?.status === "ENABLED",
@@ -1588,13 +1618,21 @@ try {
 
   check(
     "写请求真的打到了 `POST /api/admin/trade/vip-plans`",
-    pickResponses(browser, "/api/admin/trade/vip-plans").some(r => r.status === 200)
+    pickResponses(browser, "/api/admin/trade/vip-plans").some(
+      r => r.status === 200
+    )
   );
-  check("列表里能看到新行（页面已刷新）", (await browser.evaluate(hasRow(VIP_NAME))) === true);
+  check(
+    "列表里能看到新行（页面已刷新）",
+    (await browser.evaluate(hasRow(VIP_NAME))) === true
+  );
 
   // ────────────────────────── 超管：VIP 停用 / 再启用 ──────────────────────────
 
-  check("点到行内「停用」", (await browser.evaluate(clickRowButton(VIP_NAME, "停用"))) === "ok");
+  check(
+    "点到行内「停用」",
+    (await browser.evaluate(clickRowButton(VIP_NAME, "停用"))) === "ok"
+  );
   await browser.sleep(700);
   check(
     "启停有二次确认（确认框已弹出并点到确认）",
@@ -1610,8 +1648,13 @@ try {
   );
   check(
     "启停打的是 `/status` 子路径",
-    browser.requests.some(u => /\/api\/admin\/trade\/vip-plans\/\d+\/status$/.test(u)),
-    browser.requests.filter(u => u.includes("vip-plans")).slice(-3).join(" | ")
+    browser.requests.some(u =>
+      /\/api\/admin\/trade\/vip-plans\/\d+\/status$/.test(u)
+    ),
+    browser.requests
+      .filter(u => u.includes("vip-plans"))
+      .slice(-3)
+      .join(" | ")
   );
   check(
     "⚠️ 整轮没有出现过不带 `/status` 的 `PUT /vip-plans/:id`（那条是编辑，本期不做；写了也会被 whitelist 静默剥掉 status）",
@@ -1619,7 +1662,10 @@ try {
     browser.requests.filter(u => /vip-plans\/\d+$/.test(u)).join(" | ")
   );
 
-  check("点到行内「启用」", (await browser.evaluate(clickRowButton(VIP_NAME, "启用"))) === "ok");
+  check(
+    "点到行内「启用」",
+    (await browser.evaluate(clickRowButton(VIP_NAME, "启用"))) === "ok"
+  );
   await browser.sleep(700);
   await browser.evaluate(confirmBox("启用"));
   await browser.sleep(1800);
@@ -1660,7 +1706,10 @@ try {
   );
   if (createdCoin) coinPlanIds.push(createdCoin.id);
 
-  check("点到行内「停用」", (await browser.evaluate(clickRowButton(COIN_NAME, "停用"))) === "ok");
+  check(
+    "点到行内「停用」",
+    (await browser.evaluate(clickRowButton(COIN_NAME, "停用"))) === "ok"
+  );
   await browser.sleep(700);
   await browser.evaluate(confirmBox("停用"));
   await browser.sleep(1800);
@@ -1678,7 +1727,10 @@ try {
   check(
     "金币启停确实打到了 `PUT /coin-plans/:id`",
     browser.requests.some(u => /\/api\/admin\/trade\/coin-plans\/\d+$/.test(u)),
-    browser.requests.filter(u => u.includes("coin-plans")).slice(-3).join(" | ")
+    browser.requests
+      .filter(u => u.includes("coin-plans"))
+      .slice(-3)
+      .join(" | ")
   );
 
   // ────────────────────────── ADMIN：只读 ──────────────────────────
@@ -1693,8 +1745,16 @@ try {
       hasToggle: buttons.some(t => t === "停用" || t === "启用")
     };
   })()`);
-  check("ADMIN 能看到列表（读口径 ADMIN+ 没被收掉）", adminUi?.hasTable === true, JSON.stringify(adminUi));
-  check("⚠️ ADMIN **看不到**「新增」按钮", adminUi?.hasCreate === false, JSON.stringify(adminUi));
+  check(
+    "ADMIN 能看到列表（读口径 ADMIN+ 没被收掉）",
+    adminUi?.hasTable === true,
+    JSON.stringify(adminUi)
+  );
+  check(
+    "⚠️ ADMIN **看不到**「新增」按钮",
+    adminUi?.hasCreate === false,
+    JSON.stringify(adminUi)
+  );
   check(
     "⚠️ ADMIN 看不到操作列的「停用 / 启用」（也没有「编辑」）",
     adminUi?.hasEdit === false && adminUi?.hasToggle === false,
@@ -1704,7 +1764,11 @@ try {
   const errs = [...new Set(browser.consoleErrors)];
   check("页面无控制台错误", errs.length === 0, errs.slice(0, 3).join(" | "));
 } catch (e) {
-  check("执行未抛异常", false, `${e.message}\n${(e.stack ?? "").split("\n")[1] ?? ""}`);
+  check(
+    "执行未抛异常",
+    false,
+    `${e.message}\n${(e.stack ?? "").split("\n")[1] ?? ""}`
+  );
 } finally {
   browser?.close();
   if (db) {
@@ -1744,7 +1808,7 @@ process.exit(summary() ? 1 : 0);
 `hg_admin/tests/e2e/README.md` 的套件表（第 72 行 `users-reset.mjs` 之后）加一行：
 
 ```markdown
-trade-plans.mjs      批 8：交易管理「套餐与档位」新增 + 启停（超管能建/能停/能再启用 → 断到库里的行；页面上没有编辑入口；ADMIN 看不到写入口）
+trade-plans.mjs 批 8：交易管理「套餐与档位」新增 + 启停（超管能建/能停/能再启用 → 断到库里的行；页面上没有编辑入口；ADMIN 看不到写入口）
 ```
 
 - [ ] **Step 3: 跑 e2e**
@@ -1779,6 +1843,7 @@ git commit -m "test(trade): add e2e for plan create/toggle and admin read-only v
 ```bash
 cd hg_admin && pnpm typecheck && pnpm lint && pnpm test
 ```
+
 Expected: 三条全过；`pnpm test` 里 `tests/unit/trade-plans.test.ts` 全绿。
 
 - [ ] **Step 2: 服务端未被误改（零改动证明）**
@@ -1786,6 +1851,7 @@ Expected: 三条全过；`pnpm test` 里 `tests/unit/trade-plans.test.ts` 全绿
 ```bash
 cd hg_server && git status --short
 ```
+
 Expected: 空输出（本期不碰服务端）。
 
 - [ ] **Step 3: 浏览器 e2e**
@@ -1793,6 +1859,7 @@ Expected: 空输出（本期不碰服务端）。
 ```bash
 cd hg_admin && pnpm test:e2e trade-plans
 ```
+
 Expected: `0 失败`。
 
 - [ ] **Step 4: 回归——同模块的审核链路没被碰坏**
@@ -1800,6 +1867,7 @@ Expected: `0 失败`。
 ```bash
 cd hg_admin && pnpm test:e2e audit
 ```
+
 Expected: 0 失败（`usePagedList` / 路由 / 权限三层没有连带变化；这一条是防「顺手改了公共件」）。
 
 - [ ] **Step 5: 逐条勾第 6 节的验收标准**，把命令输出贴进交付说明。
@@ -1808,28 +1876,28 @@ Expected: 0 失败（`usePagedList` / 路由 / 权限三层没有连带变化；
 
 ## 4. 回归面（改这些会连带影响谁）
 
-| 改的东西 | 谁在用 | 怎么防 |
-|---|---|---|
-| `CAP.tradePlanWrite` | 只有 `/trade/plans` | `pnpm test` 的 `routes.test.ts` + 本页 e2e 的 ADMIN 断言 |
-| `usePagedList` 的 `query.status` | 同页筛选 + `syncQueryToUrl` | 改的是**值**不是钩子；`tests/unit/query.test.ts` 守着 restore 逻辑 |
-| `@/views/content/_shared/dict` 的 `ENABLED_STATUS` | 全站状态标签 | **只读不改**（页面只 `toOptions`） |
-| `src/api/trade.ts` | 订单三页 + stats | 本期只在文件末尾**追加**，不改既有导出；`pnpm typecheck` 全量把关 |
-| b06 契约 | 服务端 + 前端 | **服务端零改动**，`git status` 为空即证 |
+| 改的东西                                           | 谁在用                      | 怎么防                                                             |
+| -------------------------------------------------- | --------------------------- | ------------------------------------------------------------------ |
+| `CAP.tradePlanWrite`                               | 只有 `/trade/plans`         | `pnpm test` 的 `routes.test.ts` + 本页 e2e 的 ADMIN 断言           |
+| `usePagedList` 的 `query.status`                   | 同页筛选 + `syncQueryToUrl` | 改的是**值**不是钩子；`tests/unit/query.test.ts` 守着 restore 逻辑 |
+| `@/views/content/_shared/dict` 的 `ENABLED_STATUS` | 全站状态标签                | **只读不改**（页面只 `toOptions`）                                 |
+| `src/api/trade.ts`                                 | 订单三页 + stats            | 本期只在文件末尾**追加**，不改既有导出；`pnpm typecheck` 全量把关  |
+| b06 契约                                           | 服务端 + 前端               | **服务端零改动**，`git status` 为空即证                            |
 
 ---
 
 ## 5. 风险登记
 
-| # | 风险 | 触发条件 | 处置 |
-|---|---|---|---|
-| R1 | **VIP 启停静默无效** | 有人把启停写成 `PUT /vip-plans/:id` 带 `{status}` | Task 1 单测（path）+ Task 6 e2e（既断「打到 `/status`」也断「没打到不带 `/status` 的 `PUT`」）双重钉住 |
-| R2 | **范围蔓延：编辑被顺手做出来** | 「服务端有接口，接上很便宜」 | 不导出 update 函数（单测断言 `Object.keys`）+ e2e 断「页面上没有编辑按钮」+ capability/路由注释写明排除 |
-| R3 | **改价少一分** | 用 `trunc` / `parseInt` 换算元→分 | `yuanToCents` 用 `Math.round`，单测固定 `19.99 → 1999` |
-| R4 | **0 元套餐**（清空价格） | `el-input-number` 清空 emit `null` → `null*100 = 0` | `yuanToCents(null) === NaN`；表单 `priceRule` 必填 |
-| R5 | **点了没反应** | 只接 `res.success`、不接 `.catch` | 两处提交都 `.catch(httpErrorMessage)`；Task 5 记录 `banners` 的反例 |
-| R6 | **新增后看不见** | 状态筛选停在 `DISABLED` | `onCreated()` 清筛选 + 回第 1 页（文档里写明*不*做的部分） |
-| R7 | 误加删除入口 | 「反正服务端有 21302」 | §1「不做」写死；`21302` 契约上不可达 |
-| R8 | ADMIN 看见写按钮 | 用 `tradePlans`（roles）去门控写入口 | 写入口一律 `CAP.tradePlanWrite`；e2e 有 ADMIN 断言 |
+| #   | 风险                           | 触发条件                                            | 处置                                                                                                    |
+| --- | ------------------------------ | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| R1  | **VIP 启停静默无效**           | 有人把启停写成 `PUT /vip-plans/:id` 带 `{status}`   | Task 1 单测（path）+ Task 6 e2e（既断「打到 `/status`」也断「没打到不带 `/status` 的 `PUT`」）双重钉住  |
+| R2  | **范围蔓延：编辑被顺手做出来** | 「服务端有接口，接上很便宜」                        | 不导出 update 函数（单测断言 `Object.keys`）+ e2e 断「页面上没有编辑按钮」+ capability/路由注释写明排除 |
+| R3  | **改价少一分**                 | 用 `trunc` / `parseInt` 换算元→分                   | `yuanToCents` 用 `Math.round`，单测固定 `19.99 → 1999`                                                  |
+| R4  | **0 元套餐**（清空价格）       | `el-input-number` 清空 emit `null` → `null*100 = 0` | `yuanToCents(null) === NaN`；表单 `priceRule` 必填                                                      |
+| R5  | **点了没反应**                 | 只接 `res.success`、不接 `.catch`                   | 两处提交都 `.catch(httpErrorMessage)`；Task 5 记录 `banners` 的反例                                     |
+| R6  | **新增后看不见**               | 状态筛选停在 `DISABLED`                             | `onCreated()` 清筛选 + 回第 1 页（文档里写明*不*做的部分）                                              |
+| R7  | 误加删除入口                   | 「反正服务端有 21302」                              | §1「不做」写死；`21302` 契约上不可达                                                                    |
+| R8  | ADMIN 看见写按钮               | 用 `tradePlans`（roles）去门控写入口                | 写入口一律 `CAP.tradePlanWrite`；e2e 有 ADMIN 断言                                                      |
 
 ---
 
@@ -1908,12 +1976,12 @@ Expected: 0 失败（`usePagedList` / 路由 / 权限三层没有连带变化；
 
 上一版（`2026-10-14-trade-plans-admin-crud.md`）包含**编辑（改价 / 改天数）**，已按需求方要求删除。本版的差异：
 
-| 项 | 上一版（含编辑） | 本版（仅新增 + 启停） |
-|---|---|---|
-| API 函数 | 5 个（含 `updateVipPlan` / `updateCoinPlan`） | **4 个**，且不导出任何编辑函数 |
-| 金币启停入口 | `updateCoinPlan(id, payload)`（能吃下改价字段） | **`updateCoinPlanStatus(id, status)`**（签名锁死，只传状态） |
-| 弹窗 | `PlanFormDialog`（新增 + 编辑两态、回填） | **`PlanCreateDialog`**（只有新增） |
-| 纯函数 | 含 `centsToYuan` / `formFrom*Plan` / `buildVipUpdatePayload` | **去掉**（编辑才需要） |
-| 操作列 | 「编辑」+「停用 / 启用」 | **只有「停用 / 启用」** |
-| e2e | 编辑改价 → 1990 分 | **去掉改价步骤**，改为断言「页面上没有编辑入口」「没有不带 `/status` 的 `PUT /vip-plans/:id`」 |
-| 验收标准 | 34 条（含改价 / 回填） | 收敛为 **A9 条 + B5 + C8 + D8 + E6（共 36 条）**，新增「无编辑入口」与「不触碰编辑接口」两条反向判据 |
+| 项           | 上一版（含编辑）                                             | 本版（仅新增 + 启停）                                                                                |
+| ------------ | ------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------- |
+| API 函数     | 5 个（含 `updateVipPlan` / `updateCoinPlan`）                | **4 个**，且不导出任何编辑函数                                                                       |
+| 金币启停入口 | `updateCoinPlan(id, payload)`（能吃下改价字段）              | **`updateCoinPlanStatus(id, status)`**（签名锁死，只传状态）                                         |
+| 弹窗         | `PlanFormDialog`（新增 + 编辑两态、回填）                    | **`PlanCreateDialog`**（只有新增）                                                                   |
+| 纯函数       | 含 `centsToYuan` / `formFrom*Plan` / `buildVipUpdatePayload` | **去掉**（编辑才需要）                                                                               |
+| 操作列       | 「编辑」+「停用 / 启用」                                     | **只有「停用 / 启用」**                                                                              |
+| e2e          | 编辑改价 → 1990 分                                           | **去掉改价步骤**，改为断言「页面上没有编辑入口」「没有不带 `/status` 的 `PUT /vip-plans/:id`」       |
+| 验收标准     | 34 条（含改价 / 回填）                                       | 收敛为 **A9 条 + B5 + C8 + D8 + E6（共 36 条）**，新增「无编辑入口」与「不触碰编辑接口」两条反向判据 |
