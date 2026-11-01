@@ -9,6 +9,7 @@
   "scripts": {
     "build": "nest build",
     "postbuild": "node scripts/prepare-deploy-manifest.mjs",
+    "pack:deploy": "pnpm build && node scripts/prepare-deploy-bundle.mjs --allow-development-env",
     "deploy": "nest deploy --entry-file hg_server_dist/main",
     "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\"",
     "start": "nest start",

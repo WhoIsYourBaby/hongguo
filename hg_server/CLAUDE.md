@@ -15,6 +15,7 @@ npm install            # 装依赖（postinstall 会自动跑 prisma generate）
 pnpm start:dev         # 开发（watch）
 pnpm start             # nest start
 pnpm build             # nest build → hg_server_dist/（postbuild 生成部署清单，见下）
+pnpm pack:deploy       # build + 生产 node_modules + .env → 可直接上传的完整包
 pnpm start:prod        # node hg_server_dist/main.js
 
 pnpm lint              # oxlint src/ test/
@@ -29,7 +30,12 @@ pnpm test:e2e          # vitest run --config ./vitest.config.e2e.ts（**连真�
 
 **e2e 会真写数据库**（`test/content.e2e-spec.ts` 连的是远程库，还需要真实 COS 对象），靠 `afterAll` 按登记的 id 列表清理；写用例时遵守「**先登记，后断言**」（`docs/s00-common.md` 10.1 有详细说明与 `track()` 写法）。`vitest.config.e2e.ts` 里 `fileParallelism: false` 且给注册/登录接口放宽了限流阈值。
 
-**部署清单**：`pnpm build` 的 `postbuild`（`scripts/prepare-deploy-manifest.mjs`）会在 `hg_server_dist/` 里生成裁剪版 `package.json`（保留基础字段与 `dependencies`，`start` 直接是 `node main.js`；**没有** devDependencies 和 `postinstall: prisma generate`）并复制 `package-lock.json`。服务器上 `npm ci --omit=dev --ignore-scripts` 即可，不需要上传仓库源码，也不需要重新生成 Prisma Client（已编译在 `generated/prisma/`）。⚠️ `nest-cli.json` 开了 `deleteOutDir`，**`pnpm start:dev` / `pnpm start` / 直接 `nest build` 都会清空 `hg_server_dist/` 且不生成清单** —— 打包上传前的最后一条命令必须是 `pnpm build`。
+**部署打包**：
+
+- `pnpm build`：编译 + `postbuild`（`scripts/prepare-deploy-manifest.mjs`）在 `hg_server_dist/` 生成裁剪版 `package.json`（保留基础字段与 `dependencies`，`start` 直接是 `node main.js`；**没有** devDependencies 和 `postinstall: prisma generate`）并复制 `package-lock.json`。
+- `pnpm pack:deploy`：在 build 基础上再装好生产 `node_modules/` 并复制 `.env`，得到「上传即用」的完整包，服务器不需要执行 `npm ci`。`.env` 优先级：`DEPLOY_ENV_FILE` > `.env.production` > `.env`；development / test 配置默认放行（`pack:deploy` 已带 `--allow-development-env`，只打印警告；直接跑脚本时会拒绝）。
+- `hg_server_dist/` 里含真实密钥与依赖，已 gitignore，不要分享或压缩后外发；服务器上的运行用户必须能读 `.env`（以 www 上传/解压，或 `chown -R www:www hg_server_dist`）。
+- ⚠️ `nest-cli.json` 开了 `deleteOutDir`：`pnpm start:dev` / `pnpm start` / 直接 `nest build` 都会清空 `hg_server_dist/`。打包上传直接跑 `pnpm pack:deploy`（它内部先 build），不要依赖 dist 的长期状态；**pack 失败时 dist 可能只剩编译产物，不要上传失败后的目录**。
 
 ### 数据库
 
