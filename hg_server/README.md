@@ -57,18 +57,63 @@ $ npm run test:e2e
 $ npm run test:cov
 ```
 
-## Deployment
+## 部署
 
-When you're ready to deploy your NestJS application to production, there are some key steps you can take to ensure it runs as efficiently as possible. Check out the [deployment documentation](https://docs.nestjs.com/deployment) for more information.
+部署产物是 `hg_server_dist/`。`nest build` 把 TypeScript 编译成 ESM（`type: "module"`）输出到该目录；`postbuild`（[`scripts/prepare-deploy-manifest.mjs`](scripts/prepare-deploy-manifest.mjs)）再生成裁剪版 `package.json`（`start` 为 `node main.js`，不含 devDependencies）并复制 `package-lock.json`。
 
-If you are looking for a cloud-based platform to deploy your NestJS application, check out [Mau](https://mau.nestjs.com), our official platform for deploying NestJS applications on AWS. Mau makes deployment straightforward and fast, requiring just a few simple steps:
+**只执行 `pnpm build` 不能直接上传运行**：`hg_server_dist/` 里没有 `node_modules` 和 `.env`，上传到服务器后直接 `node main.js` 会报 `ERR_MODULE_NOT_FOUND`。注意本机在仓库内试跑会向上命中仓库根的 `node_modules`，不能用来判断包是否完整。按下面两种方式之一准备。
+
+### 方式一：打成「上传即用」包（推荐）
 
 ```bash
-$ npm install -g @nestjs/mau
-$ mau deploy
+pnpm pack:deploy
 ```
 
-With Mau, you can deploy your application in just a few clicks, allowing you to focus on building features rather than managing infrastructure.
+内部依次执行：`pnpm build` → 在 `hg_server_dist/` 内 `npm ci --omit=dev --ignore-scripts` 安装生产依赖 → 冒烟检查（导入整张模块图并执行 `assertProductionConfig()`）→ 复制 `.env` 并 `chmod 600`。
+
+`.env` 选择顺序：`DEPLOY_ENV_FILE` > `.env.production` > `.env`。`development` / `test` 配置只会告警（`pack:deploy` 带 `--allow-development-env`），不会启用生产断言——上传前务必确认 `hg_server_dist/.env` 的 `NODE_ENV`（见下方「服务器要求」）。
+
+服务器上不需要再装依赖。上传整个 `hg_server_dist/` 后：
+
+```bash
+cd /path/to/hg_server_dist
+node main.js        # 或 npm start
+```
+
+### 方式二：服务器自行安装生产依赖
+
+```bash
+pnpm build
+# 上传 hg_server_dist/ 后，在服务器上：
+cd /path/to/hg_server_dist
+npm ci --omit=dev --ignore-scripts
+# 准备 .env
+node main.js
+```
+
+需要服务器能访问 npm registry；否则用方式一。`hg_server_dist/package.json` 与 `package-lock.json` 已配套，`npm ci` 可直接使用。
+
+### 服务器要求与注意事项
+
+- **Node 版本**：`@prisma/client` 7 要求 `^20.19 || ^22.12 || >=24`，Nest 12 要求 `>=20`；建议 Node 22.12+ 或 24。
+- **工作目录必须是 `hg_server_dist/`**：`src/main.ts` 首行 `import 'dotenv/config'`，dotenv 从 `process.cwd()` 读取 `.env`。使用 pm2 / systemd 时要显式设置工作目录，例如 `pm2 start main.js --name hg_server --cwd /path/to/hg_server_dist`；否则 `NODE_ENV` 缺失会导致启动失败。
+- **`NODE_ENV` 必须是 `production`**：打包前直接检查 `hg_server_dist/.env`，确认 `NODE_ENV=production`；非 production 不会启用生产断言。
+- **启动环境不要预置同名变量**：运行时 `import 'dotenv/config'` 默认不覆盖已存在的环境变量，pm2 / systemd / shell 里预置的 `NODE_ENV`、`DATABASE_URL` 会盖过 `.env`。用干净环境启动，并确认实际生效的 `NODE_ENV`。
+- **端口**：`PORT`，默认 3200。
+- **反向代理**：`trust proxy` 必须与实际拓扑一致。生产默认按 1 跳处理：直连时设 `TRUST_PROXY_HOPS=0`，N 层 L7 代理设 N，或优先用 `TRUST_PROXY`（IP/CIDR 白名单）。置信跳数偏少会让所有用户共享同一个 IP（限流误伤全站）；置信过多或在直连时保留默认 1 跳，则客户端可以伪造 `X-Forwarded-For` 绕过限流与审计。
+- **`PUBLIC_BASE_URL`**：`.env.example` 模板值是 `http://localhost:3200`，部署时必须改成服务器公网地址；生产环境缺这一项会直接拒绝启动，播放列表/密钥地址也拼不出来。
+- **数据库迁移不在部署包内**：`hg_server_dist/` 没有 `prisma/schema.prisma`、`prisma/migrations/`，也没有 prisma CLI（`@prisma/client` 的 optional peer，不会安装）。迁移要在有仓库和 devDependencies 的机器上执行，并显式指定部署包实际使用的那份配置：
+  ```bash
+  # 在仓库根目录；DOTENV_CONFIG_PATH 决定 prisma7.config.ts 读取哪份 env
+  DOTENV_CONFIG_PATH=.env.production npx prisma migrate deploy
+  ```
+  `prisma7.config.ts` 默认只加载 `process.cwd()/.env`，既不读 `DEPLOY_ENV_FILE`，也不会自动选 `.env.production`；不指定 `DOTENV_CONFIG_PATH` 就会迁移到 `.env` 指向的库（用 `DEPLOY_ENV_FILE` 指定了别的文件时，这里也要换成同一个文件）。schema 有变更时，迁移后还必须先 `pnpm db:generate` 再 `pnpm build` / `pnpm pack:deploy`，否则 dist 里是旧 client。应用启动时只 `$connect()`，不会建表；部分模块启动期会读表，但异常被捕获，缺表可能延迟到请求期才暴露。
+- **服务器无需 `prisma generate`**：Prisma Client 已随 `nest build` 编译进 `hg_server_dist/generated/prisma/`；Prisma 7 使用 `@prisma/client` 自带的 wasm 运行时，无需引擎二进制。
+- 环境变量契约见 [`docs/s00-common.md`](docs/s00-common.md) 第十一节。
+- ⚠️ `nest-cli.json` 开启了 `deleteOutDir`：任何 `pnpm build` / `pnpm start` / `pnpm start:dev` 都会清空 `hg_server_dist/`（包括 `node_modules/` 和 `.env`）。打包上传前最后一条命令必须是 `pnpm pack:deploy`（或 `pnpm build`），不要上传失败后残留的目录。
+- ⚠️ `hg_server_dist/` 内含真实密钥，已在 `.gitignore` 中；不要分享、提交或上传到公开位置。服务器运行用户必须能读 `.env`（`chmod 600` 后 `chown` 给运行用户）。
+
+> `pnpm run deploy` 才是 `package.json` 里的 Nest Mau 云部署命令；直接输入 `pnpm deploy` 是 pnpm 10 内置的 workspace deploy（会遮蔽同名脚本），与上述流程无关。
 
 ## Observability
 
