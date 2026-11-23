@@ -131,7 +131,8 @@ COS 是私有桶，m3u8 里的切片行是相对路径、不带签名，**必须
 
 已落地：`common/`、`prisma/`、`upload`（s01）、
 **C 端 `user/auth`（c01）、`user/account`（c02）、`user/content`（c03）、`user/feed`（c04）、
-`user/play`（c05）、`user/interaction`（c06）、`user/trade`（c07）、`user/search`（c08）**、
+`user/play`（c05）、`user/interaction`（c06）、`user/trade`（c07）、`user/search`（c08）、
+`user/app`（官网 Android 直链，`GET /api/user/app/android` `@Public`）**、
 **B 端 `admin/auth`（b01）、`admin/account`（b02）、`admin/content`（b03）、`admin/audit`（b04）、
 `admin/trade`（b06）、`admin/interaction`（b07）、`admin/income`（b09，只读创作者收入）、
 `admin/user`（b05，**阶段一 7 条路由已交付**：列表/详情/封禁解封/重置密码/订单/解锁/流水）、

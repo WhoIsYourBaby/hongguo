@@ -70,4 +70,13 @@ export const THROTTLE = {
     limit: envInt('THROTTLE_FEEDBACK_LIMIT', 10),
     ttl: MINUTE,
   },
+
+  /**
+   * 官网 Android 下载：每次请求都会打 fir 换短期直链，防刷。
+   * 同 IP 每分钟 30 次足够真人扫码 / 连点。
+   */
+  ANDROID_DOWNLOAD: {
+    limit: envInt('THROTTLE_ANDROID_DOWNLOAD_LIMIT', 30),
+    ttl: MINUTE,
+  },
 } satisfies Record<string, ThrottleRule>;

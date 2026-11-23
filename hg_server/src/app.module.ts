@@ -24,6 +24,7 @@ import { UserInteractionModule } from './modules/user/interaction/interaction.mo
 import { UserPlayModule } from './modules/user/play/play.module.js';
 import { UserSearchModule } from './modules/user/search/search.module.js';
 import { UserTradeModule } from './modules/user/trade/trade.module.js';
+import { UserAppModule } from './modules/user/app/app.module.js';
 
 // ── 共享模块（C 端与 B 端共用）──
 import { UploadModule } from './modules/upload/upload.module.js';
@@ -68,6 +69,8 @@ import { AdminSystemModule } from './modules/admin/system/admin-system.module.js
     UserInteractionModule,
     // S3-2（c08-search）
     UserSearchModule,
+    // 官网 Android APK 直链（@Public，fir / betaqr）
+    UserAppModule,
 
     // 共享
     UploadModule,
