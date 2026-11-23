@@ -50,6 +50,20 @@ dev_dependencies:
   # 与上面的 retrofit 4.10 严格成对（见注释：9.x 在 Dart 3.10 下依赖无解）
   retrofit_generator: ^10.2.9
 
+  # App Icon：从 assets/icon/app_icon_1024.png 生成 iOS / Android 各档尺寸
+  # 源图：仓库根 1024.png（1254²）→ 先缩到 1024² 再跑：
+  #   dart run flutter_launcher_icons
+  flutter_launcher_icons: ^0.14.4
+
+flutter_launcher_icons:
+  android: true
+  ios: true
+  image_path: assets/icon/app_icon_1024.png
+  remove_alpha_ios: true
+  # 自适应图标：前景用同一张，背景取原图边缘幕布色
+  adaptive_icon_background: "#411C17"
+  adaptive_icon_foreground: assets/icon/app_icon_1024.png
+
 flutter:
   uses-material-design: true
 
