@@ -42,7 +42,13 @@ class VideoPlaybackEngine extends ChangeNotifier implements PlaybackEngine {
     if (_disposed) return;
 
     // ② 只传地址，**不传 httpHeaders**
-    final controller = VideoPlayerController.networkUrl(Uri.parse(url));
+    // ⚠️ `formatHint` 必须给：`playUrl` 是 `/play/playlist/:id?token=...`，路径没有
+    //    `.m3u8` 后缀。Android（ExoPlayer）只按后缀猜格式，猜不到就把 m3u8 当普通
+    //    媒体文件解析，抛 `UnrecognizedInputFormatException`。iOS 忽略此参数。
+    final controller = VideoPlayerController.networkUrl(
+      Uri.parse(url),
+      formatHint: VideoFormat.hls,
+    );
     _controller = controller;
     _emit(const PlaybackSnapshot(buffering: true));
 

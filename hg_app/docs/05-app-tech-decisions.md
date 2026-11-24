@@ -108,6 +108,7 @@ dart run build_runner build --delete-conflicting-outputs
 | 凭证 2 小时 + 过期重签 | `VideoPlayerController` **不能换 URL** → 过期或失败时**销毁重建** controller，并从当前进度 seek 回去 |
 | 每次拉播放列表都重跑闸门 | **seek 会触发重新拉 m3u8**，可能被拦（会员到期后拖进度条被拦是**正确行为**）→ 必须处理成付费墙而不是崩溃/黑屏 |
 | 不缓存播放列表 | 不引入缓存插件；不要自行实现 m3u8 落盘 |
+| **播放地址没有 `.m3u8` 后缀**（c05 的 `playUrl` 是 `/play/playlist/:id?token=...`） | **Android 必须显式传 `formatHint: VideoFormat.hls`**：ExoPlayer 只按 URI 后缀猜格式，猜不到会把 m3u8 当普通媒体文件解析，抛 `UnrecognizedInputFormatException`（2026-11-24 生产实测）。两处播放入口 `feed_player.dart` / `video_playback_engine.dart` 都要传；iOS（AVPlayer）按内容嗅探、忽略该参数，无需平台分支 |
 | 密钥 16 字节裸二进制 | 无需客户端代码（播放器按 m3u8 的 URI 取）；**禁止**自己预取密钥再喂给播放器 |
 | 「已看完」由客户端判定 | 用 `controller.value.position / duration` 与进度上报共用同一份数据 |
 | 进度每 5 秒上报 | **独立定时器**，不依赖播放器回调；暂停/退出补报一次 |
@@ -131,6 +132,10 @@ dart run build_runner build --delete-conflicting-outputs
 
 > ⚠️ 这三条依赖后端 **c05 落地**（当前未实现，会 404）。若后端排期滞后，可先用 `hls_tool` 产出的本地切片 +
 > 本地 m3u8 做**播放器能力验证**，把「服务端改写后的真实链路」留到 c05 完成后补验。
+>
+> ⚠️ **必须在 Android 真机/模拟器上验**：iOS（AVPlayer）会按响应内容嗅探格式，能掩盖 Android 的
+> 格式识别问题 —— 生产曾因此出现「iOS 能播、Android 报 `UnrecognizedInputFormatException`」。
+> 根因与修法见 §4.2 的 formatHint 行。
 
 ---
 

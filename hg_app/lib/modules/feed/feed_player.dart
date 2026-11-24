@@ -132,7 +132,13 @@ class VideoPlayerFeedPlayer implements FeedPlayer {
     await _releaseController();
     if (generation != _generation) return;
 
-    final controller = VideoPlayerController.networkUrl(url);
+    // ⚠️ `formatHint` 必须给：c05 的 `playUrl` 路径没有 `.m3u8` 后缀，Android
+    //    （ExoPlayer）只按后缀猜格式，猜不到会把 m3u8 当普通媒体文件解析并报
+    //    `UnrecognizedInputFormatException`。iOS 忽略此参数。
+    final controller = VideoPlayerController.networkUrl(
+      url,
+      formatHint: VideoFormat.hls,
+    );
     _controller = controller;
     controller.addListener(_sync);
 

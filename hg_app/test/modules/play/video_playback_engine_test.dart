@@ -23,6 +23,10 @@ import 'package:video_player_platform_interface/video_player_platform_interface.
 /// 假平台：`initialized` 事件由测试手动发（真 controller 会 await 它）。
 class _FakeVideoPlayerPlatform extends VideoPlayerPlatform {
   final createdUris = <String>[];
+
+  /// 平台收到的 `formatHint` —— 生产 `playUrl` 没有 `.m3u8` 后缀，
+  /// 不显式传 hls 时 Android 会把播放列表当普通媒体文件解析。
+  final createdFormats = <VideoFormat?>[];
   final disposedPlayerIds = <int>[];
   final playCalls = <int>[];
   final pauseCalls = <int>[];
@@ -49,6 +53,7 @@ class _FakeVideoPlayerPlatform extends VideoPlayerPlatform {
   @override
   Future<int?> createWithOptions(VideoCreationOptions options) async {
     createdUris.add(options.dataSource.uri ?? '');
+    createdFormats.add(options.dataSource.formatHint);
     final id = _nextId++;
     _events[id] = StreamController<VideoEvent>.broadcast();
     return id;
@@ -126,6 +131,21 @@ void main() {
     platform.emitInitialized(playerId);
     await loading;
   }
+
+  test('⚠️ 生产 playUrl 没有 .m3u8 后缀：必须显式告诉平台这是 HLS', () async {
+    // 与 c05 的 playUrl 同形：路径末段是集 id，没有扩展名。
+    await loadAndInitialize(
+      'https://www.avbaby.ai/api/user/play/playlist/1?token=t',
+      1,
+    );
+    expect(
+      platform.createdFormats.single,
+      VideoFormat.hls,
+      reason:
+          'Android（ExoPlayer）只按 URI 后缀猜格式；猜不到会把 m3u8 当普通媒体文件解析，'
+          '抛 UnrecognizedInputFormatException（生产环境实测）',
+    );
+  });
 
   test('⚠️ 换地址销毁重建后：新一集**从起播第一刻**就是用户选的倍速（平台不会先收到 1.0x）', () async {
     // 第一集：起播 → 播放中改成 0.75x（播放中设定会立刻发平台调用）

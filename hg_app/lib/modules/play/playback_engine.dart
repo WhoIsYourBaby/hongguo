@@ -85,8 +85,8 @@ class PlaybackSnapshot {
 /// 1. **可测**：widget 测试环境没有真实解码器，真起 `VideoPlayerController`
 ///    会直接抛 `MissingPluginException`。测试注入假实现（放在 `test/` 下），
 ///    页面逻辑与 UI 就能被自动验证。
-/// 2. **隔离平台 API**：`video_player` 只允许出现在
-///    `video_playback_engine.dart` 一个文件里；其余文件只认本接口。
+/// 2. **隔离平台 API**：`video_player` 只允许出现在**播放器实现文件**里
+///    （`video_playback_engine.dart`、`feed_player.dart`）；其余文件只认抽象接口。
 ///
 /// ⚠️ **`load` 必须能"换地址"**：`VideoPlayerController` 不能改 URL，
 /// 所以生产实现内部是「销毁旧 controller → 建新的」（`docs/05` §4.2 的硬约束）。

@@ -22,6 +22,10 @@ import 'package:video_player_platform_interface/video_player_platform_interface.
 /// `load()` 把 controller dispose 掉，`seekTo` 回来写 `_updatePosition()` 就会炸。
 class _FakeVideoPlayerPlatform extends VideoPlayerPlatform {
   final createdUris = <String>[];
+
+  /// 平台收到的 `formatHint` —— 生产 `playUrl` 没有 `.m3u8` 后缀，
+  /// 不显式传 hls 时 Android 会把播放列表当普通媒体文件解析。
+  final createdFormats = <VideoFormat?>[];
   final disposedPlayerIds = <int>[];
 
   /// `setLooping` 落到了哪个 player 上 —— 单集循环必须**每次换源后重新应用**
@@ -64,6 +68,7 @@ class _FakeVideoPlayerPlatform extends VideoPlayerPlatform {
   @override
   Future<int?> createWithOptions(VideoCreationOptions options) async {
     createdUris.add(options.dataSource.uri ?? options.dataSource.asset ?? '');
+    createdFormats.add(options.dataSource.formatHint);
     final id = _nextId++;
     _events[id] = StreamController<VideoEvent>.broadcast();
     return id;
@@ -142,6 +147,28 @@ void main() {
     platform.releaseSeek(); // 测试中途失败时也别把 dispose 卡住
     await player.dispose();
   });
+
+  test(
+    '⚠️ 生产 playUrl 没有 .m3u8 后缀：必须显式告诉平台这是 HLS',
+    () async {
+      // 与 c05 的 playUrl 同形：路径末段是集 id，没有扩展名。
+      final loading = player.load(
+        Uri.parse('https://www.avbaby.ai/api/user/play/playlist/1?token=t'),
+      );
+      await _settle();
+      expect(
+        platform.createdFormats.single,
+        VideoFormat.hls,
+        reason:
+            'Android（ExoPlayer）只按 URI 后缀猜格式；猜不到会把 m3u8 当普通媒体文件解析，'
+            '抛 UnrecognizedInputFormatException（生产环境实测）',
+      );
+      platform.releaseSeek();
+      platform.emitInitialized(1);
+      await loading;
+    },
+    timeout: const Timeout(Duration(seconds: 10)),
+  );
 
   test(
     '⚠️ 上一代还在 await 平台回调时换源：不 dispose 它，也不抛 used after disposed',
