@@ -234,11 +234,15 @@ UI 侧**不并行**，顺序为
 
 ## 五、T0-1 专项：超管凭据失效（业务视角）
 
+> **2026-11-02 已解决**：直接更新生产库 `admin_user`（id=2）的 `password_hash`，
+> 当前凭据为 `superadmin / Admin123456`，`password_changed_at = NULL`
+> （首登仍会提示改密）。以下保留为历史复盘。
+
 ### 5.1 这不是 bug，是三个正确行为的叠加结果
 
 | # | 环节 | 事实 | 是否合理 |
 |---|---|---|---|
-| 1 | seed 建初始超管 | `ligun123` / 初始密码写在 `prisma/seed.ts`，`passwordChangedAt = NULL` | ✅ 合理 |
+| 1 | seed 建初始超管 | `superadmin` / 初始密码写在 `prisma/seed.ts`，`passwordChangedAt = NULL` | ✅ 合理 |
 | 2 | 首登强制改密 | `admin-auth.service.ts` 用 `mustChangePassword: passwordChangedAt === null` 判定「用的是初始密码，必须先改」 | ✅ **这是安全设计**：代码里的初始密码不能长期有效 |
 | 3 | 有人完成了首登改密 | 库里 `passwordChangedAt = 2026-10-02`，正是那次强制改密的落痕 → **初始密码从此作废** | ✅ 合理 |
 | 4 | seed 救不回来 | seed 对已存在的超管**刻意不更新任何字段**（源码注释：「保护用户已改过的密码」），日志明说「已存在，保持原样」 | ✅ 合理，不是缺陷 |
@@ -274,7 +278,7 @@ UI 侧**不并行**，顺序为
 
 | 方案 | 做法 | 评价 |
 |---|---|---|
-| **A（推荐）** | 写一次性脚本：`update admin_user set password_hash = <bcrypt(新密码)>, password_changed_at = NULL where username = 'ligun123'` | 可重复执行、留痕在仓库、`password_changed_at` 回 NULL 保持「首登强制改密」语义 |
+| **A（推荐）** | 写一次性脚本：`update admin_user set password_hash = <bcrypt(新密码)>, password_changed_at = NULL where username = 'superadmin'` | 可重复执行、留痕在仓库、`password_changed_at` 回 NULL 保持「首登强制改密」语义 |
 | B | 直接改库后跑 seed | ❌ 无效——seed 不更新已存在账号 |
 | C | 删行后 seed 重建 | ❌ 危险——外键 RESTRICT + 生产库，且会丢失操作日志关联 |
 | D | 用 `creator123` 代替 | ❌ CREATOR 角色，权限不足 |
