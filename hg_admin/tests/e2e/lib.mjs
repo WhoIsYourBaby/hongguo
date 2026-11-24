@@ -48,8 +48,8 @@ export const CDP_BASE = process.env.HG_CDP_BASE ?? "http://127.0.0.1:9227";
  * 它**本来就是仓库内公开的开发凭据**，不是这里新引入的秘密。
  * 换个环境跑就覆盖环境变量。
  */
-export const ADMIN_USER = process.env.HG_ADMIN_USER ?? "ligun123";
-export const ADMIN_PASS = process.env.HG_ADMIN_PASS ?? "Ligun5815";
+export const ADMIN_USER = process.env.HG_ADMIN_USER ?? "superadmin";
+export const ADMIN_PASS = process.env.HG_ADMIN_PASS ?? "Admin123456";
 
 /** 临时账号（由 `ensureFixtures` 按需创建/启用） */
 export const CREATOR_USER = process.env.HG_CREATOR_USER ?? "PermTest_331244";

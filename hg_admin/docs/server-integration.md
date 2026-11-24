@@ -123,7 +123,7 @@ token 失效的路径改为：**服务端回 `20003` → 响应拦截器统一�
   > ⚠️ **曾经的行为**：登录后直接 `push` 到 `/account-settings?tab=password`。
   > 已按产品要求去掉（用户报「登录后被强行改道」）—— 别再顺手加回来，
   > 加回来还会连带给「返回」按钮造一个历史死场景，见 `src/utils/back.ts`。
-  > 因此**部署后必须手工改掉 `ligun123` 的初始密码**，不能指望前端拦着。
+  > 因此**部署后必须手工改掉 `superadmin` 的初始密码**，不能指望前端拦着。
   > ⚠️ **它没有被持久化** —— `setToken` 只存 `accessToken`/`expires`/
   > `roles`/`permissions` 等字段，`mustChangePassword` 出了 `getLogin`
   > 就丢了。将来做强制改密时**必须重新调一次 `/auth/me` 读它**，
@@ -341,10 +341,10 @@ cd hg_admin && pnpm dev
 浏览器打开 `http://localhost:8848`，用 seed 的初始超管登录：
 
 ```
-ligun123 / Ligun5815
+superadmin / Admin123456
 ```
 
-> ⚠️ 早期 seed 建的是 `admin / admin123456`，**该账号已被 `seed` 禁用**
+> ⚠️ 早期 seed 建过 `admin / admin123456` 与 `ligun123 / Ligun5815`，**这两个账号已被 `seed` 禁用**
 > （见 `hg_server/prisma/seed.ts` 的 `disableLegacySuperAdmins`）——
 > 旧凭据在跑过旧 seed 的环境里是一条活旁路。
 

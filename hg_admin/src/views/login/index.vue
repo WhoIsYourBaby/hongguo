@@ -69,10 +69,10 @@ const { locale, translationCh, translationEn } = useTranslationLang();
  * 初始凭据见 `hg_server/prisma/seed.ts`，本地联调时自己敲一次。
  *
  * 用户名保留预填只是省一次输入，它不是秘密。
- * 当前 seed 的超管是 `ligun123`（见 `hg_server/prisma/seed.ts`）。
+ * 当前 seed 的超管是 `superadmin`（见 `hg_server/prisma/seed.ts`）。
  */
 const ruleForm = reactive({
-  username: "ligun123",
+  username: "superadmin",
   password: "",
   verifyCode: ""
 });
@@ -127,9 +127,9 @@ const onLogin = async (formEl: FormInstance | undefined) => {
                * `account-settings/index.vue` 监听 `route.query.tab`，
                * 否则守卫跳过去时用户已在该页，不会切 tab —— 那里已经补了）。
                *
-               * ⚠️ 注意做成真门禁的**即时后果**：当前库里**全部 6 个账号**
-               * 的 `passwordChangedAt` 都是 NULL（含超管 `ligun123`），
-               * 也就是说所有人都必须立刻改一次密码才能继续用。
+               * ⚠️ 注意做成真门禁的**即时后果**：当前库里仍有账号
+               * 的 `passwordChangedAt` 是 NULL（含超管 `superadmin`），
+               * 这些人都必须立刻改一次密码才能继续用。
                */
               const mustChangePassword = !!res.data?.mustChangePassword;
               router
