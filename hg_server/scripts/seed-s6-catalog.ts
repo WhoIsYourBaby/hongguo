@@ -15,7 +15,7 @@
  *   2. 三个后台账号（默认取 `hg_admin/tests/e2e/lib.mjs` 的夹具与本地约定）：
  *      · 创作者 `PermTest_331244 / Test12345`（建剧/建集/传片/提交）
  *      · 审核员 `AuditTest_621971 / Test12345`（审核通过）
- *      · 超管 `ligun123 / $HG_SUPER_PASS`（**上架仅超管**）
+ *      · 超管 `superadmin / $HG_SUPER_PASS`（**上架仅超管**）
  *   3. `ffmpeg`（生成真实 HLS 夹具与封面图）。
  *
  * ## 幂等
@@ -59,8 +59,8 @@ const CREDS = {
     password: process.env.HG_AUDITOR_PASS ?? 'Test12345',
   },
   superAdmin: {
-    username: process.env.HG_SUPER_USER ?? 'ligun123',
-    password: process.env.HG_SUPER_PASS ?? 'Ligun123456',
+    username: process.env.HG_SUPER_USER ?? 'superadmin',
+    password: process.env.HG_SUPER_PASS ?? 'Admin123456',
   },
 };
 

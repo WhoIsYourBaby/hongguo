@@ -38,8 +38,8 @@ const API_BASE = (process.env['SEED_API_BASE'] ?? 'http://localhost:3200/api').r
   /\/+$/,
   '',
 );
-const ADMIN_USERNAME = process.env['SEED_ADMIN_USERNAME'] ?? 'ligun123';
-const ADMIN_PASSWORD = process.env['SEED_ADMIN_PASSWORD'] ?? 'Ligun5815';
+const ADMIN_USERNAME = process.env['SEED_ADMIN_USERNAME'] ?? 'superadmin';
+const ADMIN_PASSWORD = process.env['SEED_ADMIN_PASSWORD'] ?? 'Admin123456';
 const SCRIPT_DIR = fileURLToPath(new URL('.', import.meta.url));
 const WORKSPACE = resolve(SCRIPT_DIR, '../..');
 const MEDIA_DIR = resolve(

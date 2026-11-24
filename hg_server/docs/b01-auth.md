@@ -24,15 +24,15 @@
 
 ```jsonc
 // POST /login
-{ "username": "ligun123", "password": "Ligun5815" }
+{ "username": "superadmin", "password": "Admin123456" }
 // → { "code": 0, "data": {
 //     "token": "...",
-//     "admin": { "id": 1, "username": "ligun123", "nickname": "超级管理员",
+//     "admin": { "id": 2, "username": "superadmin", "nickname": "超级管理员",
 //                "avatar": null, "role": "SUPER_ADMIN" } } }
 
 // GET /me
 // → { "code": 0, "data": {
-//     "id": 1, "username": "ligun123", "nickname": "超级管理员",
+//     "id": 2, "username": "superadmin", "nickname": "超级管理员",
 //     "avatar": null,          // ← 可空，前端需处理 null
 //     "role": "SUPER_ADMIN",
 //     "permissions": ["audit:review", "content:write", "account:create", ...],
@@ -146,7 +146,7 @@ if (payload.role === 'SUPER_ADMIN') { ... }
 
 ### 5. 初始超管密码必须强制修改
 
-seed 建的 `ligun123 / Ligun5815` 是初始密码。`GET /me` **已实现**：
+seed 建的 `superadmin / Admin123456` 是初始密码。`GET /me` **已实现**：
 `passwordChangedAt` 为空（即从未改过密）时返回 `mustChangePassword: true`，
 后台前端据此**弹一条 toast 提示**用户自己去「账号设置 → 修改密码」改
 （2026-10-12 起不再自动跳转改密页；见 `admin-auth.service.ts` 的 `me()`，
@@ -194,5 +194,5 @@ seed 建的 `ligun123 / Ligun5815` 是初始密码。`GET /me` **已实现**：
 |---|---|
 | 登录失败锁定 | **不做**。只做 IP 限流，不做账号锁定（避免被恶意撞库锁死正常账号） |
 | 多端同时登录 | **允许**。无状态 JWT 天然允许，不额外限制 |
-| 初始超管密码 | `ligun123 / Ligun5815`，首登提示修改（见 5.5） |
+| 初始超管密码 | `superadmin / Admin123456`，首登提示修改（见 5.5） |
 | **改密/重置后旧 token** | **仍然有效**，直到自然过期（7 天）。无状态 JWT + 无黑名单的必然结果。⚠️ **不要**在界面上暗示「改密码即踢下线」—— 超管会误以为被盗号后改密就安全了。要真正踢人需要 Redis 黑名单（M2） |

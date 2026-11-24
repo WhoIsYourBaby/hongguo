@@ -1,7 +1,7 @@
 /**
  * S0-1 一次性脚本：恢复超管的可用凭据。
  *
- * 背景（为什么需要它）——`prisma/seed.ts` 里的初始密码 `Ligun5815` 已失效：
+ * 背景（为什么需要它）——`prisma/seed.ts` 里的初始密码曾失效过：
  *   1. seed 建超管时 `password_changed_at = NULL`；
  *   2. 服务端把 `NULL` 当「还在用初始密码」→ 首次登录强制改密（`admin-auth.service.ts`）；
  *   3. 有人在 2026-10-02 完成了那次改密，库里 `password_changed_at` 已是该日期；
@@ -29,7 +29,7 @@ import { createPrismaAdapter } from '../src/prisma/prisma.adapter.js';
 const prisma = new PrismaClient({ adapter: createPrismaAdapter() });
 
 /** 与 seed 保持一致 */
-const SUPER_ADMIN_USERNAME = 'ligun123';
+const SUPER_ADMIN_USERNAME = 'superadmin';
 
 /** 密码最短长度。改密接口本身也有长度约束，这里对齐一个下限即可 */
 const MIN_PASSWORD_LENGTH = 8;

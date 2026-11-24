@@ -12,8 +12,8 @@ import { createPrismaAdapter } from '../src/prisma/prisma.adapter.js';
 const prisma = new PrismaClient({ adapter: createPrismaAdapter() });
 
 /** 超级管理员初始账号 —— 首次登录后必须改密 */
-const SUPER_ADMIN_USERNAME = 'ligun123';
-const SUPER_ADMIN_PASSWORD = 'Ligun5815';
+const SUPER_ADMIN_USERNAME = 'superadmin';
+const SUPER_ADMIN_PASSWORD = 'Admin123456';
 
 async function seedSysConfig(): Promise<void> {
   const items = [
@@ -66,12 +66,12 @@ async function seedSysConfig(): Promise<void> {
 }
 
 /**
- * 遗留超管账号 —— 早期 seed 建的是 `admin / admin123456`。
+ * 遗留超管账号 —— 早期 seed 建过 `admin / admin123456` 与 `ligun123 / Ligun5815`。
  *
  * 换账号后如果不清掉，旧凭据在跑过旧 seed 的环境里仍是一条可用的旁路：
- * 新 seed 只会「新增」ligun123，不会碰既有的 admin。
+ * 新 seed 只会「新增」superadmin；既有的 admin / ligun123 不改密码，但会被置为 DISABLED。
  */
-const LEGACY_SUPER_ADMIN_USERNAMES = ['admin'];
+const LEGACY_SUPER_ADMIN_USERNAMES = ['admin', 'ligun123'];
 
 async function seedSuperAdmin(): Promise<void> {
   const existing = await prisma.adminUser.findUnique({
