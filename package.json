@@ -1,0 +1,32 @@
+{
+  "name": "hongguo",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.34.5",
+  "engines": {
+    "node": ">=20.19.0"
+  },
+  "scripts": {
+    "prepare": "husky",
+    "install:admin": "pnpm --dir hg_admin install",
+    "install:server": "npm --prefix hg_server ci",
+    "install:app": "cd hg_app && flutter pub get",
+    "dev:admin": "pnpm --dir hg_admin dev",
+    "dev:server": "npm --prefix hg_server run start:dev",
+    "run:app": "cd hg_app && flutter run",
+    "build:admin": "pnpm --dir hg_admin build",
+    "build:server": "npm --prefix hg_server run build",
+    "typecheck:admin": "pnpm --dir hg_admin typecheck",
+    "typecheck:server": "npm --prefix hg_server run typecheck",
+    "test:admin": "pnpm --dir hg_admin test",
+    "test:server": "npm --prefix hg_server test",
+    "test:app": "cd hg_app && flutter test",
+    "pack:server": "cd hg_server && pnpm pack:deploy"
+  },
+  "devDependencies": {
+    "@commitlint/cli": "^20.2.0",
+    "@commitlint/config-conventional": "^20.2.0",
+    "husky": "^9.1.7",
+    "lint-staged": "^16.2.7"
+  }
+}
