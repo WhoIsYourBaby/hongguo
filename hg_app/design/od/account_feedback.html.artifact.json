@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "kind": "html",
+  "title": "account_feedback.html",
+  "entry": "account_feedback.html",
+  "renderer": "html",
+  "status": "complete",
+  "exports": [
+    "html",
+    "pdf",
+    "zip"
+  ],
+  "createdAt": "2026-10-05T09:12:59.792Z",
+  "updatedAt": "2026-10-05T09:12:59.792Z",
+  "metadata": {
+    "inferred": true,
+    "reconciled": true
+  }
+}

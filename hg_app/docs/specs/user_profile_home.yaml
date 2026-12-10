@@ -1,0 +1,218 @@
+document:
+  type: ui_page_spec
+  version: "1.0"
+  language: zh-CN
+  page_id: "user_profile_home"
+  source_file: null
+  spec_source: "hg_server/docs/c02-account.md + c05-play.md + c06-interaction.md + c07-trade.md（接口契约）"
+
+scope:
+  product: "黄瓜短剧"
+  flavor: "C 端 App"
+  platform: "mobile"
+  route: "底部 Tab「我的」"
+  page_name: "个人中心"
+  design_system: "视觉表现由外部新设计系统决定；本规格只约束功能、信息、状态、交互与导航。"
+
+redesign_principle:
+  goal: "把账号资产（会员状态、金币余额）与内容资产（收藏、历史）集中到一屏，并给出清晰的付费入口。"
+  immutable:
+    - "匿名可进入本页；未登录时展示登录/注册入口，内容资产入口不可用"
+    - "头像本期不做上传，统一使用预设头像"
+    - "isVip 由服务端派生字段决定，客户端不得用 vipExpireAt 自行判断"
+    - "金币余额、收藏数、历史数均来自服务端，不做本地推算"
+    - "退出登录只清本地状态（服务端登出为空实现）"
+    - "**原「设置」页已整页并入本页**（2026-10-12）：退出登录、登录/注册引导、清除缓存、关于与版本号、用户协议与隐私政策全部在本页，`/settings` 路由与 `lib/modules/settings/` 已删除，**不再有独立的设置页**"
+    - "清除缓存只清可再生的本地数据，**不得清除登录凭证**"
+  allowed:
+    - "卡片分区方式、入口排布、图标与留白、会员卡样式"
+
+user_goal:
+  primary: "查看自己的会员/金币状态并进入内容资产"
+  secondary:
+    - "修改昵称"
+    - "进入意见反馈"
+    - "清除缓存 / 查看版本与协议（原设置页通用项）"
+    - "退出登录"
+
+entry_and_context:
+  entry_points: ["底部 Tab 点击「我的」"]
+  route_arguments: []
+  prerequisites:
+    - "无（未登录也可进入）"
+
+data_model:
+  inputs:
+    - name: "nickname"
+      type: "string"
+      required: true
+      validation: "长度 1–20；命中屏蔽词返回 20201，长度非法返回 20202"
+  displayed_data:
+    - name: "id"
+      note: "账号数字 ID"
+    - name: "username"
+      note: "登录名，不可修改"
+    - name: "nickname"
+    - name: "avatar"
+      note: "本期恒为 null，UI 用预设头像占位"
+    - name: "isVip"
+      note: "服务端派生；true 时展示会员标识"
+    - name: "vipExpireAt"
+      note: "仅用于展示到期日期；非会员时为 null"
+    - name: "coinBalance"
+      note: "金币余额"
+    - name: "favoriteCount"
+      note: "收藏剧数"
+    - name: "historyCount"
+      note: "观看历史条数"
+    - name: "createdAt"
+      note: "注册时间（可选展示）"
+  mutations:
+    - "GET /api/user/account/profile"
+    - "PUT /api/user/account/profile，请求 {nickname}"
+    - "POST /api/user/auth/logout（服务端空实现，仅作客户端清理信号）"
+
+page_structure:
+  - id: "account_header"
+    purpose: "身份与会员状态"
+    visibility: "始终"
+    required_content: ["预设头像", "昵称", "username 或账号 ID", "会员标识与到期日期（isVip 为 true 时）", "未登录时的登录/注册入口"]
+    required_actions: ["点击头像/昵称进入昵称编辑", "未登录时点击进入登录页"]
+  - id: "asset_strip"
+    purpose: "账号资产一览"
+    visibility: "已登录"
+    required_content: ["金币余额（可点击进入钱包）", "收藏数", "历史数"]
+    required_actions: ["进入金币钱包与流水", "进入我的收藏", "进入观看历史"]
+  - id: "vip_entry"
+    purpose: "会员购买/续费入口"
+    visibility: "已登录"
+    required_content: ["当前会员状态", "到期时间或「开通会员」文案"]
+    required_actions: ["进入 VIP 套餐页"]
+  - id: "menu_list"
+    purpose: "次级功能入口（含原设置页的通用项）"
+    visibility: "始终（未登录时部分置灰）"
+    required_content: ["我的订单", "意见反馈", "清除缓存", "关于与版本号（版本号）", "用户协议与隐私政策"]
+    required_actions: ["进入对应页面", "清缓存", "查看版本与协议"]
+  - id: "guest_prompt"
+    purpose: "未登录态的引导"
+    visibility: "未登录"
+    required_content: ["登录/注册按钮", "一句价值说明"]
+    required_actions: ["进入登录或注册"]
+
+states:
+  - id: "loading"
+    trigger: "首次进入或下拉刷新"
+    required_behavior: ["展示骨架/占位，不展示上一账号的残留数据", "入口不可点击直到数据返回"]
+  - id: "guest"
+    trigger: "本地无有效 token"
+    required_behavior: ["不请求 profile 接口", "展示 guest_prompt", "资产与订单入口不可用"]
+  - id: "success"
+    trigger: "code == 0"
+    required_behavior: ["按字段渲染；avatar 为 null 时使用预设头像", "vipExpireAt 转换为本地时区展示到期日"]
+  - id: "error_unauthorized"
+    trigger: "code 为 20003（token 失效）或 20004（禁用）"
+    required_behavior: ["清本地 token 并切换到 guest 态", "提示「登录状态已失效，请重新登录」", "不展示任何账号数据"]
+  - id: "error_network"
+    trigger: "网络异常或 5xx"
+    required_behavior: ["保留页面骨架与入口", "提供重试；不得把错误渲染成 guest 态（避免误以为被登出）"]
+  - id: "nickname_editing"
+    trigger: "点击昵称"
+    required_behavior: ["弹出编辑弹层，预填当前昵称", "显示 1–20 字计数", "保存中禁用确认按钮"]
+  - id: "nickname_error"
+    trigger: "code 为 20201 或 20202"
+    required_behavior: ["在弹层内提示服务端 message，不清空输入"]
+  - id: "logging_out"
+    trigger: "点击退出登录"
+    required_behavior: ["二次确认", "确认后清本地 token 与用户态并切到 guest 态"]
+  - id: "clearing_cache"
+    trigger: "点击清除缓存"
+    required_behavior: ["只清理可再生的本地缓存（图片缓存/接口缓存）", "**不得清除登录凭证**（清完仍是登录态）", "完成后展示提示"]
+  - id: "about"
+    trigger: "点击关于与版本号"
+    required_behavior: ["展示本机应用名与版本号（不请求后端）", "页面同时有「用户协议与隐私政策」的静态声明入口"]
+
+interactions:
+  - trigger: "下拉刷新"
+    preconditions: ["已登录"]
+    behavior: "重新拉取 profile"
+    feedback: "刷新指示器；失败保留旧数据并提示"
+  - trigger: "修改昵称"
+    preconditions: ["已登录", "昵称长度 1–20"]
+    behavior: "调用 PUT profile，成功后以响应值更新页面"
+    feedback: "成功 toast；失败在弹层内提示"
+  - trigger: "点击金币余额"
+    preconditions: ["已登录"]
+    behavior: "进入金币钱包页（余额 + 流水）"
+    feedback: "页面跳转"
+  - trigger: "点击收藏数 / 历史数"
+    preconditions: ["已登录"]
+    behavior: "进入对应的列表页"
+    feedback: "页面跳转"
+  - trigger: "点击会员入口"
+    preconditions: ["已登录"]
+    behavior: "进入 VIP 套餐页"
+    feedback: "页面跳转"
+  - trigger: "退出登录"
+    preconditions: ["已登录"]
+    behavior: "调用登出接口（忽略结果）并清空本地凭证"
+    feedback: "跳转/切换到 guest 态"
+  - trigger: "清除缓存"
+    preconditions: []
+    behavior: "清理可再生缓存，保留登录态与观看进度（进度在服务端）"
+    feedback: "提示清理完成（不影响登录状态）"
+  - trigger: "查看关于与版本号"
+    preconditions: []
+    behavior: "只读本机安装包版本号，不请求后端"
+    feedback: "弹层展示应用名与版本号"
+  - trigger: "查看用户协议与隐私政策"
+    preconditions: []
+    behavior: "本期无独立页面与后端接口 → 弹层承载静态声明"
+    feedback: "弹层打开"
+
+navigation:
+  - action: "进入收藏"
+    destination: "我的收藏列表"
+    arguments: []
+    return_value: "无"
+  - action: "进入历史"
+    destination: "观看历史"
+    arguments: []
+    return_value: "无"
+  - action: "进入钱包"
+    destination: "金币钱包与流水"
+    arguments: []
+    return_value: "无"
+  - action: "进入订单"
+    destination: "我的订单"
+    arguments: []
+    return_value: "无"
+  - action: "进入意见反馈"
+    destination: "意见反馈页"
+    arguments: []
+    return_value: "无"
+  - action: "未登录点击登录"
+    destination: "登录页"
+    arguments: ["redirect = profile"]
+    return_value: "登录成功后返回本页并刷新"
+
+acceptance_criteria:
+  - "未登录进入本页不产生 profile 请求，且能看到登录入口"
+  - "已登录进入本页展示金币余额、收藏数、历史数、会员状态四项真实数据"
+  - "avatar 为 null 时不出现破图，统一显示预设头像"
+  - "nickname 改成空串或超过 20 字时被拦，错误绑定在弹层内"
+  - "token 失效返回 20003 时页面切到 guest 态且不再显示旧账号数据"
+  - "网络错误时页面保留骨架并提示重试，不误显示为未登录"
+  - "退出登录后再调用 profile 接口返回 20003"
+  - "清除缓存不导致登录态丢失（清完仍是登录态）"
+  - "页面如实展示本机版本号，并出现协议入口；两者都不请求后端"
+  - "页面不出现「注销账号」「修改头像」「找回密码」等本期不存在的功能入口"
+
+assumptions:
+  - "「我的」Tab 允许未登录进入（与匿名可浏览策略一致）"
+  - "邀请码入口是否放在本页由 D-决策决定，故未写入必需内容"
+
+open_questions:
+  - "D3 未定：本页是否属 P0（取决于首版是否包含账号资产）"
+  - "E6 邀请入口是否放在个人中心，以及是否要有邀请战绩数据（后端无邀请统计接口）"
+  - "是否需要展示「注册时间」与「账号 ID」（后端返回了，但价值待定）"
+  - "会员到期提醒是否需要（无推送下发接口，只能进页面时提示）"

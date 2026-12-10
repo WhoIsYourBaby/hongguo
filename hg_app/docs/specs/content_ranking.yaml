@@ -1,0 +1,138 @@
+document:
+  type: ui_page_spec
+  version: "1.0"
+  language: zh-CN
+  page_id: "content_ranking"
+  source_file: null
+  spec_source: "hg_server/docs/c03-content.md（榜单规则与缓存）"
+
+scope:
+  product: "黄瓜短剧"
+  flavor: "C 端 App"
+  platform: "mobile"
+  route: "剧场内的榜单页 / 独立 Tab 页"
+  page_name: "榜单"
+  design_system: "视觉表现由外部新设计系统决定；本规格只约束功能、信息、状态、交互与导航。"
+
+redesign_principle:
+  goal: "用四个榜单给用户一个「现在大家在看什么」的入口，并让名次变化可感知。"
+  immutable:
+    - "四个榜单的排序口径由服务端决定，客户端**不得重排**：热播 = playCount 倒序；新剧 = publishedAt 倒序；完结 = FINISHED + playCount 倒序；飙升 = 历史日均播放近似（c03-content.md:144-170）"
+    - "榜单有 **5 分钟缓存**：短时间内重复刷新不保证变化，这是正常行为而非 bug"
+    - "只包含已上线且已过审的剧"
+    - "飙升榜的口径是「历史日均播放量」而非「近 7 天增量」——文案不得暗示实时飙升"
+  allowed:
+    - "榜单 Tab 的顺序与命名、名次角标样式、卡片密度"
+
+user_goal:
+  primary: "看看当前热门/新上线的剧"
+  secondary:
+    - "在多个榜单维度间切换比较"
+
+entry_and_context:
+  entry_points: ["剧场页的榜单入口", "首页的榜单入口"]
+  route_arguments:
+    - name: "type"
+      meaning: "榜单类型；**参数名与取值文档未定义**（T0-3）"
+  prerequisites:
+    - "无（公开接口）"
+
+data_model:
+  inputs:
+    - name: "type"
+      type: "string"
+      required: true
+      note: "热播 / 飙升 / 新剧 / 完结；具体取值待契约补齐"
+  displayed_data:
+    - name: "榜单列表"
+      note: "元素预期为剧卡片（字段同剧列表）；⚠️ 响应字段结构文档未定义（T0-3）"
+    - name: "名次"
+      note: "由客户端按数组顺序派生，服务端未承诺返回 rank 字段"
+  mutations:
+    - "GET /api/user/content/rankings"
+
+page_structure:
+  # ⚠️ 勘误（2026-10-05，B1 实施时发现）：本块原先写 `required_content: ["返回", …]`
+  #    与 `required_actions: ["返回上一页"]`，与本文件 `scope.route`
+  #    （「独立 Tab 页」）及 **D2（底部 4 Tab：推荐/剧场/榜单/我的）** 自相矛盾 ——
+  #    榜单是 shell 的 Tab 子视图，Tab 页放返回键没有语义（Tab 由 shell 提供）。
+  #    故移除「返回」相关要求；剧场规格的同名区块本就没有它，两处现已一致。
+  - id: "app_bar"
+    purpose: "标题"
+    visibility: "始终"
+    required_content: ["标题「榜单」"]
+    required_actions: []
+  - id: "ranking_tabs"
+    purpose: "榜单维度切换"
+    visibility: "始终"
+    required_content: ["热播榜", "飙升榜", "新剧榜", "完结榜", "当前选中态"]
+    required_actions: ["切换榜单"]
+  - id: "ranking_list"
+    purpose: "榜单内容"
+    visibility: "数据非空"
+    required_content: ["名次", "封面", "标题", "集数与连载状态", "播放量"]
+    required_actions: ["点击进入播放页（首集起播）", "下拉刷新"]
+  - id: "empty_state"
+    purpose: "榜单为空"
+    visibility: "返回空数组"
+    required_content: ["说明：暂无榜单数据"]
+    required_actions: ["下拉刷新"]
+
+states:
+  - id: "initial_loading"
+    trigger: "进入页面"
+    required_behavior: ["展示列表骨架", "Tab 可点击"]
+  - id: "success"
+    trigger: "code == 0"
+    required_behavior: ["按服务端顺序渲染并派生名次", "不重排、不按本地规则过滤"]
+  - id: "tab_switching"
+    trigger: "切换榜单维度"
+    required_behavior: ["每个 Tab 独立维护 loading 与数据", "切换时**必须发起该榜单的请求**（不得复用上一个榜单的结果）", "已加载过的 Tab 可先展示缓存随即刷新"]
+  - id: "empty"
+    trigger: "该榜单返回空"
+    required_behavior: ["展示空态", "不影响其他 Tab"]
+  - id: "refreshing"
+    trigger: "下拉刷新"
+    required_behavior: ["重新请求当前榜单", "5 分钟内数据可能不变，不提示异常"]
+  - id: "error"
+    trigger: "网络异常或 5xx"
+    required_behavior: ["保留已加载的榜单内容", "提供重试"]
+
+interactions:
+  - trigger: "切换榜单 Tab"
+    preconditions: []
+    behavior: "请求对应榜单；首次进入该 Tab 才请求"
+    feedback: "指示器 + 列表替换"
+  - trigger: "下拉刷新"
+    preconditions: []
+    behavior: "重新请求当前榜单"
+    feedback: "刷新指示器"
+  - trigger: "点击榜单项"
+    preconditions: []
+    behavior: "进入播放页并**首集起播**（只携带 dramaId；播第 1 集、起播位 0，本页**不查也不传**观看记录）"
+    feedback: "页面跳转"
+
+navigation:
+  - action: "点击榜单剧卡片"
+    destination: "播放页（**首集起播**；不再进剧详情 —— 产品口径 2026-10-09）"
+    arguments: ["dramaId"]
+    return_value: "返回后保留当前榜单 Tab"
+
+acceptance_criteria:
+  - "四个榜单各自独立请求数据，切换 Tab 不会展示上一个榜单的内容"
+  - "列表顺序与服务端返回顺序完全一致（客户端不做任何重排）"
+  - "名次按数组下标派生，且第 1–3 名有明显区分（视觉由设计系统定）"
+  - "5 分钟内重复刷新得到相同数据时不显示错误"
+  - "某个榜单为空时只影响该 Tab"
+  - "点击榜单剧卡片只跳 `/play/{dramaId}`：**不携带** `episodeId` 与 `startPositionMs`（续播只在剧详情主按钮与观看历史发起）"
+
+assumptions:
+  - "榜单为全站榜，无分类维度（文档待确认项建议 MVP 只做全站榜）"
+  - "未承诺分页；如返回条数较多，按服务端一次性返回处理"
+  - "暂停分页策略：待契约补齐后确认是否需要翻页"
+
+open_questions:
+  - "T0-3：rankings 的请求参数与响应字段未定义，且未定义返回条数上限"
+  - "榜单是否需要周期性自动刷新（当前依赖用户下拉）"
+  - "D3 未定：本页是否属首版范围"
+  - "是否需要展示「飙升榜为近似口径」的说明文案（产品判断，避免用户误解）"

@@ -1,0 +1,181 @@
+document:
+  type: ui_page_spec
+  version: "1.0"
+  language: zh-CN
+  page_id: "trade_vip_plans"
+  source_file: null
+  spec_source: "hg_server/docs/c07-trade.md（套餐、下单、mock 支付、发货）"
+
+scope:
+  product: "黄瓜短剧"
+  flavor: "C 端 App"
+  platform: "mobile"
+  route: "/vip（可从个人中心、付费墙、播放页进入）"
+  page_name: "开通会员"
+  design_system: "视觉表现由外部新设计系统决定；本规格只约束功能、信息、状态、交互与导航。"
+
+redesign_principle:
+  goal: "把「会员到底值不值」讲清楚，并让下单到支付的路径短到一次点击。"
+  immutable:
+    - "mock 支付**不跳过订单状态机**：必须经过 CREATED → PAID → 发货（c07-trade.md:69-104）"
+    - "支付与发货在**同一事务**里完成，客户端不需要也不允许自行补发货"
+    - "发货幂等：同一个订单重复支付只生效一次（c07-trade.md:106-124）"
+    - "续费是在现有到期时间上**叠加**天数，不是重置（c07-trade.md:184-232）"
+    - "金额字段单位是分，展示需除以 100；`days` 是下单时的快照"
+    - "订单只能由本人操作（21006）；当前无退款、无订单超时关闭、无自动续费"
+    - "服务端无支付渠道选择：当前 `payChannel` 只有 MOCK"
+  allowed:
+    - "套餐卡片排布、推荐套餐的强调方式、权益说明的表达、结果页形态"
+
+user_goal:
+  primary: "开通或续费会员，解锁通看权益"
+  secondary:
+    - "查看自己的会员到期时间"
+
+entry_and_context:
+  entry_points:
+    - "个人中心的会员入口"
+    - "付费墙提醒卡的「开通会员」"
+    - "播放页撞击付费集后的引导"
+  route_arguments:
+    - name: "from"
+      meaning: "来源标识，用于支付成功后决定回跳目标（播放页 / 个人中心）"
+    - name: "episodeId"
+      meaning: "若从付费墙进入，支付成功后需要续播的集"
+  prerequisites:
+    - "已登录（未登录先走登录流程）"
+
+data_model:
+  inputs:
+    - name: "planId"
+      type: "number"
+      required: true
+      validation: "必须来自套餐列表；不得伪造"
+  displayed_data:
+    - name: "套餐列表"
+      fields: ["id", "name", "days", "priceCents", "sort"]
+      note: "只返回 status=ENABLED 的套餐"
+    - name: "当前会员状态"
+      note: "来自个人资料的 isVip 与 vipExpireAt；用于表达「续费将在 X 到期时间上叠加」"
+    - name: "下单响应"
+      fields: ["orderNo", "amountCents", "days", "status"]
+    - name: "支付响应"
+      fields: ["status", "vipExpireAt"]
+  mutations:
+    - "GET /api/user/trade/vip-plans"
+    - "POST /api/user/trade/vip-orders，请求 {planId}，响应 {orderNo, amountCents, days, status}"
+    - "POST /api/user/trade/orders/:orderNo/mock-pay，响应 {status, vipExpireAt}"
+
+page_structure:
+  - id: "app_bar"
+    purpose: "返回与标题"
+    visibility: "始终"
+    required_content: ["返回", "标题「开通会员」"]
+    required_actions: ["返回上一页"]
+  - id: "vip_status_header"
+    purpose: "交代当前状态"
+    visibility: "已登录"
+    required_content:
+      - "非会员：一句权益说明"
+      - "会员：到期时间 + 「续费将在到期时间上叠加」的明确文案"
+    required_actions: []
+  - id: "plan_list"
+    purpose: "选择套餐"
+    visibility: "套餐非空"
+    required_content: ["每个套餐的名称、天数、价格（元）", "当前选中态", "默认选中服务端 sort 最靠前或性价比最高的套餐（产品定）"]
+    required_actions: ["选择套餐"]
+  - id: "benefits_block"
+    purpose: "权益说明"
+    visibility: "始终"
+    required_content: ["期内全站通看、不消耗金币", "金币解锁仍是永久有效的另一种方式"]
+    required_actions: []
+  - id: "pay_action"
+    purpose: "下单支付"
+    visibility: "套餐非空"
+    required_content: ["应付金额", "支付按钮（文案需体现当前为模拟支付，见 open_questions）"]
+    required_actions: ["创建订单并支付"]
+  - id: "empty_plans"
+    purpose: "无可用套餐"
+    visibility: "套餐为空"
+    required_content: ["说明：暂无可用套餐"]
+    required_actions: ["返回"]
+
+states:
+  - id: "loading"
+    trigger: "进入页面"
+    required_behavior: ["展示套餐骨架", "支付按钮禁用"]
+  - id: "guest"
+    trigger: "未登录"
+    required_behavior: ["先登录再展示套餐与支付", "不得在未登录时创建订单"]
+  - id: "success"
+    trigger: "code == 0"
+    required_behavior: ["按 sort 渲染套餐", "展示金额（分转元）", "默认选中一个套餐"]
+  - id: "empty_plans"
+    trigger: "返回空数组"
+    required_behavior: ["展示 empty_plans", "不展示支付按钮"]
+  - id: "submitting_order"
+    trigger: "点击支付"
+    required_behavior: ["按钮进入处理中并禁止重复点击", "期间不可切换套餐"]
+  - id: "paying"
+    trigger: "订单创建成功，正在调用支付"
+    required_behavior: ["展示支付中状态", "不得在支付进行中再次创建订单（避免多笔脏单）"]
+  - id: "success_paid"
+    trigger: "支付响应 status == PAID"
+    required_behavior: ["展示新的会员到期时间", "按 from 回跳（播放页需重新获取凭证续播）", "刷新个人资料缓存"]
+  - id: "pay_failed"
+    trigger: "支付失败（网络/5xx/业务码）"
+    required_behavior: ["保留已创建的订单信息供重试", "提示失败原因（服务端 message）", "允许对同一订单重试支付，而不是新建订单"]
+  - id: "error_order_not_mine"
+    trigger: "code == 21006"
+    required_behavior: ["提示订单无效", "回到套餐选择态，允许重新下单"]
+  - id: "error_throttled_or_network"
+    trigger: "HTTP 429 或网络异常"
+    required_behavior: ["提示可重试，保留选择", "不丢失已创建的订单号"]
+
+interactions:
+  - trigger: "选择套餐"
+    preconditions: ["套餐列表非空"]
+    behavior: "更新选中态与应付金额；不发起请求"
+    feedback: "选中态与金额即时变化"
+  - trigger: "点击支付"
+    preconditions: ["已登录", "已选套餐"]
+    behavior: "先创建订单，再对同一订单发起支付；两步都成功才算完成"
+    feedback: "处理中 → 成功展示到期时间 / 失败可重试"
+  - trigger: "失败后重试支付"
+    preconditions: ["已持有 orderNo"]
+    behavior: "对同一 orderNo 再次调用支付接口（服务端幂等保证只发货一次）"
+    feedback: "成功或再次失败提示"
+  - trigger: "已续费用户查看到期时间"
+    preconditions: ["isVip == true"]
+    behavior: "文案明确说明本次续费是在现有到期时间上叠加，而不是从今天重新计算"
+    feedback: "展示「当前到期 X，续费后到期 Y」或等价说明"
+
+navigation:
+  - action: "支付成功"
+    destination: "from 指定页面：播放页（带 episodeId）或个人中心"
+    arguments: ["episodeId（若有）"]
+    return_value: "播放页据此重新获取凭证并续播"
+  - action: "未登录"
+    destination: "登录页"
+    arguments: ["redirect = 本页"]
+    return_value: "登录成功后回到本页"
+
+acceptance_criteria:
+  - "套餐数量、名称、天数、价格与接口一致，价格按分转元展示（10000 分显示为 100 元）"
+  - "未登录不创建订单，先走登录"
+  - "点击支付只创建一个订单；网络重试走同一订单号的支付接口"
+  - "支付成功后返回的 vipExpireAt 被展示，且个人资料里的 isVip 变为 true"
+  - "已续费用户再次支付后，到期时间是原到期时间 + days（不是从现在开始）"
+  - "套餐为空时不展示支付按钮"
+  - "支付进行中无法再次触发下单"
+  - "页面不留任何自动续费暗示（后端无此能力）"
+
+assumptions:
+  - "单一支付渠道为 mock，支付步骤可用一次确认替代真实的支付渠道选择"
+  - "默认选中 sort 最小（或第一个）的套餐"
+
+open_questions:
+  - "mock 支付阶段是否需要显式标注「模拟支付，不产生真实扣款」（关系到是否算可对外演示）"
+  - "是否需要展示会员权益对比表（后端无权益字段，只有 days 与价格）"
+  - "D3 未定：本页是否属首版范围"
+  - "vip_plan 目前只有 1 档（月卡 10000 分/30 天），是否需要多档套餐配置（后台可配，无需改代码）"

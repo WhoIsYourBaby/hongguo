@@ -1,0 +1,168 @@
+document:
+  type: ui_page_spec
+  version: "1.0"
+  language: zh-CN
+  page_id: "trade_order_list"
+  source_file: null
+  spec_source: "hg_server/docs/c07-trade.md（订单）+ prisma/schema.prisma（vip_order / coin_order）"
+
+scope:
+  product: "黄瓜短剧"
+  flavor: "C 端 App"
+  platform: "mobile"
+  route: "/orders（从个人中心进入）"
+  page_name: "我的订单"
+  design_system: "视觉表现由外部新设计系统决定；本规格只约束功能、信息、状态、交互与导航。"
+
+redesign_principle:
+  goal: "让用户对每一笔支出有据可查，并能让未完成的订单继续付。"
+  immutable:
+    - "订单只有两种：**VIP 订单**（会员时长）与**金币订单**（充值金币）"
+    - "订单状态只有三种：`CREATED` 待支付 / `PAID` 已支付 / `CANCELLED` 已取消"
+    - "订单只能由本人查看（他人订单返回 21006）"
+    - "**支付渠道当前只有 MOCK**，且 mock 支付幂等：对同一 `orderNo` 重复支付只发货一次"
+    - "金额字段单位是**分**，展示需除以 100；`days` / `coinAmount` 是下单时的快照"
+    - "**没有退款接口、没有取消订单接口**；因此不存在「申请退款」「取消订单」入口"
+    - "⚠️ 订单列表接口的**响应字段与分页参数文档未定义**（T0-3），本规格按两张表的字段推断并标注"
+  allowed:
+    - "订单卡片形态、状态标签样式、是否按类型分组"
+
+user_goal:
+  primary: "核对历史订单与支付状态"
+  secondary:
+    - "把未支付的订单继续付掉"
+
+entry_and_context:
+  entry_points: ["个人中心的订单入口", "支付失败后的「查看订单」"]
+  route_arguments:
+    - name: "type"
+      meaning: "可选，筛选 VIP 或金币订单（接口是否支持待确认）"
+  prerequisites:
+    - "已登录"
+
+data_model:
+  inputs:
+    - name: "page / pageSize"
+      type: "number"
+      required: false
+      validation: "分页参数名以契约补齐为准；默认 20、上限 100"
+  displayed_data:
+    - name: "订单条目"
+      fields:
+        - "orderNo（订单号，不可作为链接暴露）"
+        - "类型（VIP / 金币）"
+        - "金额 amountCents（分）"
+        - "VIP 订单：days（天数）、startAt/endAt（本次生效区间）"
+        - "金币订单：coinAmount（到账金币，含赠送）"
+        - "status（CREATED / PAID / CANCELLED）"
+        - "payChannel（当前恒为 MOCK）"
+        - "paidAt、createdAt"
+      note: "⚠️ 响应字段结构文档未定义，以上为 schema 字段推断"
+  mutations:
+    - "GET /api/user/trade/orders（分页）"
+    - "POST /api/user/trade/orders/:orderNo/mock-pay（对 CREATED 订单继续支付；幂等）"
+
+page_structure:
+  - id: "app_bar"
+    purpose: "标题与筛选"
+    visibility: "始终"
+    required_content: ["返回", "标题「我的订单」"]
+    required_actions: ["返回上一页"]
+  - id: "order_list"
+    purpose: "订单条目"
+    visibility: "数据非空"
+    required_content:
+      - "订单类型与内容摘要（如「会员月卡 30 天」/「600 金币」）"
+      - "实付金额（元）"
+      - "状态标签（待支付/已支付/已取消）"
+      - "下单时间；已支付时展示支付时间"
+      - "待支付订单的「继续支付」按钮"
+    required_actions: ["未支付订单继续支付", "上滑加载更多", "下拉刷新"]
+  - id: "empty_state"
+    purpose: "没有订单"
+    visibility: "列表为空"
+    required_content: ["说明：还没有订单记录", "去充值/开通会员的入口"]
+    required_actions: ["进入充值或会员页"]
+
+states:
+  - id: "initial_loading"
+    trigger: "进入页面"
+    required_behavior: ["展示列表骨架", "不展示上一账号的残留订单"]
+  - id: "success"
+    trigger: "code == 0"
+    required_behavior: ["按服务端顺序渲染（预期时间倒序）", "金额分转元", "状态映射中文"]
+  - id: "empty"
+    trigger: "列表为空"
+    required_behavior: ["展示空态与引导"]
+  - id: "loading_more"
+    trigger: "滚动到底且还有下一页"
+    required_behavior: ["追加", "同一时刻只允许一个翻页请求"]
+  - id: "no_more"
+    trigger: "已到底"
+    required_behavior: ["展示「没有更多了」"]
+  - id: "paying"
+    trigger: "点击继续支付"
+    required_behavior: ["该订单进入处理中，禁止连点", "成功后刷新该订单为已支付（并刷新余额或会员状态）"]
+  - id: "pay_failed"
+    trigger: "支付失败"
+    required_behavior: ["订单仍为待支付", "提示原因，允许再次尝试"]
+  - id: "status_cancelled"
+    trigger: "订单状态为 CANCELLED"
+    required_behavior: ["展示已取消样式", "不提供继续支付（无取消接口，该状态预期不会由 C 端产生）"]
+  - id: "guest"
+    trigger: "未登录"
+    required_behavior: ["先登录（redirect 回本页）", "不请求订单接口"]
+  - id: "error_order_not_mine"
+    trigger: "code == 21006"
+    required_behavior: ["提示订单无效或不属于当前账号", "刷新列表"]
+  - id: "error_unauthorized"
+    trigger: "code == 20003 / 20004"
+    required_behavior: ["统一登出处理", "切 guest 态"]
+  - id: "error"
+    trigger: "网络异常或 5xx"
+    required_behavior: ["保留已加载内容", "提供重试"]
+
+interactions:
+  - trigger: "点击继续支付"
+    preconditions: ["订单状态为 CREATED"]
+    behavior: "对同一 orderNo 调用支付接口（服务端幂等，只发货一次）"
+    feedback: "处理中 → 成功刷新状态 / 失败提示并可重试"
+  - trigger: "上滑加载更多"
+    preconditions: ["还有下一页"]
+    behavior: "请求下一页并追加"
+    feedback: "底部加载指示"
+  - trigger: "下拉刷新"
+    preconditions: []
+    behavior: "重新拉第一页订单"
+    feedback: "刷新指示器"
+
+navigation:
+  - action: "未登录"
+    destination: "登录页"
+    arguments: ["redirect = orders"]
+    return_value: "登录成功后回到本页"
+  - action: "空态引导"
+    destination: "金币充值页 或 会员页"
+    arguments: []
+    return_value: "无"
+
+acceptance_criteria:
+  - "展示的金额等于 amountCents / 100，不出现未换算的分值"
+  - "订单状态有明确中文文案；未知状态展示原文而不是「未知」"
+  - "只有 CREATED 订单提供「继续支付」，已支付与已取消订单不提供"
+  - "对待支付订单重复点击支付只产生一次发货（余额/会员时长只增加一次）"
+  - "支付成功后该订单状态与金额立即刷新"
+  - "页面不出现「申请退款」「取消订单」「删除订单」等后端不存在的操作"
+  - "未登录不请求订单接口而是先登录"
+  - "订单号不作为可点击链接或深链暴露"
+
+assumptions:
+  - "一个接口同时返回 VIP 与金币两类订单，客户端按类型字段区分展示"
+  - "订单排序为创建时间倒序（服务端保证）"
+  - "支付渠道恒为 MOCK，页面上不做渠道标识（或统一标注为模拟支付）"
+
+open_questions:
+  - "T0-3：`GET /trade/orders` 的响应字段、分页参数、以及是否支持按类型筛选，均未定义"
+  - "待支付订单是否会过期/自动取消（后端目前无超时关闭机制，`CANCELLED` 状态无产生路径）"
+  - "是否需要订单详情页（当前信息在列表内可完整表达）"
+  - "D3 未定：本页是否属首版范围"

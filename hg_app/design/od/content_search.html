@@ -1,0 +1,978 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>搜索 · 夜魅</title>
+  <style>
+/* 夜魅 UI Kit v1 —— 共享组件样式
+   令牌来源：docs/07-yemei-od-briefs.md 1.1「视觉体系：夜魅（沿用现有令牌，不要改）」
+   用法：整段保持在每页 <style> 的最前面，之后追加该页自己的样式。
+   硬约束：:root 之外不出现任何裸 hex；派生色一律用 color-mix()。 */
+
+/* OD-LAYOUT-PRIMITIVES v1 — structure only */
+@layer od-layout {
+  :where(.od-stack,.od-row,.od-cluster,.od-grid,.od-field,.od-stat,.od-tile) > :where(*) { min-width:0; }
+  .od-stack { display:flex; flex-direction:column; gap:var(--od-gap,8px); }
+  .od-row { display:flex; align-items:center; gap:var(--od-gap,8px); }
+  .od-cluster { display:flex; flex-wrap:wrap; align-items:center; gap:var(--od-gap,8px); }
+  .od-fill { flex:1 1 0; min-width:0; } .od-fixed { flex:none; }
+  .od-grid { display:grid; gap:var(--od-gap,12px); grid-template-columns:repeat(var(--od-cols,3),minmax(0,1fr)); }
+  .od-truncate { display:block; max-width:100%; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+  .od-nowrap { white-space:nowrap; }
+  .od-rail { display:flex; gap:var(--od-gap,8px); overflow-x:auto; scrollbar-width:none; }
+  .od-rail::-webkit-scrollbar { display:none; } .od-rail > * { flex:none; }
+  .od-touch { min-width:44px; min-height:44px; }
+}
+/* /OD-LAYOUT-PRIMITIVES v1 */
+
+:root {
+  --ink:#0b0a0e; --surface:#151217; --raised:#201b22; --quiet:#29232b;
+  --text:#f5f0ed; --muted:#b8aeb3; --silver:#d7cbd0; --line:#4b414b;
+  --accent:#a82d4a; --accent-hover:#c53b5c; --accent-soft:#3a1924; --success:#7dbb9b;
+
+  --serif:"Iowan Old Style",Baskerville,Georgia,"Songti SC","Noto Serif SC",serif;
+  --sans:ui-sans-serif,-apple-system,"Segoe UI","PingFang SC",sans-serif;
+  --mono:ui-monospace,"SF Mono",Menlo,monospace;
+
+  --hairline:1px solid var(--line);
+  --scrim:color-mix(in oklch, var(--ink) 84%, transparent);
+  --shade:color-mix(in oklch, black 62%, transparent);
+  --safe-t:env(safe-area-inset-top, 0px);
+  --safe-b:env(safe-area-inset-bottom, 0px);
+  color-scheme:dark;
+}
+
+* { box-sizing:border-box; }
+html, body { margin:0; min-height:100%; }
+body {
+  background:color-mix(in oklch, var(--ink) 82%, black);
+  color:var(--text); font-family:var(--sans);
+  -webkit-font-smoothing:antialiased; text-rendering:optimizeLegibility;
+}
+button { font:inherit; color:inherit; background:none; border:0; cursor:pointer; }
+a { color:inherit; text-decoration:none; }
+h1, h2, h3 { margin:0; font-family:var(--serif); font-weight:400; }
+p { margin:0; text-wrap:pretty; }
+img { display:block; max-width:100%; }
+:where(a, button, [tabindex]):focus-visible { outline:2px solid var(--silver); outline-offset:2px; border-radius:8px; }
+.num { font-family:var(--mono); font-variant-numeric:tabular-nums; }
+.meta { color:var(--muted); font-size:12px; }
+.divider { border:0; border-top:var(--hairline); margin:0; }
+
+/* ── 设备框 ─────────────────────────────────────────────────────── */
+.app { width:min(430px, 100%); margin:0 auto; background:var(--ink); }
+.screen {
+  position:relative; display:grid; grid-template-rows:auto minmax(0,1fr) auto;
+  height:100dvh; overflow:hidden; background:var(--ink);
+}
+.screen.is-plain { grid-template-rows:minmax(0,1fr); }
+@media (min-width:560px) {
+  body { display:grid; place-items:center; min-height:100dvh; padding:24px; }
+  .app { border:1px solid var(--line); border-radius:28px; overflow:hidden; box-shadow:0 30px 80px var(--shade); }
+  .screen { height:min(880px, calc(100dvh - 48px)); }
+}
+
+/* ── 顶栏 ───────────────────────────────────────────────────────── */
+.appbar {
+  display:grid; grid-template-columns:44px minmax(0,1fr) 44px; align-items:center; gap:4px;
+  padding:calc(10px + var(--safe-t)) 12px 4px;
+}
+.appbar h1 { font-size:20px; line-height:1.2; letter-spacing:.08em; text-align:center; }
+.appbar .appbar-slot { display:grid; place-items:center; width:44px; height:44px; }
+.icon-btn {
+  display:grid; place-items:center; width:44px; height:44px; border-radius:12px;
+  color:var(--silver); transition:background .18s ease, color .18s ease;
+}
+.icon-btn:hover { background:color-mix(in oklch, var(--raised) 86%, transparent); color:var(--text); }
+.icon-btn:active { background:var(--raised); }
+.icon-btn svg { width:22px; height:22px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+.icon-btn.is-sm svg { width:19px; height:19px; }
+
+/* ── 底部 4 Tab ────────────────────────────────────────────────── */
+.tabbar {
+  display:grid; grid-template-columns:repeat(4, minmax(0,1fr));
+  padding:8px 8px calc(8px + var(--safe-b));
+  border-top:var(--hairline); background:var(--surface);
+}
+.nav-item {
+  display:grid; justify-items:center; gap:3px; min-height:48px;
+  color:var(--muted); font-size:11px; letter-spacing:.06em; transition:color .18s ease;
+}
+.nav-item svg { width:22px; height:22px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
+.nav-item:hover { color:var(--silver); }
+.nav-item.is-active { color:var(--text); }
+.nav-item.is-active svg { stroke:var(--accent-hover); }
+
+/* ── 按钮 ──────────────────────────────────────────────────────── */
+.btn {
+  display:inline-flex; align-items:center; justify-content:center; gap:8px;
+  min-height:44px; padding:0 20px; border:1px solid var(--line); border-radius:12px;
+  color:var(--text); font-size:14px; transition:border-color .18s ease, background .18s ease, color .18s ease;
+}
+.btn:hover { border-color:var(--silver); background:color-mix(in oklch, var(--raised) 72%, transparent); }
+.btn:active { background:var(--raised); }
+.btn-primary { background:var(--accent); border-color:var(--accent); color:var(--text); font-weight:500; }
+.btn-primary:hover { background:var(--accent-hover); border-color:var(--accent-hover); color:var(--text); }
+.btn-ghost { border-color:transparent; color:var(--silver); padding-inline:10px; }
+.btn-ghost:hover { border-color:transparent; background:color-mix(in oklch, var(--raised) 80%, transparent); color:var(--text); }
+.btn-block { width:100%; }
+.btn[disabled], .btn[aria-disabled="true"] { color:var(--muted); border-color:var(--line); background:transparent; cursor:not-allowed; }
+.btn-primary[disabled] { background:color-mix(in oklch, var(--accent) 42%, var(--ink)); border-color:transparent; color:var(--muted); }
+
+/* ── Tab / 筛选条 / 标签 ───────────────────────────────────────── */
+.segmented { display:grid; grid-auto-flow:column; grid-auto-columns:1fr; padding:2px 8px 0; border-bottom:var(--hairline); }
+.segmented button {
+  position:relative; min-height:46px; padding:0 4px 12px; color:var(--muted);
+  font-family:var(--serif); font-size:16px; letter-spacing:.04em; transition:color .18s ease;
+}
+.segmented button::after {
+  content:""; position:absolute; left:50%; bottom:-1px; width:22px; height:2px; border-radius:2px;
+  background:var(--accent-hover); transform:translateX(-50%) scaleX(0); transition:transform .22s ease;
+}
+.segmented button:hover { color:var(--silver); }
+.segmented button[aria-selected="true"] { color:var(--text); }
+.segmented button[aria-selected="true"]::after { transform:translateX(-50%) scaleX(1); }
+.chips { --od-gap:8px; padding:12px 16px; }
+.chip {
+  display:inline-flex; align-items:center; min-height:38px; padding:0 14px;
+  border:1px solid var(--line); border-radius:999px; background:transparent;
+  color:var(--muted); font-size:13px; transition:color .18s ease, background .18s ease, border-color .18s ease;
+}
+.chip:hover { color:var(--text); border-color:var(--silver); }
+.chip[aria-selected="true"] { background:var(--accent-soft); border-color:var(--accent); color:var(--text); }
+.tag {
+  display:inline-flex; align-items:center; padding:3px 9px; border:1px solid var(--line);
+  border-radius:999px; color:var(--silver); font-size:11px;
+}
+.pill {
+  display:inline-flex; align-items:center; gap:5px; padding:2px 8px; border-radius:6px;
+  background:var(--quiet); color:var(--silver); font-size:11px; line-height:1.5;
+}
+.pill.is-done, .pill.is-muted { color:var(--muted); }
+.pill.is-vip { background:var(--accent-soft); color:var(--text); }
+.badge-dot { width:7px; height:7px; border-radius:50%; background:var(--accent-hover); }
+
+/* ── 列表行（Layout 7：上分隔线、无盒子） ──────────────────────── */
+.list { list-style:none; margin:0; padding:6px 16px 20px; }
+.list.is-flush { padding-inline:0; }
+.list-row + .list-row { border-top:var(--hairline); }
+.list-link {
+  display:grid; grid-template-columns:64px minmax(0,1fr) 16px; align-items:center; gap:12px;
+  padding:12px 8px; border-radius:14px; transition:background .18s ease;
+}
+.list-link.is-wide { grid-template-columns:78px minmax(0,1fr); }
+.list-link:hover { background:color-mix(in oklch, var(--raised) 74%, transparent); }
+.list-link:hover .row-chev { stroke:var(--text); }
+.thumb { position:relative; display:block; }
+.thumb img { width:100%; height:auto; border:1px solid var(--line); border-radius:10px; background:var(--raised); }
+.row-copy { display:grid; gap:6px; }
+.row-title { color:var(--text); font-size:15px; line-height:1.36; letter-spacing:.01em; text-wrap:balance; overflow-wrap:anywhere; }
+@supports not (text-wrap: balance) {
+  .row-title { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; }
+}
+.row-meta { display:flex; align-items:center; gap:8px; color:var(--muted); font-size:12px; line-height:1; }
+.row-tail { color:var(--muted); font-size:12px; line-height:1.4; text-align:right; }
+.row-chev { width:16px; height:16px; fill:none; stroke:var(--muted); stroke-width:2; stroke-linecap:round; stroke-linejoin:round; opacity:.75; transition:stroke .18s ease; }
+
+/* ── 卡片 / 面板 ───────────────────────────────────────────────── */
+.card { padding:16px; border:1px solid var(--line); border-radius:16px; background:var(--surface); }
+.card.is-raised { background:var(--raised); }
+.card.is-flat { border:0; background:transparent; padding:0; }
+.card-title { font-size:16px; letter-spacing:.03em; }
+.kv { display:flex; align-items:baseline; justify-content:space-between; gap:16px; padding:12px 0; }
+.kv + .kv { border-top:var(--hairline); }
+.kv dt { color:var(--muted); font-size:13px; }
+.kv dd { margin:0; color:var(--text); font-size:14px; }
+.money { font-family:var(--mono); font-variant-numeric:tabular-nums; color:var(--text); }
+.money.is-plus { color:var(--success); }
+
+/* ── 状态块（骨架 / 空 / 错误 / 加载） ─────────────────────────── */
+.state { display:grid; justify-items:center; gap:12px; padding:64px 32px; text-align:center; }
+.state svg { width:34px; height:34px; fill:none; stroke:var(--muted); stroke-width:1.5; stroke-linecap:round; stroke-linejoin:round; }
+.state h2 { font-size:17px; letter-spacing:.04em; color:var(--text); }
+.state p { max-width:26ch; color:var(--muted); font-size:13px; line-height:1.65; }
+.state .err-msg { color:var(--text); font-size:14px; }
+.state .btn { margin-top:6px; }
+.skeleton { padding:6px 16px 20px; }
+.sk-row { display:grid; grid-template-columns:64px minmax(0,1fr); gap:12px; align-items:center; padding:12px 8px; }
+.sk-row + .sk-row { border-top:var(--hairline); }
+.sk-thumb { width:64px; height:88px; border-radius:10px; }
+.sk-lines { display:grid; gap:8px; }
+.sk-line { height:12px; border-radius:6px; }
+.sk-line.w-82 { width:82%; } .sk-line.w-54 { width:54%; } .sk-line.w-38 { width:38%; }
+.sk-thumb, .sk-line {
+  background:linear-gradient(100deg, var(--quiet) 0%, var(--raised) 42%, var(--quiet) 84%);
+  background-size:220% 100%; animation:sk-sweep 1.5s ease-in-out infinite;
+}
+@keyframes sk-sweep { from { background-position:120% 0; } to { background-position:-40% 0; } }
+.spinner {
+  width:18px; height:18px; border:2px solid var(--quiet); border-top-color:var(--accent-hover);
+  border-radius:50%; animation:spin .8s linear infinite;
+}
+@keyframes spin { to { transform:rotate(360deg); } }
+
+/* ── 底部面板（付费墙 / 选集 / 评论） ──────────────────────────── */
+.sheet-backdrop {
+  position:absolute; inset:0; z-index:8; display:flex; align-items:flex-end; justify-content:center;
+  background:color-mix(in oklch, black 66%, transparent);
+  opacity:0; pointer-events:none; transition:opacity .22s ease;
+}
+.sheet-backdrop.is-open { opacity:1; pointer-events:auto; }
+.sheet {
+  width:100%; max-height:86%; overflow-y:auto;
+  padding:10px 20px calc(20px + var(--safe-b));
+  border-top:1px solid var(--line); border-radius:22px 22px 0 0; background:var(--raised);
+  transform:translateY(16px); transition:transform .24s ease;
+}
+.sheet-backdrop.is-open .sheet { transform:translateY(0); }
+.sheet-handle { width:36px; height:4px; margin:0 auto 16px; border-radius:9px; background:var(--line); }
+.sheet-head { display:grid; gap:6px; margin-bottom:16px; }
+.sheet-head h2 { font-size:19px; letter-spacing:.05em; }
+
+/* ── 对话框（举报 / 确认） ─────────────────────────────────────── */
+.dialog-backdrop {
+  position:absolute; inset:0; z-index:9; display:grid; place-items:center; padding:24px;
+  background:color-mix(in oklch, black 66%, transparent);
+  opacity:0; pointer-events:none; transition:opacity .2s ease;
+}
+.dialog-backdrop.is-open { opacity:1; pointer-events:auto; }
+.dialog {
+  width:100%; max-width:340px; padding:22px; border:1px solid var(--line); border-radius:18px;
+  background:var(--raised); transform:scale(.98); transition:transform .2s ease;
+}
+.dialog-backdrop.is-open .dialog { transform:scale(1); }
+.dialog h2 { font-size:18px; letter-spacing:.04em; margin-bottom:10px; }
+.dialog-actions { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:18px; }
+
+/* ── 表单 ──────────────────────────────────────────────────────── */
+.field { display:grid; gap:7px; }
+.field label { color:var(--muted); font-size:13px; }
+.field .hint { color:var(--muted); font-size:12px; line-height:1.5; }
+.field .error { color:var(--text); font-size:12px; }
+.input, .textarea {
+  width:100%; min-height:48px; padding:12px 14px;
+  border:1px solid var(--line); border-radius:12px; background:var(--surface);
+  color:var(--text); font:inherit; font-size:15px;
+}
+.input::placeholder, .textarea::placeholder { color:color-mix(in oklch, var(--muted) 78%, transparent); }
+.input:focus, .textarea:focus { outline:0; border-color:var(--silver); background:var(--raised); }
+.textarea { min-height:110px; resize:vertical; line-height:1.6; }
+.field.has-error .input, .field.has-error .textarea { border-color:var(--accent-hover); }
+.switch {
+  position:relative; width:46px; height:28px; border-radius:999px; background:var(--quiet);
+  border:1px solid var(--line); transition:background .18s ease, border-color .18s ease;
+}
+.switch::after {
+  content:""; position:absolute; top:3px; left:3px; width:20px; height:20px; border-radius:50%;
+  background:var(--silver); transition:transform .18s ease, background .18s ease;
+}
+.switch[aria-checked="true"] { background:var(--accent); border-color:var(--accent); }
+.switch[aria-checked="true"]::after { transform:translateX(18px); background:var(--text); }
+
+/* ── 进度 / 分钟数 ─────────────────────────────────────────────── */
+.progress { height:3px; border-radius:2px; background:var(--quiet); overflow:hidden; }
+.progress > i { display:block; height:100%; background:var(--accent-hover); }
+.progress.is-thin { height:2px; }
+
+/* ── 全屏画面（沉浸流 / 播放器，装饰性满铺） ───────────────────── */
+.media { position:absolute; inset:0; overflow:hidden; background:var(--ink); }
+.media img { width:100%; height:100%; object-fit:cover; }
+.media-scrim-top { position:absolute; left:0; right:0; top:0; height:32%;
+  background:linear-gradient(180deg, color-mix(in oklch, var(--ink) 78%, transparent), transparent); }
+.media-scrim-bottom { position:absolute; left:0; right:0; bottom:0; height:58%;
+  background:linear-gradient(0deg, var(--ink) 4%, color-mix(in oklch, var(--ink) 72%, transparent) 46%, transparent); }
+
+/* ── 轻提示 ────────────────────────────────────────────────────── */
+.toast {
+  position:absolute; left:50%; bottom:calc(86px + var(--safe-b)); z-index:20;
+  max-width:86%; padding:10px 14px; border:1px solid var(--line); border-radius:10px;
+  background:var(--raised); color:var(--text); font-size:13px; line-height:1.45; text-align:center;
+  opacity:0; pointer-events:none; transform:translate(-50%, 8px);
+  transition:opacity .2s ease, transform .2s ease;
+}
+.toast.is-visible { opacity:1; transform:translate(-50%, 0); }
+
+@media (prefers-reduced-motion:reduce) {
+  *, *::before, *::after { transition-duration:1ms !important; animation-duration:1ms !important; }
+}
+
+/* ══════════════════════════════════════════════════════════════════
+   page: content_search —— 搜索（页面自有样式，追加在 kit 之后）
+   规格：docs/specs/content_search.yaml
+   区块：search_bar / hot_words / search_history / result_list / no_result
+   ══════════════════════════════════════════════════════════════════ */
+
+.sr-only {
+  position:absolute; width:1px; height:1px; padding:0; margin:-1px;
+  overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; border:0;
+}
+
+/* 顶栏＝搜索栏：返回 + 输入框 + 搜索按钮 */
+.appbar.is-search { grid-template-columns:44px minmax(0,1fr) auto; gap:6px; }
+.search-field {
+  position:relative; display:flex; align-items:center;
+  min-height:44px; padding-left:31px;
+  border:1px solid var(--line); border-radius:12px; background:var(--surface);
+  transition:border-color .18s ease, background .18s ease;
+}
+.search-field:hover { border-color:color-mix(in oklch, var(--line) 55%, var(--silver)); }
+.search-field:focus-within { border-color:var(--silver); background:var(--raised); }
+.search-ico {
+  position:absolute; left:9px; top:50%; width:17px; height:17px; margin-top:-9px;
+  fill:none; stroke:var(--muted); stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round;
+}
+.search-input {
+  flex:1 1 auto; min-width:0; height:42px; padding:0;
+  border:0; background:transparent; color:var(--text); font:inherit; font-size:15px;
+}
+.search-input:focus { outline:0; }
+.search-input::placeholder { color:color-mix(in oklch, var(--muted) 78%, transparent); }
+.search-input::-webkit-search-cancel-button,
+.search-input::-webkit-search-decoration { -webkit-appearance:none; appearance:none; }
+.field-clear {
+  display:grid; place-items:center; width:44px; height:44px; border-radius:10px; color:var(--muted);
+  transition:color .18s ease, background .18s ease;
+}
+.field-clear svg { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.9; stroke-linecap:round; }
+.field-clear:hover { color:var(--text); background:color-mix(in oklch, var(--raised) 86%, transparent); }
+.field-clear:active { background:var(--quiet); }
+.field-clear[hidden] { display:none; }
+.search-submit {
+  min-width:54px; min-height:44px; padding:0 6px; border-radius:12px;
+  color:var(--silver); font-size:15px; letter-spacing:.02em;
+  transition:color .18s ease, background .18s ease;
+}
+.search-submit:hover { color:var(--text); background:color-mix(in oklch, var(--raised) 86%, transparent); }
+.search-submit:active { background:var(--raised); }
+.search-submit[disabled] { color:var(--muted); background:none; cursor:not-allowed; }
+
+/* 滚动容器 */
+.pane { overflow-y:auto; overscroll-behavior:contain; }
+
+/* 区块头 */
+.section { padding:16px 16px 8px; }
+.section-head { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:10px; }
+.section-head h2 { font-size:16px; letter-spacing:.06em; }
+.section-note { color:var(--muted); font-size:12px; }
+.chips { padding:0; }
+.chips .chip { min-height:44px; max-width:100%; }
+.chip-label { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.hot-rank { margin-right:7px; color:var(--muted); font-size:12px; }
+.hot-chip:nth-child(-n+3) .hot-rank { color:var(--accent-hover); }
+.btn-clear-history {
+  display:inline-flex; align-items:center; gap:5px; min-height:44px; padding:0 8px;
+  border-radius:10px; color:var(--muted); font-size:13px;
+  transition:color .18s ease, background .18s ease;
+}
+.btn-clear-history svg { width:15px; height:15px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+.btn-clear-history:hover { color:var(--text); background:color-mix(in oklch, var(--raised) 80%, transparent); }
+.btn-clear-history:active { background:var(--raised); }
+
+/* 结果区 */
+.result { padding-top:14px; }
+.result-count { padding:0 16px 8px; color:var(--muted); font-size:13px; font-family:var(--sans); letter-spacing:.02em; }
+.result-count b { color:var(--text); font-family:var(--mono); font-size:15px; font-weight:500; }
+.result .list { padding-bottom:6px; }
+.result .list-link { width:100%; text-align:left; }
+.result .row-meta { flex-wrap:wrap; row-gap:6px; }
+.row-sub { color:var(--muted); font-size:12px; }
+.list-foot {
+  display:flex; align-items:center; justify-content:center; gap:8px;
+  padding:14px 16px 6px; color:var(--muted); font-size:13px;
+}
+.list-foot[hidden], .list-end[hidden], .err-strip[hidden], .state[hidden] { display:none; }
+.list-end { padding:16px; color:var(--muted); font-size:12px; text-align:center; }
+.searching-line {
+  display:flex; align-items:center; justify-content:center; gap:10px;
+  padding:20px 16px 2px; color:var(--muted); font-size:13px;
+}
+.searching-line .btn-ghost { min-height:44px; }
+.state-note { color:var(--muted); font-size:12px; }
+.err-strip {
+  display:flex; align-items:center; justify-content:space-between; gap:12px;
+  margin:0 16px 6px; padding:8px 8px 8px 12px; border:1px solid var(--line); border-radius:12px;
+  background:var(--surface); color:var(--muted); font-size:12px; line-height:1.5;
+}
+.err-strip .btn-ghost { min-height:44px; flex:none; }
+  </style>
+</head>
+<body>
+  <main class="app" data-od-id="content_search-page">
+    <section class="screen" aria-label="搜索" data-od-id="content-search-screen" data-state="initial">
+      <h1 class="sr-only">搜索</h1>
+
+      <!-- ══ 区块 search_bar ══ 返回 + 输入框（role=search）+ 清除 + 搜索 ══ -->
+      <header class="appbar is-search" data-od-id="content-search-app-bar">
+        <button class="icon-btn" type="button" id="backBtn" aria-label="返回剧场页">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14.6 5-7 7 7 7"/></svg>
+        </button>
+
+        <form class="search-field" id="searchForm" role="search" aria-label="搜索短剧" autocomplete="off">
+          <svg class="search-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.4"/><path d="m16 16 4.2 4.2"/></svg>
+          <input class="search-input" id="q" name="q" type="search" placeholder="搜剧名或剧情"
+                 aria-label="搜索关键词" autocomplete="off" enterkeyhint="search" maxlength="50">
+          <button class="field-clear" type="button" id="clearBtn" aria-label="清除输入" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7 7 17"/></svg>
+          </button>
+        </form>
+
+        <button class="search-submit" type="button" id="searchBtn" disabled>搜索</button>
+      </header>
+
+      <div class="pane" id="pane" data-od-id="content-search-body">
+
+        <!-- ══ 区块 hot_words ══ 未提交搜索时可见；词条为后台手工配置，按 sort 排列 ══ -->
+        <section class="section" id="hotBlock" data-od-id="hot-words" aria-labelledby="hotTitle">
+          <div class="section-head">
+            <h2 id="hotTitle">热搜</h2>
+            <span class="section-note">点击直接搜索</span>
+          </div>
+          <div class="chips od-cluster" id="hotChips"></div>
+        </section>
+
+        <!-- ══ 区块 search_history ══ 未提交搜索 且 已登录 且 历史非空时可见 ══ -->
+        <section class="section" id="historyBlock" data-od-id="search-history" aria-labelledby="historyTitle" hidden>
+          <div class="section-head">
+            <h2 id="historyTitle">搜索历史</h2>
+            <button class="btn-clear-history" type="button" id="clearHistoryBtn" aria-label="清空搜索历史">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M10 7V5h4v2M7.5 7l.8 12h7.4l.8-12"/></svg>
+              清空
+            </button>
+          </div>
+          <div class="chips od-cluster" id="historyChips"></div>
+        </section>
+
+        <!-- ══ 状态 searching：结果区骨架 + 可取消本次搜索 ══ -->
+        <section class="skeleton" id="skeletonBlock" data-od-id="search-skeleton" aria-busy="true" hidden>
+          <p class="searching-line" data-od-id="searching-hint">
+            <span class="spinner" aria-hidden="true"></span>
+            <span>正在搜索 <span id="searchingWord"></span></span>
+            <button class="btn-ghost" type="button" id="cancelSearchBtn">取消</button>
+          </p>
+          <div class="sk-row"><div class="sk-thumb"></div><div class="sk-lines"><div class="sk-line w-82"></div><div class="sk-line w-54"></div><div class="sk-line w-38"></div></div></div>
+          <div class="sk-row"><div class="sk-thumb"></div><div class="sk-lines"><div class="sk-line w-82"></div><div class="sk-line w-54"></div><div class="sk-line w-38"></div></div></div>
+          <div class="sk-row"><div class="sk-thumb"></div><div class="sk-lines"><div class="sk-line w-82"></div><div class="sk-line w-54"></div><div class="sk-line w-38"></div></div></div>
+        </section>
+
+        <!-- ══ 区块 result_list ══ 结果计数 + 剧卡片（服务端顺序，客户端不重排） ══ -->
+        <section class="result" id="resultBlock" data-od-id="result-list" hidden>
+          <h2 class="result-count" id="resultSummary" data-od-id="result-summary" aria-live="polite"></h2>
+          <div class="err-strip" id="errorStrip" data-od-id="error-strip" role="alert" hidden>
+            <!-- 失败但已有结果：保留结果，只在顶部给一条可重试的提示 -->
+            <span id="errorStripText"></span>
+            <button class="btn-ghost" type="button" id="stripRetryBtn">重试</button>
+          </div>
+          <ul class="list" id="resultList"></ul>
+          <div class="list-foot" id="loadMoreFoot" data-od-id="load-more-indicator" hidden>
+            <span class="spinner" aria-hidden="true"></span>
+            <span>正在加载更多…</span>
+          </div>
+          <p class="list-end" id="listEnd" hidden>已显示全部结果</p>
+        </section>
+
+        <!-- ══ 区块 no_result ══ total 为 0：不本地伪造推荐结果 ══ -->
+        <section class="state" id="noResultBlock" data-od-id="no-result" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.4"/><path d="m16 16 4.2 4.2"/><path d="M8.6 11h4.8"/></svg>
+          <h2>没有找到相关内容</h2>
+          <p id="noResultText">换个关键词，或去剧场看看正在热播的短剧。</p>
+          <button class="btn" type="button" id="goTheaterBtn" data-od-id="no-result-go-theater">去剧场逛逛</button>
+        </section>
+
+        <!-- ══ 状态 rate_limited ══ 服务端态（code 21101 / HTTP 429）══ -->
+        <section class="state" id="rateLimitBlock" data-od-id="rate-limit" role="alert" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.4"/><path d="M12 7.8v5"/><path d="M12 16.1h.01"/></svg>
+          <h2>暂时无法搜索</h2>
+          <!-- 文案位＝服务端 message：由接口返回渲染，前端不自造限流文案 -->
+          <p class="err-msg" id="rateLimitMessage" data-od-id="rate-limit-message"></p>
+          <p class="state-note" id="rateLimitCountdown" data-od-id="rate-limit-countdown"></p>
+        </section>
+
+        <!-- ══ 状态 error ══ 网络异常 / 5xx：保留输入与已有结果，提供重试 ══ -->
+        <section class="state" id="errorBlock" data-od-id="error-state" role="alert" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4.5 20 19H4z"/><path d="M12 10v3.6"/><path d="M12 16.4h.01"/></svg>
+          <h2>加载失败</h2>
+          <!-- 文案位＝服务端 message（网络异常时为占位文案） -->
+          <p class="err-msg" id="errorMessage" data-od-id="error-message"></p>
+          <button class="btn" type="button" id="retryBtn" data-od-id="error-retry">重试</button>
+        </section>
+      </div>
+
+      <nav class="tabbar" aria-label="主导航" data-od-id="bottom-tabbar">
+        <button class="nav-item" type="button" data-nav="推荐" data-od-id="nav-recommend">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4.5" width="18" height="15" rx="3"/><path d="m10.4 9.2 4.6 2.8-4.6 2.8z"/></svg>推荐
+        </button>
+        <button class="nav-item is-active" type="button" data-nav="剧场" aria-current="page" data-od-id="nav-theater">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" rx="2"/><rect x="13.5" y="3.5" width="7" height="7" rx="2"/><rect x="3.5" y="13.5" width="7" height="7" rx="2"/><rect x="13.5" y="13.5" width="7" height="7" rx="2"/></svg>剧场
+        </button>
+        <button class="nav-item" type="button" data-nav="榜单" data-od-id="nav-ranking">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20v-6.5M12 20V5.5M19 20v-9.5"/></svg>榜单
+        </button>
+        <button class="nav-item" type="button" data-nav="我的" data-od-id="nav-mine">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.5" r="3.7"/><path d="M5.2 20c1.3-3.6 3.8-5.4 6.8-5.4s5.5 1.8 6.8 5.4"/></svg>我的
+        </button>
+      </nav>
+
+      <!-- 清空历史：二次确认（spec: clearing_history）-->
+      <div class="dialog-backdrop" id="clearHistoryDialog" data-od-id="clear-history-dialog"
+           role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="clearHistoryTitle">
+        <div class="dialog">
+          <h2 id="clearHistoryTitle">清空搜索历史？</h2>
+          <p class="meta">清空后不可恢复，热搜词不受影响。</p>
+          <div class="dialog-actions">
+            <button class="btn" type="button" id="clearHistoryCancel" data-od-id="clear-history-cancel">取消</button>
+            <button class="btn-primary btn" type="button" id="clearHistoryConfirm" data-od-id="clear-history-confirm">清空</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="toast" id="toast" role="status" aria-live="polite" data-od-id="toast"></div>
+    </section>
+  </main>
+
+  <script>
+  (function () {
+    "use strict";
+
+    /* ════════════════════════════════════════════════════════════════
+       夜魅 · content_search（搜索）
+       功能契约：docs/specs/content_search.yaml（唯一事实来源）
+       接口：GET /api/user/search · GET /api/user/search/hot
+             GET /api/user/search/history · DELETE /api/user/search/history
+       本文件是单文件原型：下面 api* 用本地 mock 代接口，接口回来即替换函数体。
+       ════════════════════════════════════════════════════════════════ */
+
+    /* ── 服务端数据（演示值；字段结构与 spec.data_model 一致） ────── */
+    var DRAMAS = [
+      { id: "benwang-jiufan", title: "本王只想就藩，皇兄竟逼我造反",
+        cover: "assets/rank-covers/benwang-jiufan.jpg",
+        totalEpisodes: 96, freeEpisodeCount: 12, playCount: 56060000, finishStatus: 1,
+        description: "一朝穿越成闲散王爷，只想就藩保命，皇兄却步步紧逼。逆袭从封地开始。" },
+      { id: "qianwan-bie-re", title: "千万别惹他，他老婆比禁忌还凶亿倍",
+        cover: "assets/rank-covers/qianwan-bie-re.jpg",
+        totalEpisodes: 78, freeEpisodeCount: 15, playCount: 44300000, finishStatus: 0,
+        description: "他低调隐忍，妻子身份却惊人。都市逆袭爽剧，千万别惹他。" },
+      { id: "zhuangyuan-s2", title: "你中状元上殿，但皇位上是你老婆·第二季",
+        cover: "assets/rank-covers/zhuangyuan-s2.jpg",
+        totalEpisodes: 62, freeEpisodeCount: 10, playCount: 37010000, finishStatus: 0,
+        description: "女帝与状元的朝堂博弈，寒门书生逆袭上殿，第二季。" },
+      { id: "zhuangyuan-s1", title: "你中状元上殿，但皇位上是你老婆",
+        cover: "assets/rank-covers/zhuangyuan-s1.jpg",
+        totalEpisodes: 83, freeEpisodeCount: 20, playCount: 29800000, finishStatus: 1,
+        description: "你中状元上殿，抬头发现皇位上是自家娘子。寒门书生逆袭。" },
+      { id: "shandawang-xiuxian", title: "谁让这个山大王修仙的",
+        cover: "assets/rank-covers/shandawang-xiuxian.jpg",
+        totalEpisodes: 70, freeEpisodeCount: 10, playCount: 24600000, finishStatus: 1,
+        description: "谁让这个山大王修仙的——山寨里飞升成仙，一路打到天门。" }
+    ];
+    /* 热搜词是后台手工配置的（不是统计结果），按 sort 排列 */
+    var HOT_WORDS = ["状元", "本王就藩", "山大王修仙", "逆袭", "千万别惹他", "皇兄"];
+    /* 已登录时的搜索历史（历史时间字段待契约补齐 T0-3，缺失时只展示关键词） */
+    var HISTORY_SEED = ["状元", "山大王", "皇兄"];
+
+    var PAGE_SIZE = 3;              /* 规格默认 pageSize=20（上限 100）；演示降到 3，让「上滑加载更多」可触达，接口参数不变 */
+    var DEMO_RATE_LIMIT = 5;        /* 规格限额 30 次/分（超限 21101）；演示阈值降到 5 便于触发，判定在服务端 */
+    var HISTORY_MAX = 20;           /* 服务端每用户最多保留 20 条（去重） */
+
+    /* ── 元素 ────────────────────────────────────────────────────── */
+    function $(id) { return document.getElementById(id); }
+    var screenEl = document.querySelector(".screen");
+    var pane = $("pane"), qEl = $("q"), clearBtn = $("clearBtn"), searchBtn = $("searchBtn");
+    var toastEl = $("toast"), toastTimer;
+
+    /* ── 运行时状态 ──────────────────────────────────────────────── */
+    var loggedIn = true;            /* ?state=guest → 未登录：搜索可用，但不请求/不展示历史 */
+    var history = HISTORY_SEED.slice();
+    var results = [];               /* 服务端顺序，客户端不重排 */
+    var lastQuery = "", page = 1, total = 0;
+    var loadingMore = false, reqSeq = 0, searchTimer = null;
+    var callStamps = [], forceError = false;
+    var lockTimer = null, lockUntil = 0;
+
+    function toast(msg) {
+      toastEl.textContent = msg;
+      toastEl.classList.add("is-visible");
+      window.clearTimeout(toastTimer);
+      toastTimer = window.setTimeout(function () { toastEl.classList.remove("is-visible"); }, 2000);
+    }
+
+    /* ── 状态机：一次只显示一个视图块 ───────────────────────────── */
+    function setState(name) {
+      screenEl.dataset.state = name;
+      $("hotBlock").hidden = name !== "initial";
+      $("historyBlock").hidden = !(name === "initial" && loggedIn && history.length > 0);
+      $("skeletonBlock").hidden = name !== "searching";
+      $("resultBlock").hidden = !(name === "success" || (name === "error" && results.length > 0));
+      $("noResultBlock").hidden = name !== "empty";
+      $("rateLimitBlock").hidden = name !== "rate_limited";
+      $("errorBlock").hidden = !(name === "error" && results.length === 0);
+      if (name !== "error") { $("errorStrip").hidden = true; }
+    }
+
+    /* ── 输入框：仅本地编辑（**不发起联想请求**，后端无补全能力） ── */
+    function syncClearBtn() { clearBtn.hidden = qEl.value.length === 0; }
+    function updateSubmitState() {
+      var locked = lockUntil > Date.now();
+      searchBtn.disabled = locked || qEl.value.trim() === "";
+    }
+    qEl.addEventListener("input", function () {
+      /* 输入中：只有清除按钮显隐与提交按钮可用性变化，零网络请求、**不出现联想下拉** */
+      syncClearBtn();
+      updateSubmitState();
+    });
+
+    /* ── 热搜词 / 历史词渲染 ────────────────────────────────────── */
+    function makeChip(word, odId, rank) {
+      var b = document.createElement("button");
+      b.type = "button";
+      b.className = "chip" + (rank ? " hot-chip" : "");
+      b.setAttribute("data-word", word);
+      b.setAttribute("data-od-id", odId);
+      if (rank) {
+        var r = document.createElement("span");
+        r.className = "hot-rank num";
+        r.setAttribute("aria-hidden", "true");
+        r.textContent = String(rank);
+        b.appendChild(r);
+      }
+      var label = document.createElement("span");
+      label.className = "chip-label";
+      label.textContent = word;
+      b.appendChild(label);
+      b.addEventListener("click", function () {
+        /* 点击热词/历史词 → 以该词直接搜索，无需用户再次点击搜索 */
+        qEl.value = word;
+        syncClearBtn();
+        updateSubmitState();
+        runSearch(word);
+      });
+      return b;
+    }
+    function renderHot() {
+      var box = $("hotChips");
+      box.textContent = "";
+      HOT_WORDS.forEach(function (w, i) { box.appendChild(makeChip(w, "hot-word-" + (i + 1), i + 1)); });
+    }
+    function renderHistory() {
+      var box = $("historyChips");
+      box.textContent = "";
+      history.forEach(function (w, i) { box.appendChild(makeChip(w, "history-word-" + (i + 1), 0)); });
+      $("historyBlock").hidden = !(screenEl.dataset.state === "initial" && loggedIn && history.length > 0);
+    }
+    function pushHistory(word) {
+      /* 历史记账由服务端完成（每用户最多 20 条、去重），客户端只刷新历史列表。
+         空关键词、以及命中 BLOCK 屏蔽词的关键词 → total 为 0 → 这里不会调用本函数，
+         即「空词/屏蔽词不记历史」由 total > 0 这一道闸门保证。未登录不请求历史接口。 */
+      if (!loggedIn) { return; }
+      history = history.filter(function (w) { return w !== word; });
+      history.unshift(word);
+      if (history.length > HISTORY_MAX) { history = history.slice(0, HISTORY_MAX); }
+      renderHistory();
+    }
+
+    /* ── mock 接口 ──────────────────────────────────────────────── */
+    /* 服务端检索：只匹配剧的 title 与 description（不搜演员/创作者）；
+       排序由服务端决定：标题完全匹配 > 标题前缀匹配 > 播放量倒序 */
+    function serverSearch(word) {
+      var hit = DRAMAS.filter(function (d) {
+        return d.title.indexOf(word) >= 0 || d.description.indexOf(word) >= 0;
+      });
+      return hit.sort(function (a, b) {
+        var ra = a.title === word ? 0 : (a.title.indexOf(word) === 0 ? 1 : 2);
+        var rb = b.title === word ? 0 : (b.title.indexOf(word) === 0 ? 1 : 2);
+        if (ra !== rb) { return ra - rb; }
+        return b.playCount - a.playCount;
+      });
+    }
+    function apiSearch(word, pageNo, pageSize, done) {
+      /* GET /api/user/search?q=&page=&pageSize= */
+      window.setTimeout(function () {
+        var now = Date.now();
+        callStamps = callStamps.filter(function (t) { return now - t < 60000; });
+        callStamps.push(now);
+        if (callStamps.length > DEMO_RATE_LIMIT) {
+          /* 服务端态：30 次/分限额（演示降到 5 次便于触发）→ code 21101 */
+          done({ code: 21101, message: "搜索过于频繁，请稍后再试", data: null });
+          return;
+        }
+        if (forceError) {
+          forceError = false;   /* 演示：?state=error 只让首次请求失败，重试即恢复 */
+          done({ code: 500, message: "网络异常，请稍后重试", data: null });
+          return;
+        }
+        var all = serverSearch(word);
+        done({ code: 0, message: "ok", data: {
+          total: all.length, page: pageNo, pageSize: pageSize,
+          list: all.slice((pageNo - 1) * pageSize, pageNo * pageSize)
+        } });
+      }, 520);
+    }
+    /* 前端不做限流判定：30 次/分、code 21101 均由服务端给出，这里只渲染结果 */
+
+    /* ── 结果渲染（服务端顺序，客户端不重排） ───────────────────── */
+    function fmtPlays(n) { return n >= 10000 ? (Math.round(n / 10000) + " 万") : String(n); }
+    function esc(s) {
+      return String(s).replace(/[&<>"]/g, function (c) {
+        return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c];
+      });
+    }
+    function renderResults() {
+      /* 封面为项目内真实剧海报：必须带 width="300" height="412"，CSS 侧 width:100%;height:auto */
+      $("resultList").innerHTML = results.map(function (d) {
+        var st = d.finishStatus === 1
+          ? ("全 " + d.totalEpisodes + " 集 · 已完结")
+          : ("更新至 " + d.totalEpisodes + " 集 · 连载中");
+        return '<li class="list-row" data-od-id="result-row-' + d.id + '">' +
+          '<button class="list-link" type="button" data-drama-id="' + d.id + '">' +
+            '<span class="thumb"><img src="' + d.cover + '" width="300" height="412" loading="lazy" alt="《' + esc(d.title) + '》封面"></span>' +
+            '<span class="row-copy">' +
+              '<span class="row-title">' + esc(d.title) + '</span>' +
+              '<span class="row-meta">' +
+                '<span class="pill' + (d.finishStatus === 1 ? " is-done" : "") + '">' + st + '</span>' +
+                '<span class="pill is-muted">前 ' + d.freeEpisodeCount + ' 集免费</span>' +
+                '<span class="num row-sub">' + fmtPlays(d.playCount) + '播放</span>' +
+              '</span>' +
+            '</span>' +
+            '<svg class="row-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9.5 5.5 7 6.5-7 6.5"/></svg>' +
+          '</button></li>';
+      }).join("");
+      $("resultSummary").innerHTML = "找到 <b>" + total + "</b> 部相关短剧";
+    }
+    $("resultList").addEventListener("click", function (e) {
+      var row = e.target && e.target.closest ? e.target.closest(".list-link") : null;
+      if (row) { openPlay(row.getAttribute("data-drama-id")); }
+    });
+    function renderFoot() { $("listEnd").hidden = !(total > 0 && results.length >= total); }
+
+    /* ── 导航动作（原型内用 toast 代替跳转） ────────────────────── */
+    function openPlay(id) {
+      /* 导航：播放页，**只传 dramaId**（首集起播，不消费观看记录）；
+         返回后应保留关键词、结果与滚动位置 */
+      toast("打开播放页（首集起播）· " + id);
+    }
+
+    /* ── 状态展示 ───────────────────────────────────────────────── */
+    function showSearching(word) {
+      $("searchingWord").textContent = "「" + word + "」";
+      setState("searching");
+    }
+    function showEmpty(word) {
+      $("noResultText").textContent = "没有找到与「" + word + "」相关的内容。换个关键词，或去剧场看看正在热播的短剧。";
+      setState("empty");   /* total 为 0：不本地伪造推荐结果，也不写历史 */
+    }
+    function showRateLimited(message) {
+      /* 服务端态：code == 21101 或 HTTP 429。文案位＝服务端 message，前端不自造文案。 */
+      $("rateLimitMessage").textContent = message || "服务端未返回 message";
+      $("rateLimitCountdown").textContent = "";
+      setState("rate_limited");
+      lockSubmit(10);      /* 临时禁用提交；输入内容保留 */
+    }
+    function lockSubmit(seconds) {
+      lockUntil = Date.now() + seconds * 1000;
+      updateSubmitState();
+      window.clearInterval(lockTimer);
+      tickLock();
+      lockTimer = window.setInterval(tickLock, 500);
+    }
+    function tickLock() {
+      var left = Math.max(0, Math.ceil((lockUntil - Date.now()) / 1000));
+      if (left <= 0) {
+        window.clearInterval(lockTimer);
+        lockTimer = null;
+        lockUntil = 0;
+        $("rateLimitCountdown").textContent = "可以重新搜索了，输入已保留。";
+        updateSubmitState();
+        return;
+      }
+      $("rateLimitCountdown").innerHTML = "<span class=\"num\">" + left + "</span> 秒后可再次搜索，输入已保留。";
+    }
+    function showError(message) {
+      if (results.length > 0) {
+        /* 保留已有结果，只在结果区顶部给一条可重试的提示 */
+        $("errorStripText").textContent = message || "服务端未返回 message";
+        $("errorStrip").hidden = false;
+        setState("error");
+        return;
+      }
+      $("errorMessage").textContent = message || "服务端未返回 message";
+      setState("error");
+    }
+    function cancelSearch() {
+      reqSeq++;
+      if (searchTimer) { window.clearTimeout(searchTimer); searchTimer = null; }
+      loadingMore = false;
+      $("loadMoreFoot").hidden = true;
+      setState("initial");
+      toast("已取消本次搜索");
+    }
+
+    /* ── 提交搜索 ───────────────────────────────────────────────── */
+    function runSearch(rawWord) {
+      var word = String(rawWord === undefined || rawWord === null ? qEl.value : rawWord).trim();
+      if (word === "") {
+        /* 空关键词提交视为无操作：不发起请求，也不写入历史（服务端同样不记） */
+        toast("请输入搜索关键词");
+        updateSubmitState();
+        return;
+      }
+      qEl.value = word;
+      syncClearBtn();
+      updateSubmitState();
+      saveLastQuery(word);
+      lastQuery = word;
+      page = 1; results = []; total = 0; loadingMore = false;
+      $("listEnd").hidden = true;
+      showSearching(word);
+
+      var seq = ++reqSeq;
+      searchTimer = window.setTimeout(function () {
+        searchTimer = null;
+        apiSearch(word, 1, PAGE_SIZE, function (res) {
+          if (seq !== reqSeq) { return; }        /* 已被取消或已发起新的搜索 */
+          if (res.code === 21101) { showRateLimited(res.message); return; }
+          if (res.code !== 0) { showError(res.message); return; }
+          total = res.data.total;
+          results = res.data.list;               /* 服务端顺序，客户端不重排 */
+          if (total === 0) { showEmpty(word); return; }
+          renderResults();
+          pushHistory(word);                     /* 有结果才刷新历史；空词/屏蔽词 total 为 0 → 不记 */
+          setState("success");
+          renderFoot();
+          pane.scrollTop = 0;                    /* 只改滚动位置，不使用会破坏预览的滚动定位 API */
+        });
+      }, 300);
+    }
+
+    /* 上滑加载更多：同一关键词请求 page+1，追加结果 */
+    function loadMore() {
+      if (loadingMore || lastQuery === "" || results.length >= total) { return; }
+      loadingMore = true;
+      $("loadMoreFoot").hidden = false;
+      var seq = reqSeq;
+      apiSearch(lastQuery, page + 1, PAGE_SIZE, function (res) {
+        if (seq !== reqSeq) { loadingMore = false; $("loadMoreFoot").hidden = true; return; }
+        loadingMore = false;
+        $("loadMoreFoot").hidden = true;
+        if (res.code === 21101) { showRateLimited(res.message); return; }
+        if (res.code !== 0) { showError(res.message); return; }
+        page = res.data.page;
+        results = results.concat(res.data.list);
+        renderResults();
+        renderFoot();
+      });
+    }
+    pane.addEventListener("scroll", function () {
+      if (screenEl.dataset.state !== "success") { return; }
+      if (pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 140) { loadMore(); }
+    });
+
+    /* ── 本地记忆（读写都包 try/catch） ─────────────────────────── */
+    function saveLastQuery(w) {
+      try { window.localStorage.setItem("yemei.search.lastQuery", w); } catch (e) { /* 隐私模式忽略 */ }
+    }
+    function readLastQuery() {
+      try { return window.localStorage.getItem("yemei.search.lastQuery") || ""; } catch (e) { return ""; }
+    }
+
+    /* ── 清空历史（二次确认 → DELETE，幂等） ────────────────────── */
+    var dialogEl = $("clearHistoryDialog"), dialogReturnFocus = null;
+    function openDialog() {
+      dialogReturnFocus = document.activeElement;
+      dialogEl.classList.add("is-open");
+      dialogEl.setAttribute("aria-hidden", "false");
+      $("clearHistoryConfirm").focus();
+    }
+    function closeDialog() {
+      dialogEl.classList.remove("is-open");
+      dialogEl.setAttribute("aria-hidden", "true");
+      if (dialogReturnFocus && dialogReturnFocus.focus) { dialogReturnFocus.focus(); }
+    }
+    $("clearHistoryBtn").addEventListener("click", openDialog);
+    $("clearHistoryCancel").addEventListener("click", closeDialog);
+    dialogEl.addEventListener("click", function (e) { if (e.target === dialogEl) { closeDialog(); } });
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape" && dialogEl.classList.contains("is-open")) { closeDialog(); }
+    });
+    $("clearHistoryConfirm").addEventListener("click", function () {
+      /* DELETE /api/user/search/history（幂等）→ 成功即清空本地展示，历史区块随之消失 */
+      history = [];
+      renderHistory();
+      setState(screenEl.dataset.state);
+      closeDialog();
+      toast("已清空搜索历史");
+    });
+
+    /* ── 顶栏 / 结果区 / 空态动作 ───────────────────────────────── */
+    $("searchForm").addEventListener("submit", function (e) { e.preventDefault(); runSearch(); });
+    searchBtn.addEventListener("click", function () { runSearch(); });
+    clearBtn.addEventListener("click", function () {
+      /* 清除输入：清空输入框；若已提交过搜索则回到初始态（热搜 / 历史） */
+      qEl.value = "";
+      syncClearBtn();
+      updateSubmitState();
+      reqSeq++;
+      setState("initial");
+      qEl.focus();
+    });
+    $("cancelSearchBtn").addEventListener("click", cancelSearch);
+    $("retryBtn").addEventListener("click", function () { runSearch(lastQuery || qEl.value); });
+    $("stripRetryBtn").addEventListener("click", function () { runSearch(lastQuery || qEl.value); });
+    $("goTheaterBtn").addEventListener("click", function () { toast("前往剧场页"); });
+    $("backBtn").addEventListener("click", function () { toast("返回剧场页"); });
+    Array.prototype.forEach.call(document.querySelectorAll(".nav-item"), function (item) {
+      item.addEventListener("click", function () {
+        if (item.classList.contains("is-active")) { toast("已在" + item.dataset.nav + "页"); return; }
+        toast("切换到「" + item.dataset.nav + "」");
+      });
+    });
+
+    /* ── 启动 ───────────────────────────────────────────────────── */
+    function init() {
+      var params = new URLSearchParams(window.location.search);
+      var demo = params.get("state") || "";
+      var pre = params.get("q") || "";
+
+      /* ?state=guest → 未登录：搜索可用；不请求历史接口、不展示历史区块、不提示必须登录 */
+      loggedIn = demo !== "guest";
+      if (!loggedIn) { history = []; }
+      forceError = demo === "error";
+
+      renderHot();
+      renderHistory();
+
+      var seed = pre || readLastQuery();
+      if (seed) { qEl.value = seed; }
+      syncClearBtn();
+      updateSubmitState();
+      setState("initial");
+
+      if (demo === "searching") {
+        /* 演示：停在搜索中，点「取消」回到初始态 */
+        showSearching(pre || "状元");
+      } else if (demo === "rate_limited") {
+        /* 演示服务端限流态（code 21101）；真实触发＝1 分钟内超过限额 */
+        if (!pre) { qEl.value = "状元"; syncClearBtn(); }
+        showRateLimited("搜索过于频繁，请稍后再试");
+      } else if (demo === "no_result") {
+        runSearch(pre || "zzz");
+      } else if (demo === "results") {
+        runSearch(pre || "状元");
+      } else if (demo === "error") {
+        if (params.get("keep") === "1") {
+          /* ?state=error&keep=1 → 先出结果，再让「加载更多」失败：验证「保留输入与已有结果 + 重试」 */
+          runSearch(pre || "逆袭");
+          window.setTimeout(function () { forceError = true; loadMore(); }, 900);
+        } else {
+          runSearch(pre || "状元");
+        }
+      } else if (pre) {
+        runSearch(pre);
+      }
+    }
+    init();
+
+    /* 无补全接口：本页不存在搜索联想下拉；也不做筛选/排序切换（接口不支持） */
+  })();
+  </script>
+</body>
+</html>

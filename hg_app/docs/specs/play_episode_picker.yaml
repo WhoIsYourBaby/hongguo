@@ -1,0 +1,160 @@
+document:
+  type: ui_page_spec
+  version: "1.0"
+  language: zh-CN
+  page_id: "play_episode_picker"
+  source_file: null
+  spec_source: "hg_server/docs/c03-content.md（剧集数组与 canPlay）+ c05-play.md（切集与闸门）"
+
+scope:
+  product: "黄瓜短剧"
+  flavor: "C 端 App"
+  platform: "mobile"
+  route: "播放页内的选集浮层（overlay）：由播放页或剧详情页唤起"
+  page_name: "选集面板"
+  design_system: "视觉表现由外部新设计系统决定；本规格只约束功能、信息、状态、交互与导航。"
+
+redesign_principle:
+  goal: "用一张宫格让用户在两秒内找到并切到想看的集，并一眼看出哪些集需要付费。"
+  immutable:
+    - "集列表必须来自服务端返回的 episodes 数组，**不得用 totalEpisodes 生成集号**（c03-content.md:133-142）"
+    - "每集的锁标记只以服务端 canPlay 为准，**不得用 isFree 自行推断**"
+    - "剧集按 epNo 升序返回；未过审或已下架的增量集不出现在数组里，因此**集号可能不连续**"
+    - "切换集只是更换 episodeId 并重新获取播放凭证；能否播放由凭证与付费墙决定"
+  allowed:
+    - "宫格密度与每页集数、正序/倒序切换、当前集的高亮方式、是否显示集标题"
+
+user_goal:
+  primary: "切换到想看的集"
+  secondary:
+    - "看到还剩多少集未解锁，形成付费预期"
+
+entry_and_context:
+  entry_points:
+    # 2026-10：播放页的选集入口**只有一个** —— 进度条下方的集号胶囊条（「第 N 集 / 共 M 集」）。
+    # 原右侧互动栏那颗「选集」已整颗移除（同一个动作不挂两个按钮）。
+    - "播放页底部进度条下方的集号胶囊条「第 N 集 / 共 M 集」（本页唯一的选集入口）"
+    - "剧详情页的选集宫格（同一数据源、同一交互契约）"
+  route_arguments:
+    - name: "dramaId"
+      meaning: "所属剧"
+    - name: "currentEpisodeId"
+      meaning: "当前正在播放的集，用于高亮与滚动定位"
+    - name: "episodes"
+      meaning: "由上游页面传入的剧集数组（或由面板自行请求剧详情）"
+  prerequisites:
+    - "episodes 非空；为空时展示空态"
+
+data_model:
+  inputs: []
+  displayed_data:
+    - name: "episodes[].epNo"
+    - name: "episodes[].id"
+    - name: "episodes[].title"
+      note: "可空"
+    - name: "episodes[].durationMs"
+      note: "可选展示单集时长"
+    - name: "episodes[].isFree"
+      note: "**仅用于说明性文案**，播放入口判据仍是 canPlay"
+    - name: "episodes[].canPlay"
+      note: "决定是否显示锁标记；true 表示当前用户可播（免费 / 会员折后价为 0 / 已解锁）"
+    - name: "episodePriceCoin"
+      note: "单集**原价**（金币，来自 c03 详情），仅用于说明行"
+    - name: "vipPriceCoin"
+      note: >
+        会员折后单价（**金币，服务端已按 `vipDiscount` 向下取整**，与 `episodePriceCoin` 同源）。
+        ⚠️ 客户端**不自己乘折扣**；老服务端不返回 → `null`，说明行退回只显示原价。
+    - name: "freeEpisodeCount"
+      note: "免费试看集数，仅用于说明行"
+  mutations:
+    - "GET /api/user/content/dramas/:id（面板自行加载时）"
+    - "解锁成功后需要刷新本集的可播状态（重新拉详情或就地更新 canPlay）"
+
+page_structure:
+  - id: "sheet_header"
+    purpose: "上下文与批量信息"
+    visibility: "始终"
+    required_content: ["标题：选集", "共 N 集（N 为数组长度）", "免费试看前 M 集与单集价格（来自剧详情）", "⚠️ 会员价更便宜时在说明行追加「· 会员 K 金币」（`vipPriceCoin` 由服务端下发；缺失或 ≥ 原价时不追加，客户端不算价）；**`vipPriceCoin == 0`（剧级 0 折）写「· 会员免费」**，绝不印「会员 0 金币」（`memberPriceText`）"]
+    required_actions: ["关闭面板"]
+  - id: "order_toggle"
+    purpose: "正序 / 倒序"
+    visibility: "集数超过一屏时"
+    required_content: ["排序切换控件"]
+    required_actions: ["切换正序/倒序"]
+  - id: "episode_grid"
+    purpose: "集号宫格"
+    visibility: "episodes 非空"
+    required_content: ["每集一个可点区域", "集号", "可播/加锁状态", "当前集高亮"]
+    required_actions: ["点击某集切换播放"]
+  - id: "empty_state"
+    purpose: "无可播集"
+    visibility: "episodes 为空"
+    required_content: ["说明：暂无剧集，敬请期待"]
+    required_actions: ["关闭面板"]
+
+states:
+  - id: "initial"
+    trigger: "面板打开"
+    required_behavior: ["滚动定位到 currentEpisodeId 所在的集号区域", "当前集高亮"]
+  - id: "loading"
+    trigger: "面板自行请求剧详情"
+    required_behavior: ["展示宫格骨架", "已传入 episodes 时不应再请求"]
+  - id: "success"
+    trigger: "episodes 可用"
+    required_behavior: ["按 epNo 升序渲染（倒序切换时为降序）", "canPlay 为 false 的集显示锁标记", "集数不连续时如实展示缺口（如第 3 集后直接第 5 集）"]
+  - id: "empty"
+    trigger: "episodes 为空"
+    required_behavior: ["展示空态", "不生成占位集号"]
+  - id: "error"
+    trigger: "自行加载失败（网络/5xx/20601）"
+    required_behavior: ["展示错误与重试", "上游已传入 episodes 时不进入此态"]
+  - id: "after_unlock"
+    trigger: "用户在同一会话内解锁了某集"
+    required_behavior: ["该集的锁标记消失（重拉详情或就地更新)", "不刷新整页"]
+
+interactions:
+  - trigger: "点击某集"
+    preconditions: ["该集在数组内"]
+    behavior: "以该集 episodeId 重新获取播放凭证并切换播放；canPlay 为 false 时由付费墙承接"
+    feedback: "面板关闭、播放器切换；需要付费时展示付费墙"
+  - trigger: "点击当前集"
+    preconditions: ["该集即当前集"]
+    behavior: "视为无操作或重新开始播放（产品定）"
+    feedback: "面板关闭"
+  - trigger: "切换排序"
+    preconditions: ["集数超过一屏"]
+    behavior: "仅改变渲染顺序，不改变数据"
+    feedback: "宫格顺序即时变化，当前集仍高亮"
+  - trigger: "关闭面板"
+    preconditions: []
+    behavior: "不做切换，回到播放页当前集"
+    feedback: "面板关闭"
+
+navigation:
+  - action: "选择某集"
+    destination: "留在播放页并切换 episodeId"
+    arguments: ["episodeId"]
+    return_value: "上游播放页据此重新获取凭证"
+  - action: "关闭"
+    destination: "返回调用方页面"
+    arguments: []
+    return_value: "null（未改变集）"
+
+acceptance_criteria:
+  - "宫格集号与 episodes 数组完全一致；totalEpisodes 大于数组长度时不出现无法播放的集号"
+  - "锁标记数量与接口 canPlay 为 false 的集数一致"
+  - "当前播放集被高亮且打开面板时自动滚动到可视区"
+  - "点击加锁集不会产生任何扣费，而是切换到该集并由付费墙承接"
+  - "同一次会话内解锁某集后，回到面板时该集不再显示锁"
+  - "episodes 为空时展示空态而不是空白宫格"
+
+assumptions:
+  - "面板不自带缓存，数据由上游页面传入；未传入时才自行请求剧详情"
+  - "集标题过长时省略，优先保证集号可读"
+  - "解锁后的状态刷新以重新拉取剧详情为准，避免本地推断权限"
+
+open_questions:
+  - "D7 已定（2026-10-05）：**不做批量解锁**——面板不提供「解锁后续 N 集」或「一键解锁整部剧」入口；
+     批量语义由会员承担，需要整部剧的用户引导到 VIP"
+  - "是否展示每集的播放进度（后端剧详情不返回单集进度，只有剧级 resumeEpisodeId）"
+  - "集数很多（100+）时是否需要分页或分组加载；当前接口一次性返回全部集"

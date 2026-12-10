@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "kind": "html",
+  "title": "app_splash.html",
+  "entry": "app_splash.html",
+  "renderer": "html",
+  "status": "complete",
+  "exports": [
+    "html",
+    "pdf",
+    "zip"
+  ],
+  "createdAt": "2026-10-05T16:58:06.838Z",
+  "updatedAt": "2026-10-05T16:58:06.838Z",
+  "metadata": {
+    "pageId": "app_splash",
+    "pageName": "启动页",
+    "brief": "docs/07-yemei-od-briefs.md#1",
+    "spec": "docs/specs/app_splash.yaml",
+    "designSystem": "夜魅（docs/07-yemei-od-briefs.md 1.1）",
+    "generatedBy": "OpenDesign 会话产出（夜魅逐页视觉稿）"
+  }
+}

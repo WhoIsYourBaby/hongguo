@@ -1,0 +1,506 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>夜魅 · 页面清单（22 页）</title>
+  <style>
+/* 夜魅 UI Kit v1 —— 共享组件样式
+   令牌来源：docs/07-yemei-od-briefs.md 1.1「视觉体系：夜魅（沿用现有令牌，不要改）」
+   用法：整段保持在每页 <style> 的最前面，之后追加该页自己的样式。
+   硬约束：:root 之外不出现任何裸 hex；派生色一律用 color-mix()。 */
+
+/* OD-LAYOUT-PRIMITIVES v1 — structure only */
+@layer od-layout {
+  :where(.od-stack,.od-row,.od-cluster,.od-grid,.od-field,.od-stat,.od-tile) > :where(*) { min-width:0; }
+  .od-stack { display:flex; flex-direction:column; gap:var(--od-gap,8px); }
+  .od-row { display:flex; align-items:center; gap:var(--od-gap,8px); }
+  .od-cluster { display:flex; flex-wrap:wrap; align-items:center; gap:var(--od-gap,8px); }
+  .od-fill { flex:1 1 0; min-width:0; } .od-fixed { flex:none; }
+  .od-grid { display:grid; gap:var(--od-gap,12px); grid-template-columns:repeat(var(--od-cols,3),minmax(0,1fr)); }
+  .od-truncate { display:block; max-width:100%; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+  .od-nowrap { white-space:nowrap; }
+  .od-rail { display:flex; gap:var(--od-gap,8px); overflow-x:auto; scrollbar-width:none; }
+  .od-rail::-webkit-scrollbar { display:none; } .od-rail > * { flex:none; }
+  .od-touch { min-width:44px; min-height:44px; }
+}
+/* /OD-LAYOUT-PRIMITIVES v1 */
+
+:root {
+  --ink:#0b0a0e; --surface:#151217; --raised:#201b22; --quiet:#29232b;
+  --text:#f5f0ed; --muted:#b8aeb3; --silver:#d7cbd0; --line:#4b414b;
+  --accent:#a82d4a; --accent-hover:#c53b5c; --accent-soft:#3a1924; --success:#7dbb9b;
+
+  --serif:"Iowan Old Style",Baskerville,Georgia,"Songti SC","Noto Serif SC",serif;
+  --sans:ui-sans-serif,-apple-system,"Segoe UI","PingFang SC",sans-serif;
+  --mono:ui-monospace,"SF Mono",Menlo,monospace;
+
+  --hairline:1px solid var(--line);
+  --scrim:color-mix(in oklch, var(--ink) 84%, transparent);
+  --shade:color-mix(in oklch, black 62%, transparent);
+  --safe-t:env(safe-area-inset-top, 0px);
+  --safe-b:env(safe-area-inset-bottom, 0px);
+  color-scheme:dark;
+}
+
+* { box-sizing:border-box; }
+html, body { margin:0; min-height:100%; }
+body {
+  background:color-mix(in oklch, var(--ink) 82%, black);
+  color:var(--text); font-family:var(--sans);
+  -webkit-font-smoothing:antialiased; text-rendering:optimizeLegibility;
+}
+button { font:inherit; color:inherit; background:none; border:0; cursor:pointer; }
+a { color:inherit; text-decoration:none; }
+h1, h2, h3 { margin:0; font-family:var(--serif); font-weight:400; }
+p { margin:0; text-wrap:pretty; }
+img { display:block; max-width:100%; }
+:where(a, button, [tabindex]):focus-visible { outline:2px solid var(--silver); outline-offset:2px; border-radius:8px; }
+.num { font-family:var(--mono); font-variant-numeric:tabular-nums; }
+.meta { color:var(--muted); font-size:12px; }
+.divider { border:0; border-top:var(--hairline); margin:0; }
+
+/* ── 设备框 ─────────────────────────────────────────────────────── */
+.app { width:min(430px, 100%); margin:0 auto; background:var(--ink); }
+.screen {
+  position:relative; display:grid; grid-template-rows:auto minmax(0,1fr) auto;
+  height:100dvh; overflow:hidden; background:var(--ink);
+}
+.screen.is-plain { grid-template-rows:minmax(0,1fr); }
+@media (min-width:560px) {
+  body { display:grid; place-items:center; min-height:100dvh; padding:24px; }
+  .app { border:1px solid var(--line); border-radius:28px; overflow:hidden; box-shadow:0 30px 80px var(--shade); }
+  .screen { height:min(880px, calc(100dvh - 48px)); }
+}
+
+/* ── 顶栏 ───────────────────────────────────────────────────────── */
+.appbar {
+  display:grid; grid-template-columns:44px minmax(0,1fr) 44px; align-items:center; gap:4px;
+  padding:calc(10px + var(--safe-t)) 12px 4px;
+}
+.appbar h1 { font-size:20px; line-height:1.2; letter-spacing:.08em; text-align:center; }
+.appbar .appbar-slot { display:grid; place-items:center; width:44px; height:44px; }
+.icon-btn {
+  display:grid; place-items:center; width:44px; height:44px; border-radius:12px;
+  color:var(--silver); transition:background .18s ease, color .18s ease;
+}
+.icon-btn:hover { background:color-mix(in oklch, var(--raised) 86%, transparent); color:var(--text); }
+.icon-btn:active { background:var(--raised); }
+.icon-btn svg { width:22px; height:22px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+.icon-btn.is-sm svg { width:19px; height:19px; }
+
+/* ── 底部 4 Tab ────────────────────────────────────────────────── */
+.tabbar {
+  display:grid; grid-template-columns:repeat(4, minmax(0,1fr));
+  padding:8px 8px calc(8px + var(--safe-b));
+  border-top:var(--hairline); background:var(--surface);
+}
+.nav-item {
+  display:grid; justify-items:center; gap:3px; min-height:48px;
+  color:var(--muted); font-size:11px; letter-spacing:.06em; transition:color .18s ease;
+}
+.nav-item svg { width:22px; height:22px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
+.nav-item:hover { color:var(--silver); }
+.nav-item.is-active { color:var(--text); }
+.nav-item.is-active svg { stroke:var(--accent-hover); }
+
+/* ── 按钮 ──────────────────────────────────────────────────────── */
+.btn {
+  display:inline-flex; align-items:center; justify-content:center; gap:8px;
+  min-height:44px; padding:0 20px; border:1px solid var(--line); border-radius:12px;
+  color:var(--text); font-size:14px; transition:border-color .18s ease, background .18s ease, color .18s ease;
+}
+.btn:hover { border-color:var(--silver); background:color-mix(in oklch, var(--raised) 72%, transparent); }
+.btn:active { background:var(--raised); }
+.btn-primary { background:var(--accent); border-color:var(--accent); color:var(--text); font-weight:500; }
+.btn-primary:hover { background:var(--accent-hover); border-color:var(--accent-hover); color:var(--text); }
+.btn-ghost { border-color:transparent; color:var(--silver); padding-inline:10px; }
+.btn-ghost:hover { border-color:transparent; background:color-mix(in oklch, var(--raised) 80%, transparent); color:var(--text); }
+.btn-block { width:100%; }
+.btn[disabled], .btn[aria-disabled="true"] { color:var(--muted); border-color:var(--line); background:transparent; cursor:not-allowed; }
+.btn-primary[disabled] { background:color-mix(in oklch, var(--accent) 42%, var(--ink)); border-color:transparent; color:var(--muted); }
+
+/* ── Tab / 筛选条 / 标签 ───────────────────────────────────────── */
+.segmented { display:grid; grid-auto-flow:column; grid-auto-columns:1fr; padding:2px 8px 0; border-bottom:var(--hairline); }
+.segmented button {
+  position:relative; min-height:46px; padding:0 4px 12px; color:var(--muted);
+  font-family:var(--serif); font-size:16px; letter-spacing:.04em; transition:color .18s ease;
+}
+.segmented button::after {
+  content:""; position:absolute; left:50%; bottom:-1px; width:22px; height:2px; border-radius:2px;
+  background:var(--accent-hover); transform:translateX(-50%) scaleX(0); transition:transform .22s ease;
+}
+.segmented button:hover { color:var(--silver); }
+.segmented button[aria-selected="true"] { color:var(--text); }
+.segmented button[aria-selected="true"]::after { transform:translateX(-50%) scaleX(1); }
+.chips { --od-gap:8px; padding:12px 16px; }
+.chip {
+  display:inline-flex; align-items:center; min-height:38px; padding:0 14px;
+  border:1px solid var(--line); border-radius:999px; background:transparent;
+  color:var(--muted); font-size:13px; transition:color .18s ease, background .18s ease, border-color .18s ease;
+}
+.chip:hover { color:var(--text); border-color:var(--silver); }
+.chip[aria-selected="true"] { background:var(--accent-soft); border-color:var(--accent); color:var(--text); }
+.tag {
+  display:inline-flex; align-items:center; padding:3px 9px; border:1px solid var(--line);
+  border-radius:999px; color:var(--silver); font-size:11px;
+}
+.pill {
+  display:inline-flex; align-items:center; gap:5px; padding:2px 8px; border-radius:6px;
+  background:var(--quiet); color:var(--silver); font-size:11px; line-height:1.5;
+}
+.pill.is-done, .pill.is-muted { color:var(--muted); }
+.pill.is-vip { background:var(--accent-soft); color:var(--text); }
+.badge-dot { width:7px; height:7px; border-radius:50%; background:var(--accent-hover); }
+
+/* ── 列表行（Layout 7：上分隔线、无盒子） ──────────────────────── */
+.list { list-style:none; margin:0; padding:6px 16px 20px; }
+.list.is-flush { padding-inline:0; }
+.list-row + .list-row { border-top:var(--hairline); }
+.list-link {
+  display:grid; grid-template-columns:64px minmax(0,1fr) 16px; align-items:center; gap:12px;
+  padding:12px 8px; border-radius:14px; transition:background .18s ease;
+}
+.list-link.is-wide { grid-template-columns:78px minmax(0,1fr); }
+.list-link:hover { background:color-mix(in oklch, var(--raised) 74%, transparent); }
+.list-link:hover .row-chev { stroke:var(--text); }
+.thumb { position:relative; display:block; }
+.thumb img { width:100%; height:auto; border:1px solid var(--line); border-radius:10px; background:var(--raised); }
+.row-copy { display:grid; gap:6px; }
+.row-title { color:var(--text); font-size:15px; line-height:1.36; letter-spacing:.01em; text-wrap:balance; overflow-wrap:anywhere; }
+@supports not (text-wrap: balance) {
+  .row-title { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; }
+}
+.row-meta { display:flex; align-items:center; gap:8px; color:var(--muted); font-size:12px; line-height:1; }
+.row-tail { color:var(--muted); font-size:12px; line-height:1.4; text-align:right; }
+.row-chev { width:16px; height:16px; fill:none; stroke:var(--muted); stroke-width:2; stroke-linecap:round; stroke-linejoin:round; opacity:.75; transition:stroke .18s ease; }
+
+/* ── 卡片 / 面板 ───────────────────────────────────────────────── */
+.card { padding:16px; border:1px solid var(--line); border-radius:16px; background:var(--surface); }
+.card.is-raised { background:var(--raised); }
+.card.is-flat { border:0; background:transparent; padding:0; }
+.card-title { font-size:16px; letter-spacing:.03em; }
+.kv { display:flex; align-items:baseline; justify-content:space-between; gap:16px; padding:12px 0; }
+.kv + .kv { border-top:var(--hairline); }
+.kv dt { color:var(--muted); font-size:13px; }
+.kv dd { margin:0; color:var(--text); font-size:14px; }
+.money { font-family:var(--mono); font-variant-numeric:tabular-nums; color:var(--text); }
+.money.is-plus { color:var(--success); }
+
+/* ── 状态块（骨架 / 空 / 错误 / 加载） ─────────────────────────── */
+.state { display:grid; justify-items:center; gap:12px; padding:64px 32px; text-align:center; }
+.state svg { width:34px; height:34px; fill:none; stroke:var(--muted); stroke-width:1.5; stroke-linecap:round; stroke-linejoin:round; }
+.state h2 { font-size:17px; letter-spacing:.04em; color:var(--text); }
+.state p { max-width:26ch; color:var(--muted); font-size:13px; line-height:1.65; }
+.state .err-msg { color:var(--text); font-size:14px; }
+.state .btn { margin-top:6px; }
+.skeleton { padding:6px 16px 20px; }
+.sk-row { display:grid; grid-template-columns:64px minmax(0,1fr); gap:12px; align-items:center; padding:12px 8px; }
+.sk-row + .sk-row { border-top:var(--hairline); }
+.sk-thumb { width:64px; height:88px; border-radius:10px; }
+.sk-lines { display:grid; gap:8px; }
+.sk-line { height:12px; border-radius:6px; }
+.sk-line.w-82 { width:82%; } .sk-line.w-54 { width:54%; } .sk-line.w-38 { width:38%; }
+.sk-thumb, .sk-line {
+  background:linear-gradient(100deg, var(--quiet) 0%, var(--raised) 42%, var(--quiet) 84%);
+  background-size:220% 100%; animation:sk-sweep 1.5s ease-in-out infinite;
+}
+@keyframes sk-sweep { from { background-position:120% 0; } to { background-position:-40% 0; } }
+.spinner {
+  width:18px; height:18px; border:2px solid var(--quiet); border-top-color:var(--accent-hover);
+  border-radius:50%; animation:spin .8s linear infinite;
+}
+@keyframes spin { to { transform:rotate(360deg); } }
+
+/* ── 底部面板（付费墙 / 选集 / 评论） ──────────────────────────── */
+.sheet-backdrop {
+  position:absolute; inset:0; z-index:8; display:flex; align-items:flex-end; justify-content:center;
+  background:color-mix(in oklch, black 66%, transparent);
+  opacity:0; pointer-events:none; transition:opacity .22s ease;
+}
+.sheet-backdrop.is-open { opacity:1; pointer-events:auto; }
+.sheet {
+  width:100%; max-height:86%; overflow-y:auto;
+  padding:10px 20px calc(20px + var(--safe-b));
+  border-top:1px solid var(--line); border-radius:22px 22px 0 0; background:var(--raised);
+  transform:translateY(16px); transition:transform .24s ease;
+}
+.sheet-backdrop.is-open .sheet { transform:translateY(0); }
+.sheet-handle { width:36px; height:4px; margin:0 auto 16px; border-radius:9px; background:var(--line); }
+.sheet-head { display:grid; gap:6px; margin-bottom:16px; }
+.sheet-head h2 { font-size:19px; letter-spacing:.05em; }
+
+/* ── 对话框（举报 / 确认） ─────────────────────────────────────── */
+.dialog-backdrop {
+  position:absolute; inset:0; z-index:9; display:grid; place-items:center; padding:24px;
+  background:color-mix(in oklch, black 66%, transparent);
+  opacity:0; pointer-events:none; transition:opacity .2s ease;
+}
+.dialog-backdrop.is-open { opacity:1; pointer-events:auto; }
+.dialog {
+  width:100%; max-width:340px; padding:22px; border:1px solid var(--line); border-radius:18px;
+  background:var(--raised); transform:scale(.98); transition:transform .2s ease;
+}
+.dialog-backdrop.is-open .dialog { transform:scale(1); }
+.dialog h2 { font-size:18px; letter-spacing:.04em; margin-bottom:10px; }
+.dialog-actions { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:18px; }
+
+/* ── 表单 ──────────────────────────────────────────────────────── */
+.field { display:grid; gap:7px; }
+.field label { color:var(--muted); font-size:13px; }
+.field .hint { color:var(--muted); font-size:12px; line-height:1.5; }
+.field .error { color:var(--text); font-size:12px; }
+.input, .textarea {
+  width:100%; min-height:48px; padding:12px 14px;
+  border:1px solid var(--line); border-radius:12px; background:var(--surface);
+  color:var(--text); font:inherit; font-size:15px;
+}
+.input::placeholder, .textarea::placeholder { color:color-mix(in oklch, var(--muted) 78%, transparent); }
+.input:focus, .textarea:focus { outline:0; border-color:var(--silver); background:var(--raised); }
+.textarea { min-height:110px; resize:vertical; line-height:1.6; }
+.field.has-error .input, .field.has-error .textarea { border-color:var(--accent-hover); }
+.switch {
+  position:relative; width:46px; height:28px; border-radius:999px; background:var(--quiet);
+  border:1px solid var(--line); transition:background .18s ease, border-color .18s ease;
+}
+.switch::after {
+  content:""; position:absolute; top:3px; left:3px; width:20px; height:20px; border-radius:50%;
+  background:var(--silver); transition:transform .18s ease, background .18s ease;
+}
+.switch[aria-checked="true"] { background:var(--accent); border-color:var(--accent); }
+.switch[aria-checked="true"]::after { transform:translateX(18px); background:var(--text); }
+
+/* ── 进度 / 分钟数 ─────────────────────────────────────────────── */
+.progress { height:3px; border-radius:2px; background:var(--quiet); overflow:hidden; }
+.progress > i { display:block; height:100%; background:var(--accent-hover); }
+.progress.is-thin { height:2px; }
+
+/* ── 全屏画面（沉浸流 / 播放器，装饰性满铺） ───────────────────── */
+.media { position:absolute; inset:0; overflow:hidden; background:var(--ink); }
+.media img { width:100%; height:100%; object-fit:cover; }
+.media-scrim-top { position:absolute; left:0; right:0; top:0; height:32%;
+  background:linear-gradient(180deg, color-mix(in oklch, var(--ink) 78%, transparent), transparent); }
+.media-scrim-bottom { position:absolute; left:0; right:0; bottom:0; height:58%;
+  background:linear-gradient(0deg, var(--ink) 4%, color-mix(in oklch, var(--ink) 72%, transparent) 46%, transparent); }
+
+/* ── 轻提示 ────────────────────────────────────────────────────── */
+.toast {
+  position:absolute; left:50%; bottom:calc(86px + var(--safe-b)); z-index:20;
+  max-width:86%; padding:10px 14px; border:1px solid var(--line); border-radius:10px;
+  background:var(--raised); color:var(--text); font-size:13px; line-height:1.45; text-align:center;
+  opacity:0; pointer-events:none; transform:translate(-50%, 8px);
+  transition:opacity .2s ease, transform .2s ease;
+}
+.toast.is-visible { opacity:1; transform:translate(-50%, 0); }
+
+@media (prefers-reduced-motion:reduce) {
+  *, *::before, *::after { transition-duration:1ms !important; animation-duration:1ms !important; }
+}
+    /* ── 这是清单页，不是 App 屏幕：放宽容器，保留同一套令牌与组件 ─── */
+    body { display:block; min-height:100dvh; padding:0; }
+    .app { width:min(880px, 100%); border:0; border-radius:0; box-shadow:none; }
+    @media (min-width:560px) { body { padding:0 0 64px; } }
+    .wrap { padding:28px 22px 48px; }
+    .doc-head { display:grid; gap:10px; padding:6px 0 22px; border-bottom:var(--hairline); }
+    .doc-head h1 { font-size:28px; letter-spacing:.06em; }
+    .doc-head p { color:var(--muted); font-size:13px; line-height:1.7; max-width:64ch; }
+    .doc-head .meta { font-family:var(--mono); font-size:12px; color:var(--muted); }
+    .batch { padding:26px 0 6px; }
+    .batch h2 { font-size:17px; letter-spacing:.05em; color:var(--text); }
+    .batch .batch-note { color:var(--muted); font-size:12px; margin-top:6px; }
+    .screens { list-style:none; margin:14px 0 0; padding:0; }
+    .screen-row { border-top:var(--hairline); }
+    .screen-row:first-child { border-top:1px solid var(--line); }
+    .screen-link {
+      display:grid; grid-template-columns:minmax(0,1fr) auto; gap:14px; align-items:center;
+      padding:14px 10px; border-radius:12px; transition:background .18s ease;
+    }
+    .screen-link:hover { background:color-mix(in oklch, var(--raised) 74%, transparent); }
+    .screen-link:hover .go { color:var(--text); border-color:var(--silver); }
+    .screen-id { font-family:var(--mono); font-size:12px; color:var(--muted); letter-spacing:.02em; }
+    .screen-name { color:var(--text); font-size:16px; font-family:var(--serif); letter-spacing:.04em; margin-top:4px; }
+    .screen-spec { color:var(--muted); font-size:12px; line-height:1.6; margin-top:6px; max-width:68ch; }
+    .screen-tags { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
+    .go {
+      display:inline-flex; align-items:center; min-height:44px; padding:0 16px;
+      border:1px solid var(--line); border-radius:12px; color:var(--silver); font-size:13px;
+      transition:border-color .18s ease, color .18s ease, background .18s ease;
+    }
+    .doc-foot { padding-top:26px; border-top:var(--hairline); color:var(--muted); font-size:12px; line-height:1.8; }
+    .doc-foot a { color:var(--silver); border-bottom:1px solid var(--line); }
+    .doc-foot a:hover { color:var(--text); border-color:var(--silver); }
+    .done { color:var(--success); }
+  </style>
+</head>
+<body>
+  <main class="app" data-od-id="yemei-pages-index">
+    <div class="wrap">
+      <header class="doc-head" data-od-id="index-head">
+        <p class="meta">夜魅 × Open Design · 逐页视觉稿</p>
+        <h1>页面清单 · 22 页</h1>
+        <p>每页一个独立 HTML，按 <span class="meta">07-yemei-od-briefs.md</span> 的逐页 Brief 与
+          <span class="meta">docs/specs/&lt;page_id&gt;.yaml</span> 的功能契约产出：信息项与操作集合不增删，
+          视觉统一用夜魅令牌，底部导航固定「推荐 · 剧场 · 榜单 · 我的」四 Tab。
+          只能由服务端或登录态决定的状态，用 URL 参数 <span class="meta">?state=…</span> 触达，界面上不放切换控件。</p>
+        <p class="meta">令牌与规则见 brand-spec.md；交付契约与自检清单见 yemei-page-contract.md。</p>
+      </header>
+
+      <section class="batch" data-od-id="index-batch-b0">
+        <h2>批次 B0 · 不依赖任何未实现接口</h2>
+        <p class="batch-note">启动与账号三页，现在就能做，也最先被验收。</p>
+        <ul class="screens">
+          <li class="screen-row"><a class="screen-link" href="app_splash.html" data-od-id="index-link-app_splash">
+            <span><span class="screen-id">app_splash</span><span class="screen-name">启动页</span>
+              <span class="screen-spec">品牌亮相 + 恢复登录态不停留。主态用本地品牌图，图缺失时降级为纯色底 + 应用名。</span>
+              <span class="screen-tags"><span class="tag">主态</span><span class="tag">本地图缺失降级</span></span></span>
+            <span class="go">打开</span></a></li>
+          <li class="screen-row"><a class="screen-link" href="user_login.html" data-od-id="index-link-user_login">
+            <span><span class="screen-id">user_login</span><span class="screen-name">登录</span>
+              <span class="screen-spec">用户名 / 密码（遮蔽 + 显隐）/ 提交 / 注册入口 / 先逛逛；密码错误不区分账号是否存在。</span>
+              <span class="screen-tags"><span class="tag">默认禁用</span><span class="tag">可提交</span><span class="tag">提交中</span><span class="tag">字段级错误</span></span></span>
+            <span class="go">打开</span></a></li>
+          <li class="screen-row"><a class="screen-link" href="user_register.html" data-od-id="index-link-user_register">
+            <span><span class="screen-id">user_register</span><span class="screen-name">注册</span>
+              <span class="screen-spec">用户名 / 密码 / 昵称（可选）/ 邀请码（可选）/ 协议声明；邀请码无效直接拒绝注册。</span>
+              <span class="screen-tags"><span class="tag">默认</span><span class="tag">邀请码无效</span><span class="tag">?state=register_closed</span></span></span>
+            <span class="go">打开</span></a></li>
+          <li class="screen-row"><a class="screen-link" href="account_settings.html" data-od-id="index-link-account_settings">
+            <span><span class="screen-id">account_settings</span><span class="screen-name">设置</span>
+              <span class="screen-spec">账号区 + 通用区（意见反馈 / 清除缓存 / 关于与版本 / 协议）。登出只清本地，清缓存不清凭证。</span>
+              <span class="screen-tags"><span class="tag">已登录</span><span class="tag">未登录</span><span class="tag">?state=guest</span></span></span>
+            <span class="go">打开</span></a></li>
+        </ul>
+      </section>
+
+      <section class="batch" data-od-id="index-batch-b1">
+        <h2>批次 B1 · 内容浏览</h2>
+        <p class="batch-note">剧场、榜单、剧详情、搜索：客户端不重排服务端顺序，筛选变化丢弃迟到响应。</p>
+        <ul class="screens">
+          <li class="screen-row"><a class="screen-link" href="content_drama_list.html" data-od-id="index-link-content_drama_list">
+            <span><span class="screen-id">content_drama_list</span><span class="screen-name">剧场（剧库）</span>
+              <span class="screen-spec">分类筛选 + 排序入口 + 双列卡片（封面 / 集数与免费集 / 连载状态 / 播放量 / 收藏数）+ 加载更多。</span>
+              <span class="screen-tags"><span class="tag">主态</span><span class="tag">加载更多</span><span class="tag">筛选为空</span></span></span>
+            <span class="go">打开</span></a></li>
+          <li class="screen-row"><a class="screen-link" href="content_ranking.html" data-od-id="index-link-content_ranking">
+            <span><span class="screen-id">content_ranking <span class="done">· 已完成</span></span><span class="screen-name">榜单</span>
+              <span class="screen-spec">热播 / 飙升 / 新剧 / 完结四榜各自独立请求；名次按数组下标派生，1–3 名有区分；5 分钟缓存是正常行为。</span>
+              <span class="screen-tags"><span class="tag">主态</span><span class="tag">骨架</span><span class="tag">某榜为空</span><span class="tag">下拉刷新</span><span class="tag">错误重试</span></span></span>
+            <span class="go">打开</span></a></li>
+          <li class="screen-row"><a class="screen-link" href="content_drama_detail.html" data-od-id="index-link-content_drama_detail">
+            <span><span class="screen-id">content_drama_detail</span><span class="screen-name">剧详情</span>
+              <span class="screen-spec">封面主视觉 / 主按钮（继续观看第 N 集 或 开始观看）+ 收藏 / 简介可展开 / 商业信息 / 选集宫格（可播·加锁）。</span>
+              <span class="screen-tags"><span class="tag">主态</span><span class="tag">有续播</span><span class="tag">?state=no_episodes</span><span class="tag">?state=guest</span></span></span>
+            <span class="go">打开</span></a></li>
+          <li class="screen-row"><a class="screen-link" href="content_search.html" data-od-id="index-link-content_search">
+            <span><span class="screen-id">content_search</span><span class="screen-name">搜索</span>
+              <span class="screen-spec">搜索栏 + 热搜 + 历史（未登录不展示）+ 结果；输入中不做联想补全，无筛选排序切换。</span>
+              <span class="screen-tags"><span class="tag">初始</span><span class="tag">搜索中</span><span class="tag">有结果</span><span class="tag">无结果</span><span class="tag">?state=rate_limited</span></span></span>
+            <span class="go">打开</span></a></li>
+        </ul>
+      </section>
+
+      <section class="batch" data-od-id="index-batch-b2">
+        <h2>批次 B2 · 观看链路</h2>
+        <p class="batch-note">沉浸式推荐流是最关键的一页：一屏一剧、进入即起播、上滑换剧、剧内连播不换剧。</p>
+        <ul class="screens">
+          <li class="screen-row"><a class="screen-link" href="feed_home.html" data-od-id="index-link-feed_home">
+            <span><span class="screen-id">feed_home</span><span class="screen-name">沉浸式推荐流</span>
+              <span class="screen-spec">全屏画面 + 底部信息区 + 右侧互动栏（点赞 / 收藏 / 评论 / 选集 / 更多含举报）+ 进度条；到底展示「没有更多了」，不循环推荐。</span>
+              <span class="screen-tags"><span class="tag">起播</span><span class="tag">上滑换剧</span><span class="tag">连载付费撞墙前轻提示</span><span class="tag">?state=item_error</span><span class="tag">?state=empty</span></span></span>
+            <span class="go">打开</span></a></li>
+          <li class="screen-row"><a class="screen-link" href="play_player.html" data-od-id="index-link-play_player">
+            <span><span class="screen-id">play_player</span><span class="screen-name">播放页</span>
+              <span class="screen-spec">全屏沉浸 + 点击唤起控制层；本集播完不弹浮层、直接连播下一集，下一集要付费时先给不打断播放的轻提示。</span>
+              <span class="screen-tags"><span class="tag">播放中</span><span class="tag">缓冲</span><span class="tag">付费墙</span><span class="tag">?state=token_expired</span><span class="tag">?state=processing</span></span></span>
+            <span class="go">打开</span></a></li>
+          <li class="screen-row"><a class="screen-link" href="play_episode_picker.html" data-od-id="index-link-play_episode_picker">
+            <span><span class="screen-id">play_episode_picker</span><span class="screen-name">选集面板</span>
+              <span class="screen-spec">底部面板 + 正倒序 + 集号宫格（可播 / 加锁 / 当前集高亮，集号可不连续）；不做批量解锁与整剧解锁。</span>
+              <span class="screen-tags"><span class="tag">主态</span><span class="tag">?state=mostly_locked</span><span class="tag">?state=empty</span></span></span>
+            <span class="go">打开</span></a></li>
+          <li class="screen-row"><a class="screen-link" href="play_watch_history.html" data-od-id="index-link-play_watch_history">
+            <span><span class="screen-id">play_watch_history</span><span class="screen-name">观看历史</span>
+              <span class="screen-spec">每剧一条：封面 / 看到第 N 集 / 进度 / 已看完标记 / 时间 / 单条删除 + 清空确认；不做「仅看未完成」与按剧聚合。</span>
+              <span class="screen-tags"><span class="tag">主态</span><span class="tag">加载更多</span><span class="tag">?state=empty</span><span class="tag">清空确认</span></span></span>
+            <span class="go">打开</span></a></li>
+        </ul>
+      </section>
+
+      <section class="batch" data-od-id="index-batch-b3">
+        <h2>批次 B3 · 付费链路</h2>
+        <p class="batch-note">付费墙是 <span class="meta">code: 0</span> 的正常业务状态，不做成报错；金额一律「分 → 元」，金币为整数。</p>
+        <ul class="screens">
+          <li class="screen-row"><a class="screen-link" href="play_paywall_sheet.html" data-od-id="index-link-play_paywall_sheet">
+            <span><span class="screen-id">play_paywall_sheet</span><span class="screen-name">付费墙 + 解锁确认</span>
+              <span class="screen-spec">会员卡主推（期内通看、不用一集集解锁）+ 金币解锁卡 + 充值引导 + 解锁二次确认。</span>
+              <span class="screen-tags"><span class="tag">余额够</span><span class="tag">余额不足</span><span class="tag">解锁中</span><span class="tag">解锁成功</span></span></span>
+            <span class="go">打开</span></a></li>
+          <li class="screen-row"><a class="screen-link" href="trade_vip_plans.html" data-od-id="index-link-trade_vip_plans">
+            <span><span class="screen-id">trade_vip_plans</span><span class="screen-name">开通会员</span>
+              <span class="screen-spec">当前会员状态 + 套餐卡（名称 / 天数 / 价格）+ 权益说明 + 支付；续费在到期时间上叠加。</span>
+              <span class="screen-tags"><span class="tag">主态</span><span class="tag">套餐为空</span><span class="tag">支付中</span><span class="tag">支付成功</span></span></span>
+            <span class="go">打开</span></a></li>
+          <li class="screen-row"><a class="screen-link" href="trade_coin_recharge.html" data-od-id="index-link-trade_coin_recharge">
+            <span><span class="screen-id">trade_coin_recharge</span><span class="screen-name">金币充值</span>
+              <span class="screen-spec">余额与「1 元 = 10 金币」说明 + 档位宫格（含赠送标签）+ 支付；到账数用服务端返回值，不在前端相加。</span>
+              <span class="screen-tags"><span class="tag">主态</span><span class="tag">档位为空</span><span class="tag">支付中</span><span class="tag">成功到账</span></span></span>
+            <span class="go">打开</span></a></li>
+          <li class="screen-row"><a class="screen-link" href="trade_coin_wallet.html" data-od-id="index-link-trade_coin_wallet">
+            <span><span class="screen-id">trade_coin_wallet</span><span class="screen-name">金币钱包</span>
+              <span class="screen-spec">余额卡 + 流水列表（类型文案 / 时间 / 正负金额 / 该笔后余额 / 备注）；未知类型展示服务端原文。</span>
+              <span class="screen-tags"><span class="tag">主态</span><span class="tag">无流水</span><span class="tag">加载更多</span></span></span>
+            <span class="go">打开</span></a></li>
+          <li class="screen-row"><a class="screen-link" href="trade_order_list.html" data-od-id="index-link-trade_order_list">
+            <span><span class="screen-id">trade_order_list</span><span class="screen-name">我的订单</span>
+              <span class="screen-spec">订单条目（类型与摘要 / 实付金额 / 状态标签 / 下单时间）；只有待支付可继续支付。</span>
+              <span class="screen-tags"><span class="tag">主态</span><span class="tag">待支付</span><span class="tag">支付处理中</span><span class="tag">空态</span></span></span>
+            <span class="go">打开</span></a></li>
+        </ul>
+      </section>
+
+      <section class="batch" data-od-id="index-batch-b4">
+        <h2>批次 B4 · 账号与互动收尾</h2>
+        <p class="batch-note">匿名可看的页面都要有未登录形态；评论只做一级、跟随当前集。</p>
+        <ul class="screens">
+          <li class="screen-row"><a class="screen-link" href="user_profile_home.html" data-od-id="index-link-user_profile_home">
+            <span><span class="screen-id">user_profile_home</span><span class="screen-name">个人中心</span>
+              <span class="screen-spec">预设头像（不支持上传）+ 昵称账号 + 资产条（金币 / 收藏 / 历史）+ 会员入口 + 功能列表。</span>
+              <span class="screen-tags"><span class="tag">已登录</span><span class="tag">?state=guest</span></span></span>
+            <span class="go">打开</span></a></li>
+          <li class="screen-row"><a class="screen-link" href="account_feedback.html" data-od-id="index-link-account_feedback">
+            <span><span class="screen-id">account_feedback</span><span class="screen-name">意见反馈</span>
+              <span class="screen-spec">内容输入（带字数）+ 图片选择（≤3 张、单张 ≤5MB、可删）+ 联系方式 + 提交 + 历史列表。</span>
+              <span class="screen-tags"><span class="tag">默认</span><span class="tag">上传中禁止提交</span><span class="tag">单张失败可重试</span><span class="tag">历史为空</span></span></span>
+            <span class="go">打开</span></a></li>
+          <li class="screen-row"><a class="screen-link" href="interaction_favorites.html" data-od-id="index-link-interaction_favorites">
+            <span><span class="screen-id">interaction_favorites</span><span class="screen-name">我的收藏</span>
+              <span class="screen-spec">收藏总数 + 剧卡片列表（封面 / 集数与连载状态 / 取消收藏）；收藏是剧维度，不放「继续观看」。</span>
+              <span class="screen-tags"><span class="tag">主态</span><span class="tag">空态去剧场</span><span class="tag">取消处理中</span></span></span>
+            <span class="go">打开</span></a></li>
+          <li class="screen-row"><a class="screen-link" href="interaction_comment_sheet.html" data-od-id="index-link-interaction_comment_sheet">
+            <span><span class="screen-id">interaction_comment_sheet</span><span class="screen-name">评论面板</span>
+              <span class="screen-spec">标题 + 当前集 / 评论列表（昵称、头像、内容、时间、点赞与计数、自己评论可删）/ 输入区。</span>
+              <span class="screen-tags"><span class="tag">主态</span><span class="tag">空态</span><span class="tag">评论已关闭</span><span class="tag">违规提示</span></span></span>
+            <span class="go">打开</span></a></li>
+          <li class="screen-row"><a class="screen-link" href="interaction_report_dialog.html" data-od-id="index-link-interaction_report_dialog">
+            <span><span class="screen-id">interaction_report_dialog</span><span class="screen-name">举报</span>
+              <span class="screen-spec">被举报对象摘要 + 原因单选 + 补充说明 + 提交取消；未选原因时提交禁用，重复举报视为已受理。</span>
+              <span class="screen-tags"><span class="tag">未选原因</span><span class="tag">提交中</span><span class="tag">已举报过</span><span class="tag">?state=target_missing</span></span></span>
+            <span class="go">打开</span></a></li>
+        </ul>
+      </section>
+
+      <p class="doc-foot" data-od-id="index-foot">
+        规格是唯一事实来源：每页的功能契约见 <span class="meta">docs/specs/&lt;page_id&gt;.yaml</span>；
+        逐页转述与禁止项见 <span class="meta">docs/07-yemei-od-briefs.md</span>。<br>
+        共用资源：<a href="brand-spec.md" data-od-id="index-link-brand-spec">brand-spec.md</a> ·
+        <a href="yemei-page-contract.md" data-od-id="index-link-contract">yemei-page-contract.md</a> ·
+        <a href="assets/yemei-ui.css" data-od-id="index-link-kit">assets/yemei-ui.css</a> ·
+        <a href="assets/yemei-shell.html" data-od-id="index-link-shell">assets/yemei-shell.html</a><br>
+        素材出处：剧集封面与播放静帧均取自项目内红果真机截图，见
+        <a href="assets/rank-covers/manifest.json" data-od-id="index-link-manifest">assets/rank-covers/manifest.json</a>。
+      </p>
+    </div>
+  </main>
+</body>
+</html>

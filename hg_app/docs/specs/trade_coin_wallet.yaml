@@ -1,0 +1,145 @@
+document:
+  type: ui_page_spec
+  version: "1.0"
+  language: zh-CN
+  page_id: "trade_coin_wallet"
+  source_file: null
+  spec_source: "hg_server/docs/c07-trade.md（钱包与流水）+ prisma/schema.prisma（coin_account / coin_ledger）"
+
+scope:
+  product: "黄瓜短剧"
+  flavor: "C 端 App"
+  platform: "mobile"
+  route: "/wallet（从个人中心或付费墙进入）"
+  page_name: "金币钱包"
+  design_system: "视觉表现由外部新设计系统决定；本规格只约束功能、信息、状态、交互与导航。"
+
+redesign_principle:
+  goal: "让用户清楚看到「有多少金币、花在哪了」，并一键去充值。"
+  immutable:
+    - "金币**永不过期、不可提现、不可转赠**（c07-trade.md:323-338）；页面不得出现提现/转账入口"
+    - "余额来自 `coin_account`，流水来自 `coin_ledger`（只增不改）"
+    - "流水金额 `change` 正数入账、负数出账；`balanceAfter` 是该笔后的余额快照"
+    - "流水类型只有四种：RECHARGE 充值、UNLOCK 解锁、REFUND 退款（保留未使用）、ADMIN_ADJUST 系统调整"
+    - "金额一律以整数金币展示（不涉及分；分只用于订单实付金额）"
+    - "⚠️ 余额与流水接口的**响应字段与分页参数文档未定义**（T0-3），本规格按 schema 推断并标注"
+  allowed:
+    - "余额卡形态、流水条目排布、类型图标与颜色（视觉由设计系统定）"
+
+user_goal:
+  primary: "查看余额并去充值"
+  secondary:
+    - "核对某一笔金币的来龙去脉"
+
+entry_and_context:
+  entry_points: ["个人中心的余额区", "付费墙的「余额不足 → 充值」", "充值成功后的返回"]
+  route_arguments: []
+  prerequisites:
+    - "已登录"
+
+data_model:
+  inputs:
+    - name: "page / pageSize"
+      type: "number"
+      required: false
+      validation: "分页参数名以契约补齐为准；默认 20、上限 100"
+  displayed_data:
+    - name: "余额"
+      fields: ["balance", "totalRecharged（累计充值）", "totalConsumed（累计消耗）"]
+      note: "⚠️ 字段名以接口实现为准；schema 中为 balance/total_recharged/total_consumed"
+    - name: "流水条目"
+      fields: ["change", "balanceAfter", "type", "refType", "refId", "remark", "createdAt"]
+      note: "⚠️ 响应字段结构文档未定义，以上为 schema 字段"
+    - name: "类型文案映射"
+      mapping: ["RECHARGE → 充值", "UNLOCK → 解锁剧集", "REFUND → 退款", "ADMIN_ADJUST → 系统调整"]
+  mutations:
+    - "GET /api/user/trade/coin-account"
+    - "GET /api/user/trade/coin-ledger（分页）"
+
+page_structure:
+  - id: "balance_card"
+    purpose: "余额与去向"
+    visibility: "已登录"
+    required_content: ["当前金币余额（大字号）", "累计充值（可选）", "累计消耗（可选）", "充值按钮"]
+    required_actions: ["进入金币充值页"]
+  - id: "ledger_list"
+    purpose: "金币流水"
+    visibility: "流水非空"
+    required_content: ["类型文案", "时间（本地时区）", "金额（正数带 +、负数带 -）", "该笔后余额（可选）", "备注/关联信息（如解锁的剧集）"]
+    required_actions: ["上滑加载更多", "下拉刷新"]
+  - id: "empty_ledger"
+    purpose: "没有流水"
+    visibility: "流水为空"
+    required_content: ["说明：还没有金币变动记录"]
+    required_actions: ["去充值"]
+
+states:
+  - id: "initial_loading"
+    trigger: "进入页面"
+    required_behavior: ["展示余额与流水骨架"]
+  - id: "success"
+    trigger: "code == 0"
+    required_behavior: ["展示余额与流水", "金额按正负着色（视觉由设计系统定）"]
+  - id: "empty_ledger"
+    trigger: "流水为空"
+    required_behavior: ["展示空态", "余额区仍正常展示"]
+  - id: "loading_more"
+    trigger: "滚动到底且还有下一页"
+    required_behavior: ["追加", "同一时刻只允许一个翻页请求"]
+  - id: "no_more"
+    trigger: "已到底"
+    required_behavior: ["展示「没有更多了」"]
+  - id: "guest"
+    trigger: "未登录"
+    required_behavior: ["先登录", "不请求钱包接口"]
+  - id: "error_unauthorized"
+    trigger: "code == 20003 / 20004"
+    required_behavior: ["统一登出处理", "切 guest 态"]
+  - id: "error"
+    trigger: "网络异常或 5xx"
+    required_behavior: ["保留已加载内容", "提供重试"]
+
+interactions:
+  - trigger: "进入充值"
+    preconditions: ["已登录"]
+    behavior: "跳转金币充值页"
+    feedback: "页面跳转；返回后刷新余额"
+  - trigger: "上滑加载更多"
+    preconditions: ["还有下一页"]
+    behavior: "请求下一页流水并追加"
+    feedback: "底部加载指示"
+  - trigger: "下拉刷新"
+    preconditions: []
+    behavior: "重新拉余额与第一页流水"
+    feedback: "刷新指示器"
+
+navigation:
+  - action: "进入充值"
+    destination: "金币充值页"
+    arguments: ["from = wallet"]
+    return_value: "返回后刷新余额与流水"
+  - action: "未登录"
+    destination: "登录页"
+    arguments: ["redirect = wallet"]
+    return_value: "登录成功后回到本页"
+
+acceptance_criteria:
+  - "余额展示与 coin-account 接口返回一致"
+  - "流水金额正负号与 `change` 一致，不出现取反"
+  - "每种流水类型都有中文文案，未知类型展示服务端原文而不是「未知」"
+  - "充值返回后余额已更新（不是充值前的旧值）"
+  - "翻页不重复请求同一页，到底后展示没有更多"
+  - "未登录时不请求接口而是先登录"
+  - "页面不出现提现、转账、赠送金币给他人等入口"
+  - "流水条目可选跳转到关联的剧/集（若接口提供 refType/refId）"
+
+assumptions:
+  - "流水为页码分页（与 c03/收藏一致）；若实现为游标分页，客户端按 `nextCursor/hasMore` 适配"
+  - "金额只到整数金币，无小数"
+  - "「累计充值/累计消耗」若接口不返回则隐藏对应项，不显示 0 冒充"
+
+open_questions:
+  - "T0-3：coin-account 与 coin-ledger 的响应字段与分页参数未定义，模型待锁定"
+  - "是否需要按类型筛选流水（接口未提供参数）"
+  - "流水是否关联可点击的剧集详情（refType/refId 的语义未在文档中定义）"
+  - "D3 未定：本页是否属首版范围"

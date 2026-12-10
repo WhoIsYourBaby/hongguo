@@ -1,0 +1,176 @@
+document:
+  type: ui_page_spec
+  version: "1.0"
+  language: zh-CN
+  page_id: "play_watch_history"
+  source_file: null
+  spec_source: "hg_server/docs/c05-play.md 5.6（观看历史：每剧一条 + 游标分页）"
+
+scope:
+  product: "黄瓜短剧"
+  flavor: "C 端 App"
+  platform: "mobile"
+  route: "/history（从个人中心进入）"
+  page_name: "观看历史"
+  design_system: "视觉表现由外部新设计系统决定；本规格只约束功能、信息、状态、交互与导航。"
+
+redesign_principle:
+  goal: "用一张「看到哪了」的列表把用户拉回观看，并允许单条或整体清理。"
+  immutable:
+    - "**每部剧只有一条记录**（唯一键是 userId + dramaId），表示「这部剧看到哪一集、哪个位置」"
+    - "**游标分页**：请求 cursor/limit，响应 `{list, nextCursor, hasMore}`；`nextCursor` 为 null 表示到底（不是省略字段）"
+    - "顶层字段名是 `list`（不是 items）"
+    - "游标是不透明串，**客户端不得构造或解析**"
+    - "删除单条与清空都**幂等**（记录不存在也返回成功）"
+    - "需登录；未登录不请求该接口"
+    - "「是否看完」由客户端判定：progressMs / durationMs > 0.9（c05-play.md:1039-1042）"
+  allowed:
+    - "列表条目形态、进度条呈现、删除交互（左滑 / 编辑态）、是否展示绝对时间"
+
+user_goal:
+  primary: "接着上次的位置继续看"
+  secondary:
+    - "删除某条或清空历史"
+
+entry_and_context:
+  entry_points: ["个人中心的历史入口", "历史数点击"]
+  route_arguments: []
+  prerequisites:
+    - "已登录"
+
+data_model:
+  inputs:
+    - name: "cursor"
+      type: "string"
+      required: false
+      validation: "由服务端返回的原样回传，客户端不得构造"
+    - name: "limit"
+      type: "number"
+      required: true
+      validation: "默认 20，上限 100"
+  displayed_data:
+    - name: "历史条目"
+      fields: ["dramaId", "dramaTitle", "cover", "episodeId", "epNo", "progressMs", "durationMs", "updatedAt"]
+    - name: "分页游标"
+      fields: ["nextCursor", "hasMore"]
+  mutations:
+    - "GET /api/user/play/history?cursor=&limit="
+    - "DELETE /api/user/play/history/:dramaId"
+    - "DELETE /api/user/play/history"
+
+page_structure:
+  - id: "app_bar"
+    purpose: "标题与批量操作"
+    visibility: "始终"
+    required_content: ["返回", "标题「观看历史」", "清空入口"]
+    required_actions: ["返回上一页", "清空历史"]
+  - id: "history_list"
+    purpose: "历史条目"
+    visibility: "数据非空"
+    required_content:
+      - "封面"
+      - "剧名"
+      - "「看到第 N 集」"
+      - "进度（progressMs / durationMs）"
+      - "最近观看时间（updatedAt 转本地）"
+      - "单条删除入口"
+    required_actions: ["点击条目继续观看", "删除单条", "上滑加载更多", "下拉刷新"]
+  - id: "empty_state"
+    purpose: "没有历史"
+    visibility: "列表为空"
+    required_content: ["说明：还没有观看记录", "去剧场的入口"]
+    required_actions: ["进入剧场"]
+  - id: "clear_confirm"
+    purpose: "清空确认"
+    visibility: "点击清空"
+    required_content: ["确认文案（不可恢复）", "确认与取消"]
+    required_actions: ["确认清空", "取消"]
+
+states:
+  - id: "initial_loading"
+    trigger: "进入页面"
+    required_behavior: ["展示骨架", "不展示上一账号的残留数据"]
+  - id: "success"
+    trigger: "code == 0 且 list 非空"
+    required_behavior:
+      - "按服务端顺序渲染（预期为最近观看优先，见 open_questions）"
+      - "每条展示「第 N 集」与进度百分比"
+      - "progressMs/durationMs > 0.9 时标记为「已看完」；点击仍按显式续播处理（恒传 `startPositionMs = progressMs`），播放页对 `起始位置 >= 时长` 会夹回 0 = **重播该集**（是否应改为下一集见 open_questions）"
+  - id: "loading_more"
+    trigger: "滚动到底且 hasMore 为 true"
+    required_behavior: ["携带 nextCursor 请求下一页并追加", "同一时刻只允许一个翻页请求"]
+  - id: "no_more"
+    trigger: "hasMore 为 false"
+    required_behavior: ["展示「没有更多了」", "不再携带 nextCursor 请求"]
+  - id: "empty"
+    trigger: "list 为空"
+    required_behavior: ["展示空态", "隐藏清空入口"]
+  - id: "deleting_one"
+    trigger: "删除某条"
+    required_behavior: ["该条进入处理中", "成功后从列表移除", "失败恢复并提示"]
+  - id: "clearing"
+    trigger: "确认清空"
+    required_behavior: ["清空后展示空态", "失败时保留列表并提示"]
+  - id: "guest"
+    trigger: "未登录"
+    required_behavior: ["先登录（redirect 回本页）", "不请求历史接口"]
+  - id: "error_unauthorized"
+    trigger: "code == 20003 / 20004"
+    required_behavior: ["统一登出处理", "切 guest 态"]
+  - id: "error"
+    trigger: "网络异常或 5xx"
+    required_behavior: ["保留已加载内容", "提供重试"]
+
+interactions:
+  - trigger: "点击历史条目"
+    preconditions: ["条目含 episodeId"]
+    behavior: "进入播放页播放该集，并以 progressMs 作为起始位置"
+    feedback: "页面跳转；播放器从上次位置继续"
+  - trigger: "删除单条"
+    preconditions: ["已登录"]
+    behavior: "调用 DELETE /play/history/:dramaId（幂等）"
+    feedback: "条目消失；失败恢复"
+  - trigger: "清空历史"
+    preconditions: ["已登录", "列表非空"]
+    behavior: "二次确认后调用 DELETE /play/history"
+    feedback: "列表清空并展示空态"
+  - trigger: "上滑加载更多"
+    preconditions: ["hasMore 为 true"]
+    behavior: "携带 nextCursor 请求下一页"
+    feedback: "底部加载指示"
+  - trigger: "下拉刷新"
+    preconditions: []
+    behavior: "从第一页重新加载（游标重置）"
+    feedback: "刷新指示器"
+
+navigation:
+  - action: "点击条目继续观看"
+    destination: "播放页"
+    arguments: ["dramaId", "episodeId", "startPositionMs = progressMs（**本页与剧详情主按钮是仅有的两个「显式续播」入口**；剧场/榜单/搜索/我的收藏只给 dramaId、走 `/play/:dramaId` 首集起播，**不消费观看记录**，另见 `play_player.yaml` 的 `first_episode`）"]
+    return_value: "返回后本页应刷新该条的进度（或重新拉第一页）"
+  - action: "未登录"
+    destination: "登录页"
+    arguments: ["redirect = history"]
+    return_value: "登录成功后回到本页并加载历史"
+
+acceptance_criteria:
+  - "同一部剧在列表中只出现一条"
+  - "条目展示的集号与 episodeId 对应的 epNo 一致，进度与 progressMs/durationMs 一致"
+  - "点击条目进入播放页后从 progressMs 位置继续，而不是从 0 开始"
+  - "观看后返回本页，该条目的进度与位置已更新"
+  - "删除单条后条目消失；对同一剧重复删除不报错"
+  - "清空后列表为空并展示空态，且重新进入页面不再出现旧历史"
+  - "翻页使用服务端返回的 nextCursor 原样回传，客户端未构造游标"
+  - "hasMore 为 false 时不再发起翻页请求，并展示「没有更多了」"
+  - "未登录时不请求历史接口，而是先登录"
+
+assumptions:
+  - "列表顺序为最近观看优先（依据 play_history 的 (userId, updatedAt) 索引推断，待确认）"
+  - "已看完的条目仍可点击，从该剧最后一集重新播放（更细的策略见 open_questions）"
+  - "清空为不可恢复操作，需要二次确认"
+
+open_questions:
+  - "文档未明确排序字段，需确认是否按 updatedAt 倒序"
+  - "「已看完」的条目点击后应从头重看还是进入下一部/下一集（产品决策；**当前实现 = 重播该集**，见 `states` 第 3 条）"
+  - "D3 未定：本页是否属首版范围"
+  - "是否需要「仅显示未看完」的筛选（接口不支持）"

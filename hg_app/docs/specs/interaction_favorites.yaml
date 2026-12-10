@@ -1,0 +1,147 @@
+document:
+  type: ui_page_spec
+  version: "1.0"
+  language: zh-CN
+  page_id: "interaction_favorites"
+  source_file: null
+  spec_source: "hg_server/docs/c06-interaction.md（收藏为剧维度）+ 00-OVERVIEW.md（页码分页）"
+
+scope:
+  product: "黄瓜短剧"
+  flavor: "C 端 App"
+  platform: "mobile"
+  route: "/favorites（从个人中心进入）"
+  page_name: "我的收藏"
+  design_system: "视觉表现由外部新设计系统决定；本规格只约束功能、信息、状态、交互与导航。"
+
+redesign_principle:
+  goal: "把「追更列表」做成可用的一屏，并让下架剧不在此造成困惑。"
+  immutable:
+    - "收藏是**剧维度**：列表里的每一项都是一部剧，不存在「收藏某一集」"
+    - "页码分页：请求 page/pageSize，响应读 `data.list` / `data.page` / `data.total`"
+    - "返回的列表项是**完整剧卡片**"
+    - "已下架的剧**不展示**，但收藏记录仍保留（重新上架后会自动回到列表）——App **不得在下架时本地删除收藏**（c06-interaction.md:196-210）"
+    - "需登录；未登录不请求该接口"
+  allowed:
+    - "卡片形态（列表或栅格）、取消收藏的交互方式（按钮 / 左滑）、排序呈现"
+
+user_goal:
+  primary: "查看收藏的剧并继续观看"
+  secondary:
+    - "取消收藏"
+
+entry_and_context:
+  entry_points: ["个人中心的收藏入口", "收藏数点击"]
+  route_arguments: []
+  prerequisites:
+    - "已登录（未登录先走登录流程）"
+
+data_model:
+  inputs:
+    - name: "page / pageSize"
+      type: "number"
+      required: true
+      validation: "pageSize 默认 20，上限 100"
+  displayed_data:
+    - name: "剧卡片"
+      fields: ["id", "title", "cover", "totalEpisodes", "freeEpisodeCount", "finishStatus", "playCount 等"]
+      note: "具体字段以 c06 的收藏列表返回为准；结构同剧卡片"
+    - name: "分页"
+      fields: ["total", "page", "pageSize"]
+  mutations:
+    - "GET /api/user/interaction/favorites?page=&pageSize="
+    - "DELETE /api/user/interaction/favorites/:dramaId"
+
+page_structure:
+  - id: "app_bar"
+    purpose: "标题与数量"
+    visibility: "始终"
+    required_content: ["返回", "标题「我的收藏」", "收藏总数（来自 total）"]
+    required_actions: ["返回上一页"]
+  - id: "favorite_list"
+    purpose: "收藏剧列表"
+    visibility: "数据非空"
+    required_content: ["封面", "标题", "集数与连载状态", "取消收藏入口", "继续观看入口（可选）"]
+    required_actions: ["点击进入播放页（首集起播）", "取消收藏", "上滑加载更多", "下拉刷新"]
+  - id: "empty_state"
+    purpose: "没有收藏"
+    visibility: "total 为 0"
+    required_content: ["说明：还没有收藏的剧", "去剧场逛逛的入口"]
+    required_actions: ["进入剧场"]
+
+states:
+  - id: "initial_loading"
+    trigger: "进入页面"
+    required_behavior: ["展示列表骨架", "不展示上一账号的残留数据"]
+  - id: "success"
+    trigger: "code == 0"
+    required_behavior: ["渲染卡片", "展示总数"]
+  - id: "empty"
+    trigger: "total 为 0"
+    required_behavior: ["展示空态与引导", "不显示分页控件"]
+  - id: "loading_more"
+    trigger: "滚动到底"
+    required_behavior: ["追加数据", "同一时刻只有一个翻页请求"]
+  - id: "no_more"
+    trigger: "已加载到底"
+    required_behavior: ["展示「没有更多了」"]
+  - id: "guest"
+    trigger: "未登录"
+    required_behavior: ["跳转登录（携带 redirect 回本页）", "不请求收藏接口"]
+  - id: "cancel_submitting"
+    trigger: "取消收藏"
+    required_behavior: ["该行进入处理中且禁止重复点击", "成功后从列表移除并更新总数", "失败恢复该项并提示"]
+  - id: "error_unauthorized"
+    trigger: "code == 20003 / 20004"
+    required_behavior: ["统一登出处理", "切到 guest 态"]
+  - id: "error"
+    trigger: "网络异常或 5xx"
+    required_behavior: ["保留已加载内容", "提供重试"]
+
+interactions:
+  - trigger: "取消收藏"
+    preconditions: ["已登录", "该项已在收藏中"]
+    behavior: "调用 DELETE 接口（幂等，不存在也算成功），随后从列表移除该剧"
+    feedback: "行消失 + 总数 -1；失败回滚"
+  - trigger: "点击剧卡片"
+    preconditions: []
+    behavior: "进入播放页并**首集起播**（只携带 dramaId；播第 1 集、起播位 0，本页**不查也不传**观看记录）"
+    feedback: "页面跳转"
+  - trigger: "下拉刷新"
+    preconditions: []
+    behavior: "重新请求第 1 页"
+    feedback: "刷新指示器"
+  - trigger: "上滑加载更多"
+    preconditions: ["还有下一页"]
+    behavior: "请求 page+1 并追加"
+    feedback: "底部加载指示"
+
+navigation:
+  - action: "点击剧卡片"
+    destination: "播放页（**首集起播**；不再进剧详情 —— 产品口径 2026-10-09）"
+    arguments: ["dramaId"]
+    return_value: "返回后本页需刷新：播放页里能**取消收藏**（剧维度、同一份记录），被取消的剧必须从列表移除"
+  - action: "未登录"
+    destination: "登录页"
+    arguments: ["redirect = favorites"]
+    return_value: "登录成功后回到本页并加载列表"
+
+acceptance_criteria:
+  - "列表每一项都是剧（不存在按集收藏的条目）"
+  - "取消收藏后该项立即从列表消失，总数同步减少"
+  - "在播放页取消收藏后返回本页，该剧不再出现在列表中（不被本地缓存复活）"
+  - "幂等：对同一剧重复取消收藏不报错"
+  - "已下架的剧不在列表中，但**不得**因此把收藏记录本地删除（重新上架后应重新出现）"
+  - "未登录进入时先登录，且登录后自动加载列表"
+  - "空收藏展示引导而不是空白页"
+  - "点击剧卡片只跳 `/play/{dramaId}`：**不携带** `episodeId` 与 `startPositionMs`（续播只在剧详情主按钮与观看历史发起）"
+
+assumptions:
+  - "取消收藏用行内按钮或左滑，二者取其一（由设计系统定）"
+  - "列表不自带「继续观看」按钮，卡片点击**直接进播放页首集起播**（产品口径 2026-10-09：不再经剧详情中转，也不再自动续播）"
+
+open_questions:
+  - "D3 未定：本页是否属首版范围"
+  - "是否需要「排序/筛选」（接口不支持，当前只有分页）"
+  - "是否需要在卡片上区分「已看完/更新中」（接口无单剧进度字段）"
+  - "多端收藏不同步的提示是否需要（无实时能力，不必要）"

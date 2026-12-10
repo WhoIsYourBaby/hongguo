@@ -1,0 +1,141 @@
+document:
+  type: ui_page_spec
+  version: "1.0"
+  language: zh-CN
+  page_id: "account_settings"
+  status: "superseded —— 2026-10-12 整页并入 user_profile_home"
+  superseded_by: "user_profile_home"
+  source_file: null
+  spec_source: "hg_server/docs/c01-auth.md（登出为空实现）+ c02-account.md（能力边界）"
+
+scope:
+  product: "黄瓜短剧"
+  flavor: "C 端 App"
+  platform: "mobile"
+  route: "（已取消）原 /settings —— 从个人中心进入"
+  page_name: "设置"
+  design_system: "视觉表现由外部新设计系统决定；本规格只约束功能、信息、状态、交互与导航。"
+  note: >-
+    ⚠️ **本页已整页并入个人中心（2026-10-12）**：`/settings` 路由、`lib/modules/settings/`
+    （`SettingsView` / `SettingsLogic`）都已删除，设置页的账号区、未登录区与通用区
+    （意见反馈 / 清除缓存 / 关于与版本号 / 用户协议与隐私政策）全部落在
+    `user_profile_home` 上。本文件**保留作为那批功能条目的事实来源**（尤其
+    「登出只清本地」「清缓存不得清凭证」「不出现注销/头像/找回密码」），
+    但**实现与验收一律以 [user_profile_home](user_profile_home.yaml) 为准** —— 别再按本文件
+    新建 `/settings` 页面。
+
+redesign_principle:
+  goal: "把账号相关的收尾操作集中在一页，并如实表达后端能力边界。"
+  immutable:
+    - "**服务端登出是空实现**（无黑名单、无法主动踢人），App 侧退出登录只需清空本地凭证（c01-auth.md:126-128）"
+    - "token 有 7 天有效期与**自首次登录起 30 天绝对上限**；到上限必须重新登录"
+    - "本期**没有账号注销**接口，也没有密码找回（M2 由超管后台重置）"
+    - "头像本期不做，不提供头像设置入口"
+    - "没有 C 端配置下发接口，因此设置项只能是本地能力"
+  allowed:
+    - "设置项的排布与分组、关于页形态、清缓存范围的表达"
+
+user_goal:
+  primary: "退出登录"
+  secondary:
+    - "查看版本与协议入口"
+    - "清理本地缓存"
+
+entry_and_context:
+  entry_points: ["个人中心的设置入口"]
+  route_arguments: []
+  prerequisites:
+    - "无（未登录进入时隐藏账号相关项）"
+
+data_model:
+  inputs: []
+  displayed_data:
+    - name: "当前账号"
+      note: "昵称与 username（来自个人资料；未登录不展示）"
+    - name: "应用版本"
+      note: "本地版本号（不依赖后端）"
+    - name: "本地缓存占用（可选）"
+      note: "仅本地统计"
+  mutations:
+    - "POST /api/user/auth/logout（服务端空实现，失败也应完成本地登出）"
+
+page_structure:
+  - id: "app_bar"
+    purpose: "标题与返回"
+    visibility: "始终"
+    required_content: ["返回", "标题「设置」"]
+    required_actions: ["返回上一页"]
+  - id: "account_section"
+    purpose: "账号信息与退出"
+    visibility: "已登录"
+    required_content: ["当前昵称与账号", "退出登录"]
+    required_actions: ["退出登录"]
+  - id: "general_section"
+    purpose: "通用项"
+    visibility: "始终"
+    required_content: ["意见反馈", "清除缓存", "关于我们（版本号）", "用户协议与隐私政策"]
+    required_actions: ["进入反馈", "清缓存", "查看版本/协议"]
+  - id: "guest_section"
+    purpose: "未登录时的引导"
+    visibility: "未登录"
+    required_content: ["登录/注册入口"]
+    required_actions: ["进入登录"]
+
+states:
+  - id: "initial"
+    trigger: "进入页面"
+    required_behavior: ["已登录时展示账号区", "未登录时展示 guest 区并隐藏退出登录"]
+  - id: "logging_out"
+    trigger: "点击退出登录"
+    required_behavior: ["二次确认（说明只影响本机）", "确认后清空本地 token 与用户态，跳转登录页或首页"]
+  - id: "logout_response_ignored"
+    trigger: "登出接口失败或超时"
+    required_behavior: ["**仍然完成本地登出**（服务端无状态，不需要成功响应）"]
+  - id: "clearing_cache"
+    trigger: "点击清除缓存"
+    required_behavior: ["只清理可再生的本地缓存（图片缓存/接口缓存）", "**不得清除登录凭证**", "完成后展示释放的空间或提示"]
+  - id: "about"
+    trigger: "点击关于"
+    required_behavior: ["展示应用名与版本号", "不请求后端"]
+
+interactions:
+  - trigger: "退出登录"
+    preconditions: ["已登录"]
+    behavior: "调用登出接口（忽略结果）→ 清空本地凭证 → 切未登录态"
+    feedback: "确认弹层 → 跳转登录页或首页"
+  - trigger: "清除缓存"
+    preconditions: []
+    behavior: "清理可再生缓存，保留登录态与观看进度（进度在服务端）"
+    feedback: "提示清理完成"
+  - trigger: "查看协议"
+    preconditions: []
+    behavior: "打开本地或远程协议页（无后端接口）"
+    feedback: "页面打开"
+
+navigation:
+  - action: "退出登录成功"
+    destination: "登录页或首页（产品定）"
+    arguments: []
+    return_value: "无"
+  - action: "进入意见反馈"
+    destination: "意见反馈页"
+    arguments: []
+    return_value: "无"
+
+acceptance_criteria:
+  - "未登录进入本页不展示退出登录"
+  - "退出登录后本地 token 被清除，再调用需登录接口返回 20003"
+  - "登出接口失败也能完成本地登出（不阻塞用户）"
+  - "清除缓存不导致登录态丢失"
+  - "页面如实展示版本号，并出现协议入口"
+  - "页面不出现「注销账号」「修改头像」「找回密码」等本期不存在的功能入口"
+
+assumptions:
+  - "退出登录后回到首页（保留匿名浏览），而不是强制停在登录页"
+  - "协议为静态内容，可远程加载或内置"
+  - "清缓存范围仅包含图片与接口缓存"
+
+open_questions:
+  - "退出登录后跳首页还是登录页（匿名可浏览时首页更合理）"
+  - "是否需要「青少年模式」「隐私开关」等合规项（后端与产品均未定义）"
+  - "D3 未定：本页是否属首版范围"

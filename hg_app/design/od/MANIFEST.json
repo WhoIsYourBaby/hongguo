@@ -1,0 +1,266 @@
+{
+  "source": "~/Library/Application Support/Open Design/namespaces/release-stable/data/projects/46985d78-f453-429e-85ba-f8b9be4c4eba",
+  "sourceProject": "Open Design「红果UI」",
+  "files": [
+    {
+      "name": "app_splash.html",
+      "bytes": 30256,
+      "sha256_16": "6252adf35b5c9f3e"
+    },
+    {
+      "name": "user_login.html",
+      "bytes": 35277,
+      "sha256_16": "d5428844aef6e64e"
+    },
+    {
+      "name": "user_register.html",
+      "bytes": 44694,
+      "sha256_16": "2774f21080c4c8a4"
+    },
+    {
+      "name": "account_settings.html",
+      "bytes": 39271,
+      "sha256_16": "51410e003831358f"
+    },
+    {
+      "name": "content_drama_list.html",
+      "bytes": 57522,
+      "sha256_16": "86fff36ca9434676"
+    },
+    {
+      "name": "content_ranking.html",
+      "bytes": 216056,
+      "sha256_16": "387d51e654b2d4fb"
+    },
+    {
+      "name": "content_drama_detail.html",
+      "bytes": 53574,
+      "sha256_16": "849d63c5e2b5e30c"
+    },
+    {
+      "name": "content_search.html",
+      "bytes": 55250,
+      "sha256_16": "3e90c5c768d832c6"
+    },
+    {
+      "name": "feed_home.html",
+      "bytes": 51448,
+      "sha256_16": "6a89d655819ebfe6"
+    },
+    {
+      "name": "play_player.html",
+      "bytes": 59189,
+      "sha256_16": "0cbed4f9522ef5f1"
+    },
+    {
+      "name": "play_episode_picker.html",
+      "bytes": 46874,
+      "sha256_16": "376edc91c9e1cba7"
+    },
+    {
+      "name": "play_watch_history.html",
+      "bytes": 51418,
+      "sha256_16": "45a602674cb05b06"
+    },
+    {
+      "name": "play_paywall_sheet.html",
+      "bytes": 44795,
+      "sha256_16": "37462f6ddd69139c"
+    },
+    {
+      "name": "trade_vip_plans.html",
+      "bytes": 53140,
+      "sha256_16": "0bef69ba9bb71c3c"
+    },
+    {
+      "name": "trade_coin_recharge.html",
+      "bytes": 52652,
+      "sha256_16": "b908f43c681abdff"
+    },
+    {
+      "name": "trade_coin_wallet.html",
+      "bytes": 60689,
+      "sha256_16": "4cee57005ea0ae88"
+    },
+    {
+      "name": "trade_order_list.html",
+      "bytes": 48318,
+      "sha256_16": "3eacfbb6e597f11b"
+    },
+    {
+      "name": "user_profile_home.html",
+      "bytes": 54186,
+      "sha256_16": "c1accab26bcf2f05"
+    },
+    {
+      "name": "account_feedback.html",
+      "bytes": 46224,
+      "sha256_16": "31b6c2426affb8df"
+    },
+    {
+      "name": "interaction_favorites.html",
+      "bytes": 45444,
+      "sha256_16": "ce213f8f6b4fe137"
+    },
+    {
+      "name": "interaction_comment_sheet.html",
+      "bytes": 51176,
+      "sha256_16": "3440cef65f8b2104"
+    },
+    {
+      "name": "interaction_report_dialog.html",
+      "bytes": 33251,
+      "sha256_16": "392400cf9977bf61"
+    },
+    {
+      "name": "app_splash.artifact.json",
+      "bytes": 585,
+      "sha256_16": "8719c7c8bb725cfa"
+    },
+    {
+      "name": "user_login.artifact.json",
+      "bytes": 582,
+      "sha256_16": "2be74d1a96de50e5"
+    },
+    {
+      "name": "user_register.artifact.json",
+      "bytes": 594,
+      "sha256_16": "e088fa069bc12188"
+    },
+    {
+      "name": "account_settings.artifact.json",
+      "bytes": 606,
+      "sha256_16": "a046904ae5923be8"
+    },
+    {
+      "name": "content_drama_list.artifact.json",
+      "bytes": 626,
+      "sha256_16": "63cd75d99bba64e4"
+    },
+    {
+      "name": "content_ranking.artifact.json",
+      "bytes": 517,
+      "sha256_16": "e58bc5e3993435e6"
+    },
+    {
+      "name": "content_drama_detail.artifact.json",
+      "bytes": 625,
+      "sha256_16": "ec5038eb72dfe662"
+    },
+    {
+      "name": "content_search.artifact.json",
+      "bytes": 599,
+      "sha256_16": "f52c965252235719"
+    },
+    {
+      "name": "feed_home.artifact.json",
+      "bytes": 590,
+      "sha256_16": "1fa9b36d7c8e30f8"
+    },
+    {
+      "name": "play_player.artifact.json",
+      "bytes": 589,
+      "sha256_16": "fa380157886cd40e"
+    },
+    {
+      "name": "play_episode_picker.artifact.json",
+      "bytes": 625,
+      "sha256_16": "692e0d7c83ae1870"
+    },
+    {
+      "name": "play_watch_history.artifact.json",
+      "bytes": 548,
+      "sha256_16": "cf33a1f2a418baba"
+    },
+    {
+      "name": "play_paywall_sheet.artifact.json",
+      "bytes": 560,
+      "sha256_16": "55df400362500df0"
+    },
+    {
+      "name": "trade_vip_plans.artifact.json",
+      "bytes": 609,
+      "sha256_16": "7052df880005d630"
+    },
+    {
+      "name": "trade_coin_recharge.artifact.json",
+      "bytes": 552,
+      "sha256_16": "2a60989f1f8ea970"
+    },
+    {
+      "name": "trade_coin_wallet.artifact.json",
+      "bytes": 544,
+      "sha256_16": "da5d71556d36adb2"
+    },
+    {
+      "name": "trade_order_list.artifact.json",
+      "bytes": 540,
+      "sha256_16": "8574cb1110938f23"
+    },
+    {
+      "name": "user_profile_home.artifact.json",
+      "bytes": 617,
+      "sha256_16": "22dd14f36cb6b22f"
+    },
+    {
+      "name": "account_feedback.artifact.json",
+      "bytes": 540,
+      "sha256_16": "d3f086df710f36ad"
+    },
+    {
+      "name": "interaction_favorites.artifact.json",
+      "bytes": 560,
+      "sha256_16": "fc601e3abe0b5229"
+    },
+    {
+      "name": "interaction_comment_sheet.artifact.json",
+      "bytes": 576,
+      "sha256_16": "5ecf6db13059fb2d"
+    },
+    {
+      "name": "interaction_report_dialog.artifact.json",
+      "bytes": 643,
+      "sha256_16": "0a671def4971205a"
+    },
+    {
+      "name": "content_ranking.html.artifact.json",
+      "bytes": 357,
+      "sha256_16": "d5c97a73800a92cc"
+    },
+    {
+      "name": "trade_coin_wallet.html.artifact.json",
+      "bytes": 361,
+      "sha256_16": "feaa940fd350e8c1"
+    },
+    {
+      "name": "trade_order_list.html.artifact.json",
+      "bytes": 359,
+      "sha256_16": "8ddb86bc6509c40e"
+    },
+    {
+      "name": "account_feedback.html.artifact.json",
+      "bytes": 359,
+      "sha256_16": "75f9a92db1afdff4"
+    },
+    {
+      "name": "interaction_favorites.html.artifact.json",
+      "bytes": 369,
+      "sha256_16": "9cbd9376d6a64b33"
+    },
+    {
+      "name": "interaction_comment_sheet.html.artifact.json",
+      "bytes": 377,
+      "sha256_16": "7d9a07fc2f68a594"
+    },
+    {
+      "name": "brand-spec.md",
+      "bytes": 2827,
+      "sha256_16": "b4bdc2614b67bc96"
+    },
+    {
+      "name": "yemei-pages.html",
+      "bytes": 38296,
+      "sha256_16": "77a730df87d82b97"
+    }
+  ]
+}

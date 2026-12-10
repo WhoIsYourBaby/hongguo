@@ -1,0 +1,188 @@
+document:
+  type: ui_page_spec
+  version: "1.0"
+  language: zh-CN
+  page_id: "content_search"
+  source_file: null
+  spec_source: "hg_server/docs/c08-search.md（搜索、热搜、历史）"
+
+scope:
+  product: "黄瓜短剧"
+  flavor: "C 端 App"
+  platform: "mobile"
+  route: "/search"
+  page_name: "搜索"
+  design_system: "视觉表现由外部新设计系统决定；本规格只约束功能、信息、状态、交互与导航。"
+
+redesign_principle:
+  goal: "让用户在没有明确目标时也能靠热搜词一次点击进入内容。"
+  immutable:
+    - "搜索只匹配剧的 title 与 description（**不搜演员、创作者**），且只搜已上线已过审的剧"
+    - "结果排序由服务端决定：标题完全匹配 > 标题前缀匹配 > 播放量倒序；客户端不得重排"
+    - "关键词去空格后为空、或命中 BLOCK 级屏蔽词 → 返回空结果**且不记入历史**"
+    - "搜索历史需登录，服务端每用户最多保留 20 条（去重）"
+    - "热搜词是**后台手工配置**的，不是统计结果"
+    - "搜索有 30 次/分的限流，超限返回 21101"
+    - "无搜索联想/自动补全（M2 才做）"
+  allowed:
+    - "搜索框形态（页内 / 顶部）、热搜与历史的排布、结果卡片密度"
+
+user_goal:
+  primary: "找到某部剧"
+  secondary:
+    - "从热搜词发现内容"
+    - "复用历史搜索词"
+
+entry_and_context:
+  entry_points: ["剧场页/首页的搜索入口", "剧不存在页的引导"]
+  route_arguments:
+    - name: "q"
+      meaning: "可选，预填关键词并直接搜索"
+  prerequisites:
+    - "无（搜索接口为可选登录；历史相关接口需登录）"
+
+data_model:
+  inputs:
+    - name: "q"
+      type: "string"
+      required: true
+      validation: "去空格后非空；长度上限由服务端处理（>50 时截断或拒绝）"
+    - name: "page / pageSize"
+      type: "number"
+      required: true
+      validation: "pageSize 默认 20，上限 100"
+  displayed_data:
+    - name: "热搜词"
+      fields: ["word", "sort"]
+      note: "公开接口；按 sort 排列"
+    - name: "搜索历史"
+      fields: ["关键词", "时间（可选）"]
+      note: "⚠️ 响应字段结构文档未定义（T0-3）"
+    - name: "搜索结果"
+      note: "剧卡片，结构同剧列表（id/title/cover/totalEpisodes/freeEpisodeCount/playCount/finishStatus 等）"
+    - name: "分页"
+      fields: ["total", "page", "pageSize"]
+  mutations:
+    - "GET /api/user/search?q=&page=&pageSize="
+    - "GET /api/user/search/hot"
+    - "GET /api/user/search/history"
+    - "DELETE /api/user/search/history"
+
+page_structure:
+  - id: "search_bar"
+    purpose: "输入与提交"
+    visibility: "始终"
+    required_content: ["返回", "输入框（带清除）", "取消/搜索按钮"]
+    required_actions: ["输入关键词", "提交搜索", "清除输入", "返回"]
+  - id: "hot_words"
+    purpose: "热搜引导"
+    visibility: "未提交搜索时"
+    required_content: ["标题「热搜」", "热词列表（按 sort）"]
+    required_actions: ["点击某个热词直接搜索"]
+  - id: "search_history"
+    purpose: "历史复用"
+    visibility: "未提交搜索且已登录且历史非空"
+    required_content: ["标题「搜索历史」", "清空按钮", "历史词列表"]
+    required_actions: ["点击历史词直接搜索", "清空历史"]
+  - id: "result_list"
+    purpose: "搜索结果"
+    visibility: "已提交搜索"
+    required_content: ["结果计数（total）", "剧卡片列表"]
+    required_actions: ["点击进入播放页（首集起播）", "上滑加载更多", "下拉刷新"]
+  - id: "no_result"
+    purpose: "空结果"
+    visibility: "total 为 0"
+    required_content: ["说明：没有找到相关内容", "推荐去剧场逛逛的入口"]
+    required_actions: ["进入剧场"]
+
+states:
+  - id: "initial"
+    trigger: "进入页面且未提交搜索"
+    required_behavior: ["加载热搜词（公开）", "已登录时加载历史；未登录不请求历史", "输入框自动聚焦（可选）"]
+  - id: "hot_loading"
+    trigger: "热搜未返回"
+    required_behavior: ["热搜区展示占位", "输入框可用"]
+  - id: "searching"
+    trigger: "提交搜索"
+    required_behavior: ["展示结果区 loading", "可取消本次搜索（返回初始态）"]
+  - id: "success"
+    trigger: "code == 0 且 total > 0"
+    required_behavior: ["按服务端顺序渲染结果", "记录关键词到历史（由服务端完成，客户端只刷新历史列表）"]
+  - id: "empty_result"
+    trigger: "total 为 0"
+    required_behavior: ["展示 no_result", "**不得本地伪造推荐结果**"]
+  - id: "guest"
+    trigger: "未登录"
+    required_behavior: ["搜索可用", "隐藏历史区块（历史需登录）", "不提示必须登录"]
+  - id: "rate_limited"
+    trigger: "code == 21101 或 HTTP 429"
+    required_behavior: ["提示「搜索过于频繁，请稍后再试」", "临时禁用提交，输入内容保留"]
+  - id: "error"
+    trigger: "网络异常或 5xx"
+    required_behavior: ["保留输入与已有结果", "提供重试"]
+  - id: "clearing_history"
+    trigger: "点击清空历史"
+    required_behavior: ["二次确认后调用清空接口", "成功即清空本地展示（接口幂等）"]
+
+interactions:
+  - trigger: "输入关键词"
+    preconditions: []
+    behavior: "仅本地编辑；**不发起联想请求**（后端无补全能力）"
+    feedback: "清除按钮显隐"
+  - trigger: "提交搜索"
+    preconditions: ["关键词去空格后非空"]
+    behavior: "请求第 1 页结果；空词提交视为无操作"
+    feedback: "结果区 loading → 结果/空结果"
+  - trigger: "点击热词"
+    preconditions: ["热词非空"]
+    behavior: "以该词作为关键词直接搜索"
+    feedback: "输入框填入该词并展示结果"
+  - trigger: "点击历史词"
+    preconditions: ["已登录且历史非空"]
+    behavior: "同上"
+    feedback: "同上"
+  - trigger: "清空历史"
+    preconditions: ["已登录且历史非空"]
+    behavior: "确认后调用 DELETE，清空服务端与本地"
+    feedback: "历史区块消失或显示为空"
+  - trigger: "上滑加载更多"
+    preconditions: ["还有下一页"]
+    behavior: "以同一关键词请求 page+1"
+    feedback: "追加结果"
+  - trigger: "点击结果项"
+    preconditions: []
+    behavior: "进入播放页并**首集起播**（只携带 dramaId；播第 1 集、起播位 0，本页**不查也不传**观看记录）"
+    feedback: "页面跳转"
+
+navigation:
+  - action: "点击结果项"
+    destination: "播放页（**首集起播**；不再进剧详情 —— 产品口径 2026-10-09）"
+    arguments: ["dramaId"]
+    return_value: "返回后保留关键词与结果、滚动位置"
+  - action: "未登录进入历史"
+    destination: "不在本页阻塞；仅在用户主动点击「登录查看更多」时跳登录"
+    arguments: ["redirect = search"]
+    return_value: "登录成功后回到本页并加载历史"
+
+acceptance_criteria:
+  - "空关键词提交不产生请求，也不写入历史"
+  - "命中屏蔽词的关键词返回空结果且历史里不出现该词"
+  - "结果顺序与服务端返回一致，客户端不重排"
+  - "未登录时搜索可用，且不展示历史区块（也不报错）"
+  - "搜索限流时给出明确提示且保留输入，不使用通用错误文案"
+  - "点击热搜词或历史词直接出结果，无需用户再次点击搜索"
+  - "清空历史后重新进入页面不再显示旧历史"
+  - "输入过程中不产生任何网络请求（无补全接口）"
+  - "点击结果项只跳 `/play/{dramaId}`：**不携带** `episodeId` 与 `startPositionMs`（续播只在剧详情主按钮与观看历史发起）"
+
+assumptions:
+  - "搜索为提交式（回车/点击按钮），不是输入即搜"
+  - "热词与历史各自的条数由服务端决定，客户端不做截断"
+  - "历史时间字段是否存在待契约补齐，缺失时只展示关键词"
+  - "列表不自带「继续观看」按钮，结果项点击**直接进播放页首集起播**（产品口径 2026-10-09：不再经剧详情中转，也不再自动续播）"
+
+open_questions:
+  - "T0-3：search/history 响应字段未定义"
+  - "是否需要「搜索历史去重后本地去重兜底」（服务端已保证去重，但表无唯一约束，极小概率重复）"
+  - "D3 未定：本页是否属首版范围"
+  - "是否需要搜索结果高亮关键词（服务端不返回高亮片段）"

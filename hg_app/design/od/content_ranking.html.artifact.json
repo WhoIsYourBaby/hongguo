@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "kind": "html",
+  "title": "content_ranking.html",
+  "entry": "content_ranking.html",
+  "renderer": "html",
+  "status": "complete",
+  "exports": [
+    "html",
+    "pdf",
+    "zip"
+  ],
+  "createdAt": "2026-10-05T08:40:53.895Z",
+  "updatedAt": "2026-10-05T08:40:53.895Z",
+  "metadata": {
+    "inferred": true,
+    "reconciled": true
+  }
+}

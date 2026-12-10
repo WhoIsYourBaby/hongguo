@@ -1,0 +1,377 @@
+document:
+  type: ui_page_spec
+  version: "1.0"
+  language: zh-CN
+  page_id: "play_player"
+  source_file: null
+  spec_source: "hg_server/docs/c05-play.md（播放与付费闸门）+ c06-interaction.md（点赞/收藏/评论；举报入口不在此页，见 content_drama_detail.yaml）"
+
+scope:
+  product: "黄瓜短剧"
+  flavor: "C 端 App"
+  platform: "mobile"
+  route: "/play/:dramaId/:episodeId（显式选集；起始进度走 arguments.startPositionMs）｜/play/:dramaId（**首集起播**：只给剧，播 c03 详情的第 1 集、起播位 0）"
+  page_name: "播放页"
+  design_system: "视觉表现由外部新设计系统决定；本规格只约束功能、信息、状态、交互与导航。"
+
+redesign_principle:
+  goal: "全屏竖屏沉浸播放，把手势与轻互动留在屏幕上，把付费与选集留在一次点击之内。"
+  immutable:
+    - "播放地址必须来自播放凭证接口，**客户端不得缓存播放列表**（响应带 no-store，且每次请求都会重跑付费闸门，c05-play.md:1034）"
+    - "播放列表与密钥请求**不带 Authorization**，凭证只在 query token（c05-play.md:88-98）"
+    - "密钥是 16 字节裸二进制，由播放器按 m3u8 里的 URI 自动请求，**客户端不得预取或转存**（c05-play.md:378-391,441-449)"
+    - "「是否看完」由客户端判定：progressMs / durationMs > 0.9（c05-play.md:1039-1042）"
+    - "进度上报节流 5 秒一次；服务端对同一 (userId, dramaId) 3 秒内静默丢弃，**上报失败不得打断播放**（c05-play.md:856-869）"
+    - "会员到期或内容下架时：**当前集允许播完**，下一集重新过闸门（c05-play.md:1008-1037）"
+    - "nextEpisodeId 为 null 表示已看完，**不得再请求下一集**（c05-play.md:145-168）"
+    - "点赞是集维度、收藏是剧维度；写接口返回的计数直接用于更新 UI"
+    - "**不出现「撞墙前轻提示」**（产品口径 2026-10 已移除）：下一集是付费集时**不预告、不提前弹卡**，
+       只在真正切到该集后由付费墙提醒卡承接（D7 已定：不做批量解锁、批量语义交给 VIP）"
+    - "文档未定义的播放能力一律不做：清晰度/多码率、下载离线缓存、投屏、弹幕（02-接口契约要点第四节）"
+    # 勘误（2026-10，产品口径）：**倍速**已从此前的禁止清单里移出 —— 本页新增控制层右上角
+    # 倍速入口（见 page_structure: speed_control）。它仍是**纯客户端能力**：
+    # 服务端没有任何倍速接口，不改 c05/c06 契约、不上报、不落库、不进观看记录。
+    - "倍速是**纯客户端**设定：无服务端接口、不改接口契约、不进观看记录、不影响每 5 秒的进度上报（见 page_structure: speed_control）"
+  allowed:
+    - "控件布局与手势集合、选集与互动面板的形态、上下滑换剧（D1 已定：沉浸式）"
+    - "错误态与付费墙的视觉形态（文案与动作由 `play_paywall_sheet` 规格约束）"
+
+user_goal:
+  primary: "流畅看完当前这一集，并自动接着看下一集"
+  secondary:
+    - "点赞 / 收藏 / 发评论"
+    - "切换到任意一集"
+    - "撞到付费集时完成解锁或开通会员"
+    - "按 0.75x / 1.0x / 1.25x / 1.5x / 2.0x / 3.0x 调整播放速度（纯客户端，2026-10 新增）"
+
+entry_and_context:
+  entry_points:
+    - "剧详情页点击某集（携带 dramaId、episodeId，**不带起播位 → 从 0 开始**）"
+    - "剧详情页主按钮「继续观看 第 N 集」（**显式续播**：arguments 里额外携带 `startPositionMs`，值来自 c03 的 `resumeProgressMs`）"
+    - "推荐流信息区的集数文案按钮（「第 N 集 / 共 M 集」，2026-10 前文案为「剧集详情」）→ 剧详情（**本次跳转不携带集与起播位**）→ 播放"
+    - "观看历史条目（**显式续播**：携带 startPositionMs = progressMs）"
+    - "**剧场 / 榜单 / 搜索结果 / 我的收藏** 的剧卡片点击（**首集起播**：只给 `dramaId`，走 `/play/:dramaId`，播 c03 详情的第 1 集、起播位 0，**不消费观看记录**，见 `first_episode`）"
+  route_arguments:
+    - name: "episodeId"
+      meaning: "要播放的集 ID；`/play/:dramaId/:episodeId` 下**必填**；`/play/:dramaId`（首集起播）下**不传**"
+    - name: "dramaId"
+      meaning: "所属剧 ID；用于收藏（剧维度）与进度上报"
+    - name: "startPositionMs"
+      meaning: "起始播放位置（arguments）；**只有「剧详情主按钮·继续观看」与「观看历史」两个显式续播入口才携带**。首集起播模式（`/play/:dramaId`）**忽略这个 key**（起播位恒为 0，不是报错，见 `first_episode`）；其它情况缺省从 0 开始。不接受别的别名 key"
+  first_episode:
+    route: "/play/:dramaId（`episodeId` 缺省）"
+    scope: "**仅**剧场 / 榜单 / 搜索结果 / 我的收藏四个入口。剧详情宫格与主按钮、观看历史一律显式带集；推荐流**不进本路由**（它在页内用 c04 的 firstEpisodeId 直播，唯一路由出口是剧详情）"
+    source: "本页**自己**的 c03 详情响应（`episodes[]`，与选集列表同一次请求）—— **不读取** `resumeEpisodeId` / `resumeProgressMs`，也**不额外请求** c05 观看历史"
+    rules:
+      - "取 `episodes[]` 的**第 1 项**（数组只含已上线集，服务端按集号升序）→ 起播位**恒为 0**"
+      - "⚠️ **不消费观看记录**（产品口径 2026-10-09）：详情里带 `resumeEpisodeId` / `resumeProgressMs` 也一律忽略；caller 传 `startPositionMs` 同样忽略。续播只留「剧详情主按钮·继续观看」与「观看历史」两个**显式**入口"
+      - "`episodes[]` 为空 → 整页兜底态「暂无可播放的剧集」，**不请求播放凭证**"
+      - "c03 返回 20601（剧不存在/已下架）→ 整页兜底态，**不请求播放凭证**；详情的网络/5xx 失败 → 同一兜底态但**可重试**"
+  prerequisites:
+    - "无（匿名可播免费集）；登录后才可上报进度、点赞、收藏、评论"
+    - "集必须已上线且已过审，否则 20801；切片必须 READY，否则 20802"
+
+data_model:
+  inputs:
+    - name: "episodeId"
+      type: "number"
+      required: "仅 `/play/:dramaId/:episodeId` 必填；首集起播 `/play/:dramaId` **不传**"
+    - name: "progressMs / durationMs"
+      type: "number"
+      required: true
+      validation: "progressMs ≥ 0、durationMs > 0、progressMs ≤ durationMs，否则 10001"
+  displayed_data:
+    - name: "epNo"
+    - name: "durationMs"
+      note: "服务端解析 m3u8 的 EXTINF 累加得出；客户端以播放器实际时长为准做兜底"
+    - name: "playUrl"
+      note: "指向**本服务**的播放列表代理地址（带 query token），有效期 2 小时；为 null 时表示付费墙"
+    - name: "expiresAt"
+      note: "凭证过期时间，用于提示与重签"
+    - name: "canPlay"
+    - name: "nextEpisodeId"
+      note: "下一集（已上线已过审的最近一集），null 表示已看完；**它不代表可播**"
+    - name: "paywall"
+      note: "canPlay 为 false 时的付费墙数据，由 play_paywall_sheet 承接"
+    - name: "点赞态 / 收藏态 / 评论数"
+      note: >
+        ⚠️ **这三个都不在凭证响应里**（`EpisodeCredential` 没有这些字段）。
+        它们的**初值只能来自 c03 剧详情**：点赞态与该集点赞数来自
+        `episodes[].isLiked` / `episodes[].likeCount`，收藏态与整剧收藏数来自
+        `DramaDetail.isFavorite` / `DramaDetail.favoriteCount`，评论数来自
+        `episodes[].commentCount`。原因：c06 的写接口**只在动作之后**才回状态/计数，
+        不消费详情初值的话，用户进页面看到的永远是「未点赞 / 未收藏 / 无数字」。
+        **动作之后**一律以 c06 写接口的响应为准（`POST/DELETE likes`、`favorites`）。
+        未登录时 `isLiked`/`isFavorite` 是 `null`（不是 `false`）→ 按未选中渲染，
+        但**不得据此判定「没赞过」**，更不能据此发取消请求。
+  mutations:
+    - "GET /api/user/play/episodes/:id（获取凭证，可选登录）"
+    - "POST /api/user/play/history（进度上报，需登录，5 秒节流）"
+    - "POST /api/user/interaction/likes / DELETE /likes/:episodeId（点赞集）"
+    - "POST /api/user/interaction/favorites / DELETE /favorites/:dramaId（收藏剧）"
+    - "GET /api/user/interaction/comments?episodeId=&cursor=（评论列表）"
+
+page_structure:
+  - id: "video_surface"
+    purpose: "全屏竖屏播放区域"
+    visibility: "始终"
+    required_content: ["视频画面", "加载/缓冲指示", "常显的控制层（见 control_layer）"]
+    required_actions: ["播放/暂停（**单击画面**）", "拖动进度"]
+  - id: "control_layer"
+    purpose: "播放控制与剧集信息"
+    # 勘误（2026-10 底栏改版，按新稿 `design/od/play_player.html`）：
+    #  · 显隐改由**沉浸播放按钮**负责（immersive_toggle），**不再**「点击画面切换」，
+    #    也**没有**「数秒无操作自动隐藏」—— 控制层默认常显；
+    #  · 进度条两侧的当前/总时长文字、大号播放/暂停键、「进度每 5 秒上报一次」文案**整行移除**；
+    #    暂停入口收敛为「单击画面」（暂停时照旧立即补报一次进度）。
+    visibility: "默认常显（无自动隐藏）；由底部「沉浸播放」按钮切换显隐"
+    # 勘误（2026-10，产品口径）：顶部**不再显示集号 / 总集数** —— 底栏 episode_bar 已经写着
+    # 「第 N 集 / 共 M 集」，顶栏再来一行是重复信息（同一个数字要在两处维护）。
+    required_content: ["返回", "剧名", "「已看完」胶囊（条件）", "倍速入口（`Icon + 当前档`，如 `1.0x`）"]
+    required_actions: ["返回上一页", "拖动进度", "打开倍速面板"]
+  # 2026-10 产品口径新增：控制层右上角的倍速入口 + 本页内的倍速面板。
+  # ⚠️ 它**不在** control_layer 之外另起一层（就长在控制层顶部那一行里，右侧），
+  #    所以沉浸态下随控制层一起收起 —— 沉浸态只剩画面与「沉浸播放」按钮。
+  - id: "speed_control"
+    purpose: "播放速度设定（纯客户端）"
+    visibility: "控制层显示时（沉浸态随控制层一起收起）"
+    required_content:
+      - "入口：`Icon（速度）+ 当前档文字`，默认 `1.0x`"
+      - "面板：0.75x / 1.0x / 1.25x / 1.5x / 2.0x / 3.0x 六档 + 「当前 X」说明 + 关闭出口"
+    required_actions:
+      - "点击入口 → 打开倍速面板（`speedSheetOpen = true`）"
+      - "选中任一档 → **立即生效**、写回按钮文字并收起面板"
+      - "点遮罩 / 关闭按钮 → 只收起面板，**不改**当前倍速"
+    notes:
+      - "倍速**不看登录态**：它是纯客户端设定，匿名用户也能调（与点赞/收藏的登录门不是一回事）"
+      - "⚠️ 倍速**不随换集 / 凭证重签 / 播放器重建丢失**：`VideoPlayerController` 换地址只能销毁重建（`docs/05` §4.2），实现必须把用户选的倍速重新 apply"
+      - "⚠️ 倍速是**跨集设定**，不是「每集事实」（2026-10-10 修）：换集 / 自动连播会复位每集的播放事实（进度 / 时长 / 缓冲 / 完播 / 错误），**复位必须把倍速带过去** —— 用裸的「空播放态」（speed = 1.0）覆盖，会让按钮在「本集播完 → 下一集凭证回来」这段网络窗口里显示成 1.0x、随后又跳回用户选的档（用户报的「自动切到 1.0x 又切回 0.75x」）"
+      - "当前档在面板里除底色外还有**形状**标记（对勾）—— 不只靠颜色区分（色觉障碍 / 灰度截图同样可辨）"
+      - "服务端不感知倍速：不请求接口、不上报、不写观看记录"
+  - id: "episode_bar"
+    purpose: "当前集号与选集入口"
+    visibility: "控制层显示时"
+    # 2026-10 底栏改版新增（新稿）：进度条下方一整条。
+    # 勘误（2026-10，产品口径）：文案从「合集 · 《剧名》」改为**集号**「第 N 集 / 共 M 集」
+    # （剧名在 control_layer 顶部已经有了，底栏留给"我在第几集"），原「装饰性省略号 ···」一并移除。
+    required_content: ["剧集图标", "「第 N 集 / 共 M 集」文案", "向上箭头"]
+    required_actions: ["打开选集面板（**本页唯一的选集入口**，2026-10 起 side_actions 不再挂「选集」）"]
+    notes:
+      - "`共 M 集` 的 M 取 `episodes.length`（**只含已上线集**，绝不用 `totalEpisodes` 补位）—— 与 play_episode_picker 同一条硬线"
+      - "剧集列表还没到（空数组）时**只显示「第 N 集」**，不编造「共 0 集」"
+  - id: "immersive_toggle"
+    purpose: "沉浸播放开关"
+    # 2026-10 底栏改版新增（新稿）：右侧、与 episode_bar 同一行，**无底色**的图标按钮。
+    visibility: "**常显**（沉浸态下也必须留在屏幕上 —— 它是唯一的退出出口）"
+    required_content: ["按钮图标（圆角方框 + 内嵌折角）"]
+    required_actions: ["进入沉浸播放：隐藏控制层 + side_actions + 上下渐隐层", "退出沉浸播放：恢复以上三者"]
+    notes:
+      - "沉浸态下屏幕上只剩画面与该按钮；单击画面始终只切播放状态，**不**承担退出"
+  - id: "side_actions"
+    purpose: "轻互动入口"
+    # 勘误（2026-10 底栏改版）：随控制层显隐；但**付费墙期间强制显示** ——
+    # 用户不解锁也得有换集/收藏/评论的出路（见 states.paywall）。
+    visibility: "控制层显示时；**付费墙期间强制显示**（沉浸态也不例外）"
+    # 勘误（2026-10，产品口径）：原 5 项（点赞 / 收藏 / 评论 / 选集 / 更多含举报）收敛为 **3 项**，
+    # **顺序即视觉顺序：收藏 → 评论 → 点赞**；「更多」整颗移除（它只挂举报一个动作），
+    # 举报入口现在只在剧详情右上角（剧维度，见 content_drama_detail.yaml）；
+    # 「选集」整颗移除 —— 选集入口收敛到底栏 `episode_bar`（同一个动作不挂两个按钮）。
+    required_content: ["收藏（剧）", "评论入口与计数", "点赞（集）与计数"]
+    required_actions: ["收藏/取消收藏", "打开评论面板", "点赞/取消点赞"]
+  - id: "paywall_overlay"
+    purpose: "付费闸门承接"
+    visibility: "canPlay == false"
+    required_content: ["由 play_paywall_sheet 规格定义"]
+    required_actions: ["金币解锁（余额不足时**同一枚**按钮文案变「去充值」，动作切到充值）", "开通会员"]
+  - id: "episode_end"
+    purpose: "一集结束时的去向"
+    visibility: "播放到结尾或 progressMs/durationMs > 0.9"
+    required_content:
+      - "nextEpisodeId 非 null：**无浮层、无倒计时**，直接重新取凭证并切到下一集；下一集需要付费时由付费墙承接"
+      - "nextEpisodeId 为 null：只把本集标记成「已看完」（控制层剧名下方那颗胶囊），停在结尾，**不请求下一集**"
+    required_actions: []
+  - id: "comment_sheet"
+    purpose: "集维度评论"
+    visibility: "由评论入口打开"
+    required_content: ["由 interaction_comment_sheet 规格定义"]
+    required_actions: []
+  - id: "episode_picker_sheet"
+    purpose: "切集"
+    visibility: "由选集入口打开"
+    required_content: ["由 play_episode_picker 规格定义"]
+    required_actions: []
+
+states:
+  - id: "initial_loading"
+    trigger: "进入页面并请求播放凭证（**首集起播模式先取 c03 详情解析第 1 集**：解析不出来时一次凭证都不请求）"
+    required_behavior: ["展示封面或黑底 + loading", "此时不展示控制层之外的互动数据（计数可能尚未返回）"]
+  - id: "ready"
+    trigger: "凭证返回 canPlay == true 且 playUrl 非 null"
+    required_behavior: ["用 playUrl 初始化播放器", "若带 startPositionMs 则从该位置起播（首集起播模式下该值恒为 0，必然从 0 起播）", "播放器自动请求 m3u8 与密钥，客户端不干预"]
+  - id: "playing"
+    trigger: "开始播放"
+    required_behavior: ["每 5 秒上报一次进度（需登录）", "上报失败静默重试，不弹错、不暂停"]
+  - id: "buffering"
+    trigger: "播放器缓冲"
+    required_behavior: ["展示缓冲指示", "互动按钮仍可用"]
+  - id: "paused"
+    trigger: "用户暂停或切后台"
+    required_behavior: ["暂停播放", "切后台时停止上报（避免无效请求）"]
+  - id: "paywall"
+    trigger: "凭证返回 canPlay == false"
+    required_behavior:
+      - "播放器不初始化或不继续，直接展示付费墙提醒卡"
+      - "**不得把付费墙当错误弹 toast**"
+      - "**一次点击即解锁**（产品口径 2026-10：无二次确认；防重复扣费靠 processing 期间按钮禁用 + 服务端幂等）"
+      - "**付费墙期间卡片之外的手势不被吞掉**：右侧互动栏（收藏 / 评论 / 点赞）、底栏（集号胶囊 → 换集）与顶部返回键必须仍可点 —— 压暗层用 `IgnorePointer`，用户不解锁也能换集或返回"
+      - "**解锁/下单在途（processing）禁止误离**：Android 物理返回键与 iOS 侧滑被拦下（`PopScope(canPop: false)`）并给一句「解锁处理中」提示 —— 否则用户会变成「钱扣了、没看到结果」"
+  - id: "guest"
+    trigger: "未登录"
+    required_behavior: ["免费集正常播放", "点赞/收藏/评论/进度上报触发登录流程", "登录后回到本页并续做原动作、补一次进度上报"]
+  - id: "error_not_playable"
+    trigger: "code == 20801"
+    required_behavior: ["提示本集已下架或不存在", "提供返回剧详情或上一页", "不重复重试同一集"]
+  - id: "error_not_ready"
+    trigger: "code == 20802"
+    required_behavior: ["提示「视频处理中，请稍后再试」——这是正常状态而非故障（c05-play.md:834-836）"]
+  - id: "error_token_expired"
+    trigger: "播放器请求播放列表被拒（20804/20805）或播放列表请求 401/403"
+    required_behavior: ["自动重新获取播放凭证并续播", "重签仍失败时提示「播放凭证已过期，请重试」并保留进度", "不得写入日志或上报的 URL 中含 token"]
+  - id: "error_network"
+    trigger: "网络异常或 5xx"
+    required_behavior: ["保留当前进度", "提供重试", "重试成功后从上次进度继续（首集起播模式下起播位恒为 0，重试即从第 1 集的 0 秒重新起播）"]
+  - id: "first_episode_blocked"
+    trigger: "首集起播模式（`/play/:dramaId`）连「该播哪一集」都定不下来：`episodes[]` 为空、剧不存在（20601）、dramaId 非法，或 c03 详情网络失败"
+    required_behavior:
+      - "展示**整页兜底态**（`play-blocked`），**不初始化播放器**、**不请求播放凭证**"
+      - "可重试（详情拉取失败）→ 给「重试」；不可重试（剧不存在 / 无可播集 / dramaId 非法）→ 给「返回」"
+      - "与 20801 的 `error_not_playable`（**某一集**不可播）不是一回事：这里连集都没定"
+      - "迟到响应不得覆盖已经正常起播的页面（`boot()` 的 `seq` 守卫在写兜底态之前）"
+  - id: "ended"
+    trigger: "进度比 > 0.9 或播放器到达结尾"
+    required_behavior:
+      - "标记本集已看完"
+      - "nextEpisodeId 非 null 时**立即自动连播下一集**（见 page_structure: episode_end）—— 不弹「本集已看完」浮层、不做倒计时、不需要用户确认（产品口径 2026-10 已移除结束浮层）"
+      - "nextEpisodeId 为 null 时只标记已看完，并**停止请求下一集**，停在结尾"
+      - "⚠️ **时长取不到时不判完播**（产品决策 2026-10）：判定只认播放器给出的 `completed` / `ratio`，引擎与凭证的 `durationMs` 都为 0 时**维持「未看完」**——宁可这一小撮异常片源不自动连播，也不能让「初始化前的 0 时长」把**所有**用户误判成完播（会直接跳到结尾、不恢复续播位）。这是**上游数据缺陷**（c05 契约要求 `durationMs > 0`），客户端不改判定兜底"
+  - id: "app_backgrounded"
+    trigger: "应用切后台"
+    required_behavior: ["按平台策略暂停或继续音频", "暂停进度上报"]
+
+interactions:
+  - trigger: "单击画面"
+    preconditions: []
+    behavior: "**播放 / 暂停**（产品口径 2026-10）；暂停时立即上报一次进度。⚠️ **不**改变控制层显隐"
+    feedback: "画面暂停/继续；暂停时进度补报一次"
+  - trigger: "点击底部「沉浸播放」按钮"
+    preconditions: []
+    behavior: "切换控制层显隐：进入沉浸态＝控制层 + side_actions + 上下渐隐层一起收起，屏幕上只剩画面与该按钮；再点退出并恢复三者"
+    feedback: "控制层 / 互动栏 / 渐隐层显隐（按钮自身恒显，位置不跳）"
+  - trigger: "点击底栏集号胶囊条（episode_bar）"
+    preconditions: []
+    behavior: "打开选集面板（`pickerOpen = true`）—— 本页**唯一**的选集入口"
+    feedback: "选集面板打开"
+  - trigger: "拖动进度"
+    preconditions: ["canPlay == true"]
+    behavior: "seek 到目标位置；**可能触发重新拉取播放列表，从而再次过闸门**（会员到期后此刻被拦是正确行为）"
+    feedback: "被拦时展示付费墙而非报错"
+  - trigger: "点赞/取消点赞"
+    preconditions: ["已登录"]
+    behavior: "调用集维度点赞接口，响应里的 likeCount 直接更新 UI"
+    feedback: "图标变化 + 计数据服务端返回更新；失败回滚"
+  - trigger: "收藏/取消收藏"
+    preconditions: ["已登录"]
+    behavior: "调用剧维度收藏接口；在播放器里收藏的也是整部剧"
+    feedback: "同上"
+  - trigger: "打开选集中点选某集"
+    preconditions: ["目标集在已加载的剧集列表内"]
+    behavior: "切换 episodeId 并重新获取凭证；加锁集在切换后由付费墙承接"
+    feedback: "播放器切换；必要时展示付费墙"
+  - trigger: "点击控制层右上角的倍速入口"
+    preconditions: ["无（纯客户端设定，匿名也可调）"]
+    behavior: "打开本页内的倍速面板；选中 0.75x / 1.0x / 1.25x / 1.5x / 2.0x / 3.0x 任一档**立即生效**并收起面板；点遮罩 / 关闭按钮只收起面板"
+    feedback: "按钮文字跟随当前档（如 `1.5x`）；面板里当前档有对勾 + 实底标记；换集 / 重签凭证后仍保持该档"
+  - trigger: "播放到结尾"
+    preconditions: ["nextEpisodeId 非 null"]
+    behavior: "**立即**自动请求下一集凭证并播放（无浮层、无倒计时、无二次确认）；下一集需要付费时展示付费墙"
+    feedback: "画面直接切到下一集；下一集被拦时是付费墙提醒卡"
+  - trigger: "未登录点击点赞/收藏/评论"
+    preconditions: ["未登录"]
+    behavior: "跳转登录，携带 redirect 回本页与 intent；登录成功后自动续做"
+    feedback: "登录流程；成功后回到本页且状态同步"
+  - trigger: "退出页面"
+    preconditions: ["播放中"]
+    behavior: "停止播放、立即上报一次最终进度（需登录）"
+    feedback: "无"
+
+navigation:
+  - action: "返回"
+    destination: "上一页（剧场 / 榜单 / 搜索结果 / 我的收藏 列表、剧详情、信息流、历史）"
+    arguments: []
+    return_value: "返回后上一页应刷新续播位置与收藏态（**我的收藏**：本页可取消收藏，返回后该剧必须从列表移除）"
+  - action: "打开评论"
+    destination: "评论面板（本页内的浮层）"
+    arguments: ["episodeId"]
+    return_value: "关闭后刷新评论数与点赞态"
+  - action: "打开选集"
+    destination: "选集面板（本页内的浮层）"
+    arguments: ["dramaId", "currentEpisodeId"]
+    return_value: "选择后切换播放"
+  - action: "付费墙内的充值/登录"
+    destination: "金币充值页 / 登录页"
+    arguments: []
+    return_value: "返回后重新获取凭证并续播"
+
+acceptance_criteria:
+  - "免费集匿名可播放；付费集不初始化播放器而是直接展示付费墙"
+  - "客户端不向播放列表或密钥接口添加 Authorization 头，且密钥不被落盘或转存"
+  - "播放列表不被客户端缓存（每次播放都重新请求）"
+  - "播放中每 5 秒上报一次进度；连续上报被服务端静默丢弃时播放不受影响"
+  - "拖动进度导致播放列表重新请求时，若此时已不再有权观看，则出现付费墙而不是黑屏或错误弹窗"
+  - "会员在播放中途到期，当前集能播完；切到下一集时被拦"
+  - "nextEpisodeId 为 null 时不发起下一次凭证请求，只把本集标记成已看完"
+  - "本集播完**不弹任何结束浮层/弹窗**（2026-10 产品口径）：nextEpisodeId 非 null → 直接连播下一集；为 null → 停在结尾，仅控制层剧名下方那颗「已看完」胶囊提示"
+  - "进度比 > 0.9 时被判定为看完"
+  - "凭证过期后能自动重签并续播，且 playUrl 不出现在任何日志、埋点或可复制文本中"
+  - "未登录时点赞/收藏先走登录，登录成功后回到本页并完成原动作"
+  - "服务端返回 20802 时展示「视频处理中」而非错误提示"
+  - "⚠️ 撞墙前**不出现任何预告浮层/轻提示**（产品口径 2026-10 已把「下一集需要解锁才能继续观看」
+     整块移除）：下一集是付费集时，只有当连播真正切到该集、凭证返回 canPlay == false 后才展示付费墙"
+  - "页面不出现清晰度、下载、弹幕、投屏入口"
+  # ── 倍速（2026-10 产品口径新增，见 page_structure: speed_control）──────────────
+  - "控制层右上角有倍速入口，形态是 `Icon + 当前档文字`（默认 `1.0x`）；沉浸态下随控制层一起收起"
+  - "倍速面板**只有** 0.75x / 1.0x / 1.25x / 1.5x / 2.0x / 3.0x 六档（顺序即产品口径），当前档有**形状**标记（对勾），不只靠颜色区分"
+  - "倍速是纯客户端设定：不请求接口、不上报进度、不落库；**不挂登录门**（匿名用户也能调）"
+  - "⚠️ 倍速在换集 / 自动连播 / 凭证重签导致播放器**重建**后不丢（实现必须在重建后重新 apply）"
+  - "⚠️ 「本集播完 → 下一集起播」这段窗口里，倍速按钮**始终显示用户选的档**（2026-10-10 修：每集复位不得清掉跨集的倍速设定），且新一集**第一刻**就按该档播放（不得先以 1.0x 起播再纠正）"
+  - "倍速面板与选集面板同层级：撞到付费墙时点倍速也要能看见面板（面板排在付费墙提醒卡之后）"
+  # ── 底栏改版（2026-10，按新稿）────────────────────────────────────────────
+  - "底栏**没有独立播放/暂停键**，进度条**不含当前/总时长文字**：播放/暂停由「单击画面」承担，暂停时立即补报一次进度"
+  - "控制层**默认常显**、无自动隐藏定时器；显隐只由常驻的「沉浸播放」按钮切换 —— 沉浸态下控制层、右侧互动栏与上下渐隐层一起收起，屏幕上只剩画面与该按钮，再点恢复"
+  - "沉浸态下「沉浸播放」按钮**仍在屏幕上且位置不变**（它是唯一的退出出口）"
+  - "集号在页面上**只有一个显示处**：底栏胶囊条（控制层顶部只有剧名 + 条件性的「已看完」胶囊）"
+  - "底栏胶囊条显示**当前集号 / 已上线集数**（「第 N 集 / 共 M 集」，M = `episodes.length`，不用 `totalEpisodes`；列表未到时只显示集号），**整条可点** = 打开选集面板（本页唯一的选集入口）"
+  - "付费墙期间右侧互动栏**强制显示**（即使处于沉浸态），保证「不解锁也有别的出路」（换集 / 收藏 / 评论 / 点赞）"
+  - "从剧场 / 榜单 / 搜索结果 / 我的收藏进本页（`/play/:dramaId`）时**播第 1 集、起播位 0**：**不消费观看记录**（详情带 `resumeEpisodeId` / `resumeProgressMs` 也忽略），caller 传 `startPositionMs` 也不认（产品口径 2026-10-09）"
+  - "⚠️ 续播只由两个**显式**入口发起：剧详情主按钮（`startPositionMs = resumeProgressMs`）与观看历史（`startPositionMs = progressMs`）"
+  - "播放页的起播依据只来自**路由参数 + 同一次 c03 详情**：两种模式都**不额外请求** c05 观看历史（首集起播的起播集与选集列表/互动初值同一次响应）"
+  - "首集起播模式下 `episodes[]` 为空或剧不存在（20601）时展示整页兜底态，且**不发起凭证请求**"
+  - "显式带集进入本页（剧详情宫格/主按钮、观看历史）时行为不变 —— 按传进来的 `episodeId`（与可选的 `startPositionMs`）起播，不被首集起播口径影响"
+
+assumptions:
+  - "进程内保留最近一次凭证，用于同一次的续播与重签，但不写磁盘"
+  # 底栏改版（2026-10）：手势与控制层显隐解耦 —— 一个动作只干一件事。
+  - "**单击画面 = 播放/暂停**，**不**改变控制层显隐；控制层**默认常显**（不再有「数秒无操作自动隐藏」的定时器），显隐只由底部的「沉浸播放」按钮负责"
+  - "「沉浸播放」按钮**常显**（沉浸态也在屏幕上）：沉浸态没有第二个退出出口，所以它不能跟着控制层一起消失"
+  - "进度上报以播放器 tick 计时 5 秒触发，且暂停/退出时补报一次"
+  - "自动连播默认开启且**不可关闭**（2026-10 产品口径：结束浮层连同「取消自动播放」一起移除，播完立即切下一集）；不设倒计时"
+  - "视频按 `contain` **完整显示**（不裁切、不拉伸，比例不符时上下留黑边）：与推荐流同口径——`VideoPlayer` 的 `Texture` 自身没有宽高比，不给 fit 会被拉满整屏（`BoxFit.fill`），必须由播放引擎显式指定"
+  - "互动栏**只剩 3 颗**：收藏 / 评论 / 点赞（2026-10 产品口径）—— 原第 5 颗「更多（举报）」与原第 4 颗「选集」都已整颗移除，**以本规格为准**。举报入口现在只在剧详情右上角且是**剧维度**（`ReportTargetType.drama`）；选集入口收敛到底栏集号胶囊 `episode_bar`"
+  - "余额与价格一律以服务端为准（产品决策 2026-10）：余额不足（21001）时**不额外重取凭证/余额**，卡片改为不显示算不出来的差额（「以服务端为准」），扣费与放行永远走服务端判定"
+  - "倍速是**纯客户端**设定（产品口径 2026-10）：服务端无任何倍速接口，倍速不写观看记录、不影响每 5 秒的进度上报；实现上由播放引擎持有（`PlaybackSnapshot.speed`），换地址重建 controller 后必须**重新 apply**，否则切集/连播会静默掉回 1.0x"
+
+open_questions:
+  - "D1 未定：是否支持上下滑切换「下一部剧」（沉浸式信息流的核心手势）"
+  - "D5 未定：从推荐流进入时是否直接起播（决定本页是否需要剧详情作为中转）"
+  - "D13 未定：手势集合是否包含双击点赞、长按倍速（2026-10 已定**显式入口**：控制层右上角的倍速按钮 + 面板；长按手势仍未定）；**倍速后端无任何支持，纯客户端能力**"
+  - "是否展示播放量/点赞数等计数（接口有 likeCount，drama 侧有 playCount，但播放页取哪个字段未定）"

@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "kind": "html",
+  "title": "trade_order_list.html",
+  "entry": "trade_order_list.html",
+  "renderer": "html",
+  "status": "complete",
+  "exports": [
+    "html",
+    "pdf",
+    "zip"
+  ],
+  "createdAt": "2026-10-05T09:13:21.626Z",
+  "updatedAt": "2026-10-05T09:13:21.626Z",
+  "metadata": {
+    "inferred": true,
+    "reconciled": true
+  }
+}

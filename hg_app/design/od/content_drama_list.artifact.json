@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "kind": "html",
+  "title": "content_drama_list.html",
+  "entry": "content_drama_list.html",
+  "renderer": "html",
+  "status": "complete",
+  "exports": [
+    "html",
+    "pdf",
+    "zip"
+  ],
+  "createdAt": "2026-10-05T16:58:06.838Z",
+  "updatedAt": "2026-10-05T16:58:06.838Z",
+  "metadata": {
+    "pageId": "content_drama_list",
+    "pageName": "剧场（剧库）",
+    "brief": "docs/07-yemei-od-briefs.md#5",
+    "spec": "docs/specs/content_drama_list.yaml",
+    "designSystem": "夜魅（docs/07-yemei-od-briefs.md 1.1）",
+    "generatedBy": "OpenDesign 会话产出（夜魅逐页视觉稿）"
+  }
+}

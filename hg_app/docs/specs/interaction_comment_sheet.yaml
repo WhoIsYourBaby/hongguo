@@ -1,0 +1,200 @@
+document:
+  type: ui_page_spec
+  version: "1.0"
+  language: zh-CN
+  page_id: "interaction_comment_sheet"
+  source_file: null
+  spec_source: "hg_server/docs/c06-interaction.md（评论：集维度、游标分页、一级评论）"
+
+scope:
+  product: "黄瓜短剧"
+  flavor: "C 端 App"
+  platform: "mobile"
+  route: "播放页内的评论浮层（overlay）"
+  page_name: "评论面板"
+  design_system: "视觉表现由外部新设计系统决定；本规格只约束功能、信息、状态、交互与导航。"
+
+redesign_principle:
+  goal: "在播放器内提供轻量的集维度讨论区，不打断观看节奏。"
+  immutable:
+    - "评论是**集维度**、各集独立：面板跟随当前集，切换集必须切换评论区"
+    - "**MVP 只做一级评论**：`parentId` 字段保留但**前端不展示回复入口**（c06-interaction.md:306）"
+    - "游标分页：`?episodeId=&cursor=`，响应 `{list, nextCursor, hasMore}`；游标不透明、客户端不得构造"
+    - "只返回 `status=NORMAL` 的评论；被隐藏与已删除的评论不出现"
+    - "评论不走先审后发：敏感词 `REPLACE` 会替换为 `*` 后正常发布，`BLOCK` 才拒绝（20901）"
+    - "发布与列表都需通过服务端**双层可见性**校验（集级 + 剧级），不可见时 20907"
+    - "只能删除自己的评论；删除是软删且幂等（20902 表示不是本人或不存在）"
+    - "评论功能可被后台关闭：`sys_config.comment_enabled=false` 时返回 20908"
+    - "评论长度上限来自 `sys_config.comment_max_length`（当前 1000），超限 20906"
+  allowed:
+    - "浮层高度与展开方式、评论项布局、点赞交互、输入框形态"
+
+user_goal:
+  primary: "看看这一集大家在说什么，或说一句"
+  secondary:
+    - "给别人的评论点赞"
+    - "删除自己的评论"
+
+entry_and_context:
+  entry_points: ["播放页的评论入口（带计数）"]
+  route_arguments:
+    - name: "episodeId"
+      meaning: "当前播放的集；面板数据随该值变化"
+  prerequisites:
+    - "浏览需登录；发布、点赞、删除均需登录"
+
+data_model:
+  inputs:
+    - name: "episodeId"
+      type: "number"
+      required: true
+    - name: "content"
+      type: "string"
+      required: true
+      validation: "非空；长度上限取服务端配置（超限 20906）"
+    - name: "cursor"
+      type: "string"
+      required: false
+      validation: "服务端返回的原样回传"
+  displayed_data:
+    - name: "评论项"
+      fields: ["id", "内容", "作者昵称", "作者头像", "点赞数", "是否已点赞（若接口返回）", "发布时间"]
+      note: "⚠️ 评论列表项的完整字段以 c06 实现为准，文档给出的是 id/content/createdAt 等核心字段"
+    - name: "分页游标"
+      fields: ["nextCursor", "hasMore"]
+    - name: "发布结果"
+      fields: ["id", "content", "createdAt"]
+  mutations:
+    - "GET /api/user/interaction/comments?episodeId=&cursor="
+    - "POST /api/user/interaction/comments，请求 {episodeId, content, parentId?}（parentId 本期不发送）"
+    - "DELETE /api/user/interaction/comments/:id"
+    - "POST /api/user/interaction/comments/:id/like"
+    - "DELETE /api/user/interaction/comments/:id/like"
+
+page_structure:
+  - id: "sheet_header"
+    purpose: "上下文与计数"
+    visibility: "始终"
+    required_content: ["标题「评论」", "当前集标识（第 N 集）", "评论数（若上游已提供）"]
+    required_actions: ["关闭面板"]
+  - id: "comment_list"
+    purpose: "评论内容"
+    visibility: "数据非空"
+    required_content: ["作者昵称与头像", "评论内容", "时间", "点赞按钮与计数", "自己评论的删除入口"]
+    required_actions: ["点赞/取消点赞", "删除自己的评论", "上滑加载更多"]
+  - id: "composer"
+    purpose: "发布评论"
+    visibility: "始终（功能关闭或未登录时给出替代提示）"
+    required_content: ["输入框与字数提示", "发送按钮"]
+    required_actions: ["输入内容", "发送"]
+  - id: "empty_state"
+    purpose: "还没有评论"
+    visibility: "list 为空"
+    required_content: ["说明：还没有评论，来说两句"]
+    required_actions: ["聚焦输入框"]
+  - id: "closed_notice"
+    purpose: "评论功能被后台关闭"
+    visibility: "收到 20908"
+    required_content: ["说明：评论功能暂时关闭"]
+    required_actions: ["隐藏输入框"]
+
+states:
+  - id: "initial_loading"
+    trigger: "打开面板"
+    required_behavior: ["展示评论骨架", "已登录则加载第一页"]
+  - id: "guest"
+    trigger: "未登录"
+    required_behavior: ["可提示先登录后查看/发布（发布接口需登录）", "不做静默失败"]
+  - id: "success"
+    trigger: "code == 0"
+    required_behavior: ["渲染评论（时间倒序，服务端保证）", "只展示 NORMAL 状态的评论"]
+  - id: "empty"
+    trigger: "list 为空且 hasMore 为 false"
+    required_behavior: ["展示空态", "输入框仍可用"]
+  - id: "loading_more"
+    trigger: "滚动到底且 hasMore 为 true"
+    required_behavior: ["携带 nextCursor 追加", "同一时刻只允许一个翻页请求"]
+  - id: "no_more"
+    trigger: "hasMore 为 false"
+    required_behavior: ["展示「没有更多评论」", "不再请求下一页"]
+  - id: "posting"
+    trigger: "点击发送"
+    required_behavior: ["发送按钮禁用，防止重复发布", "输入内容保留直到成功"]
+  - id: "post_success"
+    trigger: "发布成功"
+    required_behavior: ["清空输入框", "新评论出现在列表顶部（可用响应数据直接插入，避免整页重拉）"]
+  - id: "post_replaced"
+    trigger: "内容命中 REPLACE 级屏蔽词"
+    required_behavior: ["服务端已把词替换为 *，客户端展示服务端返回内容", "不得本地再次替换"]
+  - id: "post_blocked"
+    trigger: "code == 20901"
+    required_behavior: ["提示内容不合规，保留输入让用户修改"]
+  - id: "post_too_long"
+    trigger: "code == 20906"
+    required_behavior: ["提示超长并显示上限", "保留输入"]
+  - id: "content_invisible"
+    trigger: "code == 20907"
+    required_behavior: ["提示该集当前不可评论/不可见", "禁用输入框"]
+  - id: "comment_closed"
+    trigger: "code == 20908"
+    required_behavior: ["切换到 closed_notice", "隐藏输入框"]
+  - id: "liking"
+    trigger: "点击点赞"
+    required_behavior: ["本地即时反馈，接口返回后以服务端计数为准", "失败回滚"]
+  - id: "deleting"
+    trigger: "删除自己的评论"
+    required_behavior: ["二次确认（可选）", "成功后从列表移除", "20902 时提示并非本人评论或已不存在"]
+  - id: "error"
+    trigger: "网络异常或 5xx"
+    required_behavior: ["保留已加载评论", "提供重试"]
+
+interactions:
+  - trigger: "发送评论"
+    preconditions: ["已登录", "内容非空"]
+    behavior: "调用发布接口；成功后清空输入并插入新评论"
+    feedback: "发送中禁用 → 成功/错误分支提示"
+  - trigger: "点赞评论"
+    preconditions: ["已登录"]
+    behavior: "调用点赞或取消点赞接口"
+    feedback: "图标与计数更新；失败回滚"
+  - trigger: "删除自己的评论"
+    preconditions: ["已登录", "该评论属于自己"]
+    behavior: "调用删除接口（软删、幂等）"
+    feedback: "评论从列表移除"
+  - trigger: "上滑加载更多"
+    preconditions: ["hasMore 为 true"]
+    behavior: "携带 nextCursor 请求下一页"
+    feedback: "底部加载指示"
+  - trigger: "切换集（播放器换集）"
+    preconditions: ["面板打开"]
+    behavior: "以新 episodeId 重新加载评论，不保留上一集的列表"
+    feedback: "列表重置为骨架"
+
+navigation:
+  - action: "关闭面板"
+    destination: "回到播放页当前集"
+    arguments: []
+    return_value: "评论数变化时通知播放页刷新计数"
+
+acceptance_criteria:
+  - "面板的评论始终属于当前集；切换集后不出现上一集的评论"
+  - "不出现二级回复入口（MVP 只做一级评论）"
+  - "被隐藏/删除的评论不出现"
+  - "命中 REPLACE 屏蔽词的内容以服务端替换后的文本展示"
+  - "命中 BLOCK 屏蔽词时发布被拒且输入保留"
+  - "评论超长时给出上限提示"
+  - "后台关闭评论后（20908）输入区消失并给出说明"
+  - "连续点击发送只产生一条评论"
+  - "删除非本人评论得到明确提示且列表不变化"
+  - "翻页使用服务端 nextCursor，到底后不再请求"
+
+assumptions:
+  - "评论按时间倒序（服务端以 createdAt DESC, id DESC 为准）"
+  - "自己发的评论在列表内提供删除入口，其他人的评论不显示删除"
+  - "点赞状态若接口返回则为切换式，否则以计数变化为准"
+
+open_questions:
+  - "评论列表项的完整字段（是否含作者头像、是否含 isLiked）需与实现对齐"
+  - "点赞评论接口是否返回最新 likeCount（c06 文档未逐条列明）"
+  - "是否需要举报评论的入口（后端支持 ReportTargetType.COMMENT）"
+  - "是否需要「我的评论」列表（后端无该接口）"

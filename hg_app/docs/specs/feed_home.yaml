@@ -1,0 +1,303 @@
+document:
+  type: ui_page_spec
+  version: "1.0"
+  language: zh-CN
+  page_id: "feed_home"
+  source_file: null
+  spec_source: "hg_server/docs/c04-feed.md（推荐流，返回「剧」）+ c05-play.md（凭证与预取）"
+
+scope:
+  product: "黄瓜短剧"
+  flavor: "C 端 App"
+  platform: "mobile"
+  route: "底部 Tab「推荐」= 冷启动默认落地页"
+  page_name: "推荐流（沉浸式首页）"
+  design_system: "视觉表现由外部新设计系统决定；本规格只约束功能、信息、状态、交互与导航。"
+
+redesign_principle:
+  goal: "一屏一剧、进入即播、上滑换剧——把「找剧」这个动作从产品里删掉，只剩「看」。"
+  immutable:
+    - "**D1 已定：全屏沉浸式**（一屏一剧，进入即起播，上滑换剧）"
+    - "feed 返回的是**剧不是集**；**一集播完即单集循环**（产品口径 2026-10 二次变更：原「剧内连播」→「自动上滑换下一部剧」→ 现为「本集循环」——既不连播下一集、也不自动换剧，见 states.episode_loop；剧内连播只在播放页 / 剧详情链路保留）"
+    - "feed **不含播放地址**：播放凭证必须对「当前可视 + 后 2 条」单独调 c05 预取（c04-feed.md §5.3）"
+    - "游标分页：`cursor` 是 base64 不透明串，**客户端不得构造**；`nextCursor` 为 null 表示到底"
+    - "`hasMore` 为 false 时如实展示「没有更多了」，**文档明确不做循环推荐**（c04-feed.md §5.7）"
+    - "已看过的剧**降权而非排除**（progress/duration > 0.9 强降权）；未登录走无个性化排序"
+    - "内容库为空时返回空列表，**客户端不得造数据填充**"
+    - "可选登录（`@OptionalAuth`）；但**带了无效 token 一律 20003 拒绝、绝不降级匿名**"
+    - "播放侧约束全部沿用播放页规格：不缓存播放列表、密钥不落盘、切片请求不带 Authorization、凭证 2 小时、过期自动重签"
+    - "`reason` 字段**首版不上报**（D15 已定：首版不做埋点），字段保留不使用"
+  allowed:
+    - "互动栏位置与形态、信息区排版、切换动效、进度条样式、是否保留剧详情入口"
+
+user_goal:
+  primary: "一直看下去（一集播完本集循环 + 手动上滑换剧）"
+  secondary:
+    - "点赞 / 收藏 / 评论"
+    - "撞付费墙时解锁或开通会员"
+
+entry_and_context:
+  entry_points: ["冷启动默认落地", "底部 Tab「推荐」", "从其他 Tab 返回时恢复上次位置"]
+  route_arguments: []
+  prerequisites:
+    - "无（匿名可刷免费集）"
+
+data_model:
+  inputs:
+    - name: "cursor"
+      type: "string"
+      required: false
+      validation: "服务端返回的原样回传"
+    - name: "limit"
+      type: "number"
+      required: true
+      validation: "默认按文档示例取 10；上限 100（以契约为准，见 open_questions）"
+    - name: "seed"
+      type: "number"
+      required: false
+      validation: "**会话种子**（uint32，c04 §5.10）：冷启动生成一个，**本会话所有请求复用**（含翻页）；下拉刷新换新值。⚠️ 服务端**只有首页看它** —— 翻页以游标内嵌的种子为准，客户端不解析游标。缺省 = 服务端不打散（老行为）"
+  displayed_data:
+    - name: "剧条目"
+      fields: ["id", "title", "cover", "categoryName", "totalEpisodes", "freeEpisodeCount", "finishStatus", "description", "firstEpisodeId", "resumeEpisodeId", "resumeProgressMs", "reason", "favoriteCount", "likeCount", "commentCount", "isFavorite", "isLiked"]
+      note: "**起播集取 `firstEpisodeId`**（缺失时才降级 c03 详情）；`resumeEpisodeId` / `resumeProgressMs` 只解析、**本页不使用**（见 `states.ready_playing`）；`favoriteCount`/`likeCount`/`commentCount`/`isFavorite`/`isLiked` 是 side_actions 的初值（c04 §九）；不含播放地址，不含单集定价"
+    - name: "分页游标"
+      fields: ["nextCursor", "hasMore"]
+    - name: "播放凭证（逐条预取）"
+      fields: ["episodeId", "epNo", "durationMs", "playUrl", "expiresAt", "canPlay", "nextEpisodeId", "paywall"]
+  mutations:
+    - "GET /api/user/feed?cursor=&limit=&seed=<uint32>（seed 见 data_model.inputs；缺省=服务端不打散）"
+    - "GET /api/user/play/episodes/:id（对当前 + 后 2 条预取）"
+    - "POST /api/user/play/history（5 秒节流上报，需登录）"
+    - "POST /api/user/interaction/likes（集维度点赞）/ favorites（剧维度收藏）"
+
+page_structure:
+  - id: "feed_pager"
+    purpose: "纵向分页容器"
+    visibility: "始终"
+    required_content: ["每屏一条剧的全屏播放单元"]
+    required_actions: ["上滑切下一条", "下滑回上一条（是否支持见 open_questions）"]
+  - id: "video_stage"
+    purpose: "当前剧的当前集画面"
+    visibility: "当前条目可播"
+    required_content: ["全屏视频", "播放/缓冲状态", "集号与播放进度"]
+    required_actions: ["点击暂停/播放", "唤出控制层", "拖动进度条跳转", "点按进度条进剧详情"]
+  - id: "info_panel"
+    purpose: "剧信息与上下文"
+    visibility: "控制层显示时，或常驻（依设计系统）"
+    # 收敛（2026-10，产品口径）：信息区**只剩剧名 + 一行简介 + 集数文案**。原稿的眉标
+    # （「夜魅独播 · 第 N 集 / 共 M 集」）、分类/标签胶囊、连载状态、「前 N 集免费」提示，
+    # 以及「展开简介 / 收起简介」按钮全部移除 —— 简介固定一行、超出末尾以「…」截断
+    # （`TextOverflow.ellipsis`），因此不再存在展开态。
+    # 二次收敛（2026-10，产品口径）：**集数回到信息区** —— 底部那颗按钮的文案由
+    # 「剧集详情」改为「第 {当前集号} 集 / 共 {总集数} 集」并**左对齐**（与剧名/简介同一
+    # 左边界）；它仍是进剧详情的入口，点击行为不变。当前集号取 c05 凭证的 `epNo`
+    # （服务端首集下架换集时随之更新；本页已不剧内连播，故正常工作流里恒为第 1 集），
+    # 凭证未到时按第 1 集（推荐流恒从 firstEpisodeId 起播）。
+    # 因此原先「集号只由播放页控制层承担」的口径作废；免费集数字段仍只解析、不展示。
+    # 三次收敛（2026-10，产品口径）：**集数文案整体搬出信息区、叠到进度条上**
+    # （见下方 assumptions 的「底部进度条」两条）。本块因此**只剩剧名 + 一行简介**，
+    # 且**不含任何可点元素**（信息区不再是剧详情入口）；文案与剧名的左边界对齐关系不变。
+    required_content: ["剧名", "简介摘要（固定一行，超出以「…」截断）"]
+    required_actions: []
+  - id: "side_actions"
+    purpose: "轻互动"
+    visibility: "常驻或随控制层"
+    # 勘误（2026-10，产品口径）：原稿列出 5 项（点赞 / 收藏 / 评论 / 选集 / 更多含举报），
+    # 现按产品要求收敛为 3 项，**顺序即视觉顺序：收藏 → 评论 → 点赞**。
+    # 删除的「选集」能力仍在播放页选集面板与剧详情选集宫格；
+    # 删除的「更多 → 举报」移到剧详情右上角，且目标从「单集」改为「整部剧」
+    # （见 content_drama_detail.yaml）。
+    required_content: ["收藏（剧）", "评论入口与计数", "点赞（集）与计数"]
+    required_actions: ["收藏/取消", "打开评论面板", "点赞/取消"]
+  - id: "paywall_overlay"
+    purpose: "付费闸门"
+    visibility: "当前集 canPlay 为 false"
+    required_content: ["由 play_paywall_sheet 规格定义"]
+    required_actions: ["金币解锁（余额不足时**同一枚**按钮文案变「去充值」，动作切到充值）", "开通会员"]
+  - id: "end_state"
+    purpose: "内容到底"
+    visibility: "hasMore 为 false 且已滑到最后一条"
+    required_content: ["「没有更多了」", "可选的去向：剧场 / 搜索"]
+    required_actions: ["去剧场", "去搜索"]
+  - id: "empty_feed"
+    purpose: "内容库为空"
+    visibility: "首屏返回空列表"
+    required_content: ["说明：暂时没有内容", "重试入口"]
+    required_actions: ["重试"]
+  - id: "item_error_card"
+    purpose: "单条播放失败"
+    visibility: "某条凭证或切片加载失败"
+    required_content: ["失败说明", "重试", "跳过提示"]
+    required_actions: ["重试该条", "上滑跳过"]
+
+states:
+  - id: "initial_loading"
+    trigger: "冷启动进入"
+    required_behavior: ["展示占位（封面或品牌页），不白屏", "先请求 feed 第一页，再对第 1 条取凭证"]
+  - id: "ready_playing"
+    trigger: "第 1 条凭证返回且 canPlay 为 true"
+    required_behavior:
+      - "从 `firstEpisodeId`（第 1 集）起播；该字段缺失时才降级问一次 c03 详情"
+      - "**一律从 0 秒起播**：本页**不消费观看记录**（`resumeEpisodeId` / `resumeProgressMs` 只解析、不使用）"
+      - "续播必须由用户**显式确认**：只有剧详情「继续观看」与观看历史列表才会携带起播位（见各自规格）"
+      - "播放器自动请求播放列表与密钥"
+  - id: "prefetching"
+    trigger: "首条开始播放后"
+    required_behavior:
+      - "对**当前 + 后 2 条**并发预取播放凭证"
+      - "预取失败**不影响**当前播放，也不弹错"
+      - "窗口随切换滑动：新进入可视区的条目加入预取，离开窗口的条目释放凭证"
+  - id: "pager_near_end"
+    trigger: "已滑到倒数第 2–3 条"
+    required_behavior: ["提前请求下一批 feed（用 nextCursor）", "避免滑到底才加载而出现等待"]
+  - id: "paywall"
+    trigger: "当前集 canPlay 为 false"
+    required_behavior:
+      - "展示付费墙提醒卡（与播放页同一个公共组件）"
+      - "**一次点击即解锁**（产品口径 2026-10：无二次确认）"
+      - "**卡片不吃掉上滑与画面点击**：卡片只占自身区域，上滑换剧仍可用"
+      - "**卡片内没有关闭出口**（产品口径 2026-10：公共组件里的「暂不解锁，返回播放」已整体移除）：不想付费时的出路就是**上滑换剧**（或点画面 / 剧详情），付费墙随条目切换自然清掉"
+      - "**不换剧**：用户解锁后继续当前剧"
+      - "不得把付费墙当错误处理"
+  - id: "episode_loop"
+    trigger: "当前集播放结束"
+    required_behavior:
+      - "**就地把本集从头再播**（产品口径 2026-10 二次变更：原「自动上滑换下一部剧」作废）——播放器侧开 `setLooping(true)` 走**原生无缝循环**，播完**不换条、不换集、不请求任何接口**"
+      - "**既不请求 `nextEpisodeId`，也不自动换下一部剧**：换剧只由用户手动上滑触发（`swiping`）；同一部剧的下一集只在播放页 / 剧详情链路里连播"
+      - "循环重启必须**只触发一次**（同一集不因重复的播放结束事件连续 seek / 反复重启）"
+      - "以「位置到末尾」为准绳兜底：平台既不报 completed、也不认循环时，由客户端把停在片尾的播放器拉回 0 继续播，**不留一帧卡死的画面**"
+      - "片尾那一次进度**强制上报**：循环会把位置打回 0，漏报会让服务端永远收不到「这一集看到了片尾」（它的「已看完」强降权依赖这个比例）"
+      - "付费墙态 / 错误态**不是「播完」**：凭证不可播时根本不进循环，仍由付费卡与错误卡承接"
+      - "兜底重播仍守「钉住服务端给的当前集」：当前集与 `firstEpisodeId` 不同（首集下架换集）时**不得退回首集**"
+  - id: "swiping"
+    trigger: "上滑手势"
+    required_behavior: ["切换到下一条剧", "新条目用已预取的凭证起播（未预取到则先 loading）", "旧条目停止播放并上报一次进度"]
+  - id: "guest"
+    trigger: "未登录"
+    required_behavior: ["免费集正常播放", "点赞/收藏/评论/进度上报触发登录", "登录后回到原位并续做动作"]
+  - id: "no_more"
+    trigger: "nextCursor 为 null 且 hasMore 为 false"
+    required_behavior: ["滑到最后一条后展示 end_state", "**不再请求下一页，也不循环推荐**"]
+  - id: "empty_feed"
+    trigger: "首屏 list 为空"
+    required_behavior: ["展示 empty_feed", "不展示任何占位剧或假数据"]
+  - id: "item_error"
+    trigger: "单条凭证失败（20801 已下架 / 20802 未就绪 / 网络失败）"
+    required_behavior: ["展示 item_error_card", "允许上滑跳过", "20802 用「视频处理中」文案而非故障文案"]
+  - id: "error_cursor"
+    trigger: "code == 20701（游标格式非法）"
+    required_behavior: ["重置为首页第一页重新加载", "不把游标错误暴露给用户"]
+  - id: "error_unauthorized"
+    trigger: "code == 20003 / 20004"
+    required_behavior: ["统一登出处理并跳登录", "**不得静默转为匿名继续刷**"]
+  - id: "error_network"
+    trigger: "网络异常或 5xx"
+    required_behavior: ["保留已加载的条目与当前播放进度", "提供重试"]
+  - id: "app_backgrounded"
+    trigger: "切后台"
+    required_behavior: ["暂停播放与进度上报", "回前台恢复当前位置（不自动跳下一条）"]
+  - id: "page_covered"
+    trigger: "被**整页**路由盖住（剧详情 / 搜索 / 登录 / 交易页），或切到别的 Tab"
+    required_behavior:
+      - "暂停播放（不重载、不改进度、不换剧），离开前上报一次进度"
+      - "回到本页原位续播；离开前本就是用户手动暂停的，回来保持暂停（不自动播）"
+      - "本页内的浮层（评论面板）**不算**离开本页，不暂停"
+      - "离开本页（被整页路由盖住、或切到别的 Tab）时，本页只加载凭证、不自动出声"
+
+interactions:
+  - trigger: "上滑"
+    preconditions: ["存在下一条"]
+    behavior: "切到下一条剧；若该条已有凭证直接用，否则先 loading"
+    feedback: "切换动效 + 立即起播"
+  - trigger: "当前集播完（自动，2026-10 口径）"
+    preconditions: ["存在下一条剧"]
+    behavior: "**自动触发一次上滑**：切到下一条剧并立即起播（与手滑同一条链路）"
+    feedback: "切换动效 + 立即起播"
+  # ⚠️ 勘误（2026-10-05，B2 实施时发现）：本条原写「显示/隐藏控制层，**不改变播放状态**」，
+  #    与本文件 `page_structure.video_stage.required_actions` 的「**点击暂停/播放**」，
+  #    以及视觉稿 `design/od/feed_home.html` 的 `act="toggle"` **三者互相矛盾**。
+  #    三者中两条支持「点击 = 暂停/播放」，且 D1（全屏沉浸式一屏一剧）的交互惯例
+  #    也是「点一下暂停」，故按「暂停/播放」定案；信息区/互动栏按稿子**常驻**。
+  - trigger: "点击画面"
+    preconditions: []
+    behavior: "暂停 / 播放当前剧集（不切剧、不改起播位置）；**例外：已播完或播放器停在片尾时改为从 0 重播当前集**（不换成第 1 集、也不换剧）"
+    feedback: "播放状态切换 + 播放/暂停图标；重播时画面回到开头"
+  - trigger: "**拖动**底部进度条（含叠在条上的集数文案那一段）"
+    preconditions: ["当前条目可播、且播放器已探明时长"]
+    behavior: "松手时**按比例跳转当前集**；拖动过程中只更新预览、**不连续 seek**（加密 HLS 每 seek 都要重取切片）；付费墙态 / 时长未探明 / 播放器里装的是别的条目时**忽略**，不改播放状态、也不换剧换集"
+    feedback: "进度条跟随手指；松手后画面跳到目标位置，播放/暂停状态不变"
+  - trigger: "**点按**底部进度条（整条任意位置，含集数文案上）"
+    preconditions: []
+    behavior: "进入**剧详情**（本页通向剧详情的唯一入口，`onDetail`）。⚠️ **点按不再跳转播放进度** —— 条上按**手势类型**分工：点按=导航、拖动=播放控制，因此不存在「点哪跳哪」"
+    feedback: "push 剧详情页"
+  - trigger: "点赞 / 收藏"
+    preconditions: ["已登录"]
+    behavior: "集维度点赞、剧维度收藏；用响应计数更新 UI"
+    feedback: "图标与计数变化；失败回滚"
+  - trigger: "撞付费墙后解锁成功"
+    preconditions: ["已完成解锁或开通会员"]
+    behavior: "重新取当前集凭证并**在当前条目内**继续播放"
+    feedback: "面板关闭并续播"
+  - trigger: "曝光上报"
+    preconditions: ["条目进入可视区"]
+    behavior: "**首版不做**（D15 已定）：`reason` 字段仅透传不使用，后续接入埋点时再启用"
+    feedback: "无"
+  - trigger: "下拉刷新"
+    preconditions: ["在第 1 条"]
+    behavior: "重新拉取第一页（游标重置）**并更换会话种子 → 换一批**，随后**回到第 1 条并重新起播**（2026-10-10 产品口径：原先排序确定、刷回来的是同一批，见 `hg_server/docs/c04-feed.md` §5.10.1。⚠️ 换一批后 `items[0]` 已是另一部剧，若沿用旧的「不动播放」会出现「画面/标题是新的、声音是旧的」错位）"
+    feedback: "刷新指示器；**刷新后从新的第 1 条起播**"
+
+navigation:
+  - action: "打开评论 / 付费墙"
+    destination: "对应浮层（本页内）"
+    arguments: ["episodeId / dramaId"]
+    return_value: "关闭后刷新计数与解锁状态"
+  - action: "进入剧详情（可选入口）"
+    destination: "剧详情页"
+    arguments: ["dramaId"]
+    return_value: "返回后保持在同一条目"
+  - action: "未登录触发互动"
+    destination: "登录页"
+    arguments: ["redirect = feed", "intent = 原动作"]
+    return_value: "登录后回到原位并完成动作"
+
+acceptance_criteria:
+  - "冷启动进入即播放第一条，且**从该剧第 1 集 0 秒起播**（有观看记录也不续播 —— 本页不消费 play_history）"
+  - "**一集播完就地循环本集**（原生无缝循环为主 + 客户端兜底）：不自动换下一部剧、也不连播下一集；手动上滑换剧照旧"
+  - "循环不吞进度：片尾那次进度强制上报，服务端能拿到「看到了片尾」的比例"
+  - "已是最后一条时播完照旧循环本集，**不跳到「没有更多了」占位页、不提示已看完**"
+  - "循环与播放结束事件双双失灵、且用户手动暂停在片尾时，点击画面 = 从 0 重播当前集（不是原地 `play()` 卡在结尾）"
+  - "拖动底部进度条：**一次拖动只发一次 seek**（松手时），拖动期间播放状态不变、也不换剧换集；**点按条上任意位置 = 进剧详情**（不是跳转进度）"
+  - "预取窗口恰为「当前 + 后 2 条」；预取失败不影响当前播放且不弹错"
+  - "付费墙出现时不换剧，解锁后在当前条目继续播放"
+  - "已滑到倒数第 2–3 条时已提前请求下一批，滑到底不出现白屏等待"
+  - "hasMore 为 false 时展示「没有更多了」，且不再发起任何 feed 请求"
+  - "内容库为空时展示空态，不造任何占位内容"
+  - "翻页时原样回传服务端 cursor，客户端未构造游标"
+  - "**每次启动看到的推荐流不同**：冷启动生成会话种子并随请求下发（c04 §5.10）；会话内翻页复用同一个种子；服务端在分数分层内换序，首屏仍来自原 Top 20（不由客户端决定推荐什么）"
+  - "**下拉刷新 = 换一批**：刷新后首条与刷新前不同（层大小 20 → 约 19/20 的会话首条会变），且刷新后**画面 / 信息 / 播放指向同一部剧**（回到新的第 1 条重新起播），不出现「标题是 B、声音是 A」"
+  - "带无效 token 时走登录流程，而不是静默按匿名刷流"
+  - "切后台不自动跳下一条，回前台从原位置继续"
+  - "被整页路由盖住或切到别的 Tab 时暂停，回到本页原位续播（离开前手动暂停的不自动续播）"
+  - "单条加载失败时可上滑跳过，不阻塞整条信息流"
+  - "首版不产生任何埋点/曝光上报请求（D15 已定）"
+  - "页面不出现清晰度、倍速、下载、投屏、弹幕入口"
+
+assumptions:
+  - "剧详情入口保留在信息区（沉浸式下为可选，按设计系统定）"
+  - "预取的凭证在离开窗口后释放，不长期缓存"
+  - "第一个条目的封面在视频就绪前作为占位"
+  - "视频按 `contain` **完整显示**（不裁切、不拉伸，比例不符时上下留黑边）：视觉稿 `.media` 的 `object-fit:cover`（铺满 + 裁剪）按产品口径改为完整显示——9:16 片源 cover 会左右各裁约 6%，贴边字幕可能被切掉"
+  - "信息区**不显示续播提示**：视觉稿 `design/od/feed_home.html` 的 `.meta[data-el=resume]` 仍按 `it.resume` 渲染「上次看到第 N 集，从 X% 继续」，与「本页不消费观看记录」冲突 —— **以本规格为准**，实现只显示「前 N 集免费」"
+  - "互动栏只有 收藏 / 评论 / 点赞（2026-10 产品口径）：视觉稿 `.rail` 上的「选集」「更多（含举报）」两键被移除 —— **以本规格为准**。选集能力仍在播放页与剧详情宫格；举报入口移到剧详情右上角（`ReportTargetType.drama`，剧维度），本页不再弹举报、不再有选集面板"
+  - "**不显示「上滑换剧」提示**（2026-10 产品口径）：视觉稿首条的 `.hint-swipe`（上箭头 + 「上滑换剧」，`bob infinite`）整块移除 —— **以本规格为准**。⚠️ 只删提示：上滑换剧的手势、本集循环（见 `episode_loop`）、到底「没有更多了」都不变"
+  - "信息区底距**实际 32**（2026-10 二次调整）：底部那条进度条所在**触摸带为 26px、且带内上段就是集数文案**（画出来的线只有 2px，但文案占着上面 16px），信息区留在原 `unit`(8) 会被压掉一截，故上抬到刻度 `xl`(32) ＝ 触摸带 26 + 6 缝。32 同时是右侧互动栏的底距（底部两块基线对齐），也正好与视觉稿 `.meta` 的收敛值 32 重合；原「实际 8、稿子 36/收敛 32 仅作历史参照」的口径作废"
+  - "**底部进度条：画出来的线 2px、圆角 2px、左右各留 16（`YemeiSpacing.pageGutter`）边距、贴 body 底边；但触摸 / 命中区是 26px**（⚠️ **视觉高度与触摸高度解耦** —— 2px 的线用手指点不准，所以命中盒不跟着缩。26 ＝ 文案行盒 16 + 净空 6 + 线 2 = 24 再留 2px 余量；它**只影响命中区、不影响任何视觉**：文案与线都锚在「距带底 8px」，与带子多高无关。⚠️ 带子越高，点按误触「进剧详情」的面积越大，没有产品口径别再加高）。且**可拖动跳转 / 点按进剧详情**（2026-10 产品口径，替代视觉稿 `.watch .progress` 的 3px 左右通栏只读条）。⚠️ 触摸区 **26 不在间距刻度上**（`yemei_spacing.dart` 里最近的是 `lg`=24 / `xl`=32）——系产品定值，如实实现。拖动期间**只更新预览**，**松手才 seek 一次**（理由见 `interactions` 的两条进度条条目）"
+  - "**「第 N 集 / 共 M 集」叠在进度带上**：**透明底**、**行盒底边与线之间留 6px 净空**（结构预留：带子底部固定 净空 6px + 线 2px；文案行盒 16px 由「距底 8px」处**向上**排，落在带内 `[2, 18]`、**不溢出** —— 因为带高 26 给了 18px。⚠️ 锚定只能用 `bottom`，给 `Positioned` 补 `top:` 或包 `Align` 会把行盒裁到区域高度：段落永远从盒子顶端作画，裁小了字形并不动，那 6px 就成了假的；带子调矮或 textGap 调大时这条会重新咬人）、**左对齐到带的左边缘 = 信息区剧名的同一左边界**（**不得再加内边距**，否则就断了这条对齐契约）、`captionSize` 且**行高钉成 1.2**（不钉会继承环境 `1.43` → 行盒 18.6px 比整条带子还高、文字被压到线上）、压视频文字阴影。集号取 c05 凭证的 `epNo`，未到按第 1 集；`totalEpisodes` 缺失/为 0 时**只写「第 N 集」**，不写「共 0 集」。⚠️ 它同时是**剧详情入口**：整条**点按**进剧详情、**拖动**改进度 —— 该文案**不再出现在信息区**"
+
+open_questions:
+  - "D15 已定：首版不做埋点，因此本页不出现任何曝光上报请求"
+  - "`limit` 默认值与单次返回条数（文档示例用 `limit=10`，而全局分页默认 20，需对齐）"
+  - "是否支持下滑回看上一条（实现成本高，多数竞品只支持上滑）"
+  - "信息区是否常驻显示剧简介（沉浸式通常只在控制层出现）"
+  - "~~剧看完全部集后的去向：停在该条提示、还是自动换下一部~~ —— **已定（2026-10 二次变更）**：不按「整部剧看完」算，**一集播完就本集循环**（见 `episode_loop`）；换剧只由用户手动上滑触发"

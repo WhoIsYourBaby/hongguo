@@ -1,0 +1,71 @@
+name: hg_app
+description: "黄瓜短剧 C 端 App（Flutter + GetX + Dio/Retrofit）"
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.10.9
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+  cupertino_icons: ^1.0.8
+
+  # 状态管理 + 路由（D9：GetX 统一承担，页面按 logic / view / state 组合）
+  get: ^4.7.3
+
+  # 网络（D9：Dio + Retrofit）。业务失败也是 HTTP 200，信封解包在 core/network 统一做。
+  dio: ^5.9.2
+  # ⚠️ retrofit 与 retrofit_generator 必须**成对**锁版本，且要适配 Dart 3.10：
+  #    - retrofit_generator 9.x 依赖 analyzer ^6.5，而 Dart 3.10 已移除 SDK 里的 `_macros`
+  #      → 9.x 在 Dart 3.10 下**根本无法解析依赖**（不是代码问题，是版本无解）；
+  #    - retrofit 4.10 给 Parser 加了 DartMappable，必须配 generator ≥10 才认识它。
+  #    因此走 4.10 + 10.x 这一对。
+  retrofit: ^4.10.0
+  # ⚠️ 不要随手升 json_annotation：4.11+ 会把 json_serializable 推到需要 source_gen ^4.x，
+  #    与 retrofit_generator 10 的 source_gen 约束区间可能再次互斥。锁在 4.9.x 这条线上。
+  json_annotation: ^4.9.0
+
+  # 本地存储：token、上次所在 Tab、deviceId（对应 specs 里各页的「本地恢复」语义）
+  shared_preferences: ^2.5.5
+
+  # 播放器（D9 选型）。B2 批次开工前由 Lead 加入（09 的 S2 前置）。
+  # ⚠️ 加它**不会**扰动上面那对锁定：video_player 只依赖
+  #    video_player_platform_interface / flutter，不涉及 analyzer / source_gen。
+  #    加完已实测 retrofit 4.10.0 / retrofit_generator 10.2.9 / json_annotation 4.9.0
+  #    与 analyzer 10.0.1 全部未变。
+  video_player: ^2.11.1
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+  # ⚠️ 本仓库原先「无任何代码生成」（见 CLAUDE.md）；引入 Retrofit 后需要 build_runner：
+  #     dart run build_runner build --delete-conflicting-outputs
+  #     生成的 *.g.dart 建议提交入库，避免每人本地重生成产生 diff 噪音。
+  build_runner: ^2.4.13
+  json_serializable: ^6.9.0
+  # 与上面的 retrofit 4.10 严格成对（见注释：9.x 在 Dart 3.10 下依赖无解）
+  retrofit_generator: ^10.2.9
+
+  # App Icon：从 assets/icon/app_icon_1024.png 生成 iOS / Android 各档尺寸
+  # 源图：仓库根 1024.png（1254²）→ 先缩到 1024² 再跑：
+  #   dart run flutter_launcher_icons
+  flutter_launcher_icons: ^0.14.4
+
+flutter_launcher_icons:
+  android: true
+  ios: true
+  image_path: assets/icon/app_icon_1024.png
+  remove_alpha_ios: true
+  # 自适应图标：前景用同一张，背景取原图边缘幕布色
+  adaptive_icon_background: "#411C17"
+  adaptive_icon_foreground: assets/icon/app_icon_1024.png
+
+flutter:
+  uses-material-design: true
+
+  # assets 暂不声明：启动页按 specs/app_splash.yaml 用「纯色底 + 品牌名」实现，
+  # 待夜魅视觉稿定稿后再补静态图（D6 已定：不请求远端运营位）。

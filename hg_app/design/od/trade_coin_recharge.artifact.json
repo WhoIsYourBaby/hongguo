@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "kind": "html",
+  "title": "trade_coin_recharge.html",
+  "entry": "trade_coin_recharge.html",
+  "renderer": "html",
+  "status": "complete",
+  "exports": [
+    "html",
+    "pdf",
+    "zip"
+  ],
+  "createdAt": "2026-10-05T17:12:58.683Z",
+  "updatedAt": "2026-10-05T17:12:58.683Z",
+  "metadata": {
+    "pageId": "trade_coin_recharge",
+    "pageName": "金币充值",
+    "brief": "docs/07-yemei-od-briefs.md#14",
+    "spec": "docs/specs/trade_coin_recharge.yaml",
+    "designSystem": "夜魅（docs/07-yemei-od-briefs.md 1.1）"
+  }
+}

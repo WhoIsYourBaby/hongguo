@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "kind": "html",
+  "title": "trade_coin_wallet.html",
+  "entry": "trade_coin_wallet.html",
+  "renderer": "html",
+  "status": "complete",
+  "exports": [
+    "html",
+    "pdf",
+    "zip"
+  ],
+  "createdAt": "2026-10-05T17:12:58.683Z",
+  "updatedAt": "2026-10-05T17:12:58.683Z",
+  "metadata": {
+    "pageId": "trade_coin_wallet",
+    "pageName": "金币钱包",
+    "brief": "docs/07-yemei-od-briefs.md#15",
+    "spec": "docs/specs/trade_coin_wallet.yaml",
+    "designSystem": "夜魅（docs/07-yemei-od-briefs.md 1.1）"
+  }
+}

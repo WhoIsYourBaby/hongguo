@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "kind": "html",
+  "title": "play_watch_history.html",
+  "entry": "play_watch_history.html",
+  "renderer": "html",
+  "status": "complete",
+  "exports": [
+    "html",
+    "pdf",
+    "zip"
+  ],
+  "createdAt": "2026-10-05T17:12:58.683Z",
+  "updatedAt": "2026-10-05T17:12:58.683Z",
+  "metadata": {
+    "pageId": "play_watch_history",
+    "pageName": "观看历史",
+    "brief": "docs/07-yemei-od-briefs.md#11",
+    "spec": "docs/specs/play_watch_history.yaml",
+    "designSystem": "夜魅（docs/07-yemei-od-briefs.md 1.1）"
+  }
+}

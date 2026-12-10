@@ -1,0 +1,868 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>选集面板 · 夜魅</title>
+<style>
+/* 夜魅 UI Kit v1 —— 共享组件样式
+   令牌来源：docs/07-yemei-od-briefs.md 1.1「视觉体系：夜魅（沿用现有令牌，不要改）」
+   用法：整段保持在每页 <style> 的最前面，之后追加该页自己的样式。
+   硬约束：:root 之外不出现任何裸 hex；派生色一律用 color-mix()。 */
+
+/* OD-LAYOUT-PRIMITIVES v1 — structure only */
+@layer od-layout {
+  :where(.od-stack,.od-row,.od-cluster,.od-grid,.od-field,.od-stat,.od-tile) > :where(*) { min-width:0; }
+  .od-stack { display:flex; flex-direction:column; gap:var(--od-gap,8px); }
+  .od-row { display:flex; align-items:center; gap:var(--od-gap,8px); }
+  .od-cluster { display:flex; flex-wrap:wrap; align-items:center; gap:var(--od-gap,8px); }
+  .od-fill { flex:1 1 0; min-width:0; } .od-fixed { flex:none; }
+  .od-grid { display:grid; gap:var(--od-gap,12px); grid-template-columns:repeat(var(--od-cols,3),minmax(0,1fr)); }
+  .od-truncate { display:block; max-width:100%; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+  .od-nowrap { white-space:nowrap; }
+  .od-rail { display:flex; gap:var(--od-gap,8px); overflow-x:auto; scrollbar-width:none; }
+  .od-rail::-webkit-scrollbar { display:none; } .od-rail > * { flex:none; }
+  .od-touch { min-width:44px; min-height:44px; }
+}
+/* /OD-LAYOUT-PRIMITIVES v1 */
+
+:root {
+  --ink:#0b0a0e; --surface:#151217; --raised:#201b22; --quiet:#29232b;
+  --text:#f5f0ed; --muted:#b8aeb3; --silver:#d7cbd0; --line:#4b414b;
+  --accent:#a82d4a; --accent-hover:#c53b5c; --accent-soft:#3a1924; --success:#7dbb9b;
+
+  --serif:"Iowan Old Style",Baskerville,Georgia,"Songti SC","Noto Serif SC",serif;
+  --sans:ui-sans-serif,-apple-system,"Segoe UI","PingFang SC",sans-serif;
+  --mono:ui-monospace,"SF Mono",Menlo,monospace;
+
+  --hairline:1px solid var(--line);
+  --scrim:color-mix(in oklch, var(--ink) 84%, transparent);
+  --shade:color-mix(in oklch, black 62%, transparent);
+  --safe-t:env(safe-area-inset-top, 0px);
+  --safe-b:env(safe-area-inset-bottom, 0px);
+  color-scheme:dark;
+}
+
+* { box-sizing:border-box; }
+html, body { margin:0; min-height:100%; }
+body {
+  background:color-mix(in oklch, var(--ink) 82%, black);
+  color:var(--text); font-family:var(--sans);
+  -webkit-font-smoothing:antialiased; text-rendering:optimizeLegibility;
+}
+button { font:inherit; color:inherit; background:none; border:0; cursor:pointer; }
+a { color:inherit; text-decoration:none; }
+h1, h2, h3 { margin:0; font-family:var(--serif); font-weight:400; }
+p { margin:0; text-wrap:pretty; }
+img { display:block; max-width:100%; }
+:where(a, button, [tabindex]):focus-visible { outline:2px solid var(--silver); outline-offset:2px; border-radius:8px; }
+.num { font-family:var(--mono); font-variant-numeric:tabular-nums; }
+.meta { color:var(--muted); font-size:12px; }
+.divider { border:0; border-top:var(--hairline); margin:0; }
+
+/* ── 设备框 ─────────────────────────────────────────────────────── */
+.app { width:min(430px, 100%); margin:0 auto; background:var(--ink); }
+.screen {
+  position:relative; display:grid; grid-template-rows:auto minmax(0,1fr) auto;
+  height:100dvh; overflow:hidden; background:var(--ink);
+}
+.screen.is-plain { grid-template-rows:minmax(0,1fr); }
+@media (min-width:560px) {
+  body { display:grid; place-items:center; min-height:100dvh; padding:24px; }
+  .app { border:1px solid var(--line); border-radius:28px; overflow:hidden; box-shadow:0 30px 80px var(--shade); }
+  .screen { height:min(880px, calc(100dvh - 48px)); }
+}
+
+/* ── 顶栏 ───────────────────────────────────────────────────────── */
+.appbar {
+  display:grid; grid-template-columns:44px minmax(0,1fr) 44px; align-items:center; gap:4px;
+  padding:calc(10px + var(--safe-t)) 12px 4px;
+}
+.appbar h1 { font-size:20px; line-height:1.2; letter-spacing:.08em; text-align:center; }
+.appbar .appbar-slot { display:grid; place-items:center; width:44px; height:44px; }
+.icon-btn {
+  display:grid; place-items:center; width:44px; height:44px; border-radius:12px;
+  color:var(--silver); transition:background .18s ease, color .18s ease;
+}
+.icon-btn:hover { background:color-mix(in oklch, var(--raised) 86%, transparent); color:var(--text); }
+.icon-btn:active { background:var(--raised); }
+.icon-btn svg { width:22px; height:22px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+.icon-btn.is-sm svg { width:19px; height:19px; }
+
+/* ── 底部 4 Tab ────────────────────────────────────────────────── */
+.tabbar {
+  display:grid; grid-template-columns:repeat(4, minmax(0,1fr));
+  padding:8px 8px calc(8px + var(--safe-b));
+  border-top:var(--hairline); background:var(--surface);
+}
+.nav-item {
+  display:grid; justify-items:center; gap:3px; min-height:48px;
+  color:var(--muted); font-size:11px; letter-spacing:.06em; transition:color .18s ease;
+}
+.nav-item svg { width:22px; height:22px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
+.nav-item:hover { color:var(--silver); }
+.nav-item.is-active { color:var(--text); }
+.nav-item.is-active svg { stroke:var(--accent-hover); }
+
+/* ── 按钮 ──────────────────────────────────────────────────────── */
+.btn {
+  display:inline-flex; align-items:center; justify-content:center; gap:8px;
+  min-height:44px; padding:0 20px; border:1px solid var(--line); border-radius:12px;
+  color:var(--text); font-size:14px; transition:border-color .18s ease, background .18s ease, color .18s ease;
+}
+.btn:hover { border-color:var(--silver); background:color-mix(in oklch, var(--raised) 72%, transparent); }
+.btn:active { background:var(--raised); }
+.btn-primary { background:var(--accent); border-color:var(--accent); color:var(--text); font-weight:500; }
+.btn-primary:hover { background:var(--accent-hover); border-color:var(--accent-hover); color:var(--text); }
+.btn-ghost { border-color:transparent; color:var(--silver); padding-inline:10px; }
+.btn-ghost:hover { border-color:transparent; background:color-mix(in oklch, var(--raised) 80%, transparent); color:var(--text); }
+.btn-block { width:100%; }
+.btn[disabled], .btn[aria-disabled="true"] { color:var(--muted); border-color:var(--line); background:transparent; cursor:not-allowed; }
+.btn-primary[disabled] { background:color-mix(in oklch, var(--accent) 42%, var(--ink)); border-color:transparent; color:var(--muted); }
+
+/* ── Tab / 筛选条 / 标签 ───────────────────────────────────────── */
+.segmented { display:grid; grid-auto-flow:column; grid-auto-columns:1fr; padding:2px 8px 0; border-bottom:var(--hairline); }
+.segmented button {
+  position:relative; min-height:46px; padding:0 4px 12px; color:var(--muted);
+  font-family:var(--serif); font-size:16px; letter-spacing:.04em; transition:color .18s ease;
+}
+.segmented button::after {
+  content:""; position:absolute; left:50%; bottom:-1px; width:22px; height:2px; border-radius:2px;
+  background:var(--accent-hover); transform:translateX(-50%) scaleX(0); transition:transform .22s ease;
+}
+.segmented button:hover { color:var(--silver); }
+.segmented button[aria-selected="true"] { color:var(--text); }
+.segmented button[aria-selected="true"]::after { transform:translateX(-50%) scaleX(1); }
+.chips { --od-gap:8px; padding:12px 16px; }
+.chip {
+  display:inline-flex; align-items:center; min-height:38px; padding:0 14px;
+  border:1px solid var(--line); border-radius:999px; background:transparent;
+  color:var(--muted); font-size:13px; transition:color .18s ease, background .18s ease, border-color .18s ease;
+}
+.chip:hover { color:var(--text); border-color:var(--silver); }
+.chip[aria-selected="true"] { background:var(--accent-soft); border-color:var(--accent); color:var(--text); }
+.tag {
+  display:inline-flex; align-items:center; padding:3px 9px; border:1px solid var(--line);
+  border-radius:999px; color:var(--silver); font-size:11px;
+}
+.pill {
+  display:inline-flex; align-items:center; gap:5px; padding:2px 8px; border-radius:6px;
+  background:var(--quiet); color:var(--silver); font-size:11px; line-height:1.5;
+}
+.pill.is-done, .pill.is-muted { color:var(--muted); }
+.pill.is-vip { background:var(--accent-soft); color:var(--text); }
+.badge-dot { width:7px; height:7px; border-radius:50%; background:var(--accent-hover); }
+
+/* ── 列表行（Layout 7：上分隔线、无盒子） ──────────────────────── */
+.list { list-style:none; margin:0; padding:6px 16px 20px; }
+.list.is-flush { padding-inline:0; }
+.list-row + .list-row { border-top:var(--hairline); }
+.list-link {
+  display:grid; grid-template-columns:64px minmax(0,1fr) 16px; align-items:center; gap:12px;
+  padding:12px 8px; border-radius:14px; transition:background .18s ease;
+}
+.list-link.is-wide { grid-template-columns:78px minmax(0,1fr); }
+.list-link:hover { background:color-mix(in oklch, var(--raised) 74%, transparent); }
+.list-link:hover .row-chev { stroke:var(--text); }
+.thumb { position:relative; display:block; }
+.thumb img { width:100%; height:auto; border:1px solid var(--line); border-radius:10px; background:var(--raised); }
+.row-copy { display:grid; gap:6px; }
+.row-title { color:var(--text); font-size:15px; line-height:1.36; letter-spacing:.01em; text-wrap:balance; overflow-wrap:anywhere; }
+@supports not (text-wrap: balance) {
+  .row-title { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; }
+}
+.row-meta { display:flex; align-items:center; gap:8px; color:var(--muted); font-size:12px; line-height:1; }
+.row-tail { color:var(--muted); font-size:12px; line-height:1.4; text-align:right; }
+.row-chev { width:16px; height:16px; fill:none; stroke:var(--muted); stroke-width:2; stroke-linecap:round; stroke-linejoin:round; opacity:.75; transition:stroke .18s ease; }
+
+/* ── 卡片 / 面板 ───────────────────────────────────────────────── */
+.card { padding:16px; border:1px solid var(--line); border-radius:16px; background:var(--surface); }
+.card.is-raised { background:var(--raised); }
+.card.is-flat { border:0; background:transparent; padding:0; }
+.card-title { font-size:16px; letter-spacing:.03em; }
+.kv { display:flex; align-items:baseline; justify-content:space-between; gap:16px; padding:12px 0; }
+.kv + .kv { border-top:var(--hairline); }
+.kv dt { color:var(--muted); font-size:13px; }
+.kv dd { margin:0; color:var(--text); font-size:14px; }
+.money { font-family:var(--mono); font-variant-numeric:tabular-nums; color:var(--text); }
+.money.is-plus { color:var(--success); }
+
+/* ── 状态块（骨架 / 空 / 错误 / 加载） ─────────────────────────── */
+.state { display:grid; justify-items:center; gap:12px; padding:64px 32px; text-align:center; }
+.state svg { width:34px; height:34px; fill:none; stroke:var(--muted); stroke-width:1.5; stroke-linecap:round; stroke-linejoin:round; }
+.state h2 { font-size:17px; letter-spacing:.04em; color:var(--text); }
+.state p { max-width:26ch; color:var(--muted); font-size:13px; line-height:1.65; }
+.state .err-msg { color:var(--text); font-size:14px; }
+.state .btn { margin-top:6px; }
+.skeleton { padding:6px 16px 20px; }
+.sk-row { display:grid; grid-template-columns:64px minmax(0,1fr); gap:12px; align-items:center; padding:12px 8px; }
+.sk-row + .sk-row { border-top:var(--hairline); }
+.sk-thumb { width:64px; height:88px; border-radius:10px; }
+.sk-lines { display:grid; gap:8px; }
+.sk-line { height:12px; border-radius:6px; }
+.sk-line.w-82 { width:82%; } .sk-line.w-54 { width:54%; } .sk-line.w-38 { width:38%; }
+.sk-thumb, .sk-line {
+  background:linear-gradient(100deg, var(--quiet) 0%, var(--raised) 42%, var(--quiet) 84%);
+  background-size:220% 100%; animation:sk-sweep 1.5s ease-in-out infinite;
+}
+@keyframes sk-sweep { from { background-position:120% 0; } to { background-position:-40% 0; } }
+.spinner {
+  width:18px; height:18px; border:2px solid var(--quiet); border-top-color:var(--accent-hover);
+  border-radius:50%; animation:spin .8s linear infinite;
+}
+@keyframes spin { to { transform:rotate(360deg); } }
+
+/* ── 底部面板（付费墙 / 选集 / 评论） ──────────────────────────── */
+.sheet-backdrop {
+  position:absolute; inset:0; z-index:8; display:flex; align-items:flex-end; justify-content:center;
+  background:color-mix(in oklch, black 66%, transparent);
+  opacity:0; pointer-events:none; transition:opacity .22s ease;
+}
+.sheet-backdrop.is-open { opacity:1; pointer-events:auto; }
+.sheet {
+  width:100%; max-height:86%; overflow-y:auto;
+  padding:10px 20px calc(20px + var(--safe-b));
+  border-top:1px solid var(--line); border-radius:22px 22px 0 0; background:var(--raised);
+  transform:translateY(16px); transition:transform .24s ease;
+}
+.sheet-backdrop.is-open .sheet { transform:translateY(0); }
+.sheet-handle { width:36px; height:4px; margin:0 auto 16px; border-radius:9px; background:var(--line); }
+.sheet-head { display:grid; gap:6px; margin-bottom:16px; }
+.sheet-head h2 { font-size:19px; letter-spacing:.05em; }
+
+/* ── 对话框（举报 / 确认） ─────────────────────────────────────── */
+.dialog-backdrop {
+  position:absolute; inset:0; z-index:9; display:grid; place-items:center; padding:24px;
+  background:color-mix(in oklch, black 66%, transparent);
+  opacity:0; pointer-events:none; transition:opacity .2s ease;
+}
+.dialog-backdrop.is-open { opacity:1; pointer-events:auto; }
+.dialog {
+  width:100%; max-width:340px; padding:22px; border:1px solid var(--line); border-radius:18px;
+  background:var(--raised); transform:scale(.98); transition:transform .2s ease;
+}
+.dialog-backdrop.is-open .dialog { transform:scale(1); }
+.dialog h2 { font-size:18px; letter-spacing:.04em; margin-bottom:10px; }
+.dialog-actions { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:18px; }
+
+/* ── 表单 ──────────────────────────────────────────────────────── */
+.field { display:grid; gap:7px; }
+.field label { color:var(--muted); font-size:13px; }
+.field .hint { color:var(--muted); font-size:12px; line-height:1.5; }
+.field .error { color:var(--text); font-size:12px; }
+.input, .textarea {
+  width:100%; min-height:48px; padding:12px 14px;
+  border:1px solid var(--line); border-radius:12px; background:var(--surface);
+  color:var(--text); font:inherit; font-size:15px;
+}
+.input::placeholder, .textarea::placeholder { color:color-mix(in oklch, var(--muted) 78%, transparent); }
+.input:focus, .textarea:focus { outline:0; border-color:var(--silver); background:var(--raised); }
+.textarea { min-height:110px; resize:vertical; line-height:1.6; }
+.field.has-error .input, .field.has-error .textarea { border-color:var(--accent-hover); }
+.switch {
+  position:relative; width:46px; height:28px; border-radius:999px; background:var(--quiet);
+  border:1px solid var(--line); transition:background .18s ease, border-color .18s ease;
+}
+.switch::after {
+  content:""; position:absolute; top:3px; left:3px; width:20px; height:20px; border-radius:50%;
+  background:var(--silver); transition:transform .18s ease, background .18s ease;
+}
+.switch[aria-checked="true"] { background:var(--accent); border-color:var(--accent); }
+.switch[aria-checked="true"]::after { transform:translateX(18px); background:var(--text); }
+
+/* ── 进度 / 分钟数 ─────────────────────────────────────────────── */
+.progress { height:3px; border-radius:2px; background:var(--quiet); overflow:hidden; }
+.progress > i { display:block; height:100%; background:var(--accent-hover); }
+.progress.is-thin { height:2px; }
+
+/* ── 全屏画面（沉浸流 / 播放器，装饰性满铺） ───────────────────── */
+.media { position:absolute; inset:0; overflow:hidden; background:var(--ink); }
+.media img { width:100%; height:100%; object-fit:cover; }
+.media-scrim-top { position:absolute; left:0; right:0; top:0; height:32%;
+  background:linear-gradient(180deg, color-mix(in oklch, var(--ink) 78%, transparent), transparent); }
+.media-scrim-bottom { position:absolute; left:0; right:0; bottom:0; height:58%;
+  background:linear-gradient(0deg, var(--ink) 4%, color-mix(in oklch, var(--ink) 72%, transparent) 46%, transparent); }
+
+/* ── 轻提示 ────────────────────────────────────────────────────── */
+.toast {
+  position:absolute; left:50%; bottom:calc(86px + var(--safe-b)); z-index:20;
+  max-width:86%; padding:10px 14px; border:1px solid var(--line); border-radius:10px;
+  background:var(--raised); color:var(--text); font-size:13px; line-height:1.45; text-align:center;
+  opacity:0; pointer-events:none; transform:translate(-50%, 8px);
+  transition:opacity .2s ease, transform .2s ease;
+}
+.toast.is-visible { opacity:1; transform:translate(-50%, 0); }
+
+@media (prefers-reduced-motion:reduce) {
+  *, *::before, *::after { transition-duration:1ms !important; animation-duration:1ms !important; }
+}
+/* /夜魅 UI Kit v1 —— 以上为原文照抄；以下为 play_episode_picker 页面自有样式 */
+
+/* ══ play_episode_picker 选集面板 ══════════════════════════════════
+   覆盖在播放器之上的底部面板：背景是暗化的播放画面（.media 满铺 + 深色遮罩），
+   前景是 .sheet 面板。本页**没有底部 Tab 栏**，用 .screen.is-plain。
+   骨架照抄 assets/yemei-shell.html，只是去掉了 .tabbar、把区块换成面板结构。 */
+
+/* .segmented / .btn 自带 display，会盖掉 [hidden] 的 UA 规则，这里兜住 */
+[hidden] { display:none !important; }
+
+/* ── 背景：被压暗的播放画面（不可交互，仅作上下文） ─────────────── */
+.player-layer { position:absolute; inset:0; }
+.picker-veil {
+  position:absolute; inset:0; background:color-mix(in oklch, var(--ink) 46%, transparent);
+  transition:background .24s ease;
+}
+.screen.is-sheet-open .picker-veil { background:color-mix(in oklch, var(--ink) 74%, transparent); }
+.player-context {
+  position:absolute; left:20px; right:84px; top:calc(16px + var(--safe-t));
+  display:grid; gap:3px; transition:opacity .24s ease;
+}
+.screen.is-sheet-open .player-context { opacity:.58; }
+.pc-title { font-family:var(--serif); font-size:15px; line-height:1.3; letter-spacing:.03em; color:var(--text); text-wrap:balance; }
+.pc-ep { font-size:12px; letter-spacing:.04em; color:var(--silver); }
+
+/* 关闭面板后露出的「选集」入口（真实由播放页唤起本面板，这里保留回程） */
+.picker-reopen {
+  position:absolute; top:calc(14px + var(--safe-t)); right:16px; padding:0 14px;
+  background:color-mix(in oklch, var(--ink) 64%, transparent); font-size:13px;
+}
+
+/* ── 面板本体：头/宫格/脚三段，仅宫格滚动 ───────────────────────── */
+.picker-sheet {
+  display:flex; flex-direction:column; max-height:86%;
+  padding:10px 20px calc(14px + var(--safe-b));
+}
+.picker-head { flex:none; gap:8px; margin-bottom:12px; }
+.picker-head-row { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+.picker-head-row.is-sub { margin-top:2px; }
+.picker-head h2 { display:flex; align-items:baseline; gap:8px; font-size:19px; letter-spacing:.05em; }
+.picker-count { font-family:var(--sans); font-size:12px; letter-spacing:.04em; color:var(--muted); }
+.picker-note { color:var(--muted); font-size:12.5px; line-height:1.5; }
+.picker-note .num, .picker-summary .num { color:var(--silver); }
+.picker-summary { color:var(--muted); font-size:12.5px; line-height:1.4; }
+
+/* 正序 / 倒序：紧凑两段式，触摸目标 44px */
+.picker-order {
+  border:1px solid var(--line); border-radius:11px; padding:0; overflow:hidden;
+  border-bottom:1px solid var(--line);
+}
+.picker-order button {
+  min-height:44px; min-width:56px; padding:0 12px;
+  font-family:var(--sans); font-size:13px; color:var(--muted);
+}
+.picker-order button + button { border-left:1px solid var(--line); }
+.picker-order button::after { display:none; }
+.picker-order button:hover { color:var(--text); background:color-mix(in oklch, var(--raised) 74%, transparent); }
+.picker-order button[aria-pressed="true"] { background:var(--accent-soft); color:var(--text); }
+.picker-order button[aria-pressed="true"]:hover { background:var(--accent-soft); color:var(--text); }
+/* 焦点环：排序按钮在 overflow:hidden 的分组里，用内描边保证聚焦时可见 */
+.picker-order button:focus-visible { outline:2px solid var(--silver); outline-offset:-3px; border-radius:0; }
+
+/* ── 集号宫格 ──────────────────────────────────────────────────── */
+.picker-grid-wrap {
+  flex:1 1 auto; min-height:0; overflow-y:auto; overscroll-behavior:contain;
+  -webkit-overflow-scrolling:touch;
+}
+.picker-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(58px, 1fr)); gap:10px; padding:2px 2px 14px; }
+.picker-grid-wrap .state { padding:44px 16px 56px; }
+.ep-cell {
+  position:relative; display:grid; place-items:center;
+  min-height:48px; min-width:44px; padding:4px 2px;
+  border:1px solid var(--line); border-radius:12px; background:var(--surface); color:var(--text);
+  font-size:15px; line-height:1; transition:background .16s ease, border-color .16s ease, color .16s ease;
+}
+.ep-cell .ep-no { font-family:var(--mono); font-variant-numeric:tabular-nums; letter-spacing:.02em; }
+.ep-cell:hover { border-color:var(--silver); background:var(--raised); }
+.ep-cell:active { background:var(--quiet); }
+/* 焦点环：宫格在滚动容器里，用内描边避免被裁切 */
+.ep-cell:focus-visible { outline:2px solid var(--silver); outline-offset:-2px; border-radius:12px; }
+.ep-mark {
+  position:absolute; top:4px; right:4px; width:12px; height:12px;
+  fill:none; stroke-width:1.9; stroke-linecap:round; stroke-linejoin:round;
+}
+.ep-lock { stroke:var(--muted); }
+.ep-play { fill:var(--text); stroke:none; }
+
+/* 加锁（canPlay=false）：虚线描边 + 压暗底 + 锁形 SVG —— 形状/图标区分，不只靠颜色 */
+.ep-cell.is-locked { border-style:dashed; background:color-mix(in oklch, var(--ink) 46%, transparent); color:var(--muted); }
+.ep-cell.is-locked:hover { border-color:var(--silver); background:color-mix(in oklch, var(--raised) 88%, transparent); color:var(--text); }
+.ep-cell.is-locked:hover .ep-lock { stroke:var(--silver); }
+.ep-cell.is-locked:active { background:var(--quiet); }
+
+/* 当前集：酒红实底（--text 上实底 5.92:1）+ 内描边环 + 播放三角；
+   当前集也可能 canPlay=false（撞墙中），此时保留锁形图标、不出现三角 */
+.ep-cell.is-current {
+  border-style:solid; border-color:var(--accent); background:var(--accent); color:var(--text);
+  box-shadow:inset 0 0 0 1px color-mix(in oklch, var(--text) 55%, transparent);
+}
+.ep-cell.is-current:hover { border-color:var(--accent-hover); background:var(--accent-hover); }
+.ep-cell.is-current:active { background:var(--accent); }
+.ep-cell.is-current .ep-lock { stroke:var(--text); }
+
+/* 加载态：宫格骨架沿用 kit 的 sk-sweep */
+.ep-cell.is-sk {
+  border-color:transparent; min-height:48px;
+  background:linear-gradient(100deg, var(--quiet) 0%, var(--raised) 42%, var(--quiet) 84%);
+  background-size:220% 100%; animation:sk-sweep 1.5s ease-in-out infinite;
+}
+.picker-sr { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
+
+/* ── 面板底部：图例 + 关闭 ─────────────────────────────────────── */
+.picker-foot { flex:none; display:grid; gap:10px; padding-top:10px; border-top:var(--hairline); }
+.picker-legend { display:flex; align-items:center; gap:16px; color:var(--muted); font-size:12px; }
+.legend-item { display:inline-flex; align-items:center; gap:6px; }
+.legend-item svg { width:13px; height:13px; fill:none; stroke:var(--muted); stroke-width:1.9; stroke-linecap:round; stroke-linejoin:round; }
+.legend-item .lg-play { fill:var(--silver); stroke:none; }
+
+/* 面板占满底部，轻提示挪到顶部的画面区，避免挡住宫格 */
+.toast { top:calc(14px + var(--safe-t)); bottom:auto; z-index:30; }
+</style>
+</head>
+<body>
+  <main class="app" data-od-id="play-episode-picker-page">
+    <section class="screen is-plain is-sheet-open" id="screen" aria-label="选集面板">
+
+      <!-- 背景：暗化的播放画面（装饰性满铺，不可交互） -->
+      <div class="player-layer" data-od-id="player-backdrop">
+        <div class="media" aria-hidden="true">
+          <img id="playerFrame" src="assets/player-frames/zhuangyuan-frame-1.jpg" width="540" height="960" alt="">
+          <div class="media-scrim-top"></div>
+          <div class="media-scrim-bottom"></div>
+          <div class="picker-veil"></div>
+        </div>
+        <!-- 播放器自身的上下文（剧名 + 当前集号），在面板之后压暗，属于背景层 -->
+        <p class="player-context" aria-hidden="true">
+          <span class="pc-title" id="playerTitle">你中状元上殿，但皇位上是你老婆</span>
+          <span class="pc-ep" id="playerEp">正在播放 · 第 18 集</span>
+        </p>
+      </div>
+
+      <button class="btn picker-reopen" id="reopenBtn" type="button" hidden data-od-id="picker-reopen">选集</button>
+
+      <div class="sheet-backdrop is-open" id="sheetBackdrop" data-od-id="sheet-backdrop">
+        <section class="sheet picker-sheet" id="sheet" role="dialog" aria-modal="true"
+                 aria-hidden="false" aria-labelledby="pickerTitle" data-od-id="picker-sheet">
+          <div class="sheet-handle" aria-hidden="true"></div>
+
+          <header class="sheet-head picker-head" data-od-id="sheet-header">
+            <div class="picker-head-row">
+              <h2 id="pickerTitle">选集 <span class="picker-count">共 <span class="num" id="epCount">81</span> 集</span></h2>
+              <button class="icon-btn is-sm" id="closeIcon" type="button" aria-label="关闭选集面板">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6.4 6.4 11.2 11.2M17.6 6.4 6.4 17.6"/></svg>
+              </button>
+            </div>
+            <p class="picker-note" id="priceNote">前 <span class="num">10</span> 集免费 · 单集 <span class="num">60</span> 金币</p>
+            <div class="picker-head-row is-sub">
+              <p class="picker-summary" id="lockSummary">已解锁 <span class="num">18</span> · 未解锁 <span class="num">63</span></p>
+              <div class="segmented picker-order" id="orderToggle" role="group" aria-label="集号排序" data-od-id="order-toggle">
+                <button type="button" id="orderAsc" data-order="asc" aria-pressed="true">正序</button>
+                <button type="button" id="orderDesc" data-order="desc" aria-pressed="false">倒序</button>
+              </div>
+            </div>
+          </header>
+
+          <div class="picker-grid-wrap" id="gridHost" data-od-id="episode-grid" aria-live="polite">
+            <!-- JS 渲染：集号宫格 / 骨架 / 空态 / 错误态 -->
+          </div>
+
+          <footer class="picker-foot" id="sheetFoot" data-od-id="sheet-footer">
+            <div class="picker-legend" id="gridLegend" data-od-id="grid-legend">
+              <span class="legend-item">
+                <svg class="lg-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.6 5.4v13.2L19 12z"/></svg>当前播放
+              </span>
+              <span class="legend-item">
+                <svg class="lg-lock" viewBox="0 0 24 24" aria-hidden="true"><rect x="4.6" y="10.4" width="14.8" height="9.6" rx="2.4"/><path d="M8.2 10.4V7.8a3.8 3.8 0 0 1 7.6 0v2.6"/></svg>未解锁（可点，由付费墙承接）
+              </span>
+            </div>
+            <button class="btn btn-block" id="closeBtn" type="button">关闭</button>
+          </footer>
+        </section>
+      </div>
+
+      <div class="toast" id="toast" role="status" aria-live="polite" data-od-id="toast"></div>
+    </section>
+  </main>
+
+  <script>
+  (function () {
+    "use strict";
+
+    /* ── ?state= 是服务端态约定，不是设计者开关 ──────────────────────
+       本页没有任何状态切换控件，形态只由服务端 / 登录态决定：
+         （默认）               success  —— episodes 可用（部分加锁）
+         ?state=mostly_locked   锁定为主的剧（绝大多数集 canPlay=false）
+         ?state=empty           episodes 为空 → 空态，不生成占位集号
+         ?state=loading         面板自行请求剧详情 → 宫格骨架
+         ?state=error           自行加载失败（网络 / 5xx / 20601）→ 错误 + 重试
+       上游已传入 episodes 时不会进入 loading / error（spec.assumptions）。 */
+    var SERVER_STATE = "success";
+    try {
+      SERVER_STATE = new URLSearchParams(window.location.search).get("state") || "success";
+    } catch (err) {
+      SERVER_STATE = "success";
+    }
+    /* 错误文案不自造：下面这串是「渲染服务端 message」的位置，接口回来即替换。 */
+    var SERVER_ERROR_MESSAGE = "内容加载失败，请稍后重试";
+
+    /* ── 数据：对齐 GET /api/user/content/dramas/:id 返回的 episodes 数组 ──
+       硬约束（spec immutable）：
+         1. 集列表来自服务端 episodes 数组，**不得用 totalEpisodes 生成集号**；
+         2. 每集锁标记只以 canPlay 为准，**不用 isFree 推断**（isFree 只写进说明性文案）；
+         3. 未过审 / 已下架的增量集不进入数组，因此**集号可能不连续**
+            （下面第 42、67 集缺席：增量集未过审时不展示，宫格不补位，41 之后直接 43）；
+         4. 切集只是换 episodeId 重新取播放凭证；能不能播由凭证 + 付费墙决定。 */
+    var DRAMA_FREE = {
+      id: "drama-1001",
+      title: "你中状元上殿，但皇位上是你老婆",
+      frame: "assets/player-frames/zhuangyuan-frame-1.jpg",
+      totalEpisodes: 83,       /* 剧详情 totalEpisodes：只用于说明，不用于生成集号 */
+      freeEpisodes: 10,        /* 前 M 集免费（说明性文案） */
+      coinPerEpisode: 60,      /* 单集 P 金币 */
+      missingEpNos: [42, 67],  /* 未过审的增量集：服务端数组里没有这两个集号 */
+      currentEpNo: 18,
+      playableUpTo: 18         /* canPlay=true：前 10 集免费 + 第 11–18 集用户已解锁 */
+    };
+    var DRAMA_MOSTLY_LOCKED = {
+      id: "drama-1002",
+      title: "你中状元上殿，但皇位上是你老婆·第二季",
+      frame: "assets/player-frames/zhuangyuan-frame-2.jpg",
+      totalEpisodes: 62,
+      freeEpisodes: 2,
+      coinPerEpisode: 60,
+      missingEpNos: [],        /* 这部剧没有缺号：集号连续性完全由服务端数组决定 */
+      currentEpNo: 3,          /* 撞墙中的那一集：当前集 + 未解锁 */
+      playableUpTo: 2
+    };
+
+    var ICON_LOCK = '<svg class="ep-mark ep-lock" viewBox="0 0 24 24" aria-hidden="true">' +
+      '<rect x="4.6" y="10.4" width="14.8" height="9.6" rx="2.4"/><path d="M8.2 10.4V7.8a3.8 3.8 0 0 1 7.6 0v2.6"/></svg>';
+    var ICON_PLAY = '<svg class="ep-mark ep-play" viewBox="0 0 24 24" aria-hidden="true">' +
+      '<path d="M8.6 5.4v13.2L19 12z"/></svg>';
+
+    var el = {
+      screen: document.getElementById("screen"),
+      backdrop: document.getElementById("sheetBackdrop"),
+      sheet: document.getElementById("sheet"),
+      gridHost: document.getElementById("gridHost"),
+      foot: document.getElementById("sheetFoot"),
+      legend: document.getElementById("gridLegend"),
+      footClose: document.getElementById("closeBtn"),
+      closeIcon: document.getElementById("closeIcon"),
+      orderToggle: document.getElementById("orderToggle"),
+      orderAsc: document.getElementById("orderAsc"),
+      orderDesc: document.getElementById("orderDesc"),
+      epCount: document.getElementById("epCount"),
+      priceNote: document.getElementById("priceNote"),
+      lockSummary: document.getElementById("lockSummary"),
+      reopen: document.getElementById("reopenBtn"),
+      toast: document.getElementById("toast"),
+      playerFrame: document.getElementById("playerFrame"),
+      playerTitle: document.getElementById("playerTitle"),
+      playerEp: document.getElementById("playerEp")
+    };
+
+    var model = { drama: DRAMA_FREE, episodes: [], order: "asc", currentEpNo: 0 };
+    var toastTimer = null;
+
+    function toast(message) {
+      el.toast.textContent = message;
+      el.toast.classList.add("is-visible");
+      window.clearTimeout(toastTimer);
+      toastTimer = window.setTimeout(function () { el.toast.classList.remove("is-visible"); }, 2400);
+    }
+
+    /* 按服务端数组生成剧集：缺号跳过、不补位 */
+    function buildEpisodes(drama) {
+      var list = [], epNo;
+      for (epNo = 1; epNo <= drama.totalEpisodes; epNo += 1) {
+        if (drama.missingEpNos.indexOf(epNo) !== -1) { continue; }
+        list.push({
+          id: drama.id + "-ep-" + epNo,
+          epNo: epNo,
+          title: null,
+          durationMs: 95000,
+          isFree: epNo <= drama.freeEpisodes,
+          canPlay: epNo <= drama.playableUpTo
+        });
+      }
+      return list;
+    }
+
+    function findEpisode(epNo) {
+      var i;
+      for (i = 0; i < model.episodes.length; i += 1) {
+        if (model.episodes[i].epNo === epNo) { return model.episodes[i]; }
+      }
+      return null;
+    }
+
+    function countPlayable() {
+      var n = 0, i;
+      for (i = 0; i < model.episodes.length; i += 1) {
+        if (model.episodes[i].canPlay) { n += 1; }
+      }
+      return n;
+    }
+
+    function formatDuration(ms) {
+      var total = Math.round(ms / 1000);
+      return Math.floor(total / 60) + " 分 " + (total % 60) + " 秒";
+    }
+
+    /* ── 渲染 ─────────────────────────────────────────────────────── */
+    function renderFrame() {
+      el.playerFrame.src = model.drama.frame;
+      el.playerTitle.textContent = model.drama.title;
+      el.playerEp.textContent = model.currentEpNo
+        ? "正在播放 · 第 " + model.currentEpNo + " 集"
+        : "暂无可播放剧集";
+    }
+
+    function renderHeader() {
+      var drama = model.drama;
+      var hasGrid = (SERVER_STATE === "success" || SERVER_STATE === "mostly_locked");
+      var total = model.episodes.length;
+      var playable;
+
+      el.epCount.textContent = hasGrid ? String(total) : (SERVER_STATE === "empty" ? "0" : "…");
+      el.priceNote.hidden = !hasGrid;
+      el.lockSummary.hidden = !hasGrid;
+      /* order_toggle：集数超过一屏时才出现（空 / 加载 / 错误态隐藏） */
+      el.orderToggle.hidden = !hasGrid;
+      el.legend.hidden = !hasGrid;
+      el.foot.hidden = !hasGrid;   /* 空态由 .state 里的「关闭」承接 required_action */
+      if (!hasGrid) { return; }
+
+      el.priceNote.innerHTML = "前 <span class=\"num\">" + drama.freeEpisodes +
+        "</span> 集免费 · 单集 <span class=\"num\">" + drama.coinPerEpisode + "</span> 金币";
+      playable = countPlayable();
+      el.lockSummary.innerHTML = "已解锁 <span class=\"num\">" + playable +
+        "</span> · 未解锁 <span class=\"num\">" + (total - playable) + "</span>";
+    }
+
+    function renderGrid() {
+      var list = (model.order === "desc") ? model.episodes.slice().reverse() : model.episodes.slice();
+      var grid = document.createElement("div"), i, ep, cell, label;
+      grid.className = "picker-grid";
+      grid.setAttribute("role", "group");
+      grid.setAttribute("aria-label", "集号宫格");
+      for (i = 0; i < list.length; i += 1) {
+        ep = list[i];
+        cell = document.createElement("button");
+        cell.type = "button";
+        cell.className = "ep-cell" +
+          (ep.canPlay ? "" : " is-locked") +
+          (ep.epNo === model.currentEpNo ? " is-current" : "");
+        cell.setAttribute("data-ep", String(ep.epNo));
+        label = "第 " + ep.epNo + " 集";
+        if (ep.isFree) { label += "，免费试看"; }
+        label += ep.canPlay ? "，可播放" : "，未解锁";
+        if (ep.epNo === model.currentEpNo) {
+          label += "，当前播放";
+          cell.setAttribute("aria-current", "true");
+        }
+        label += "，时长 " + formatDuration(ep.durationMs);
+        cell.setAttribute("aria-label", label);
+        cell.innerHTML = '<span class="ep-no num">' + ep.epNo + "</span>" +
+          (ep.canPlay ? (ep.epNo === model.currentEpNo ? ICON_PLAY : "") : ICON_LOCK);
+        grid.appendChild(cell);
+      }
+      el.gridHost.textContent = "";
+      el.gridHost.appendChild(grid);
+    }
+
+    function renderSkeleton() {
+      var grid = document.createElement("div"), note = document.createElement("p"), i;
+      grid.className = "picker-grid";
+      grid.setAttribute("aria-hidden", "true");
+      for (i = 0; i < 20; i += 1) {
+        var sk = document.createElement("span");
+        sk.className = "ep-cell is-sk";
+        grid.appendChild(sk);
+      }
+      note.className = "picker-sr";
+      note.textContent = "正在加载剧集…";
+      el.gridHost.textContent = "";
+      el.gridHost.appendChild(grid);
+      el.gridHost.appendChild(note);
+    }
+
+    function renderEmpty() {
+      el.gridHost.innerHTML = '<div class="state" data-od-id="episode-empty-state">' +
+        '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.4" y="4.6" width="17.2" height="14.8" rx="2.6"/>' +
+        '<path d="M8.2 4.6v14.8M15.8 4.6v14.8M3.4 12h17.2"/></svg>' +
+        '<h2>暂无剧集</h2><p>这部剧暂时还没有可播放的剧集，敬请期待</p>' +
+        '<button class="btn" type="button" id="emptyClose">关闭</button></div>';
+      document.getElementById("emptyClose").addEventListener("click", function () { setSheetOpen(false); });
+    }
+
+    function renderError(message) {
+      el.gridHost.innerHTML = '<div class="state" data-od-id="episode-error-state">' +
+        '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.6"/><path d="M12 7.8v5.1M12 15.9v.2"/></svg>' +
+        '<h2>选集加载失败</h2><p class="err-msg"></p>' +
+        '<button class="btn" type="button" id="retryBtn">重试</button></div>';
+      el.gridHost.querySelector(".err-msg").textContent = message;
+      document.getElementById("retryBtn").addEventListener("click", retry);
+    }
+
+    function render() {
+      renderFrame();
+      if (SERVER_STATE === "loading") { renderHeader(); renderSkeleton(); return; }
+      if (SERVER_STATE === "error") { renderHeader(); renderError(SERVER_ERROR_MESSAGE); return; }
+      if (SERVER_STATE === "empty") { model.episodes = []; renderHeader(); renderEmpty(); return; }
+      model.episodes = buildEpisodes(model.drama);
+      renderHeader();
+      renderGrid();
+      centerCurrent();
+    }
+
+    /* ── 滚动定位：契约禁止 scrollIntoView（会破坏预览 iframe），改用 scrollTo ── */
+    function centerCurrent() {
+      var cell = el.gridHost.querySelector('.ep-cell[data-ep="' + model.currentEpNo + '"]');
+      var hostRect, cellRect, top;
+      if (!cell) { return; }
+      hostRect = el.gridHost.getBoundingClientRect();
+      cellRect = cell.getBoundingClientRect();
+      top = el.gridHost.scrollTop + (cellRect.top - hostRect.top) -
+        (el.gridHost.clientHeight - cellRect.height) / 2;
+      top = Math.max(0, top);
+      try {
+        el.gridHost.scrollTo({ top: top, behavior: "auto" });
+      } catch (err) {
+        el.gridHost.scrollTop = top;
+      }
+    }
+
+    function focusCurrent() {
+      var cell = el.gridHost.querySelector('.ep-cell[data-ep="' + model.currentEpNo + '"]') ||
+        el.gridHost.querySelector(".ep-cell");
+      if (!cell || !cell.focus) { return; }
+      try { cell.focus({ preventScroll: true }); } catch (err) { cell.focus(); }
+    }
+
+    /* ── 交互 ─────────────────────────────────────────────────────── */
+    function setOrder(next) {
+      if (model.order === next) { return; }
+      model.order = next;   /* 只改渲染顺序，不改数据 */
+      try { window.localStorage.setItem("yemei.episodeOrder", next); } catch (err) { /* 隐私模式忽略 */ }
+      el.orderAsc.setAttribute("aria-pressed", next === "asc" ? "true" : "false");
+      el.orderDesc.setAttribute("aria-pressed", next === "desc" ? "true" : "false");
+      renderGrid();
+      centerCurrent();
+      toast(next === "asc" ? "已按正序排列 · 第 1 集在前" : "已按倒序排列 · 最新一集在前");
+    }
+
+    function selectEpisode(epNo) {
+      var ep = findEpisode(epNo), wasCurrent;
+      if (!ep) { return; }
+      wasCurrent = (epNo === model.currentEpNo);
+      model.currentEpNo = epNo;      /* 切集 = 换 episodeId，重新取播放凭证 */
+      renderGrid();
+      renderFrame();
+      centerCurrent();
+      /* 真实流程：面板在此关闭、回到播放页并切换 episodeId；
+         演示保留面板，方便看到「当前集高亮跟随」。 */
+      if (!ep.canPlay) {
+        /* canPlay=false：由付费墙承接，不产生任何扣费；本面板没有多集 / 全剧级解锁入口 */
+        toast("第 " + epNo + " 集未解锁 · 打开付费墙面板由你确认（不会自动扣费）");
+        return;
+      }
+      toast(wasCurrent
+        ? "正在播放第 " + epNo + " 集 · 已从头重播"
+        : "已切到第 " + epNo + " 集 · 播放器重新获取播放凭证");
+    }
+
+    function retry() {
+      renderSkeleton();   /* 重新请求期间展示宫格骨架 */
+      window.setTimeout(function () {
+        /* 真实实现：重新 GET /api/user/content/dramas/:id，此处仍返回同一错误 */
+        renderError(SERVER_ERROR_MESSAGE);
+        toast("加载失败 · " + SERVER_ERROR_MESSAGE);
+      }, 900);
+    }
+
+    /* after_unlock：同一次会话内解锁某集后，回到面板该集不再显示锁。
+       真实实现是重新拉取剧详情（不做本地权限推断）；演示中由付费墙页写入
+       localStorage['yemei.unlockedEpisodes'] = "12,13" 后，本页重新打开 / storage 事件时刷新。 */
+    function refreshCanPlay() {
+      var raw = null, parts, changed = false, i, ep;
+      try { raw = window.localStorage.getItem("yemei.unlockedEpisodes"); } catch (err) { raw = null; }
+      if (!raw) { return false; }
+      parts = raw.split(",");
+      for (i = 0; i < parts.length; i += 1) {
+        ep = findEpisode(parseInt(parts[i], 10));
+        if (ep && !ep.canPlay) { ep.canPlay = true; changed = true; }
+      }
+      return changed;
+    }
+
+    function setSheetOpen(open) {
+      el.backdrop.classList.toggle("is-open", open);
+      el.backdrop.setAttribute("aria-hidden", open ? "false" : "true");
+      el.sheet.setAttribute("aria-hidden", open ? "false" : "true");
+      el.screen.classList.toggle("is-sheet-open", open);
+      el.screen.classList.toggle("is-sheet-closed", !open);
+      el.reopen.hidden = open;
+      if (open) {
+        if (refreshCanPlay()) { renderHeader(); renderGrid(); }
+        centerCurrent();
+        focusCurrent();
+      } else {
+        el.reopen.focus();
+      }
+    }
+
+    function boot() {
+      if (SERVER_STATE === "mostly_locked") {
+        model.drama = DRAMA_MOSTLY_LOCKED;
+        model.currentEpNo = DRAMA_MOSTLY_LOCKED.currentEpNo;
+      } else {
+        model.drama = DRAMA_FREE;
+        model.currentEpNo = (SERVER_STATE === "empty") ? 0 : DRAMA_FREE.currentEpNo;
+      }
+      /* 记住上次的排序选择（localStorage 读写都包 try/catch） */
+      try {
+        var savedOrder = window.localStorage.getItem("yemei.episodeOrder");
+        if (savedOrder === "asc" || savedOrder === "desc") { model.order = savedOrder; }
+      } catch (err) { /* localStorage 不可用时按默认正序 */ }
+      el.orderAsc.setAttribute("aria-pressed", model.order === "asc" ? "true" : "false");
+      el.orderDesc.setAttribute("aria-pressed", model.order === "desc" ? "true" : "false");
+      render();
+      setSheetOpen(true);
+
+      el.orderAsc.addEventListener("click", function () { setOrder("asc"); });
+      el.orderDesc.addEventListener("click", function () { setOrder("desc"); });
+      el.closeIcon.addEventListener("click", function () { setSheetOpen(false); });
+      el.footClose.addEventListener("click", function () { setSheetOpen(false); });
+      el.reopen.addEventListener("click", function () { setSheetOpen(true); });
+
+      el.gridHost.addEventListener("click", function (ev) {
+        var cell = ev.target && ev.target.closest ? ev.target.closest(".ep-cell") : null;
+        if (!cell || !cell.getAttribute("data-ep")) { return; }
+        selectEpisode(parseInt(cell.getAttribute("data-ep"), 10));
+      });
+
+      /* 点遮罩关闭（面板本体内部的点击不穿透） */
+      el.backdrop.addEventListener("click", function (ev) {
+        if (ev.target === el.backdrop) { setSheetOpen(false); }
+      });
+      document.addEventListener("keydown", function (ev) {
+        if (ev.key === "Escape" && el.backdrop.classList.contains("is-open")) { setSheetOpen(false); }
+      });
+      /* 付费墙页解锁成功后写 localStorage，这里收到通知就地刷新 canPlay */
+      window.addEventListener("storage", function () {
+        if (refreshCanPlay()) {
+          renderHeader();
+          renderGrid();
+          centerCurrent();
+          toast("已解锁的剧集锁标记已刷新");
+        }
+      });
+    }
+
+    boot();
+  })();
+  </script>
+</body>
+</html>

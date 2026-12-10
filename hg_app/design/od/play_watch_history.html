@@ -1,0 +1,887 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>观看历史 · 夜魅</title>
+  <style>
+/* 夜魅 UI Kit v1 —— 共享组件样式
+   令牌来源：docs/07-yemei-od-briefs.md 1.1「视觉体系：夜魅（沿用现有令牌，不要改）」
+   用法：整段保持在每页 <style> 的最前面，之后追加该页自己的样式。
+   硬约束：:root 之外不出现任何裸 hex；派生色一律用 color-mix()。 */
+
+/* OD-LAYOUT-PRIMITIVES v1 — structure only */
+@layer od-layout {
+  :where(.od-stack,.od-row,.od-cluster,.od-grid,.od-field,.od-stat,.od-tile) > :where(*) { min-width:0; }
+  .od-stack { display:flex; flex-direction:column; gap:var(--od-gap,8px); }
+  .od-row { display:flex; align-items:center; gap:var(--od-gap,8px); }
+  .od-cluster { display:flex; flex-wrap:wrap; align-items:center; gap:var(--od-gap,8px); }
+  .od-fill { flex:1 1 0; min-width:0; } .od-fixed { flex:none; }
+  .od-grid { display:grid; gap:var(--od-gap,12px); grid-template-columns:repeat(var(--od-cols,3),minmax(0,1fr)); }
+  .od-truncate { display:block; max-width:100%; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+  .od-nowrap { white-space:nowrap; }
+  .od-rail { display:flex; gap:var(--od-gap,8px); overflow-x:auto; scrollbar-width:none; }
+  .od-rail::-webkit-scrollbar { display:none; } .od-rail > * { flex:none; }
+  .od-touch { min-width:44px; min-height:44px; }
+}
+/* /OD-LAYOUT-PRIMITIVES v1 */
+
+:root {
+  --ink:#0b0a0e; --surface:#151217; --raised:#201b22; --quiet:#29232b;
+  --text:#f5f0ed; --muted:#b8aeb3; --silver:#d7cbd0; --line:#4b414b;
+  --accent:#a82d4a; --accent-hover:#c53b5c; --accent-soft:#3a1924; --success:#7dbb9b;
+
+  --serif:"Iowan Old Style",Baskerville,Georgia,"Songti SC","Noto Serif SC",serif;
+  --sans:ui-sans-serif,-apple-system,"Segoe UI","PingFang SC",sans-serif;
+  --mono:ui-monospace,"SF Mono",Menlo,monospace;
+
+  --hairline:1px solid var(--line);
+  --scrim:color-mix(in oklch, var(--ink) 84%, transparent);
+  --shade:color-mix(in oklch, black 62%, transparent);
+  --safe-t:env(safe-area-inset-top, 0px);
+  --safe-b:env(safe-area-inset-bottom, 0px);
+  color-scheme:dark;
+}
+
+* { box-sizing:border-box; }
+html, body { margin:0; min-height:100%; }
+body {
+  background:color-mix(in oklch, var(--ink) 82%, black);
+  color:var(--text); font-family:var(--sans);
+  -webkit-font-smoothing:antialiased; text-rendering:optimizeLegibility;
+}
+button { font:inherit; color:inherit; background:none; border:0; cursor:pointer; }
+a { color:inherit; text-decoration:none; }
+h1, h2, h3 { margin:0; font-family:var(--serif); font-weight:400; }
+p { margin:0; text-wrap:pretty; }
+img { display:block; max-width:100%; }
+:where(a, button, [tabindex]):focus-visible { outline:2px solid var(--silver); outline-offset:2px; border-radius:8px; }
+.num { font-family:var(--mono); font-variant-numeric:tabular-nums; }
+.meta { color:var(--muted); font-size:12px; }
+.divider { border:0; border-top:var(--hairline); margin:0; }
+
+/* ── 设备框 ─────────────────────────────────────────────────────── */
+.app { width:min(430px, 100%); margin:0 auto; background:var(--ink); }
+.screen {
+  position:relative; display:grid; grid-template-rows:auto minmax(0,1fr) auto;
+  height:100dvh; overflow:hidden; background:var(--ink);
+}
+.screen.is-plain { grid-template-rows:minmax(0,1fr); }
+@media (min-width:560px) {
+  body { display:grid; place-items:center; min-height:100dvh; padding:24px; }
+  .app { border:1px solid var(--line); border-radius:28px; overflow:hidden; box-shadow:0 30px 80px var(--shade); }
+  .screen { height:min(880px, calc(100dvh - 48px)); }
+}
+
+/* ── 顶栏 ───────────────────────────────────────────────────────── */
+.appbar {
+  display:grid; grid-template-columns:44px minmax(0,1fr) 44px; align-items:center; gap:4px;
+  padding:calc(10px + var(--safe-t)) 12px 4px;
+}
+.appbar h1 { font-size:20px; line-height:1.2; letter-spacing:.08em; text-align:center; }
+.appbar .appbar-slot { display:grid; place-items:center; width:44px; height:44px; }
+.icon-btn {
+  display:grid; place-items:center; width:44px; height:44px; border-radius:12px;
+  color:var(--silver); transition:background .18s ease, color .18s ease;
+}
+.icon-btn:hover { background:color-mix(in oklch, var(--raised) 86%, transparent); color:var(--text); }
+.icon-btn:active { background:var(--raised); }
+.icon-btn svg { width:22px; height:22px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+.icon-btn.is-sm svg { width:19px; height:19px; }
+
+/* ── 底部 4 Tab ────────────────────────────────────────────────── */
+.tabbar {
+  display:grid; grid-template-columns:repeat(4, minmax(0,1fr));
+  padding:8px 8px calc(8px + var(--safe-b));
+  border-top:var(--hairline); background:var(--surface);
+}
+.nav-item {
+  display:grid; justify-items:center; gap:3px; min-height:48px;
+  color:var(--muted); font-size:11px; letter-spacing:.06em; transition:color .18s ease;
+}
+.nav-item svg { width:22px; height:22px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
+.nav-item:hover { color:var(--silver); }
+.nav-item.is-active { color:var(--text); }
+.nav-item.is-active svg { stroke:var(--accent-hover); }
+
+/* ── 按钮 ──────────────────────────────────────────────────────── */
+.btn {
+  display:inline-flex; align-items:center; justify-content:center; gap:8px;
+  min-height:44px; padding:0 20px; border:1px solid var(--line); border-radius:12px;
+  color:var(--text); font-size:14px; transition:border-color .18s ease, background .18s ease, color .18s ease;
+}
+.btn:hover { border-color:var(--silver); background:color-mix(in oklch, var(--raised) 72%, transparent); }
+.btn:active { background:var(--raised); }
+.btn-primary { background:var(--accent); border-color:var(--accent); color:var(--text); font-weight:500; }
+.btn-primary:hover { background:var(--accent-hover); border-color:var(--accent-hover); color:var(--text); }
+.btn-ghost { border-color:transparent; color:var(--silver); padding-inline:10px; }
+.btn-ghost:hover { border-color:transparent; background:color-mix(in oklch, var(--raised) 80%, transparent); color:var(--text); }
+.btn-block { width:100%; }
+.btn[disabled], .btn[aria-disabled="true"] { color:var(--muted); border-color:var(--line); background:transparent; cursor:not-allowed; }
+.btn-primary[disabled] { background:color-mix(in oklch, var(--accent) 42%, var(--ink)); border-color:transparent; color:var(--muted); }
+
+/* ── Tab / 筛选条 / 标签 ───────────────────────────────────────── */
+.segmented { display:grid; grid-auto-flow:column; grid-auto-columns:1fr; padding:2px 8px 0; border-bottom:var(--hairline); }
+.segmented button {
+  position:relative; min-height:46px; padding:0 4px 12px; color:var(--muted);
+  font-family:var(--serif); font-size:16px; letter-spacing:.04em; transition:color .18s ease;
+}
+.segmented button::after {
+  content:""; position:absolute; left:50%; bottom:-1px; width:22px; height:2px; border-radius:2px;
+  background:var(--accent-hover); transform:translateX(-50%) scaleX(0); transition:transform .22s ease;
+}
+.segmented button:hover { color:var(--silver); }
+.segmented button[aria-selected="true"] { color:var(--text); }
+.segmented button[aria-selected="true"]::after { transform:translateX(-50%) scaleX(1); }
+.chips { --od-gap:8px; padding:12px 16px; }
+.chip {
+  display:inline-flex; align-items:center; min-height:38px; padding:0 14px;
+  border:1px solid var(--line); border-radius:999px; background:transparent;
+  color:var(--muted); font-size:13px; transition:color .18s ease, background .18s ease, border-color .18s ease;
+}
+.chip:hover { color:var(--text); border-color:var(--silver); }
+.chip[aria-selected="true"] { background:var(--accent-soft); border-color:var(--accent); color:var(--text); }
+.tag {
+  display:inline-flex; align-items:center; padding:3px 9px; border:1px solid var(--line);
+  border-radius:999px; color:var(--silver); font-size:11px;
+}
+.pill {
+  display:inline-flex; align-items:center; gap:5px; padding:2px 8px; border-radius:6px;
+  background:var(--quiet); color:var(--silver); font-size:11px; line-height:1.5;
+}
+.pill.is-done, .pill.is-muted { color:var(--muted); }
+.pill.is-vip { background:var(--accent-soft); color:var(--text); }
+.badge-dot { width:7px; height:7px; border-radius:50%; background:var(--accent-hover); }
+
+/* ── 列表行（Layout 7：上分隔线、无盒子） ──────────────────────── */
+.list { list-style:none; margin:0; padding:6px 16px 20px; }
+.list.is-flush { padding-inline:0; }
+.list-row + .list-row { border-top:var(--hairline); }
+.list-link {
+  display:grid; grid-template-columns:64px minmax(0,1fr) 16px; align-items:center; gap:12px;
+  padding:12px 8px; border-radius:14px; transition:background .18s ease;
+}
+.list-link.is-wide { grid-template-columns:78px minmax(0,1fr); }
+.list-link:hover { background:color-mix(in oklch, var(--raised) 74%, transparent); }
+.list-link:hover .row-chev { stroke:var(--text); }
+.thumb { position:relative; display:block; }
+.thumb img { width:100%; height:auto; border:1px solid var(--line); border-radius:10px; background:var(--raised); }
+.row-copy { display:grid; gap:6px; }
+.row-title { color:var(--text); font-size:15px; line-height:1.36; letter-spacing:.01em; text-wrap:balance; overflow-wrap:anywhere; }
+@supports not (text-wrap: balance) {
+  .row-title { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; }
+}
+.row-meta { display:flex; align-items:center; gap:8px; color:var(--muted); font-size:12px; line-height:1; }
+.row-tail { color:var(--muted); font-size:12px; line-height:1.4; text-align:right; }
+.row-chev { width:16px; height:16px; fill:none; stroke:var(--muted); stroke-width:2; stroke-linecap:round; stroke-linejoin:round; opacity:.75; transition:stroke .18s ease; }
+
+/* ── 卡片 / 面板 ───────────────────────────────────────────────── */
+.card { padding:16px; border:1px solid var(--line); border-radius:16px; background:var(--surface); }
+.card.is-raised { background:var(--raised); }
+.card.is-flat { border:0; background:transparent; padding:0; }
+.card-title { font-size:16px; letter-spacing:.03em; }
+.kv { display:flex; align-items:baseline; justify-content:space-between; gap:16px; padding:12px 0; }
+.kv + .kv { border-top:var(--hairline); }
+.kv dt { color:var(--muted); font-size:13px; }
+.kv dd { margin:0; color:var(--text); font-size:14px; }
+.money { font-family:var(--mono); font-variant-numeric:tabular-nums; color:var(--text); }
+.money.is-plus { color:var(--success); }
+
+/* ── 状态块（骨架 / 空 / 错误 / 加载） ─────────────────────────── */
+.state { display:grid; justify-items:center; gap:12px; padding:64px 32px; text-align:center; }
+.state svg { width:34px; height:34px; fill:none; stroke:var(--muted); stroke-width:1.5; stroke-linecap:round; stroke-linejoin:round; }
+.state h2 { font-size:17px; letter-spacing:.04em; color:var(--text); }
+.state p { max-width:26ch; color:var(--muted); font-size:13px; line-height:1.65; }
+.state .err-msg { color:var(--text); font-size:14px; }
+.state .btn { margin-top:6px; }
+.skeleton { padding:6px 16px 20px; }
+.sk-row { display:grid; grid-template-columns:64px minmax(0,1fr); gap:12px; align-items:center; padding:12px 8px; }
+.sk-row + .sk-row { border-top:var(--hairline); }
+.sk-thumb { width:64px; height:88px; border-radius:10px; }
+.sk-lines { display:grid; gap:8px; }
+.sk-line { height:12px; border-radius:6px; }
+.sk-line.w-82 { width:82%; } .sk-line.w-54 { width:54%; } .sk-line.w-38 { width:38%; }
+.sk-thumb, .sk-line {
+  background:linear-gradient(100deg, var(--quiet) 0%, var(--raised) 42%, var(--quiet) 84%);
+  background-size:220% 100%; animation:sk-sweep 1.5s ease-in-out infinite;
+}
+@keyframes sk-sweep { from { background-position:120% 0; } to { background-position:-40% 0; } }
+.spinner {
+  width:18px; height:18px; border:2px solid var(--quiet); border-top-color:var(--accent-hover);
+  border-radius:50%; animation:spin .8s linear infinite;
+}
+@keyframes spin { to { transform:rotate(360deg); } }
+
+/* ── 底部面板（付费墙 / 选集 / 评论） ──────────────────────────── */
+.sheet-backdrop {
+  position:absolute; inset:0; z-index:8; display:flex; align-items:flex-end; justify-content:center;
+  background:color-mix(in oklch, black 66%, transparent);
+  opacity:0; pointer-events:none; transition:opacity .22s ease;
+}
+.sheet-backdrop.is-open { opacity:1; pointer-events:auto; }
+.sheet {
+  width:100%; max-height:86%; overflow-y:auto;
+  padding:10px 20px calc(20px + var(--safe-b));
+  border-top:1px solid var(--line); border-radius:22px 22px 0 0; background:var(--raised);
+  transform:translateY(16px); transition:transform .24s ease;
+}
+.sheet-backdrop.is-open .sheet { transform:translateY(0); }
+.sheet-handle { width:36px; height:4px; margin:0 auto 16px; border-radius:9px; background:var(--line); }
+.sheet-head { display:grid; gap:6px; margin-bottom:16px; }
+.sheet-head h2 { font-size:19px; letter-spacing:.05em; }
+
+/* ── 对话框（举报 / 确认） ─────────────────────────────────────── */
+.dialog-backdrop {
+  position:absolute; inset:0; z-index:9; display:grid; place-items:center; padding:24px;
+  background:color-mix(in oklch, black 66%, transparent);
+  opacity:0; pointer-events:none; transition:opacity .2s ease;
+}
+.dialog-backdrop.is-open { opacity:1; pointer-events:auto; }
+.dialog {
+  width:100%; max-width:340px; padding:22px; border:1px solid var(--line); border-radius:18px;
+  background:var(--raised); transform:scale(.98); transition:transform .2s ease;
+}
+.dialog-backdrop.is-open .dialog { transform:scale(1); }
+.dialog h2 { font-size:18px; letter-spacing:.04em; margin-bottom:10px; }
+.dialog-actions { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:18px; }
+
+/* ── 表单 ──────────────────────────────────────────────────────── */
+.field { display:grid; gap:7px; }
+.field label { color:var(--muted); font-size:13px; }
+.field .hint { color:var(--muted); font-size:12px; line-height:1.5; }
+.field .error { color:var(--text); font-size:12px; }
+.input, .textarea {
+  width:100%; min-height:48px; padding:12px 14px;
+  border:1px solid var(--line); border-radius:12px; background:var(--surface);
+  color:var(--text); font:inherit; font-size:15px;
+}
+.input::placeholder, .textarea::placeholder { color:color-mix(in oklch, var(--muted) 78%, transparent); }
+.input:focus, .textarea:focus { outline:0; border-color:var(--silver); background:var(--raised); }
+.textarea { min-height:110px; resize:vertical; line-height:1.6; }
+.field.has-error .input, .field.has-error .textarea { border-color:var(--accent-hover); }
+.switch {
+  position:relative; width:46px; height:28px; border-radius:999px; background:var(--quiet);
+  border:1px solid var(--line); transition:background .18s ease, border-color .18s ease;
+}
+.switch::after {
+  content:""; position:absolute; top:3px; left:3px; width:20px; height:20px; border-radius:50%;
+  background:var(--silver); transition:transform .18s ease, background .18s ease;
+}
+.switch[aria-checked="true"] { background:var(--accent); border-color:var(--accent); }
+.switch[aria-checked="true"]::after { transform:translateX(18px); background:var(--text); }
+
+/* ── 进度 / 分钟数 ─────────────────────────────────────────────── */
+.progress { height:3px; border-radius:2px; background:var(--quiet); overflow:hidden; }
+.progress > i { display:block; height:100%; background:var(--accent-hover); }
+.progress.is-thin { height:2px; }
+
+/* ── 全屏画面（沉浸流 / 播放器，装饰性满铺） ───────────────────── */
+.media { position:absolute; inset:0; overflow:hidden; background:var(--ink); }
+.media img { width:100%; height:100%; object-fit:cover; }
+.media-scrim-top { position:absolute; left:0; right:0; top:0; height:32%;
+  background:linear-gradient(180deg, color-mix(in oklch, var(--ink) 78%, transparent), transparent); }
+.media-scrim-bottom { position:absolute; left:0; right:0; bottom:0; height:58%;
+  background:linear-gradient(0deg, var(--ink) 4%, color-mix(in oklch, var(--ink) 72%, transparent) 46%, transparent); }
+
+/* ── 轻提示 ────────────────────────────────────────────────────── */
+.toast {
+  position:absolute; left:50%; bottom:calc(86px + var(--safe-b)); z-index:20;
+  max-width:86%; padding:10px 14px; border:1px solid var(--line); border-radius:10px;
+  background:var(--raised); color:var(--text); font-size:13px; line-height:1.45; text-align:center;
+  opacity:0; pointer-events:none; transform:translate(-50%, 8px);
+  transition:opacity .2s ease, transform .2s ease;
+}
+.toast.is-visible { opacity:1; transform:translate(-50%, 0); }
+
+@media (prefers-reduced-motion:reduce) {
+  *, *::before, *::after { transition-duration:1ms !important; animation-duration:1ms !important; }
+}
+
+/* ══ play_watch_history 页面样式（追加在 kit 之后；不新增令牌、不新增色阶） ══ */
+[hidden] { display:none !important; } /* .state / .list / .btn 的 display 会盖掉 UA 的 [hidden] */
+
+.pane { position:relative; overflow-y:auto; overscroll-behavior:contain; scrollbar-width:none; }
+.pane::-webkit-scrollbar { display:none; }
+.pane.is-loading { pointer-events:none; }
+
+/* 下拉刷新指示器（spec interactions：下拉刷新 = 从第一页重新加载、游标重置） */
+.pull {
+  display:grid; justify-items:center; gap:6px; height:0; overflow:hidden;
+  color:var(--muted); font-size:12px; transition:height .18s ease, color .18s ease;
+}
+.pull.is-open { height:36px; }
+.pull.is-busy { color:var(--silver); }
+
+/* 历史条目：左侧整块是「续播」点击区，右侧 44px 是单条删除，两块互不重叠 */
+.hist-list { padding-bottom:4px; }
+.hist-row { display:grid; grid-template-columns:minmax(0,1fr) 44px; align-items:center; gap:6px; padding:10px 0; }
+.hist-main {
+  display:grid; grid-template-columns:64px minmax(0,1fr); align-items:center; gap:12px;
+  padding:8px; border-radius:14px; text-align:left; transition:background .18s ease;
+}
+.hist-main:hover { background:color-mix(in oklch, var(--raised) 74%, transparent); }
+.hist-main:active { background:var(--raised); }
+.hist-copy { display:grid; gap:7px; min-width:0; } /* 允许长剧名换行，375 宽不横向滚动 */
+.hist-sub { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.hist-ep { color:var(--silver); font-size:13px; line-height:1.2; }
+.hist-prog { display:grid; grid-template-columns:minmax(0,1fr) 36px; align-items:center; gap:8px; }
+.hist-pct { color:var(--muted); font-size:11px; text-align:right; }
+.hist-time { display:flex; align-items:center; gap:8px; flex-wrap:wrap; color:var(--muted); font-size:12px; }
+.hist-time .num { color:var(--muted); white-space:nowrap; }
+.hist-dot { width:3px; height:3px; flex:none; border-radius:50%; background:var(--line); }
+.hist-item.is-done .progress > i { background:var(--success); }
+.hist-item.is-removing { opacity:.4; }
+.hist-del {
+  display:grid; place-items:center; width:44px; height:44px; border-radius:12px;
+  color:var(--muted); transition:background .18s ease, color .18s ease;
+}
+.hist-del svg { width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
+.hist-del:hover { background:color-mix(in oklch, var(--raised) 86%, transparent); color:var(--text); }
+.hist-del:active { background:var(--raised); }
+.hist-del[disabled] { color:color-mix(in oklch, var(--muted) 46%, transparent); background:none; cursor:not-allowed; }
+
+/* 底部：加载更多 / 没有更多了 */
+.hist-foot { display:grid; justify-items:center; gap:10px; padding:14px 16px calc(22px + var(--safe-b)); }
+.hist-foot .btn { min-width:168px; }
+.hist-foot .end { display:flex; align-items:center; gap:10px; width:100%; color:var(--muted); font-size:12px; }
+.hist-foot .end::before, .hist-foot .end::after { content:""; flex:1 1 0; height:1px; background:var(--line); }
+
+/* 错误：已有内容时用顶部提示条（保留已加载内容），没有任何内容时用整块错误态 */
+.err-strip {
+  display:grid; gap:10px; margin:10px 16px 0; padding:12px 14px;
+  border:1px solid var(--line); border-radius:14px; background:var(--surface);
+}
+.err-strip p { color:var(--text); font-size:13px; line-height:1.55; }
+.err-strip .btn { justify-self:start; }
+
+.dialog-copy { color:var(--muted); font-size:13px; line-height:1.65; }
+.state .btn-primary { margin-top:8px; }
+  </style>
+</head>
+<body>
+  <main class="app" data-od-id="play-watch-history-page">
+    <section class="screen" aria-label="观看历史">
+
+      <!-- 顶栏：返回 + 标题 + 清空入口（清空在空态/未登录态隐藏） -->
+      <header class="appbar" data-od-id="history-app-bar">
+        <button class="icon-btn" type="button" id="backBtn" aria-label="返回上一页">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14.6 5-7 7 7 7"/></svg>
+        </button>
+        <h1>观看历史</h1>
+        <button class="icon-btn" type="button" id="clearBtn" data-od-id="history-clear-entry" aria-label="清空观看历史" aria-haspopup="dialog">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.6 7h14.8M9.5 7V5.2h5V7M6.7 7l.9 12.2h8.8L17.3 7M10.4 10.6v5.8M13.6 10.6v5.8"/></svg>
+        </button>
+      </header>
+
+      <div class="pane" id="pane" data-od-id="history-pane">
+        <!-- 下拉刷新指示器（只有下拉手势才会展开） -->
+        <div class="pull" id="pull" role="status" aria-live="polite" data-od-id="history-refresh">
+          <span class="spinner" id="pullSpinner" aria-hidden="true" hidden></span>
+          <span id="pullText">下拉刷新</span>
+        </div>
+
+        <!-- 错误提示条：已有内容时保留内容并允许重试 -->
+        <div class="err-strip" id="errStrip" data-od-id="history-error-strip" hidden>
+          <!-- 错误文案渲染服务端 message（下面这句是占位） -->
+          <p id="errMsg">网络连接超时，请稍后重试</p>
+          <button class="btn" type="button" id="retryBtn">重试</button>
+        </div>
+
+        <!-- 骨架：仅首屏加载，不展示上一账号的残留数据 -->
+        <section class="skeleton" id="skSection" data-od-id="history-skeleton" aria-busy="true" aria-hidden="true" hidden>
+          <div class="sk-row"><div class="sk-thumb"></div><div class="sk-lines"><div class="sk-line w-82"></div><div class="sk-line w-54"></div><div class="sk-line w-38"></div></div></div>
+          <div class="sk-row"><div class="sk-thumb"></div><div class="sk-lines"><div class="sk-line w-82"></div><div class="sk-line w-54"></div><div class="sk-line w-38"></div></div></div>
+          <div class="sk-row"><div class="sk-thumb"></div><div class="sk-lines"><div class="sk-line w-82"></div><div class="sk-line w-54"></div><div class="sk-line w-38"></div></div></div>
+        </section>
+
+        <!-- 历史条目列表 + 底部加载更多 -->
+        <section id="listSection" data-od-id="history-list" aria-label="观看历史列表" hidden>
+          <ul class="list hist-list" id="historyList"></ul>
+          <div class="hist-foot" data-od-id="history-foot">
+            <button class="btn" type="button" id="moreBtn" data-od-id="history-load-more" hidden>
+              <span class="spinner" id="moreSpinner" aria-hidden="true" hidden></span><span id="moreLabel">加载更多</span>
+            </button>
+            <p class="end" id="endNote" data-od-id="history-no-more" hidden>没有更多了</p>
+          </div>
+        </section>
+
+        <!-- 空态：服务端 list 为空（?state=empty），不填假数据 -->
+        <section class="state" id="emptySection" data-od-id="history-empty" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.2"/><path d="M12 7.6V12l3 1.9"/></svg>
+          <h2>还没有观看记录</h2>
+          <p>看过的剧会按最近观看排在这里，方便你接着上次的位置继续看。</p>
+          <button class="btn btn-primary" type="button" id="goTheater">去剧场</button>
+        </section>
+
+        <!-- 未登录态：不发历史请求，先去登录（?state=guest / ?state=expired） -->
+        <section class="state" id="guestSection" data-od-id="history-guest" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.6" r="3.6"/><path d="M5.4 19.6c1.3-3.4 3.7-5.1 6.6-5.1s5.3 1.7 6.6 5.1"/></svg>
+          <h2>登录后查看观看历史</h2>
+          <p>观看记录跟着账号走；未登录时不会请求历史接口。</p>
+          <button class="btn btn-primary" type="button" id="goLogin">去登录</button>
+        </section>
+
+        <!-- 错误态：一条都没加载出来时用整块错误态（文案渲染服务端 message） -->
+        <section class="state" id="errSection" data-od-id="history-error" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4.5 3.4 19.5h17.2z"/><path d="M12 10v4.2M12 17h.01"/></svg>
+          <h2>历史没加载出来</h2>
+          <p class="err-msg" id="errMsgBig">网络连接超时，请稍后重试</p>
+          <button class="btn" type="button" id="retryBtn2">重试</button>
+        </section>
+      </div>
+
+      <!-- 底栏：本页属于「我的」 -->
+      <nav class="tabbar" aria-label="主导航" data-od-id="bottom-tabbar">
+        <button class="nav-item" type="button" data-nav="推荐" data-od-id="nav-recommend">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4.5" width="18" height="15" rx="3"/><path d="m10.4 9.2 4.6 2.8-4.6 2.8z"/></svg>推荐
+        </button>
+        <button class="nav-item" type="button" data-nav="剧场" data-od-id="nav-theater">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" rx="2"/><rect x="13.5" y="3.5" width="7" height="7" rx="2"/><rect x="3.5" y="13.5" width="7" height="7" rx="2"/><rect x="13.5" y="13.5" width="7" height="7" rx="2"/></svg>剧场
+        </button>
+        <button class="nav-item" type="button" data-nav="榜单" data-od-id="nav-ranking">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20v-6.5M12 20V5.5M19 20v-9.5"/></svg>榜单
+        </button>
+        <button class="nav-item is-active" type="button" data-nav="我的" aria-current="page" data-od-id="nav-mine">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.5" r="3.7"/><path d="M5.2 20c1.3-3.6 3.8-5.4 6.8-5.4s5.5 1.8 6.8 5.4"/></svg>我的
+        </button>
+      </nav>
+
+      <!-- 清空确认：二次确认（不可恢复） -->
+      <div class="dialog-backdrop" id="clearBackdrop" data-od-id="clear-confirm" aria-hidden="true">
+        <div class="dialog" id="clearDialog" role="dialog" aria-modal="true" aria-labelledby="clearTitle" aria-describedby="clearCopy" tabindex="-1">
+          <h2 id="clearTitle">清空观看历史</h2>
+          <p class="dialog-copy" id="clearCopy">全部观看记录会被删除，且无法恢复。剧集本身与已解锁的集不受影响。</p>
+          <div class="dialog-actions">
+            <button class="btn" type="button" id="clearCancel">取消</button>
+            <button class="btn btn-primary" type="button" id="clearConfirm">确认清空</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="toast" id="toast" role="status" aria-live="polite" data-od-id="toast"></div>
+    </section>
+  </main>
+
+  <script>
+  (function () {
+    "use strict";
+
+    /* ══ 服务端态约定 ═══════════════════════════════════════════════════
+       ?state= 表示的是「服务端 / 登录态给出的结果」，不是设计者开关：
+         ?state=guest    本地无有效凭证 → 不请求历史接口，直接未登录态（spec states.guest）
+         ?state=expired  接口 code 20003 / 20004 → 统一登出后切 guest（states.error_unauthorized）
+         ?state=empty    code 0 且 list 为空 → 空态（states.empty）
+         ?state=error    网络异常 / 5xx → 保留已加载内容 + 重试（states.error）
+       页面上没有任何状态切换控件，用户只能通过真实交互走到这些状态。 */
+
+    var AUTH_KEY = "yemei.auth";
+    var DEMO_TOKEN = "yemei-demo-token";  /* 真机由登录流程写入；首访种一个演示凭证 */
+    var PAGE_SIZE = 3;                    /* 契约 limit 默认 20 / 上限 100；演示取 3，好让「加载更多」一眼可见 */
+    var NET_DELAY = 520;                  /* 演示用网络往返 */
+    var NET_ERROR_MESSAGE = "网络连接超时，请稍后重试"; /* 占位：实际渲染服务端 message */
+
+    var stateParam = "";
+    try { stateParam = new URLSearchParams(window.location.search).get("state") || ""; } catch (e) { stateParam = ""; }
+    var failFirstRequest = stateParam === "error"; /* 只让首次请求失败，重试/刷新即恢复正常 */
+
+    function $(id) { return document.getElementById(id); }
+    var pane = $("pane"), skSection = $("skSection"), listSection = $("listSection"), listEl = $("historyList");
+    var moreBtn = $("moreBtn"), moreSpinner = $("moreSpinner"), moreLabel = $("moreLabel"), endNote = $("endNote");
+    var emptySection = $("emptySection"), guestSection = $("guestSection"), errSection = $("errSection");
+    var errStrip = $("errStrip"), errMsg = $("errMsg"), errMsgBig = $("errMsgBig");
+    var retryBtn = $("retryBtn"), retryBtn2 = $("retryBtn2");
+    var clearBtn = $("clearBtn"), clearBackdrop = $("clearBackdrop"), clearDialog = $("clearDialog");
+    var clearCancel = $("clearCancel"), clearConfirm = $("clearConfirm");
+    var goTheater = $("goTheater"), goLogin = $("goLogin");
+    var pull = $("pull"), pullText = $("pullText"), pullSpinner = $("pullSpinner");
+    var toastEl = $("toast"), toastTimer;
+
+    function show(node, visible) {
+      if (!node) { return; }
+      if (visible) { node.removeAttribute("hidden"); } else { node.setAttribute("hidden", ""); }
+    }
+    function toast(msg) {
+      toastEl.textContent = msg;
+      toastEl.classList.add("is-visible");
+      window.clearTimeout(toastTimer);
+      toastTimer = window.setTimeout(function () { toastEl.classList.remove("is-visible"); }, 2600);
+    }
+
+    /* ── 登录凭证（读写都包 try/catch） ───────────────────────────── */
+    function readAuth() { try { return window.localStorage.getItem(AUTH_KEY); } catch (e) { return null; } }
+    function writeAuth(v) { try { window.localStorage.setItem(AUTH_KEY, v); } catch (e) { /* 忽略 */ } }
+    function clearAuth() { try { window.localStorage.removeItem(AUTH_KEY); } catch (e) { /* 忽略 */ } }
+    function isLoggedIn() {
+      if (stateParam === "guest" || stateParam === "expired") { return false; }
+      var token = readAuth();
+      if (token === null) { writeAuth(DEMO_TOKEN); return true; } /* 首访：真机是登录流程写入 token */
+      return token !== "" && token !== "guest" && token !== "0";
+    }
+    function isOffline() { return !!(window.navigator && window.navigator.onLine === false); }
+
+    /* ══ 「服务端」侧数据与行为 ════════════════════════════════════════
+       真实实现在后端；这里只复现契约：每部剧一条记录（唯一键 userId + dramaId）、
+       updatedAt 倒序、游标分页、删除幂等。5 部剧用项目内真实素材与真实集数。 */
+    function dayAgo(days, hh, mm) {
+      var d = new Date();
+      d.setHours(hh, mm, 0, 0);
+      d.setDate(d.getDate() - days);
+      return d.getTime();
+    }
+    var SERVER_ROWS = [
+      { dramaId: "dr-benwang", dramaTitle: "本王只想就藩，皇兄竟逼我造反", cover: "assets/rank-covers/benwang-jiufan.jpg",
+        episodeId: "ep-benwang-68", epNo: 68, totalEp: 96, runLabel: "共 96 集 · 已完结",
+        progressMs: 78500, durationMs: 102000, updatedAt: Date.now() - 35 * 60000 },
+      { dramaId: "dr-shandawang", dramaTitle: "谁让这个山大王修仙的", cover: "assets/rank-covers/shandawang-xiuxian.jpg",
+        episodeId: "ep-shandawang-41", epNo: 41, totalEp: 70, runLabel: "共 70 集 · 已完结",
+        progressMs: 41200, durationMs: 118000, updatedAt: dayAgo(1, 22, 18) },
+      { dramaId: "dr-qianwan", dramaTitle: "千万别惹他，他老婆比禁忌还凶亿倍", cover: "assets/rank-covers/qianwan-bie-re.jpg",
+        episodeId: "ep-qianwan-78", epNo: 78, totalEp: 78, runLabel: "更新至 78 集",
+        progressMs: 74600, durationMs: 96000, updatedAt: dayAgo(1, 20, 5) },
+      { dramaId: "dr-zhuangyuan2", dramaTitle: "你中状元上殿，但皇位上是你老婆·第二季", cover: "assets/rank-covers/zhuangyuan-s2.jpg",
+        episodeId: "ep-zhuangyuan2-62", epNo: 62, totalEp: 62, runLabel: "更新至 62 集",
+        progressMs: 104000, durationMs: 119000, updatedAt: dayAgo(3, 21, 12) },
+      { dramaId: "dr-zhuangyuan1", dramaTitle: "你中状元上殿，但皇位上是你老婆", cover: "assets/rank-covers/zhuangyuan-s1.jpg",
+        episodeId: "ep-zhuangyuan1-83", epNo: 83, totalEp: 83, runLabel: "共 83 集 · 已完结",
+        progressMs: 112000, durationMs: 116000, updatedAt: dayAgo(3, 12, 40) }
+    ];
+    var liveRows = SERVER_ROWS.slice();
+
+    /* 游标是不透明串：只有「服务端」认识它，客户端原样回传，不解析、不构造。 */
+    var CURSOR_INDEX = {};
+    function makeCursor(offset) {
+      var c = "srv-" + Math.random().toString(36).slice(2, 10) + "-" + offset;
+      CURSOR_INDEX[c] = offset;
+      return c;
+    }
+    function serverGetHistory(cursor, limit) {
+      /* 真实实现：GET /api/user/play/history?cursor=<原样回传>&limit=20
+         响应 { list, nextCursor, hasMore }；nextCursor 为 null 表示到底。 */
+      var start = cursor ? (CURSOR_INDEX[cursor] || 0) : 0;
+      var list = liveRows.slice(start, start + limit);
+      var next = start + limit;
+      var hasMore = next < liveRows.length;
+      return { list: list, nextCursor: hasMore ? makeCursor(next) : null, hasMore: hasMore };
+    }
+    function serverDeleteOne(dramaId) {
+      /* DELETE /api/user/play/history/:dramaId —— 幂等：记录不存在也返回成功 */
+      for (var i = liveRows.length - 1; i >= 0; i--) {
+        if (liveRows[i].dramaId === dramaId) { liveRows.splice(i, 1); }
+      }
+      CURSOR_INDEX = {}; /* 列表变了，旧游标作废（服务端行为） */
+      return true;
+    }
+    function serverClearAll() {
+      /* DELETE /api/user/play/history —— 幂等 */
+      liveRows = [];
+      CURSOR_INDEX = {};
+      return true;
+    }
+    /* 客户端侧：只做「原样回传游标」这一件事 */
+    function requestPage(cursor) { return serverGetHistory(cursor, PAGE_SIZE); }
+
+    /* ── 展示用的换算 ─────────────────────────────────────────────── */
+    function esc(s) {
+      return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    }
+    function ratioOf(r) {
+      var p = r.durationMs ? r.progressMs / r.durationMs : 0;
+      return Math.max(0, Math.min(1, p));
+    }
+    /* 契约：progressMs / durationMs > 0.9 视为「已看完」，由客户端判定 */
+    function isDone(r) { return ratioOf(r) > 0.9; }
+    function clock(ms) {
+      var s = Math.max(0, Math.round(ms / 1000));
+      return Math.floor(s / 60) + ":" + ("0" + (s % 60)).slice(-2);
+    }
+    function relTime(ts) {
+      var d = new Date(ts), now = new Date();
+      var today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+      var day = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+      var days = Math.round((today - day) / 86400000);
+      var hm = ("0" + d.getHours()).slice(-2) + ":" + ("0" + d.getMinutes()).slice(-2);
+      if (days <= 0) { return "今天 " + hm; }
+      if (days === 1) { return "昨天 " + hm; }
+      return days + " 天前";
+    }
+
+    /* ── 渲染 ─────────────────────────────────────────────────────── */
+    var view = "loading";   /* loading | list | empty | guest */
+    var netError = false;
+    var nextCursor = null;  /* 服务端返回的游标，只保存、只回传 */
+    var hasMore = false;
+    var paging = false, clearing = false, refreshing = false;
+    var busy = {};
+
+    function rowHTML(r) {
+      var pct = Math.round(ratioOf(r) * 100);
+      var done = isDone(r);
+      return '<li class="list-row hist-item' + (done ? " is-done" : "") + '" data-drama="' + esc(r.dramaId) + '" data-od-id="history-item-' + esc(r.dramaId) + '">' +
+        '<div class="hist-row">' +
+          '<button class="hist-main" type="button" data-play="' + esc(r.dramaId) + '"' +
+            ' aria-label="继续观看《' + esc(r.dramaTitle) + '》第 ' + r.epNo + ' 集，从 ' + clock(r.progressMs) + ' 继续">' +
+            '<span class="thumb"><img src="' + esc(r.cover) + '" alt="《' + esc(r.dramaTitle) + '》封面" width="300" height="412" loading="lazy" decoding="async"></span>' +
+            '<span class="hist-copy">' +
+              '<span class="row-title">' + esc(r.dramaTitle) + '</span>' +
+              '<span class="hist-sub"><span class="hist-ep">看到第 <b class="num">' + r.epNo + '</b> 集</span>' +
+                (done ? '<span class="pill is-done">已看完</span>' : '') + '</span>' +
+              '<span class="hist-prog"><span class="progress"><i style="width:' + pct + '%"></i></span>' +
+                '<span class="num hist-pct">' + pct + '%</span></span>' +
+              '<span class="hist-time"><span class="num">' + relTime(r.updatedAt) + '</span>' +
+                '<span class="hist-dot" aria-hidden="true"></span><span>' + esc(r.runLabel) + '</span></span>' +
+            '</span>' +
+          '</button>' +
+          '<button class="hist-del" type="button" data-del="' + esc(r.dramaId) + '"' +
+            ' aria-label="删除《' + esc(r.dramaTitle) + '》的观看记录">' +
+            '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.6 7h14.8M9.5 7V5.2h5V7M6.7 7l.9 12.2h8.8L17.3 7M10.4 10.6v5.8M13.6 10.6v5.8"/></svg>' +
+          '</button>' +
+        '</div>' +
+      '</li>';
+    }
+    function appendRows(rows) {
+      var seen = {}, i, r, html = "";
+      for (i = 0; i < listEl.children.length; i++) { seen[listEl.children[i].getAttribute("data-drama")] = true; }
+      for (i = 0; i < rows.length; i++) {
+        r = rows[i];
+        if (seen[r.dramaId]) { continue; } /* 每部剧只有一条：重复记录直接丢弃 */
+        seen[r.dramaId] = true;
+        html += rowHTML(r);
+      }
+      if (html) { listEl.insertAdjacentHTML("beforeend", html); }
+    }
+    function renderFoot() {
+      var rows = listEl.children.length;
+      var canMore = view === "list" && rows > 0;
+      show(moreBtn, canMore && hasMore);
+      show(endNote, canMore && !hasMore);
+      moreBtn.disabled = paging;
+      moreBtn.setAttribute("aria-busy", paging ? "true" : "false");
+      show(moreSpinner, paging);
+      moreLabel.textContent = paging ? "加载中…" : "加载更多";
+    }
+    function render() {
+      var rows = listEl.children.length;
+      show(skSection, view === "loading");
+      skSection.setAttribute("aria-busy", view === "loading" ? "true" : "false");
+      skSection.setAttribute("aria-hidden", view === "loading" ? "false" : "true");
+      show(listSection, view === "list" && rows > 0);
+      show(emptySection, view === "empty");
+      show(guestSection, view === "guest");
+      show(errSection, netError && rows === 0);
+      show(errStrip, netError && rows > 0 && view === "list");
+      /* spec states.empty：空态隐藏清空入口 */
+      show(clearBtn, view === "list" && rows > 0);
+      pane.classList.toggle("is-loading", view === "loading");
+      renderFoot();
+    }
+
+    /* ── 数据流 ───────────────────────────────────────────────────── */
+    function loadFirstPage(after) {
+      var res = requestPage(null);              /* cursor 为空 = 第一页（下拉刷新即游标重置） */
+      listEl.innerHTML = "";
+      appendRows(res.list);
+      nextCursor = res.nextCursor;
+      hasMore = res.hasMore;
+      view = listEl.children.length > 0 ? "list" : "empty"; /* 服务端 list 为空 = 空态 */
+      netError = false;
+      render();
+      if (after) { after(); }
+    }
+    function loadMore() {
+      if (view !== "list" || paging || !hasMore) { return; }         /* 同一时刻只允许一个翻页请求 */
+      if (isOffline()) { netError = true; render(); return; }
+      paging = true;
+      renderFoot();
+      var cursor = nextCursor;                  /* 原样回传服务端游标，不构造、不解析 */
+      window.setTimeout(function () {
+        var res = requestPage(cursor);
+        appendRows(res.list);
+        nextCursor = res.nextCursor;            /* null = 到底 */
+        hasMore = res.hasMore;
+        paging = false;
+        netError = false;
+        render();                               /* hasMore 为 false → 底部显示「没有更多了」 */
+      }, NET_DELAY);
+    }
+    function boot() {
+      netError = false;
+      if (!isLoggedIn()) { view = "guest"; render(); return; } /* 未登录不请求历史接口 */
+      view = "loading";
+      render();
+      window.setTimeout(function () {
+        if (stateParam === "expired") {         /* code 20003 / 20004：统一登出 */
+          clearAuth();
+          view = "guest";
+          render();
+          toast("登录状态已过期，请重新登录");
+          return;
+        }
+        if (failFirstRequest || isOffline()) {
+          /* ?state=error 只复现「进来的那一次请求失败」：点重试后服务端恢复正常 */
+          failFirstRequest = false;
+          errMsg.textContent = NET_ERROR_MESSAGE;      /* 渲染服务端 message */
+          errMsgBig.textContent = NET_ERROR_MESSAGE;
+          netError = true; view = "list"; render();
+          return;
+        }
+        if (stateParam === "empty") {           /* code 0 且 list 为空 */
+          listEl.innerHTML = ""; nextCursor = null; hasMore = false; view = "empty"; render();
+          return;
+        }
+        loadFirstPage();
+      }, NET_DELAY);
+    }
+    function retryFromError() {
+      netError = false;
+      if (listEl.children.length === 0) { boot(); return; } /* 没有内容可保留：重新拉第一页 */
+      render();                                  /* 保留已加载内容 */
+      loadMore();                                /* 用服务端原游标重试这一页 */
+    }
+
+    /* ── 单条删除：该条进入处理中 → 成功后移除该条，其余不动 ───────── */
+    function deleteOne(dramaId, btn) {
+      if (!dramaId || busy[dramaId]) { return; }
+      busy[dramaId] = true;
+      var li = listEl.querySelector('[data-drama="' + dramaId + '"]');
+      var title = li && li.querySelector(".row-title") ? li.querySelector(".row-title").textContent : "";
+      if (li) { li.classList.add("is-removing"); }
+      if (btn) { btn.disabled = true; }
+      window.setTimeout(function () {
+        var ok = serverDeleteOne(dramaId);       /* DELETE /api/user/play/history/:dramaId（幂等） */
+        busy[dramaId] = false;
+        if (!ok || isOffline()) {                /* 失败：恢复该条并提示（渲染服务端 message） */
+          if (li) { li.classList.remove("is-removing"); }
+          if (btn) { btn.disabled = false; }
+          toast(NET_ERROR_MESSAGE);
+          return;
+        }
+        if (li && li.parentNode) { li.parentNode.removeChild(li); }
+        if (listEl.children.length === 0) { nextCursor = null; hasMore = false; view = "empty"; }
+        render();
+        toast("已删除《" + title + "》的观看记录");
+      }, 420);
+    }
+
+    /* ── 清空：二次确认 → 空态 ────────────────────────────────────── */
+    var lastFocus = null;
+    function openClear() {
+      lastFocus = document.activeElement;
+      clearBackdrop.classList.add("is-open");
+      clearBackdrop.setAttribute("aria-hidden", "false");
+      clearDialog.focus();
+    }
+    function closeClear() {
+      clearBackdrop.classList.remove("is-open");
+      clearBackdrop.setAttribute("aria-hidden", "true");
+      if (lastFocus && document.contains(lastFocus) && !lastFocus.closest("[hidden]") && typeof lastFocus.focus === "function") {
+        lastFocus.focus();
+      }
+      lastFocus = null;
+    }
+    function doClear() {
+      if (clearing) { return; }
+      clearing = true;
+      clearConfirm.disabled = true;
+      clearCancel.disabled = true;
+      var label = clearConfirm.textContent;
+      clearConfirm.textContent = "清空中…";
+      window.setTimeout(function () {
+        var ok = serverClearAll();               /* DELETE /api/user/play/history（幂等） */
+        clearing = false;
+        clearConfirm.disabled = false;
+        clearCancel.disabled = false;
+        clearConfirm.textContent = label;
+        if (!ok || isOffline()) {                /* 失败：保留列表并提示 */
+          closeClear();
+          toast(NET_ERROR_MESSAGE);
+          return;
+        }
+        listEl.innerHTML = "";
+        nextCursor = null; hasMore = false; netError = false;
+        view = "empty";
+        render();                                /* 清空后展示空态（清空入口随之隐藏） */
+        closeClear();
+        toast("已清空观看历史");
+      }, 420);
+    }
+
+    /* ── 下拉刷新：从第一页重新加载（游标重置） ───────────────────── */
+    var pullStart = null, pullDy = 0;
+    function setPull(dy, busyNow) {
+      pullDy = dy;
+      pull.classList.toggle("is-open", dy > 8 || !!busyNow);
+      pull.classList.toggle("is-busy", !!busyNow);
+      show(pullSpinner, !!busyNow);
+      pullText.textContent = busyNow ? "正在刷新…" : (dy >= 56 ? "松开即可刷新" : "下拉刷新");
+    }
+    function refresh() {
+      if (refreshing) { return; }
+      refreshing = true;
+      setPull(72, true);
+      window.setTimeout(function () {
+        refreshing = false;
+        if (isOffline()) {
+          netError = true; render(); setPull(0, false); toast(NET_ERROR_MESSAGE); return;
+        }
+        loadFirstPage(function () { setPull(0, false); toast("已更新到最新进度"); });
+      }, NET_DELAY);
+    }
+    pane.addEventListener("touchstart", function (e) {
+      if (view !== "list" || pane.scrollTop > 0 || !e.touches || !e.touches.length) { pullStart = null; return; }
+      pullStart = e.touches[0].clientY;
+    }, { passive: true });
+    pane.addEventListener("touchmove", function (e) {
+      if (pullStart === null || !e.touches || !e.touches.length) { return; }
+      var dy = e.touches[0].clientY - pullStart;
+      if (dy <= 0) { setPull(0, false); return; }
+      setPull(Math.min(dy, 72), false);
+    }, { passive: true });
+    pane.addEventListener("touchend", function () {
+      if (pullStart === null) { return; }
+      pullStart = null;
+      if (pullDy >= 56) { refresh(); } else { setPull(0, false); }
+    }, { passive: true });
+
+    /* ── 事件 ─────────────────────────────────────────────────────── */
+    listEl.addEventListener("click", function (e) {
+      var del = e.target && e.target.closest ? e.target.closest(".hist-del") : null;
+      if (del) { deleteOne(del.getAttribute("data-del"), del); return; } /* 删除区独立，不触发续播 */
+      var main = e.target && e.target.closest ? e.target.closest(".hist-main") : null;
+      if (main) { playFrom(main.getAttribute("data-play")); }
+    });
+    function playFrom(dramaId) {
+      var r = null, i;
+      for (i = 0; i < liveRows.length; i++) { if (liveRows[i].dramaId === dramaId) { r = liveRows[i]; } }
+      if (!r) { return; }
+      /* 契约 navigation：带 dramaId + episodeId + startPositionMs = progressMs 进播放页；
+         返回后本页刷新该条进度。单文件演示不跳转，用 toast 表达这次带参跳转，
+         页面本身停在历史列表不动。已看完的条目按 assumptions 从最后一集重看。 */
+      toast(isDone(r)
+        ? "《" + r.dramaTitle + "》已看完 · 从第 " + r.epNo + " 集重看（startPositionMs=0）"
+        : "续播《" + r.dramaTitle + "》第 " + r.epNo + " 集 · startPositionMs=" + r.progressMs + "（从 " + clock(r.progressMs) + " 起）");
+    }
+    moreBtn.addEventListener("click", loadMore);
+    retryBtn.addEventListener("click", retryFromError);
+    retryBtn2.addEventListener("click", retryFromError);
+    clearBtn.addEventListener("click", openClear);
+    clearCancel.addEventListener("click", closeClear);
+    clearConfirm.addEventListener("click", doClear);
+    clearBackdrop.addEventListener("click", function (e) { if (e.target === clearBackdrop) { closeClear(); } });
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape" && clearBackdrop.classList.contains("is-open")) { closeClear(); }
+    });
+    goTheater.addEventListener("click", function () { toast("打开剧场（底部 Tab：剧场）"); });
+    goLogin.addEventListener("click", function () { toast("前往登录页 · redirect=history"); });
+    $("backBtn").addEventListener("click", function () { toast("返回上一页（个人中心的观看历史入口）"); });
+    Array.prototype.forEach.call(document.querySelectorAll(".nav-item"), function (item) {
+      item.addEventListener("click", function () {
+        if (item.classList.contains("is-active")) { toast("已在「我的」页"); return; }
+        toast("切换到「" + item.dataset.nav + "」");
+      });
+    });
+
+    boot();
+  })();
+  </script>
+</body>
+</html>

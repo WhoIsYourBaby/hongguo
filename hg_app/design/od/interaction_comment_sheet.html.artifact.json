@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "kind": "html",
+  "title": "interaction_comment_sheet.html",
+  "entry": "interaction_comment_sheet.html",
+  "renderer": "html",
+  "status": "complete",
+  "exports": [
+    "html",
+    "pdf",
+    "zip"
+  ],
+  "createdAt": "2026-10-05T09:12:26.696Z",
+  "updatedAt": "2026-10-05T09:12:26.696Z",
+  "metadata": {
+    "inferred": true,
+    "reconciled": true
+  }
+}

@@ -1,0 +1,124 @@
+document:
+  type: ui_page_spec
+  version: "1.0"
+  language: zh-CN
+  page_id: "app_splash"
+  source_file: null
+  spec_source: "决策 D6（C 端不做运营位）+ c01-auth.md（令牌与 30 天上限）+ c02-account.md（资料接口）"
+
+scope:
+  product: "黄瓜短剧"
+  flavor: "C 端 App"
+  platform: "mobile"
+  route: "冷启动首屏（launch），随后自动进入默认 Tab"
+  page_name: "启动页"
+  design_system: "视觉表现由外部新设计系统决定；本规格只约束功能、信息、状态、交互与导航。"
+
+redesign_principle:
+  goal: "用最短时间完成「恢复登录态 → 决定去哪」，且不阻塞用户进入内容。"
+  immutable:
+    - "**D6 已定（2026-10-05）：C 端不做运营位** → 启动页**只用本地静态资源**（品牌图/纯色），
+      不请求 banner，不展示开屏广告，不做倒计时跳过"
+    - "**没有** C 端启动配置接口，所以启动页不依赖任何远端配置（版本、开关、灰度都不下发）"
+    - "本地无 token 时**不请求任何接口**，直接进入匿名态首页"
+    - "有 token 时静默校验：`GET /api/user/account/profile` 成功即认为登录态有效"
+    - "校验失败为 `20003`（token 失效）或 `20004`（账号禁用）→ **静默清本地 token 并进入匿名态**，
+      不弹错误、不强制跳登录（D4 已定：匿名可看免费内容）"
+    - "网络异常/超时**不得把用户卡在启动页**：超过等待上限直接进入匿名态首页，后续由首页自行请求"
+  allowed:
+    - "静态图的呈现方式、是否展示品牌标语、淡入淡出时长"
+
+user_goal:
+  primary: "尽快看到内容（或回到上次的位置）"
+  secondary: []
+
+entry_and_context:
+  entry_points: ["App 冷启动", "从后台被系统回收后重新唤起"]
+  route_arguments:
+    - name: "intent / redirect"
+      meaning: "若由外部唤起（如登录完成回跳）携带，用于决定启动后的目标页"
+  prerequisites:
+    - "无"
+
+data_model:
+  inputs: []
+  displayed_data:
+    - name: "本地静态品牌图（打包在 assets，不走网络）"
+    - name: "可选的加载指示（仅在需要等待时出现）"
+  mutations:
+    - "读取本地 token（不请求接口）"
+    - "有 token 时：GET /api/user/account/profile（静默校验，不展示结果）"
+    - "校验失败时：清除本地 token 与用户态"
+
+page_structure:
+  - id: "brand_area"
+    purpose: "品牌露出"
+    visibility: "始终"
+    required_content: ["本地静态品牌图或纯色背景"]
+    required_actions: []
+  - id: "status_indicator"
+    purpose: "等待反馈"
+    visibility: "仅在静默校验耗时超过阈值时"
+    required_content: ["轻量加载指示"]
+    required_actions: []
+
+states:
+  - id: "initial"
+    trigger: "首帧渲染"
+    required_behavior: ["立即展示本地品牌图（不需要网络）", "读本地 token"]
+  - id: "anonymous"
+    trigger: "本地无 token"
+    required_behavior: ["**不发起任何网络请求**", "直接进入首页推荐流（匿名态）"]
+  - id: "restoring"
+    trigger: "本地有 token，正在静默校验"
+    required_behavior: ["保持品牌图展示", "等待上限内不打断；超过上限按 network_timeout 处理"]
+  - id: "restored"
+    trigger: "profile 返回 code == 0"
+    required_behavior: ["写入用户态（昵称/isVip/金币余额等）", "进入首页推荐流"]
+  - id: "token_invalid"
+    trigger: "profile 返回 20003 / 20004"
+    required_behavior: ["**静默清 token**", "进入匿名态首页", "不弹错误、不强制跳登录"]
+  - id: "network_timeout"
+    trigger: "校验超时或网络异常"
+    required_behavior: ["不阻塞：直接进入匿名态首页", "保留 token 不做清除（避免误判登出）", "首页失败时由首页自身重试"]
+  - id: "no_assets_fallback"
+    trigger: "本地图资源缺失（异常情况）"
+    required_behavior: ["降级为纯色背景 + 应用名", "不得出现破图或白屏"]
+
+interactions:
+  - trigger: "启动后自动流程"
+    preconditions: []
+    behavior: "读本地态 → 必要时静默校验 → 按结果决定去向"
+    feedback: "品牌图与可选加载指示；不出现任何需要用户操作的元素"
+
+navigation:
+  - action: "有 redirect/intent"
+    destination: "redirect 指向的页面（并续做 intent 动作）"
+    arguments: ["intent"]
+    return_value: "无"
+  - action: "无 redirect（正常冷启动）"
+    destination: "首页推荐流（主壳的「推荐」Tab）"
+    arguments: []
+    return_value: "无"
+
+acceptance_criteria:
+  - "本地无 token 时启动页不产生任何网络请求"
+  - "有 token 且校验成功时直接进入首页，用户看不到登录页"
+  - "token 失效（20003）时静默转匿名态，页面不出现任何错误提示"
+  - "网络异常或超时不会把用户卡在启动页超过约定上限"
+  - "启动页不出现开屏广告、运营位图或倒计时跳过按钮（D6 已定）"
+  - "启动页不发任何 banner/配置类请求（C 端无此类接口）"
+  - "本地图缺失时降级为纯色背景，不出现破图"
+  - "冷启动到首屏可交互的耗时不超过约定阈值（视觉与阈值由设计系统与性能预算定）"
+
+assumptions:
+  - "启动页只是本地 splash，不承载业务；首屏内容由首页（feed_home）负责加载"
+  - "主壳的「当前 Tab」只在**进程内**记忆（服务于登录/注册成功、设置页返回等 `offAllNamed(shell)` 的回壳）；
+    **冷启动一律落「推荐」Tab，不恢复上次所在 Tab**（产品口径 2026-10-10：推荐流即首页，
+    不允许一开屏就是剧场/榜单/我的）"
+  - "等待上限取一个短阈值（具体数值在实现时结合性能预算定）"
+
+open_questions:
+  - "是否需要「首次安装引导页」（纯本地能力，无接口依赖，产品未定）"
+  - "是否需要最短展示时长（避免闪一下就进首页）；过短会显得粗糙，过长影响体验"
+  - "D3 未定：本页是否属首版范围（若首版不做独立启动页，可用系统启动图 + 直接进首页替代）"
