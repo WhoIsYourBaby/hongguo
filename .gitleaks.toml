@@ -1,0 +1,20 @@
+# gitleaks 配置
+#
+# 只放行“测试里使用的官方示例 Key”，不要在这里添加真实密钥的 allowlist。
+# CI 只扫描新增提交（见 .github/workflows/secret-scan.yml），不扫历史。
+
+[allowlist]
+description = "Known false positives: official example keys and unit-test fixtures"
+regexes = [
+  '''AKIAIOSFODNN7EXAMPLE''',
+  '''LTAI5tExample1234''',
+  '''unit-test-[a-z-]*secret''',
+  '''super-secret-key-value''',
+  '''aws-secret-value''',
+  '''aliyun-secret-value''',
+]
+
+paths = [
+  '''(^|/)pnpm-lock\.yaml$''',
+  '''(^|/)package-lock\.json$''',
+]

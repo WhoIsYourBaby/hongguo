@@ -2,3 +2,9 @@
 node_modules/
 .husky/_
 *.log
+
+# 环境变量文件兜底（已入库的 hg_admin/.env* 不受影响）
+.env
+.env.*
+!.env.example
+!.env.test.example
