@@ -8,6 +8,23 @@
 | `hg_server/` | 服务端 | NestJS 12 + Prisma 7 + MySQL | **npm**（依赖安装） | 3200 |
 | `hg_app/` | C 端 App（黄瓜短剧） | Flutter（GetX + Dio/Retrofit，仅 iOS/Android） | pub | — |
 
+## 截图
+
+> 截图均使用演示数据，非线上真实内容。
+
+### C 端 App（`hg_app`）
+
+| 剧场 | 播放页 | 榜单 | 我的 |
+| :---: | :---: | :---: | :---: |
+| <a href="screenshots/app-theater.jpg"><img src="screenshots/app-theater.jpg" width="200" alt="剧场" /></a> | <a href="screenshots/app-player.jpg"><img src="screenshots/app-player.jpg" width="200" alt="播放页" /></a> | <a href="screenshots/app-rankings.jpg"><img src="screenshots/app-rankings.jpg" width="200" alt="榜单" /></a> | <a href="screenshots/app-profile.jpg"><img src="screenshots/app-profile.jpg" width="200" alt="我的" /></a> |
+
+### 后台运营端（`hg_admin`）
+
+| 剧库 | 剧集管理 |
+| :---: | :---: |
+| <a href="screenshots/admin-dramas.png"><img src="screenshots/admin-dramas.png" width="420" alt="剧库" /></a> | <a href="screenshots/admin-episodes.png"><img src="screenshots/admin-episodes.png" width="420" alt="剧集管理" /></a> |
+| <a href="screenshots/admin-categories.png"><img src="screenshots/admin-categories.png" width="420" alt="分类管理" /></a> | <a href="screenshots/admin-audit-logs.png"><img src="screenshots/admin-audit-logs.png" width="420" alt="审核记录" /></a> |
+
 ## 环境要求
 
 - Node.js `^20.19.0 || >=22.13.0`（本地推荐 v24.21.0，见 `.nvmrc`）
@@ -57,6 +74,7 @@ pnpm install:admin / install:server / install:app
 ├── hg_admin/                          # 后台运营端
 ├── hg_server/                         # 服务端
 ├── hg_app/                            # Flutter App
+├── screenshots/                       # README 展示截图
 ├── package.json                       # 根编排脚本 + git 工具依赖
 ├── lint-staged.config.mjs             # 只作用于 hg_admin/**
 ├── commitlint.config.js
