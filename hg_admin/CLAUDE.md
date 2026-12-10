@@ -85,7 +85,7 @@ pnpm test:watch
 
 ### 提交规范
 
-husky + lint-staged 在 pre-commit 跑 prettier/eslint/stylelint；commit-msg 走 commitlint（conventional commits，type 枚举见 `commitlint.config.js`，header ≤108 字符）。CI（`.github/workflows/linter.yml`）在 Node 20 + pnpm 9 上跑 `pnpm lint` + `pnpm typecheck`。
+husky + lint-staged 在仓库根的 pre-commit 跑 prettier/eslint/stylelint（只处理 `hg_admin/**`）；commit-msg 走根 `commitlint.config.js`（conventional commits，type 枚举见该文件，header ≤108 字符）。CI（根 `.github/workflows/admin-lint.yml`）在 Node 20 + pnpm 9 上跑 `pnpm lint` + `pnpm typecheck`。
 
 ## 架构
 
