@@ -35,7 +35,6 @@
  */
 import { INestApplication } from '@nestjs/common';
 import { Test, type TestingModule } from '@nestjs/testing';
-import bcrypt from 'bcryptjs';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
@@ -43,6 +42,7 @@ import { configureApp } from '../src/bootstrap.js';
 import { AppModule } from '../src/app.module.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
 import { shanghaiDayKey } from '../src/modules/admin/system/stats-time.js';
+import { hashPassword, randomPassword } from './support/fixtures.js';
 
 describe(
   'AdminSystem · 系统配置 / 看板 (e2e, b08)',
@@ -51,7 +51,7 @@ describe(
     let app: INestApplication;
     let prisma: PrismaService;
 
-    const PWD = 'e2eB08Pass123';
+    const PWD = randomPassword();
     const API = '/api/admin/system';
     const LOGIN = '/api/admin/auth/login';
 
@@ -69,7 +69,7 @@ describe(
       role: 'SUPER_ADMIN' | 'ADMIN' | 'CREATOR',
       username: string,
     ) {
-      const passwordHash = await bcrypt.hash(PWD, 10);
+      const passwordHash = await hashPassword(PWD);
       const row = await prisma.adminUser.upsert({
         where: { username },
         create: {

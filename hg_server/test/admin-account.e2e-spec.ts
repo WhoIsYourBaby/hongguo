@@ -1,12 +1,12 @@
 import { INestApplication } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
-import bcrypt from 'bcryptjs';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { AppModule } from '../src/app.module.js';
 import { configureApp } from '../src/bootstrap.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
+import { hashPassword, randomPassword } from './support/fixtures.js';
 
 /**
  * b02 后台账号管理全链路 e2e。
@@ -26,7 +26,10 @@ describe('AdminAccount (e2e)', { timeout: 30_000 }, () => {
   let prisma: PrismaService;
 
   const suffix = Date.now().toString(36);
-  const password = 'e2ePass123';
+  const password = randomPassword();
+  const admResetPassword = randomPassword();
+  const newPassword = randomPassword();
+  const resetPassword = randomPassword();
 
   /** 本用例创建的全部 admin_user id，跑完清理 */
   const createdIds: number[] = [];
@@ -51,7 +54,7 @@ describe('AdminAccount (e2e)', { timeout: 30_000 }, () => {
     const created = await prisma.adminUser.create({
       data: {
         username: `b02_${tag}_${suffix}`,
-        passwordHash: await bcrypt.hash(password, 10),
+        passwordHash: await hashPassword(password),
         nickname: `E2E ${tag}`,
         role,
         status: 'ACTIVE',
@@ -120,7 +123,11 @@ describe('AdminAccount (e2e)', { timeout: 30_000 }, () => {
         ['get', `${API}/creators`],
         ['get', `${API}/admins`],
         ['get', `${API}/creators/${creatorId}/stats`],
-        ['post', `${API}/creators`, { username: 'x1', password, nickname: 'x' }],
+        [
+          'post',
+          `${API}/creators`,
+          { username: 'x1', password, nickname: 'x' },
+        ],
         ['post', `${API}/admins`, { username: 'x2', password, nickname: 'x' }],
         ['put', `${API}/creators/${creatorId}`, { nickname: 'x' }],
         ['put', `${API}/admins/${adminId}`, { nickname: 'x' }],
@@ -240,7 +247,12 @@ describe('AdminAccount (e2e)', { timeout: 30_000 }, () => {
       const res = await request(app.getHttpServer())
         .post(`${API}/creators`)
         .set('Authorization', `Bearer ${superTokenA}`)
-        .send({ username: `b02_esc3_${suffix}`, password, nickname: 'x', role: 'ADMIN' })
+        .send({
+          username: `b02_esc3_${suffix}`,
+          password,
+          nickname: 'x',
+          role: 'ADMIN',
+        })
         .expect(200);
 
       expect(res.body.code).toBe(20304);
@@ -257,7 +269,12 @@ describe('AdminAccount (e2e)', { timeout: 30_000 }, () => {
       const res = await request(app.getHttpServer())
         .post(`${API}/creators`)
         .set('Authorization', `Bearer ${superTokenA}`)
-        .send({ username: `b02_null_${suffix}`, password, nickname: 'x', role: null })
+        .send({
+          username: `b02_null_${suffix}`,
+          password,
+          nickname: 'x',
+          role: null,
+        })
         .expect(200);
 
       expect(res.body.code).toBe(0);
@@ -336,7 +353,12 @@ describe('AdminAccount (e2e)', { timeout: 30_000 }, () => {
       const res = await request(app.getHttpServer())
         .post(`${API}/admins`)
         .set('Authorization', `Bearer ${superTokenA}`)
-        .send({ username: newAdminUsername, password, nickname: '审核员', remark: '内容审核' })
+        .send({
+          username: newAdminUsername,
+          password,
+          nickname: '审核员',
+          remark: '内容审核',
+        })
         .expect(200);
 
       expect(res.body.code).toBe(0);
@@ -345,7 +367,9 @@ describe('AdminAccount (e2e)', { timeout: 30_000 }, () => {
       newAdminId = res.body.data.id;
       createdIds.push(newAdminId);
 
-      const row = await prisma.adminUser.findUniqueOrThrow({ where: { id: newAdminId } });
+      const row = await prisma.adminUser.findUniqueOrThrow({
+        where: { id: newAdminId },
+      });
       expect(row.passwordChangedAt).toBeNull();
     });
 
@@ -371,7 +395,9 @@ describe('AdminAccount (e2e)', { timeout: 30_000 }, () => {
         expect(res.body.code, status).toBe(0);
       }
 
-      const row = await prisma.adminUser.findUniqueOrThrow({ where: { id: newAdminId } });
+      const row = await prisma.adminUser.findUniqueOrThrow({
+        where: { id: newAdminId },
+      });
       expect(row.status).toBe('ACTIVE');
     });
 
@@ -379,16 +405,18 @@ describe('AdminAccount (e2e)', { timeout: 30_000 }, () => {
       const res = await request(app.getHttpServer())
         .put(`${API}/admins/${newAdminId}/password`)
         .set('Authorization', `Bearer ${superTokenA}`)
-        .send({ password: 'admReset789' })
+        .send({ password: admResetPassword })
         .expect(200);
       expect(res.body.code).toBe(0);
 
-      const row = await prisma.adminUser.findUniqueOrThrow({ where: { id: newAdminId } });
+      const row = await prisma.adminUser.findUniqueOrThrow({
+        where: { id: newAdminId },
+      });
       expect(row.passwordChangedAt).toBeNull();
 
       await request(app.getHttpServer())
         .post('/api/admin/auth/login')
-        .send({ username: newAdminUsername, password: 'admReset789' })
+        .send({ username: newAdminUsername, password: admResetPassword })
         .expect(200)
         .expect((r) => expect(r.body.code).toBe(0));
     });
@@ -486,7 +514,7 @@ describe('AdminAccount (e2e)', { timeout: 30_000 }, () => {
       const res = await request(app.getHttpServer())
         .put(`${API}/creators/${targetId}/password`)
         .set('Authorization', `Bearer ${superTokenA}`)
-        .send({ password: 'newPass123' })
+        .send({ password: newPassword })
         .expect(200);
 
       expect(res.body.code).toBe(20305);
@@ -513,11 +541,11 @@ describe('AdminAccount (e2e)', { timeout: 30_000 }, () => {
       const reset = await request(app.getHttpServer())
         .put(`${API}/creators/${targetId}/password`)
         .set('Authorization', `Bearer ${superTokenA}`)
-        .send({ password: 'resetPass456' })
+        .send({ password: resetPassword })
         .expect(200);
       expect(reset.body.code).toBe(0);
       // 不回显密码
-      expect(JSON.stringify(reset.body)).not.toContain('resetPass456');
+      expect(JSON.stringify(reset.body)).not.toContain(resetPassword);
 
       const row = await prisma.adminUser.findUniqueOrThrow({
         where: { id: targetId },
@@ -526,7 +554,7 @@ describe('AdminAccount (e2e)', { timeout: 30_000 }, () => {
 
       await request(app.getHttpServer())
         .post('/api/admin/auth/login')
-        .send({ username: targetUsername, password: 'resetPass456' })
+        .send({ username: targetUsername, password: resetPassword })
         .expect(200)
         .expect((res) => expect(res.body.code).toBe(0));
     });
@@ -741,7 +769,9 @@ describe('AdminAccount (e2e)', { timeout: 30_000 }, () => {
           select: { id: true },
         });
         const ids = dramas.map((d) => d.id);
-        await prisma.dramaEpisode.deleteMany({ where: { dramaId: { in: ids } } });
+        await prisma.dramaEpisode.deleteMany({
+          where: { dramaId: { in: ids } },
+        });
         await prisma.drama.deleteMany({ where: { id: { in: ids } } });
       });
 
@@ -827,7 +857,9 @@ describe('AdminAccount (e2e)', { timeout: 30_000 }, () => {
             l.action === action &&
             (l.detail as { success?: boolean } | null)?.success === true,
         );
-        expect(succeeded, `${action} 只有失败记录，成功路径没被覆盖`).toBe(true);
+        expect(succeeded, `${action} 只有失败记录，成功路径没被覆盖`).toBe(
+          true,
+        );
       }
       // targetType 必须显式是 admin_user（不是路径推导出来的 account）
       for (const log of logs) {
@@ -841,7 +873,7 @@ describe('AdminAccount (e2e)', { timeout: 30_000 }, () => {
       });
       const dump = JSON.stringify(logs);
       expect(dump).not.toContain(password);
-      expect(dump).not.toContain('resetPass456');
+      expect(dump).not.toContain(resetPassword);
     });
   });
 

@@ -7,6 +7,7 @@ import { AppModule } from '../src/app.module.js';
 import { configureApp } from '../src/bootstrap.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
 import { feedbackImageAllowedHosts } from '../src/modules/user/account/feedback-image.js';
+import { randomPassword } from './support/fixtures.js';
 
 /**
  * c02-account（`S2-2`）e2e —— 契约 `docs/c02-account.md` 第七节验收清单的机器化版本。
@@ -40,7 +41,7 @@ describe('UserAccount (e2e)', { timeout: 30_000 }, () => {
   const suffix = Date.now().toString(36);
 
   /** ⚠️ 只用于**本文件自建**的用户 */
-  const password = 'AccountE2e!2026';
+  const password = randomPassword();
 
   let ownerId = 0;
   let ownerToken = '';
@@ -488,10 +489,17 @@ describe('UserAccount (e2e)', { timeout: 30_000 }, () => {
     });
 
     it('本人前缀的图片 → 成功，且 images 原样落库', async () => {
-      const images = [myImage(ownerId, 'ok-1.jpg'), myImage(ownerId, 'ok-2.png')];
+      const images = [
+        myImage(ownerId, 'ok-1.jpg'),
+        myImage(ownerId, 'ok-2.png'),
+      ];
       const res = await account('post', '/feedback', {
         token: ownerToken,
-        body: { content: `反馈内容_${suffix}`, images, contact: 'x@example.com' },
+        body: {
+          content: `反馈内容_${suffix}`,
+          images,
+          contact: 'x@example.com',
+        },
       });
       expect(res.code).toBe(0);
       const created = res.data as { id: number; createdAt: string };
@@ -545,7 +553,9 @@ describe('UserAccount (e2e)', { timeout: 30_000 }, () => {
         await prisma.feedback.create({ data: { userId: ownerId, content } });
       }
       // 别人的一条（**不能**出现在 owner 的列表里）
-      await prisma.feedback.create({ data: { userId: otherId, content: '别人的反馈' } });
+      await prisma.feedback.create({
+        data: { userId: otherId, content: '别人的反馈' },
+      });
 
       const res = await account('get', '/feedback?page=1&pageSize=20', {
         token: ownerToken,

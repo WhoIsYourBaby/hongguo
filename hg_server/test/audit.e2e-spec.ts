@@ -1,6 +1,5 @@
 import { INestApplication } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
-import bcrypt from 'bcryptjs';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
@@ -10,6 +9,7 @@ import { PrismaService } from '../src/prisma/prisma.service.js';
 import { CosService } from '../src/common/storage/cos.service.js';
 import { JwtService } from '@nestjs/jwt';
 import { JwtKeyService } from '../src/common/auth/jwt-key.service.js';
+import { hashPassword, randomPassword } from './support/fixtures.js';
 
 /**
  * 审核（`b04-audit`）e2e —— **唯一的写入口 `POST /review`**。
@@ -31,7 +31,7 @@ describe('AdminAudit (e2e)', { timeout: 30_000 }, () => {
 
   const API = '/api/admin/audit';
   const suffix = Date.now().toString(36);
-  const password = 'e2ePass123';
+  const password = randomPassword();
 
   const adminIds: number[] = [];
   const dramaIds: number[] = [];
@@ -43,11 +43,14 @@ describe('AdminAudit (e2e)', { timeout: 30_000 }, () => {
   /** 超管账号 id —— 「签发后降级」那条用例要改它的角色 */
   let superId = 0;
 
-  async function makeAccount(role: 'SUPER_ADMIN' | 'ADMIN' | 'CREATOR', tag: string) {
+  async function makeAccount(
+    role: 'SUPER_ADMIN' | 'ADMIN' | 'CREATOR',
+    tag: string,
+  ) {
     const created = await prisma.adminUser.create({
       data: {
         username: `b04_${tag}_${suffix}`,
-        passwordHash: await bcrypt.hash(password, 10),
+        passwordHash: await hashPassword(password),
         nickname: `B04 ${tag}`,
         role,
         status: 'ACTIVE',
@@ -171,14 +174,20 @@ describe('AdminAudit (e2e)', { timeout: 30_000 }, () => {
       '#EXT-X-VERSION:3',
       '#EXT-X-PLAYLIST-TYPE:VOD',
       ...(encrypted
-        ? ['#EXT-X-KEY:METHOD=AES-128,URI="{KEY_URI}",IV=0x00112233445566778899aabbccddeeff']
+        ? [
+            '#EXT-X-KEY:METHOD=AES-128,URI="{KEY_URI}",IV=0x00112233445566778899aabbccddeeff',
+          ]
         : []),
       '#EXTINF:6.000,',
       'seg_0000.ts',
       '#EXT-X-ENDLIST',
       '',
     ];
-    await cos.putObject(key, Buffer.from(lines.join('\n')), 'application/vnd.apple.mpegurl');
+    await cos.putObject(
+      key,
+      Buffer.from(lines.join('\n')),
+      'application/vnd.apple.mpegurl',
+    );
     uploadedObjects.push(key);
     return key;
   }
@@ -223,16 +232,24 @@ describe('AdminAudit (e2e)', { timeout: 30_000 }, () => {
     const epIds = eps.map((e) => e.id);
     await prisma.comment.deleteMany({ where: { episodeId: { in: epIds } } });
     await prisma.userLike.deleteMany({ where: { episodeId: { in: epIds } } });
-    await prisma.episodeUnlock.deleteMany({ where: { dramaId: { in: dramaIds } } });
-    await prisma.playHistory.deleteMany({ where: { dramaId: { in: dramaIds } } });
-    await prisma.userFavorite.deleteMany({ where: { dramaId: { in: dramaIds } } });
+    await prisma.episodeUnlock.deleteMany({
+      where: { dramaId: { in: dramaIds } },
+    });
+    await prisma.playHistory.deleteMany({
+      where: { dramaId: { in: dramaIds } },
+    });
+    await prisma.userFavorite.deleteMany({
+      where: { dramaId: { in: dramaIds } },
+    });
     // ⚠️ `drama_audit_log` 有两个 RESTRICT 外键（dramaId 与 auditorId），都要断
     await prisma.dramaAuditLog.deleteMany({
       where: {
         OR: [{ dramaId: { in: dramaIds } }, { auditorId: { in: adminIds } }],
       },
     });
-    await prisma.dramaEpisode.deleteMany({ where: { dramaId: { in: dramaIds } } });
+    await prisma.dramaEpisode.deleteMany({
+      where: { dramaId: { in: dramaIds } },
+    });
     await prisma.dramaTag.deleteMany({ where: { dramaId: { in: dramaIds } } });
     await prisma.drama.deleteMany({ where: { id: { in: dramaIds } } });
     await prisma.adminOperationLog.deleteMany({
@@ -246,7 +263,10 @@ describe('AdminAudit (e2e)', { timeout: 30_000 }, () => {
 
   describe('⚠️ 权限：创作者不能审自己的剧', () => {
     it('`CREATOR` 调 `POST /review` → `20102`', async () => {
-      const res = await review(creatorToken, { episodeIds: [1], action: 'approve' });
+      const res = await review(creatorToken, {
+        episodeIds: [1],
+        action: 'approve',
+      });
       expect(res.body.code).toBe(20102);
     });
 
@@ -254,7 +274,10 @@ describe('AdminAudit (e2e)', { timeout: 30_000 }, () => {
       const dramaId = await seedDrama();
       const epId = await seedEpisode(dramaId);
 
-      const res = await review(adminToken, { episodeIds: [epId], action: 'approve' });
+      const res = await review(adminToken, {
+        episodeIds: [epId],
+        action: 'approve',
+      });
       expect(res.body.code).toBe(0);
     });
   });
@@ -287,7 +310,10 @@ describe('AdminAudit (e2e)', { timeout: 30_000 }, () => {
       const e1 = await seedEpisode(dramaId, { epNo: 1 });
       await seedEpisode(dramaId, { epNo: 2 });
 
-      const res = await review(superToken, { episodeIds: [e1], action: 'approve' });
+      const res = await review(superToken, {
+        episodeIds: [e1],
+        action: 'approve',
+      });
       expect(res.body.code).toBe(0);
 
       const drama = await prisma.drama.findUnique({ where: { id: dramaId } });
@@ -320,7 +346,10 @@ describe('AdminAudit (e2e)', { timeout: 30_000 }, () => {
       const dramaId = await seedDrama();
       const epId = await seedEpisode(dramaId);
 
-      const res = await review(superToken, { episodeIds: [epId], action: 'reject' });
+      const res = await review(superToken, {
+        episodeIds: [epId],
+        action: 'reject',
+      });
       expect(res.body.code).toBe(20501);
 
       const ep = await prisma.dramaEpisode.findUnique({ where: { id: epId } });
@@ -384,12 +413,19 @@ describe('AdminAudit (e2e)', { timeout: 30_000 }, () => {
     it('⚠️ 20 集里 2 集已被处理 → `{ processed: 18, skipped: 2 }`，不整体报错', async () => {
       const dramaId = await seedDrama();
       const ids: number[] = [];
-      for (let i = 1; i <= 20; i++) ids.push(await seedEpisode(dramaId, { epNo: i }));
+      for (let i = 1; i <= 20; i++)
+        ids.push(await seedEpisode(dramaId, { epNo: i }));
 
       // 先用另一批把其中 2 集审掉
-      await review(adminToken, { episodeIds: ids.slice(0, 2), action: 'approve' });
+      await review(adminToken, {
+        episodeIds: ids.slice(0, 2),
+        action: 'approve',
+      });
 
-      const res = await review(superToken, { episodeIds: ids, action: 'approve' });
+      const res = await review(superToken, {
+        episodeIds: ids,
+        action: 'approve',
+      });
       expect(res.body.code).toBe(0);
       expect(res.body.data.processed).toBe(18);
       expect(res.body.data.skipped).toBe(2);
@@ -403,7 +439,8 @@ describe('AdminAudit (e2e)', { timeout: 30_000 }, () => {
       //    出现「日志说 A 批的、数据是 B 改的」
       const dramaId = await seedDrama();
       const ids: number[] = [];
-      for (let i = 1; i <= 5; i++) ids.push(await seedEpisode(dramaId, { epNo: i }));
+      for (let i = 1; i <= 5; i++)
+        ids.push(await seedEpisode(dramaId, { epNo: i }));
       const before = await prisma.dramaAuditLog.count({ where: { dramaId } });
 
       const [r1, r2] = await Promise.all([
@@ -429,7 +466,10 @@ describe('AdminAudit (e2e)', { timeout: 30_000 }, () => {
       const epId = await seedEpisode(dramaId);
       await review(adminToken, { episodeIds: [epId], action: 'approve' });
 
-      const res = await review(superToken, { episodeIds: [epId], action: 'approve' });
+      const res = await review(superToken, {
+        episodeIds: [epId],
+        action: 'approve',
+      });
       expect(res.body.code).toBe(20502);
     });
 
@@ -460,7 +500,10 @@ describe('AdminAudit (e2e)', { timeout: 30_000 }, () => {
       const dramaId = await seedDrama();
       const epId = await seedEpisode(dramaId, { mediaStatus: 'PENDING' });
 
-      const res = await review(superToken, { episodeIds: [epId], action: 'approve' });
+      const res = await review(superToken, {
+        episodeIds: [epId],
+        action: 'approve',
+      });
       expect(res.body.code).toBe(20504);
 
       const ep = await prisma.dramaEpisode.findUnique({ where: { id: epId } });
@@ -508,8 +551,9 @@ describe('AdminAudit (e2e)', { timeout: 30_000 }, () => {
       const epId = await seedEpisode(dramaId);
 
       await review(superToken, { episodeIds: [epId], action: 'approve' });
-      const first = (await prisma.dramaEpisode.findUnique({ where: { id: epId } }))
-        ?.approvedAt;
+      const first = (
+        await prisma.dramaEpisode.findUnique({ where: { id: epId } })
+      )?.approvedAt;
       expect(first).not.toBeNull();
 
       // 模拟「下架重审」：集回到 PENDING，但 approvedAt 保留
@@ -524,12 +568,12 @@ describe('AdminAudit (e2e)', { timeout: 30_000 }, () => {
 
       await review(superToken, { episodeIds: [epId], action: 'approve' });
 
-      const second = (await prisma.dramaEpisode.findUnique({ where: { id: epId } }))
-        ?.approvedAt;
-      expect(
-        second?.getTime(),
-        '重审不能刷新「首次通过」的时间戳',
-      ).toBe(first?.getTime());
+      const second = (
+        await prisma.dramaEpisode.findUnique({ where: { id: epId } })
+      )?.approvedAt;
+      expect(second?.getTime(), '重审不能刷新「首次通过」的时间戳').toBe(
+        first?.getTime(),
+      );
     });
   });
 
@@ -635,7 +679,9 @@ describe('AdminAudit (e2e)', { timeout: 30_000 }, () => {
       const res = await queue(superToken, 'level=drama&pageSize=100');
       expect(res.body.code).toBe(0);
 
-      const ids = (res.body.data.list as Array<{ dramaId: number }>).map((r) => r.dramaId);
+      const ids = (res.body.data.list as Array<{ dramaId: number }>).map(
+        (r) => r.dramaId,
+      );
       expect(ids).not.toContain(done);
     });
 
@@ -646,8 +692,9 @@ describe('AdminAudit (e2e)', { timeout: 30_000 }, () => {
       await seedEpisode(dramaId, { epNo: 3 });
 
       const res = await queue(superToken, 'level=drama&pageSize=100');
-      const row = (res.body.data.list as Array<{ dramaId: number; pendingCount: number }>)
-        .find((r) => r.dramaId === dramaId);
+      const row = (
+        res.body.data.list as Array<{ dramaId: number; pendingCount: number }>
+      ).find((r) => r.dramaId === dramaId);
 
       expect(row?.pendingCount).toBe(3);
     });
@@ -658,7 +705,9 @@ describe('AdminAudit (e2e)', { timeout: 30_000 }, () => {
       await seedEpisode(dramaId, { epNo: 1, mediaStatus: 'PENDING' });
 
       const res = await queue(superToken, 'level=drama&pageSize=100');
-      const ids = (res.body.data.list as Array<{ dramaId: number }>).map((r) => r.dramaId);
+      const ids = (res.body.data.list as Array<{ dramaId: number }>).map(
+        (r) => r.dramaId,
+      );
       expect(ids, '只有未就绪的集，不该出现').not.toContain(dramaId);
     });
 
@@ -668,7 +717,10 @@ describe('AdminAudit (e2e)', { timeout: 30_000 }, () => {
       await seedEpisode(a, { epNo: 1 });
       await seedEpisode(b, { epNo: 1 });
 
-      const res = await queue(superToken, `level=episode&dramaId=${a}&pageSize=100`);
+      const res = await queue(
+        superToken,
+        `level=episode&dramaId=${a}&pageSize=100`,
+      );
       const rows = res.body.data.list as Array<{ dramaId: number }>;
       expect(rows.length).toBeGreaterThan(0);
       for (const r of rows) expect(r.dramaId).toBe(a);
@@ -748,7 +800,11 @@ describe('AdminAudit (e2e)', { timeout: 30_000 }, () => {
       // 审核员要看「这部剧整体长什么样」，只给待审集的话他无法判断
       // 新增集与已有内容是否连贯
       const dramaId = await seedDrama();
-      const e1 = await seedEpisode(dramaId, { epNo: 1, auditStatus: 'APPROVED', shelfStatus: 'ONLINE' });
+      const e1 = await seedEpisode(dramaId, {
+        epNo: 1,
+        auditStatus: 'APPROVED',
+        shelfStatus: 'ONLINE',
+      });
       const e2 = await seedEpisode(dramaId, { epNo: 2 });
 
       const res = await request(app.getHttpServer())
@@ -776,7 +832,10 @@ describe('AdminAudit (e2e)', { timeout: 30_000 }, () => {
         .set('Authorization', `Bearer ${superToken}`)
         .expect(200);
 
-      const eps = res.body.data.episodes as Array<{ episodeId: number; encrypted: boolean }>;
+      const eps = res.body.data.episodes as Array<{
+        episodeId: number;
+        encrypted: boolean;
+      }>;
       expect(eps.find((e) => e.episodeId === plain)?.encrypted).toBe(false);
       expect(eps.find((e) => e.episodeId === enc)?.encrypted).toBe(true);
     });
@@ -811,7 +870,9 @@ describe('AdminAudit (e2e)', { timeout: 30_000 }, () => {
         .expect(200);
 
       expect(res.body.code).toBe(0);
-      const row = (res.body.data.list as Array<{ action: string; auditorName: string }>)[0];
+      const row = (
+        res.body.data.list as Array<{ action: string; auditorName: string }>
+      )[0];
       expect(row?.action).toBe('APPROVED');
       expect(row?.auditorName, '要能回答「谁批的」').toBeTruthy();
     });
@@ -844,13 +905,23 @@ describe('AdminAudit (e2e)', { timeout: 30_000 }, () => {
       // `allowPublish: true` 不意味着「什么都能上线」—— 分支 ④ 要求
       // 有 REJECTED 集时剧必须是 REJECTED，上线那一步根本走不到
       const dramaId = await seedDrama({ auditStatus: 'REJECTED' });
-      await seedEpisode(dramaId, { epNo: 1, auditStatus: 'APPROVED', shelfStatus: 'ONLINE' });
-      await seedEpisode(dramaId, { epNo: 2, auditStatus: 'REJECTED', shelfStatus: 'OFFLINE' });
+      await seedEpisode(dramaId, {
+        epNo: 1,
+        auditStatus: 'APPROVED',
+        shelfStatus: 'ONLINE',
+      });
+      await seedEpisode(dramaId, {
+        epNo: 2,
+        auditStatus: 'REJECTED',
+        shelfStatus: 'OFFLINE',
+      });
 
       await recompute(superToken, [dramaId]);
 
       const drama = await prisma.drama.findUnique({ where: { id: dramaId } });
-      expect(drama?.auditStatus, '有驳回集，不该变成 APPROVED').toBe('REJECTED');
+      expect(drama?.auditStatus, '有驳回集，不该变成 APPROVED').toBe(
+        'REJECTED',
+      );
       expect(drama?.publishedAt, '更不该设置 publishedAt').toBeNull();
     });
 
@@ -1025,14 +1096,18 @@ describe('AdminAudit (e2e)', { timeout: 30_000 }, () => {
       );
       expect(res.status).toBe(200);
       expect(res.headers['content-type']).toContain('octet-stream');
-      expect(Buffer.from(res.body as Buffer).toString(), '应是原始密钥字节')
-        .toBe('0123456789abcdef');
+      expect(
+        Buffer.from(res.body as Buffer).toString(),
+        '应是原始密钥字节',
+      ).toBe('0123456789abcdef');
     });
 
     it('未加密的集请求密钥 → `20508`', async () => {
       const epId = await seedReviewable(false);
       const issueRes = await issue(superToken, epId);
-      const token = new URL(issueRes.body.data.playUrl as string).searchParams.get('token');
+      const token = new URL(
+        issueRes.body.data.playUrl as string,
+      ).searchParams.get('token');
 
       const res = await request(app.getHttpServer()).get(
         `${API}/key/${epId}?token=${token}`,
@@ -1046,9 +1121,9 @@ describe('AdminAudit (e2e)', { timeout: 30_000 }, () => {
       //    预览 token 同理，必须在**每次使用时回查**
       const epId = await seedReviewable();
       const issueRes = await issue(superToken, epId);
-      const token = new URL(issueRes.body.data.playUrl as string).searchParams.get(
-        'token',
-      );
+      const token = new URL(
+        issueRes.body.data.playUrl as string,
+      ).searchParams.get('token');
 
       // 把签发者降级成 CREATOR
       await prisma.adminUser.update({
@@ -1080,7 +1155,9 @@ describe('AdminAudit (e2e)', { timeout: 30_000 }, () => {
       const a = await seedReviewable();
       const b = await seedReviewable();
       const issueRes = await issue(superToken, a);
-      const token = new URL(issueRes.body.data.playUrl as string).searchParams.get('token');
+      const token = new URL(
+        issueRes.body.data.playUrl as string,
+      ).searchParams.get('token');
 
       const res = await request(app.getHttpServer()).get(
         `${API}/playlist/${b}?token=${token}`,
@@ -1152,10 +1229,9 @@ describe('AdminAudit (e2e)', { timeout: 30_000 }, () => {
         .set('Authorization', `Bearer ${superToken}`)
         .expect(200);
 
-      expect(
-        del.body.code,
-        '通过审核的集「播出过」，删除必须命中链①',
-      ).toBe(20413);
+      expect(del.body.code, '通过审核的集「播出过」，删除必须命中链①').toBe(
+        20413,
+      );
     });
 
     it('⚠️ 驳回的集**没有** `approved_at` —— 可以正常删除', async () => {
@@ -1225,7 +1301,9 @@ describe('AdminAudit (e2e)', { timeout: 30_000 }, () => {
         data: { freeEpisodeCount: 1 },
       });
       // 第三个前置：必须有分类（`20407`）—— 用 seed 里的第一个
-      const anyCategory = await prisma.category.findFirst({ select: { id: true } });
+      const anyCategory = await prisma.category.findFirst({
+        select: { id: true },
+      });
       expect(anyCategory, 'seed 应已建了分类').not.toBeNull();
       await prisma.drama.update({
         where: { id: dramaId },
@@ -1235,7 +1313,11 @@ describe('AdminAudit (e2e)', { timeout: 30_000 }, () => {
       const e2 = await seedEpisode(dramaId, { epNo: 2 });
 
       await review(superToken, { episodeIds: [e1], action: 'approve' });
-      await review(superToken, { episodeIds: [e2], action: 'reject', remark: 'x' });
+      await review(superToken, {
+        episodeIds: [e2],
+        action: 'reject',
+        remark: 'x',
+      });
       await request(app.getHttpServer())
         .delete(`${CONTENT}/episodes/${e2}`)
         .set('Authorization', `Bearer ${superToken}`)
@@ -1291,7 +1373,9 @@ describe('AdminAudit (e2e)', { timeout: 30_000 }, () => {
       process.env.CDN_BASE = '';
       process.env.CDN_AUTH_KEY = '';
 
-      const mod = await Test.createTestingModule({ imports: [AppModule] }).compile();
+      const mod = await Test.createTestingModule({
+        imports: [AppModule],
+      }).compile();
       app2 = mod.createNestApplication();
       configureApp(app2);
       await app2.listen(0);
@@ -1305,7 +1389,7 @@ describe('AdminAudit (e2e)', { timeout: 30_000 }, () => {
       const admin = await prisma2.adminUser.create({
         data: {
           username: `b04_nocdn_${suffix}`,
-          passwordHash: await bcrypt.hash(password, 10),
+          passwordHash: await hashPassword(password),
           nickname: 'B04 no-cdn',
           role: 'SUPER_ADMIN',
           status: 'ACTIVE',
@@ -1337,7 +1421,14 @@ describe('AdminAudit (e2e)', { timeout: 30_000 }, () => {
       await cos2.putObject(
         key,
         Buffer.from(
-          ['#EXTM3U', '#EXT-X-PLAYLIST-TYPE:VOD', '#EXTINF:6.000,', 'seg_0000.ts', '#EXT-X-ENDLIST', ''].join('\n'),
+          [
+            '#EXTM3U',
+            '#EXT-X-PLAYLIST-TYPE:VOD',
+            '#EXTINF:6.000,',
+            'seg_0000.ts',
+            '#EXT-X-ENDLIST',
+            '',
+          ].join('\n'),
         ),
         'application/vnd.apple.mpegurl',
       );
@@ -1357,8 +1448,11 @@ describe('AdminAudit (e2e)', { timeout: 30_000 }, () => {
     });
 
     afterAll(async () => {
-      for (const k of objects2) await cos2.deleteObject(k).catch(() => undefined);
-      await prisma2.dramaEpisode.deleteMany({ where: { dramaId: { in: dramaIds2 } } });
+      for (const k of objects2)
+        await cos2.deleteObject(k).catch(() => undefined);
+      await prisma2.dramaEpisode.deleteMany({
+        where: { dramaId: { in: dramaIds2 } },
+      });
       await prisma2.drama.deleteMany({ where: { id: { in: dramaIds2 } } });
       await prisma2.adminOperationLog.deleteMany({
         where: { adminUserId: { in: adminIds2 } },
@@ -1415,7 +1509,10 @@ describe('AdminAudit (e2e)', { timeout: 30_000 }, () => {
       expect(ids.length).toBe(100);
 
       const t0 = Date.now();
-      const res = await review(superToken, { episodeIds: ids, action: 'approve' });
+      const res = await review(superToken, {
+        episodeIds: ids,
+        action: 'approve',
+      });
       const elapsed = Date.now() - t0;
       expect(res.body.code).toBe(0);
       expect(res.body.data.processed).toBe(100);
@@ -1433,13 +1530,20 @@ describe('AdminAudit (e2e)', { timeout: 30_000 }, () => {
     it('⚠️ **只给真正改成功的集写日志**（部分成功时不多写）', async () => {
       const dramaId = await seedDrama();
       const ids: number[] = [];
-      for (let i = 1; i <= 5; i++) ids.push(await seedEpisode(dramaId, { epNo: i }));
+      for (let i = 1; i <= 5; i++)
+        ids.push(await seedEpisode(dramaId, { epNo: i }));
 
-      await review(adminToken, { episodeIds: ids.slice(0, 2), action: 'approve' });
+      await review(adminToken, {
+        episodeIds: ids.slice(0, 2),
+        action: 'approve',
+      });
       const before = await prisma.dramaAuditLog.count({ where: { dramaId } });
 
       // 5 个 id 里只有 3 个还是 PENDING
-      const res = await review(superToken, { episodeIds: ids, action: 'approve' });
+      const res = await review(superToken, {
+        episodeIds: ids,
+        action: 'approve',
+      });
       expect(res.body.data.processed).toBe(3);
 
       const after = await prisma.dramaAuditLog.count({ where: { dramaId } });

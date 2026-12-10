@@ -1,12 +1,12 @@
 import { INestApplication } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
-import bcrypt from 'bcryptjs';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { AppModule } from '../src/app.module.js';
 import { configureApp } from '../src/bootstrap.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
+import { hashPassword, randomPassword } from './support/fixtures.js';
 
 /**
  * b06-trade（`S5-1`）e2e —— 契约 `docs/b06-trade.md` **第七节验收清单** +
@@ -51,8 +51,8 @@ describe('AdminTrade (e2e)', { timeout: 30_000 }, () => {
 
   /** 所有自建数据的名字后缀 —— 只清理带这个后缀的东西，不碰任何既有数据 */
   const suffix = Date.now().toString(36);
-  const adminPassword = 'AdminTradeE2e!2026';
-  const userPassword = 'TradeE2e!2026';
+  const adminPassword = randomPassword();
+  const userPassword = randomPassword();
 
   const createdAdminIds: number[] = [];
   const createdUserIds: number[] = [];
@@ -148,23 +148,41 @@ describe('AdminTrade (e2e)', { timeout: 30_000 }, () => {
     path: string,
     query: string,
     token = adminToken,
-  ): Promise<{ list: OrderRow[]; total: number; page: number; pageSize: number }> {
+  ): Promise<{
+    list: OrderRow[];
+    total: number;
+    page: number;
+    pageSize: number;
+  }> {
     const res = await api('get', `${API}/${path}?${query}`, { token });
     expect(res.code, `${path}?${query} 失败：${JSON.stringify(res)}`).toBe(0);
-    return res.data as { list: OrderRow[]; total: number; page: number; pageSize: number };
+    return res.data as {
+      list: OrderRow[];
+      total: number;
+      page: number;
+      pageSize: number;
+    };
   }
 
-  async function orderDetail(orderNo: string, token = adminToken): Promise<OrderRow> {
+  async function orderDetail(
+    orderNo: string,
+    token = adminToken,
+  ): Promise<OrderRow> {
     const res = await api('get', `${API}/orders/${orderNo}`, { token });
-    expect(res.code, `订单详情 ${orderNo} 失败：${JSON.stringify(res)}`).toBe(0);
+    expect(res.code, `订单详情 ${orderNo} 失败：${JSON.stringify(res)}`).toBe(
+      0,
+    );
     return res.data as OrderRow;
   }
 
-  async function makeAdmin(role: 'SUPER_ADMIN' | 'ADMIN' | 'CREATOR', tag: string) {
+  async function makeAdmin(
+    role: 'SUPER_ADMIN' | 'ADMIN' | 'CREATOR',
+    tag: string,
+  ) {
     const created = await prisma.adminUser.create({
       data: {
         username: `b06_${tag}_${suffix}`,
-        passwordHash: await bcrypt.hash(adminPassword, 10),
+        passwordHash: await hashPassword(adminPassword),
         nickname: `E2E ${tag}`,
         role,
         status: 'ACTIVE',
@@ -264,7 +282,9 @@ describe('AdminTrade (e2e)', { timeout: 30_000 }, () => {
         sort: 1,
       },
     });
-    expect(coinPlan.code, `建金币档位失败：${JSON.stringify(coinPlan)}`).toBe(0);
+    expect(coinPlan.code, `建金币档位失败：${JSON.stringify(coinPlan)}`).toBe(
+      0,
+    );
     coinPlanId = (coinPlan.data as PlanRow).id;
     createdCoinPlanIds.push(coinPlanId);
 
@@ -291,13 +311,19 @@ describe('AdminTrade (e2e)', { timeout: 30_000 }, () => {
     }
     // 套餐必须在订单之后删（`vip_order.planId` / `coin_order.planId` 是外键）
     if (createdVipPlanIds.length > 0) {
-      await prisma.vipPlan.deleteMany({ where: { id: { in: createdVipPlanIds } } });
+      await prisma.vipPlan.deleteMany({
+        where: { id: { in: createdVipPlanIds } },
+      });
     }
     if (createdCoinPlanIds.length > 0) {
-      await prisma.coinPlan.deleteMany({ where: { id: { in: createdCoinPlanIds } } });
+      await prisma.coinPlan.deleteMany({
+        where: { id: { in: createdCoinPlanIds } },
+      });
     }
     if (createdAdminIds.length > 0) {
-      await prisma.adminUser.deleteMany({ where: { id: { in: createdAdminIds } } });
+      await prisma.adminUser.deleteMany({
+        where: { id: { in: createdAdminIds } },
+      });
     }
     await app.close();
   });
@@ -306,13 +332,20 @@ describe('AdminTrade (e2e)', { timeout: 30_000 }, () => {
 
   describe('订单列表与筛选（09 §S5-1 判据 ①②④ / b06 §5.3）', () => {
     it('③① `GET /vip-orders?status=PAID` → code:0 且 list 非空、全部 PAID', async () => {
-      const res = await api('get', `${API}/vip-orders?status=PAID&page=1&pageSize=100`, {
-        token: adminToken,
-      });
+      const res = await api(
+        'get',
+        `${API}/vip-orders?status=PAID&page=1&pageSize=100`,
+        {
+          token: adminToken,
+        },
+      );
 
       expect(res.code).toBe(0);
       const data = res.data as { list: OrderRow[]; total: number };
-      expect(data.list.length, '现网至少要有 1 条 PAID 订单（本文件已自造）').toBeGreaterThan(0);
+      expect(
+        data.list.length,
+        '现网至少要有 1 条 PAID 订单（本文件已自造）',
+      ).toBeGreaterThan(0);
       expect(data.list.every((o) => o.status === 'PAID')).toBe(true);
       expect(data.list.some((o) => o.orderNo === vipOrderNo)).toBe(true);
     });
@@ -324,7 +357,12 @@ describe('AdminTrade (e2e)', { timeout: 30_000 }, () => {
 
       expect(res.code).toBe(0);
       const data = res.data as Record<string, unknown>;
-      expect(Object.keys(data).sort()).toEqual(['list', 'page', 'pageSize', 'total']);
+      expect(Object.keys(data).sort()).toEqual([
+        'list',
+        'page',
+        'pageSize',
+        'total',
+      ]);
       expect(data).not.toHaveProperty('currentPage');
       expect(data).not.toHaveProperty('totalPages');
       expect(data['page']).toBe(1);
@@ -333,18 +371,28 @@ describe('AdminTrade (e2e)', { timeout: 30_000 }, () => {
     });
 
     it('② 按 `orderNo` **精确**筛选：命中唯一一条，且**不做模糊匹配**', async () => {
-      const hit = await listOrders('vip-orders', `orderNo=${vipOrderNo}`, adminToken);
+      const hit = await listOrders(
+        'vip-orders',
+        `orderNo=${vipOrderNo}`,
+        adminToken,
+      );
       expect(hit.list).toHaveLength(1);
       expect(hit.list[0]?.orderNo).toBe(vipOrderNo);
       expect(hit.list[0]?.userId).toBe(userId);
 
       // 去掉前缀后的子串 —— `contains` 实现会命中，精确匹配必须为 0
-      const fuzzy = await listOrders('vip-orders', `orderNo=${vipOrderNo.slice(1)}`);
+      const fuzzy = await listOrders(
+        'vip-orders',
+        `orderNo=${vipOrderNo.slice(1)}`,
+      );
       expect(fuzzy.list).toHaveLength(0);
       expect(fuzzy.total).toBe(0);
 
       // 不存在的订单号 → **空列表而不是 21303**（列表接口不因查不到报错）
-      const miss = await listOrders('vip-orders', 'orderNo=V000000000000000000');
+      const miss = await listOrders(
+        'vip-orders',
+        'orderNo=V000000000000000000',
+      );
       expect(miss.list).toHaveLength(0);
       expect(miss.total).toBe(0);
     });
@@ -372,7 +420,10 @@ describe('AdminTrade (e2e)', { timeout: 30_000 }, () => {
     });
 
     it('`payChannel=MOCK` 能一键筛出 mock 订单（§5.3 对接真支付后核账要用）', async () => {
-      const hit = await listOrders('vip-orders', `payChannel=MOCK&orderNo=${vipOrderNo}`);
+      const hit = await listOrders(
+        'vip-orders',
+        `payChannel=MOCK&orderNo=${vipOrderNo}`,
+      );
 
       expect(hit.list).toHaveLength(1);
       expect(hit.list[0]?.payChannel).toBe('MOCK');
@@ -444,7 +495,9 @@ describe('AdminTrade (e2e)', { timeout: 30_000 }, () => {
     });
 
     it('前缀不认识的订单号 → 21303（不回显订单号规则）', async () => {
-      const res = await api('get', `${API}/orders/X-unexpected`, { token: adminToken });
+      const res = await api('get', `${API}/orders/X-unexpected`, {
+        token: adminToken,
+      });
 
       expect(res.code).toBe(21303);
     });
@@ -560,7 +613,11 @@ describe('AdminTrade (e2e)', { timeout: 30_000 }, () => {
 
     it('改价由 Service 记 before/after 日志（`s00-common` §6.3 第 3 条）', async () => {
       const log = await prisma.adminOperationLog.findFirst({
-        where: { adminUserId: superId, action: 'UPDATE_VIP_PLAN', targetId: vipPlanId },
+        where: {
+          adminUserId: superId,
+          action: 'UPDATE_VIP_PLAN',
+          targetId: vipPlanId,
+        },
         orderBy: { id: 'desc' },
       });
 
@@ -572,10 +629,14 @@ describe('AdminTrade (e2e)', { timeout: 30_000 }, () => {
     });
 
     it('⚠️ 停用套餐后：C 端 `GET /user/trade/vip-plans` 不再返回它，老订单不受影响', async () => {
-      const disabled = await api('put', `${API}/vip-plans/${vipPlanId}/status`, {
-        token: superToken,
-        body: { status: 'DISABLED' },
-      });
+      const disabled = await api(
+        'put',
+        `${API}/vip-plans/${vipPlanId}/status`,
+        {
+          token: superToken,
+          body: { status: 'DISABLED' },
+        },
+      );
       expect(disabled.code).toBe(0);
       expect((disabled.data as PlanRow).status).toBe('DISABLED');
 
@@ -594,17 +655,27 @@ describe('AdminTrade (e2e)', { timeout: 30_000 }, () => {
       // ③ 管理端不带 status 仍看得到（运营要能重新启用），只筛 ENABLED 时看不到
       const all = await listOrders('vip-orders', '', adminToken); // 顺带确认列表没被停用影响
       expect(all.total).toBeGreaterThan(0);
-      const adminPlans = await api('get', `${API}/vip-plans?page=1&pageSize=100`, {
-        token: superToken,
-      });
+      const adminPlans = await api(
+        'get',
+        `${API}/vip-plans?page=1&pageSize=100`,
+        {
+          token: superToken,
+        },
+      );
       const listed = (adminPlans.data as { list: PlanRow[] }).list;
       expect(listed.find((p) => p.id === vipPlanId)?.status).toBe('DISABLED');
 
-      const enabledOnly = await api('get', `${API}/vip-plans?status=ENABLED&page=1&pageSize=100`, {
-        token: superToken,
-      });
+      const enabledOnly = await api(
+        'get',
+        `${API}/vip-plans?status=ENABLED&page=1&pageSize=100`,
+        {
+          token: superToken,
+        },
+      );
       expect(
-        (enabledOnly.data as { list: PlanRow[] }).list.some((p) => p.id === vipPlanId),
+        (enabledOnly.data as { list: PlanRow[] }).list.some(
+          (p) => p.id === vipPlanId,
+        ),
       ).toBe(false);
 
       // ④ 重新启用（恢复 fixture，避免影响后续用例）
@@ -728,7 +799,9 @@ describe('AdminTrade (e2e)', { timeout: 30_000 }, () => {
 
       // unlockCount 的口径是 episode_unlock（本文件里是 0，如实返回）
       const unlockCount = await prisma.episodeUnlock.count({
-        where: { createdAt: { gte: new Date(startDate), lte: new Date(endDate) } },
+        where: {
+          createdAt: { gte: new Date(startDate), lte: new Date(endDate) },
+        },
       });
       expect(data['unlockCount']).toBe(unlockCount);
     });
@@ -805,8 +878,12 @@ describe('AdminTrade (e2e)', { timeout: 30_000 }, () => {
       expect(raw.status).toBe(200);
       expect(raw.body.code).toBe(0);
 
-      expect((await api('get', `${API}/coin-orders`, { token: adminToken })).code).toBe(0);
-      expect((await api('get', `${API}/stats`, { token: adminToken })).code).toBe(0);
+      expect(
+        (await api('get', `${API}/coin-orders`, { token: adminToken })).code,
+      ).toBe(0);
+      expect(
+        (await api('get', `${API}/stats`, { token: adminToken })).code,
+      ).toBe(0);
     });
 
     it('⑥ `ADMIN` 新增套餐 → 20102，且**没有落库**', async () => {
@@ -816,7 +893,9 @@ describe('AdminTrade (e2e)', { timeout: 30_000 }, () => {
       });
 
       expect(res.code).toBe(20102);
-      expect(await prisma.vipPlan.count({ where: { name: `e2e越权${suffix}` } })).toBe(0);
+      expect(
+        await prisma.vipPlan.count({ where: { name: `e2e越权${suffix}` } }),
+      ).toBe(0);
     });
 
     it('`ADMIN` **读**套餐：两张列表都放行（接口表逐行标 `ADMIN+`，Lead 2026-10-09 裁定）', async () => {
@@ -834,7 +913,9 @@ describe('AdminTrade (e2e)', { timeout: 30_000 }, () => {
       });
       expect(coin.code).toBe(0);
       expect(
-        (coin.data as { list: PlanRow[] }).list.some((p) => p.id === coinPlanId),
+        (coin.data as { list: PlanRow[] }).list.some(
+          (p) => p.id === coinPlanId,
+        ),
       ).toBe(true);
     });
 
@@ -867,11 +948,19 @@ describe('AdminTrade (e2e)', { timeout: 30_000 }, () => {
     });
 
     it('`CREATOR` 访问订单与套餐（读 + 写）→ 全部 20102', async () => {
-      expect((await api('get', `${API}/vip-orders`, { token: creatorToken })).code).toBe(20102);
-      expect((await api('get', `${API}/stats`, { token: creatorToken })).code).toBe(20102);
+      expect(
+        (await api('get', `${API}/vip-orders`, { token: creatorToken })).code,
+      ).toBe(20102);
+      expect(
+        (await api('get', `${API}/stats`, { token: creatorToken })).code,
+      ).toBe(20102);
       // 套餐的「读」只放到 ADMIN，不含 CREATOR
-      expect((await api('get', `${API}/vip-plans`, { token: creatorToken })).code).toBe(20102);
-      expect((await api('get', `${API}/coin-plans`, { token: creatorToken })).code).toBe(20102);
+      expect(
+        (await api('get', `${API}/vip-plans`, { token: creatorToken })).code,
+      ).toBe(20102);
+      expect(
+        (await api('get', `${API}/coin-plans`, { token: creatorToken })).code,
+      ).toBe(20102);
       expect(
         (
           await api('put', `${API}/vip-plans/${vipPlanId}`, {
@@ -887,7 +976,9 @@ describe('AdminTrade (e2e)', { timeout: 30_000 }, () => {
       expect((await api('get', `${API}/stats`)).code).toBe(20003);
       expect((await api('get', `${API}/vip-plans`)).code).toBe(20003);
       // 双端双密钥物理隔离：C 端 token 不能用于 B 端
-      expect((await api('get', `${API}/vip-orders`, { token: userToken })).code).toBe(20003);
+      expect(
+        (await api('get', `${API}/vip-orders`, { token: userToken })).code,
+      ).toBe(20003);
     });
   });
 });

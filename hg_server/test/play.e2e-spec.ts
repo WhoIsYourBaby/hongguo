@@ -7,6 +7,11 @@ import { AppModule } from '../src/app.module.js';
 import { configureApp } from '../src/bootstrap.js';
 import { CosService } from '../src/common/storage/cos.service.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
+import {
+  createUserFixture,
+  deleteUserFixtures,
+  randomPassword,
+} from './support/fixtures.js';
 
 /**
  * c05-play（`S1-3`）业务验收 —— **7 个接口的四步闸门验收**。
@@ -26,7 +31,7 @@ import { PrismaService } from '../src/prisma/prisma.service.js';
  * | 剧 | `4485`（`episodePriceCoin=38`、`freeEpisodeCount=1`） |
  * | 免费集 | `7279`（epNo=1、`isFree`、真实切片、已加密） |
  * | 付费集 | `7280`（epNo=2、复用 7279 的 videoUrl/hlsKey） |
- * | 用户 | `paid_test_a`（无币）/ `paid_test_b`（VIP 已过期）/ `paid_test_c`（持解锁） |
+ * | 用户 | 本轮自建 `paid_test_a/b/c_<suffix>`（随机口令；A 无币 / B VIP 已过期 / C 持解锁） |
  *
  * ## 数据副作用（**都已登记并清理**）
  *
@@ -34,8 +39,8 @@ import { PrismaService } from '../src/prisma/prisma.service.js';
  *   中途下架三种形态），`afterAll` 按登记的 id 删除。
  *   ⚠️ 临时集的 `epNo` 落在 `900000+` 这个保留区间，`beforeAll` 会先清一次残留
  *   （上一轮崩溃留下的），避免撞 `@@unique([dramaId, epNo])`。
- * - 会写 `play_history`（这些是 `paid_test_*` 专用账号，`afterAll` 按 userId 清空）。
- * - 会临时改 `paid_test_b.vipExpireAt` 并在用例内 `finally` 还原。
+ * - 会写 `play_history`（本轮自建账号，`afterAll` 按 userId 清空）。
+ * - 会临时改用户 B 的 `vipExpireAt` 并在用例内 `finally` 还原。
  * - **不会**写 `episode_unlock` —— 5.2 的第 1 条断言恰恰要求 VIP 观看**零新增**。
  * - 播放凭证接口会 fire-and-forget 累加 `drama_episode.playCount` / `drama.playCount`
  *   （+个位数）。这是接口的正常行为，不做回滚。
@@ -54,10 +59,10 @@ describe('UserPlay (e2e)', { timeout: 30_000 }, () => {
   const PAID_EPISODE_ID = 7280;
   const PRICE_COIN = 38;
 
-  const PASSWORD = 'PaidTestf9806616fdc9';
-  const USER_A = 'paid_test_a'; // 无币
-  const USER_B = 'paid_test_b'; // VIP 已过期
-  const USER_C = 'paid_test_c'; // 持解锁
+  const PASSWORD = randomPassword();
+  const USER_A = `paid_test_a_${suffix}`; // 无币
+  const USER_B = `paid_test_b_${suffix}`; // VIP 已过期
+  const USER_C = `paid_test_c_${suffix}`; // 持解锁
 
   /** 临时集的 epNo 保留区间 —— 与真实集的 epNo 不会撞 */
   const TEMP_EP_NO_BASE = 900_000;
@@ -84,7 +89,10 @@ describe('UserPlay (e2e)', { timeout: 30_000 }, () => {
     const res = await request(app.getHttpServer())
       .post(`${AUTH_API}/login`)
       .send({ username, password: PASSWORD });
-    expect(res.body.code, `登录 ${username} 失败：${JSON.stringify(res.body)}`).toBe(0);
+    expect(
+      res.body.code,
+      `登录 ${username} 失败：${JSON.stringify(res.body)}`,
+    ).toBe(0);
     return res.body.data.token as string;
   }
 
@@ -141,7 +149,9 @@ describe('UserPlay (e2e)', { timeout: 30_000 }, () => {
   }
 
   function getCredentials(episodeId: number, bearer?: string) {
-    const req = request(app.getHttpServer()).get(`${API}/episodes/${episodeId}`);
+    const req = request(app.getHttpServer()).get(
+      `${API}/episodes/${episodeId}`,
+    );
     return bearer ? req.set('Authorization', `Bearer ${bearer}`) : req;
   }
 
@@ -152,7 +162,8 @@ describe('UserPlay (e2e)', { timeout: 30_000 }, () => {
    *    见 `c05-play` 5.5）——跨窗口的用例必须真等过这个窗口，
    *    否则第二次上报不会落库，断言会看到**上一次**的值。
    */
-  const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  const sleep = (ms: number) =>
+    new Promise((resolve) => setTimeout(resolve, ms));
 
   /**
    * 从 `playUrl` 里取出 token，并按**测试应用的**路径请求播放列表。
@@ -215,20 +226,6 @@ describe('UserPlay (e2e)', { timeout: 30_000 }, () => {
     prisma = app.get(PrismaService);
     cos = app.get(CosService);
 
-    const [a, b, c] = await Promise.all([
-      prisma.user.findUnique({ where: { username: USER_A }, select: { id: true } }),
-      prisma.user.findUnique({ where: { username: USER_B }, select: { id: true } }),
-      prisma.user.findUnique({ where: { username: USER_C }, select: { id: true } }),
-    ]);
-    if (!a || !b || !c) {
-      throw new Error(
-        `S0-6 测试数据缺失（${USER_A}/${USER_B}/${USER_C}）—— 先跑 scripts/seed-paid-test-data.ts --apply`,
-      );
-    }
-    userIdA = a.id;
-    userIdB = b.id;
-    userIdC = c.id;
-
     const source = await prisma.dramaEpisode.findUnique({
       where: { id: FREE_EPISODE_ID },
       select: {
@@ -255,7 +252,13 @@ describe('UserPlay (e2e)', { timeout: 30_000 }, () => {
 
     const paid = await prisma.dramaEpisode.findUnique({
       where: { id: PAID_EPISODE_ID },
-      select: { dramaId: true, isFree: true, mediaStatus: true, auditStatus: true, shelfStatus: true },
+      select: {
+        dramaId: true,
+        isFree: true,
+        mediaStatus: true,
+        auditStatus: true,
+        shelfStatus: true,
+      },
     });
     if (!paid || paid.dramaId !== DRAMA_ID || paid.isFree) {
       throw new Error(
@@ -269,6 +272,34 @@ describe('UserPlay (e2e)', { timeout: 30_000 }, () => {
       where: { dramaId: DRAMA_ID, epNo: { gte: TEMP_EP_NO_BASE } },
     });
 
+    // 本轮自建用户：不再依赖 seed 预置的 paid_test_*，口令也不写进仓库
+    const fixtureA = await createUserFixture(prisma, {
+      username: USER_A,
+      password: PASSWORD,
+    });
+    const fixtureB = await createUserFixture(prisma, {
+      username: USER_B,
+      password: PASSWORD,
+      vipExpireAt: new Date(Date.now() - 24 * 60 * 60 * 1000),
+    });
+    const fixtureC = await createUserFixture(prisma, {
+      username: USER_C,
+      password: PASSWORD,
+    });
+    userIdA = fixtureA.id;
+    userIdB = fixtureB.id;
+    userIdC = fixtureC.id;
+
+    await prisma.episodeUnlock.create({
+      data: {
+        userId: userIdC,
+        dramaId: DRAMA_ID,
+        episodeId: PAID_EPISODE_ID,
+        unlockType: 'COIN',
+        coinCost: PRICE_COIN,
+      },
+    });
+
     [tokenA, tokenB, tokenC] = await Promise.all([
       login(USER_A),
       login(USER_B),
@@ -277,11 +308,8 @@ describe('UserPlay (e2e)', { timeout: 30_000 }, () => {
   });
 
   afterAll(async () => {
-    // ⚠️ 清理按外键方向（引用方先删）。`paid_test_*` 是专用账号，
-    //    所以按 userId 清空历史是安全的。
-    await prisma.playHistory.deleteMany({
-      where: { userId: { in: [userIdA, userIdB, userIdC] } },
-    });
+    // 按外键方向清理本轮自建的用户及其 directly-dependent 行
+    await deleteUserFixtures(prisma, [userIdA, userIdB, userIdC]);
     // 临时集没有被任何表引用（本文件不写 episode_unlock / 评论 / 点赞）
     await prisma.dramaEpisode.deleteMany({
       where: { id: { in: tempEpisodeIds } },
@@ -558,7 +586,9 @@ describe('UserPlay (e2e)', { timeout: 30_000 }, () => {
   describe('d. 规则 1：拿免费集 token 取付费集 → 20804', () => {
     it('免费集 token 请求**付费集**播放列表 → 20804（不是 20801）', async () => {
       const free = await credentialsOf(FREE_EPISODE_ID);
-      const freeToken = new URL(free.playUrl as string).searchParams.get('token');
+      const freeToken = new URL(free.playUrl as string).searchParams.get(
+        'token',
+      );
 
       const res = await request(app.getHttpServer()).get(
         `${API}/playlist/${PAID_EPISODE_ID}?token=${freeToken}`,
@@ -580,7 +610,9 @@ describe('UserPlay (e2e)', { timeout: 30_000 }, () => {
     });
 
     it('密钥端点缺 token → 20805（与播放列表的码分开）', async () => {
-      const res = await request(app.getHttpServer()).get(`${API}/key/${FREE_EPISODE_ID}`);
+      const res = await request(app.getHttpServer()).get(
+        `${API}/key/${FREE_EPISODE_ID}`,
+      );
       expect(res.status).toBe(200);
       expect(res.body.code).toBe(20805);
     });
@@ -771,7 +803,9 @@ describe('UserPlay (e2e)', { timeout: 30_000 }, () => {
     });
 
     function reportHistory(body: Record<string, unknown>, bearer?: string) {
-      const req = request(app.getHttpServer()).post(`${API}/history`).send(body);
+      const req = request(app.getHttpServer())
+        .post(`${API}/history`)
+        .send(body);
       return bearer ? req.set('Authorization', `Bearer ${bearer}`) : req;
     }
 
@@ -796,7 +830,10 @@ describe('UserPlay (e2e)', { timeout: 30_000 }, () => {
       expect(rows[0]?.progressMs).toBe(1000);
 
       // ② 3 秒内改看第 2 集：接口照常返回成功，但**不落库**（`c05` 5.5 的节流）
-      const throttled = await reportHistory(progressOf(PAID_EPISODE_ID, 2000), tokenA);
+      const throttled = await reportHistory(
+        progressOf(PAID_EPISODE_ID, 2000),
+        tokenA,
+      );
       expect(throttled.body.code, '节流是静默丢弃，不是失败').toBe(0);
 
       rows = await prisma.playHistory.findMany({
@@ -808,7 +845,10 @@ describe('UserPlay (e2e)', { timeout: 30_000 }, () => {
 
       // ③ 越过 3 秒窗口后再报：仍只有一条（upsert），`episodeId` 更新为第 2 集
       await sleep(3_200);
-      const applied = await reportHistory(progressOf(PAID_EPISODE_ID, 2000), tokenA);
+      const applied = await reportHistory(
+        progressOf(PAID_EPISODE_ID, 2000),
+        tokenA,
+      );
       expect(applied.body.code).toBe(0);
 
       rows = await prisma.playHistory.findMany({
@@ -821,7 +861,12 @@ describe('UserPlay (e2e)', { timeout: 30_000 }, () => {
 
     it('`episodeId` 不属于 `dramaId` → 10001', async () => {
       const res = await reportHistory(
-        { dramaId: 999_999_999, episodeId: FREE_EPISODE_ID, progressMs: 1, durationMs: 2 },
+        {
+          dramaId: 999_999_999,
+          episodeId: FREE_EPISODE_ID,
+          progressMs: 1,
+          durationMs: 2,
+        },
         tokenA,
       );
       expect(res.body.code).toBe(10001);
@@ -829,7 +874,12 @@ describe('UserPlay (e2e)', { timeout: 30_000 }, () => {
 
     it('`progressMs > durationMs` → 10001', async () => {
       const res = await reportHistory(
-        { dramaId: DRAMA_ID, episodeId: FREE_EPISODE_ID, progressMs: 9999, durationMs: 1000 },
+        {
+          dramaId: DRAMA_ID,
+          episodeId: FREE_EPISODE_ID,
+          progressMs: 9999,
+          durationMs: 1000,
+        },
         tokenA,
       );
       expect(res.body.code).toBe(10001);
@@ -874,10 +924,14 @@ describe('UserPlay (e2e)', { timeout: 30_000 }, () => {
       expect(second.body.code, '不存在也要返回成功（幂等）').toBe(0);
 
       expect(
-        await prisma.playHistory.count({ where: { userId: userIdA, dramaId: DRAMA_ID } }),
+        await prisma.playHistory.count({
+          where: { userId: userIdA, dramaId: DRAMA_ID },
+        }),
       ).toBe(0);
       expect(
-        await prisma.playHistory.count({ where: { userId: userIdC, dramaId: DRAMA_ID } }),
+        await prisma.playHistory.count({
+          where: { userId: userIdC, dramaId: DRAMA_ID },
+        }),
         '只按 dramaId 删会删掉所有人的记录',
       ).toBe(1);
     });
@@ -890,7 +944,9 @@ describe('UserPlay (e2e)', { timeout: 30_000 }, () => {
         .set('Authorization', `Bearer ${tokenC}`);
 
       expect(res.body.code).toBe(0);
-      expect(await prisma.playHistory.count({ where: { userId: userIdC } })).toBe(0);
+      expect(
+        await prisma.playHistory.count({ where: { userId: userIdC } }),
+      ).toBe(0);
     });
   });
 });

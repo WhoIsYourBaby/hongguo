@@ -1,12 +1,12 @@
 import { INestApplication } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
-import bcrypt from 'bcryptjs';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { AppModule } from '../src/app.module.js';
 import { configureApp } from '../src/bootstrap.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
+import { hashPassword, randomPassword } from './support/fixtures.js';
 
 /**
  * b07-interaction（`S5-2`）e2e —— 契约 `docs/b07-interaction.md` **第七节验收清单**的机器化版本。
@@ -41,8 +41,8 @@ describe('AdminInteraction (e2e)', { timeout: 30_000 }, () => {
   const C = '/api/user/interaction';
   const suffix = Date.now().toString(36);
 
-  const adminPassword = 'B07E2e!2026';
-  const userPassword = 'B07E2e!2026';
+  const adminPassword = randomPassword();
+  const userPassword = randomPassword();
 
   let superId = 0;
   let superToken = '';
@@ -81,7 +81,10 @@ describe('AdminInteraction (e2e)', { timeout: 30_000 }, () => {
     if (opts.token) req.set(auth(opts.token));
     if (opts.body !== undefined) req.send(opts.body as object);
     const res = await req;
-    expect(res.status, `${method.toUpperCase()} ${path} → HTTP ${res.status}`).toBe(200);
+    expect(
+      res.status,
+      `${method.toUpperCase()} ${path} → HTTP ${res.status}`,
+    ).toBe(200);
     return res.body as { code: number; message: string; data: unknown };
   }
 
@@ -110,11 +113,14 @@ describe('AdminInteraction (e2e)', { timeout: 30_000 }, () => {
     return id as number;
   }
 
-  async function makeAdmin(role: 'SUPER_ADMIN' | 'ADMIN' | 'CREATOR', tag: string) {
+  async function makeAdmin(
+    role: 'SUPER_ADMIN' | 'ADMIN' | 'CREATOR',
+    tag: string,
+  ) {
     const row = await prisma.adminUser.create({
       data: {
         username: `b07_${tag}_${suffix}`,
-        passwordHash: await bcrypt.hash(adminPassword, 10),
+        passwordHash: await hashPassword(adminPassword),
         nickname: `B07 ${tag}`,
         role,
         status: 'ACTIVE',
@@ -126,11 +132,16 @@ describe('AdminInteraction (e2e)', { timeout: 30_000 }, () => {
     const res = await call('post', '/api/admin/auth/login', {
       body: { username: row.username, password: adminPassword },
     });
-    expect(res.code, `后台登录 ${row.username} 失败：${JSON.stringify(res)}`).toBe(0);
+    expect(
+      res.code,
+      `后台登录 ${row.username} 失败：${JSON.stringify(res)}`,
+    ).toBe(0);
     return { id: row.id, token: (res.data as { token: string }).token };
   }
 
-  async function registerUser(tag: string): Promise<{ id: number; token: string }> {
+  async function registerUser(
+    tag: string,
+  ): Promise<{ id: number; token: string }> {
     const username = `b07_e2e_${tag}_${suffix}`;
     const res = await call('post', '/api/user/auth/register', {
       body: { username, password: userPassword },
@@ -142,7 +153,9 @@ describe('AdminInteraction (e2e)', { timeout: 30_000 }, () => {
   }
 
   /** 两级 `commentCount`（增量断言用） */
-  async function counts(episodeId: number): Promise<{ episode: number; drama: number }> {
+  async function counts(
+    episodeId: number,
+  ): Promise<{ episode: number; drama: number }> {
     const [ep, dr] = await Promise.all([
       prisma.dramaEpisode.findUniqueOrThrow({
         where: { id: episodeId },
@@ -157,15 +170,29 @@ describe('AdminInteraction (e2e)', { timeout: 30_000 }, () => {
   }
 
   /** C 端评论列表里可见的评论 id（隐藏/删除后必须消失） */
-  async function visibleCommentIds(token: string, episodeId = ep1): Promise<number[]> {
-    const res = await c6('get', `/comments?episodeId=${episodeId}&limit=100`, { token });
+  async function visibleCommentIds(
+    token: string,
+    episodeId = ep1,
+  ): Promise<number[]> {
+    const res = await c6('get', `/comments?episodeId=${episodeId}&limit=100`, {
+      token,
+    });
     expect(res.code, `评论列表失败：${JSON.stringify(res)}`).toBe(0);
-    return ((res.data as { list: Array<{ id: number }> }).list ?? []).map((c) => c.id);
+    return ((res.data as { list: Array<{ id: number }> }).list ?? []).map(
+      (c) => c.id,
+    );
   }
 
   /** 用 C 端接口发一条评论（走通 c06 的写入路径），返回评论 id */
-  async function postComment(token: string, content: string, episodeId = ep1): Promise<number> {
-    const res = await c6('post', '/comments', { token, body: { episodeId, content } });
+  async function postComment(
+    token: string,
+    content: string,
+    episodeId = ep1,
+  ): Promise<number> {
+    const res = await c6('post', '/comments', {
+      token,
+      body: { episodeId, content },
+    });
     expect(res.code, `发评论失败：${JSON.stringify(res)}`).toBe(0);
     const id = track(createdCommentIds, res);
     expect(typeof id).toBe('number');
@@ -192,7 +219,9 @@ describe('AdminInteraction (e2e)', { timeout: 30_000 }, () => {
     });
     expect(res.code, `举报失败：${JSON.stringify(res)}`).toBe(0);
     const row = await prisma.report.findUniqueOrThrow({
-      where: { reporterId_targetType_targetId: { reporterId, targetType, targetId } },
+      where: {
+        reporterId_targetType_targetId: { reporterId, targetType, targetId },
+      },
       select: { id: true },
     });
     return row.id;
@@ -214,10 +243,11 @@ describe('AdminInteraction (e2e)', { timeout: 30_000 }, () => {
     const admin = await makeAdmin('ADMIN', 'admin');
     adminId = admin.id;
     adminToken = admin.token;
-    creatorToken = (await makeAdmin('CREATOR', 'creator')).token;
+    const creator = await makeAdmin('CREATOR', 'creator');
+    creatorToken = creator.token;
 
     // 自建剧 + 3 集（ep3 专供 OFFLINE_EPISODE，避免影响评论用例所在的 ep1）
-    const anchorCreator = await prisma.adminUser.findFirstOrThrow({ select: { id: true } });
+    const anchorCreator = creator;
     const drama = await prisma.drama.create({
       data: {
         title: `b07 e2e 临时剧 ${suffix}`,
@@ -268,22 +298,40 @@ describe('AdminInteraction (e2e)', { timeout: 30_000 }, () => {
       await prisma.commentLike.deleteMany({
         where: { comment: { episodeId: { in: createdEpisodeIds } } },
       });
-      await prisma.comment.deleteMany({ where: { episodeId: { in: createdEpisodeIds } } });
+      await prisma.comment.deleteMany({
+        where: { episodeId: { in: createdEpisodeIds } },
+      });
     }
     if (createdCommentIds.length > 0) {
-      await prisma.commentLike.deleteMany({ where: { commentId: { in: createdCommentIds } } });
-      await prisma.comment.deleteMany({ where: { id: { in: createdCommentIds } } });
+      await prisma.commentLike.deleteMany({
+        where: { commentId: { in: createdCommentIds } },
+      });
+      await prisma.comment.deleteMany({
+        where: { id: { in: createdCommentIds } },
+      });
     }
     if (createdUserIds.length > 0) {
-      await prisma.commentLike.deleteMany({ where: { userId: { in: createdUserIds } } });
-      await prisma.comment.deleteMany({ where: { userId: { in: createdUserIds } } });
-      await prisma.userLike.deleteMany({ where: { userId: { in: createdUserIds } } });
-      await prisma.userFavorite.deleteMany({ where: { userId: { in: createdUserIds } } });
+      await prisma.commentLike.deleteMany({
+        where: { userId: { in: createdUserIds } },
+      });
+      await prisma.comment.deleteMany({
+        where: { userId: { in: createdUserIds } },
+      });
+      await prisma.userLike.deleteMany({
+        where: { userId: { in: createdUserIds } },
+      });
+      await prisma.userFavorite.deleteMany({
+        where: { userId: { in: createdUserIds } },
+      });
       // ⚠️ report 必须在 admin_user / user 之前删（reporterId / handlerId 都是外键）
-      await prisma.report.deleteMany({ where: { reporterId: { in: createdUserIds } } });
+      await prisma.report.deleteMany({
+        where: { reporterId: { in: createdUserIds } },
+      });
     }
     if (createdDramaIds.length > 0) {
-      await prisma.dramaAuditLog.deleteMany({ where: { dramaId: { in: createdDramaIds } } });
+      await prisma.dramaAuditLog.deleteMany({
+        where: { dramaId: { in: createdDramaIds } },
+      });
     }
     if (createdAdminIds.length > 0) {
       await prisma.adminOperationLog.deleteMany({
@@ -292,32 +340,56 @@ describe('AdminInteraction (e2e)', { timeout: 30_000 }, () => {
     }
     if (createdUserIds.length > 0) {
       // ⚠️ 注册接口会建 `coin_account` 等行，漏一个 `user.deleteMany` 就撞外键
-      await prisma.coinLedger.deleteMany({ where: { userId: { in: createdUserIds } } });
-      await prisma.episodeUnlock.deleteMany({ where: { userId: { in: createdUserIds } } });
-      await prisma.vipOrder.deleteMany({ where: { userId: { in: createdUserIds } } });
-      await prisma.coinOrder.deleteMany({ where: { userId: { in: createdUserIds } } });
-      await prisma.coinAccount.deleteMany({ where: { userId: { in: createdUserIds } } });
-      await prisma.userDevice.deleteMany({ where: { userId: { in: createdUserIds } } });
-      await prisma.searchHistory.deleteMany({ where: { userId: { in: createdUserIds } } });
-      await prisma.playHistory.deleteMany({ where: { userId: { in: createdUserIds } } });
+      await prisma.coinLedger.deleteMany({
+        where: { userId: { in: createdUserIds } },
+      });
+      await prisma.episodeUnlock.deleteMany({
+        where: { userId: { in: createdUserIds } },
+      });
+      await prisma.vipOrder.deleteMany({
+        where: { userId: { in: createdUserIds } },
+      });
+      await prisma.coinOrder.deleteMany({
+        where: { userId: { in: createdUserIds } },
+      });
+      await prisma.coinAccount.deleteMany({
+        where: { userId: { in: createdUserIds } },
+      });
+      await prisma.userDevice.deleteMany({
+        where: { userId: { in: createdUserIds } },
+      });
+      await prisma.searchHistory.deleteMany({
+        where: { userId: { in: createdUserIds } },
+      });
+      await prisma.playHistory.deleteMany({
+        where: { userId: { in: createdUserIds } },
+      });
       await prisma.user.deleteMany({ where: { id: { in: createdUserIds } } });
     }
     if (createdEpisodeIds.length > 0) {
-      await prisma.dramaEpisode.deleteMany({ where: { id: { in: createdEpisodeIds } } });
+      await prisma.dramaEpisode.deleteMany({
+        where: { id: { in: createdEpisodeIds } },
+      });
     }
     if (createdDramaIds.length > 0) {
-      await prisma.userFavorite.deleteMany({ where: { dramaId: { in: createdDramaIds } } });
+      await prisma.userFavorite.deleteMany({
+        where: { dramaId: { in: createdDramaIds } },
+      });
       await prisma.drama.deleteMany({ where: { id: { in: createdDramaIds } } });
     }
     // 只删本文件建的临时屏蔽词（前缀隔离）
-    await prisma.sensitiveWord.deleteMany({ where: { word: { startsWith: wordPrefix } } });
+    await prisma.sensitiveWord.deleteMany({
+      where: { word: { startsWith: wordPrefix } },
+    });
 
     // ⚠️ **`admin_user` 本体必须删** —— 上面只删了 `adminOperationLog`
     //    （那是它的外键引用），漏掉本体就会每跑一次在库里留下 3 个测试管理员。
     //    2026-10-09 首次执行时实测泄漏 `b07_{super,admin,creator}_<suffix>` 3 个，
     //    已补此处并复跑确认。
     if (createdAdminIds.length > 0) {
-      await prisma.adminUser.deleteMany({ where: { id: { in: createdAdminIds } } });
+      await prisma.adminUser.deleteMany({
+        where: { id: { in: createdAdminIds } },
+      });
     }
 
     await app.close();
@@ -339,7 +411,10 @@ describe('AdminInteraction (e2e)', { timeout: 30_000 }, () => {
       ];
 
       for (const [method, path, body] of probes) {
-        const res = await adm(method as 'get', path, { token: creatorToken, body });
+        const res = await adm(method as 'get', path, {
+          token: creatorToken,
+          body,
+        });
         expect(res.code, `${method.toUpperCase()} ${path}`).toBe(20102);
       }
     });
@@ -373,14 +448,21 @@ describe('AdminInteraction (e2e)', { timeout: 30_000 }, () => {
       expect(blocked.code, '新增的 BLOCK 词必须立即生效').toBe(20901);
 
       // 列表搜得到 + 删除后失效
-      const list = await adm('get', `/sensitive-words?keyword=${encodeURIComponent(word)}`, {
-        token: adminToken,
-      });
-      const rows = (list.data as { list: Array<{ id: number; word: string }> }).list;
+      const list = await adm(
+        'get',
+        `/sensitive-words?keyword=${encodeURIComponent(word)}`,
+        {
+          token: adminToken,
+        },
+      );
+      const rows = (list.data as { list: Array<{ id: number; word: string }> })
+        .list;
       const row = rows.find((r) => r.word === word);
       expect(row, '刚建的词必须能在列表里搜到').toBeTruthy();
 
-      const removed = await adm('delete', `/sensitive-words/${row!.id}`, { token: adminToken });
+      const removed = await adm('delete', `/sensitive-words/${row!.id}`, {
+        token: adminToken,
+      });
       expect(removed.code).toBe(0);
 
       // 删词也要立刻刷新缓存：同一个词不再拦截
@@ -417,7 +499,9 @@ describe('AdminInteraction (e2e)', { timeout: 30_000 }, () => {
     it('逗号 / 换行分隔的一整段文本也能导入；空词表 → 21405', async () => {
       const res = await adm('post', '/sensitive-words', {
         token: adminToken,
-        body: { words: `${wordPrefix}comma,\n${wordPrefix}newline；${wordPrefix}upper、` },
+        body: {
+          words: `${wordPrefix}comma,\n${wordPrefix}newline；${wordPrefix}upper、`,
+        },
       });
       expect(res.code).toBe(0);
       expect(res.data).toMatchObject({ inserted: 3, skipped: 0 });
@@ -430,7 +514,9 @@ describe('AdminInteraction (e2e)', { timeout: 30_000 }, () => {
     });
 
     it('删除不存在的词幂等成功；词库处置写 admin_operation_log', async () => {
-      const res = await adm('delete', '/sensitive-words/99999999', { token: adminToken });
+      const res = await adm('delete', '/sensitive-words/99999999', {
+        token: adminToken,
+      });
       expect(res.code).toBe(0);
       expect(res.data).toEqual({ ok: true });
 
@@ -447,7 +533,10 @@ describe('AdminInteraction (e2e)', { timeout: 30_000 }, () => {
     let target = 0;
 
     it('隐藏 → C 端列表不再返回、两级 commentCount 各 -1；恢复 → +1', async () => {
-      target = await postComment(userTokens[0]!, `b07 e2e 待处置评论 ${suffix}`);
+      target = await postComment(
+        userTokens[0]!,
+        `b07 e2e 待处置评论 ${suffix}`,
+      );
       // 让「删除清理 comment_like」有数据可清
       await c6('post', `/comments/${target}/like`, { token: userTokens[1]! });
       expect(await visibleCommentIds(userTokens[1]!)).toContain(target);
@@ -458,11 +547,17 @@ describe('AdminInteraction (e2e)', { timeout: 30_000 }, () => {
         body: { status: 'HIDDEN' },
       });
       expect(hide.code).toBe(0);
-      expect(hide.data).toMatchObject({ id: target, status: 'HIDDEN', changed: true });
+      expect(hide.data).toMatchObject({
+        id: target,
+        status: 'HIDDEN',
+        changed: true,
+      });
 
       const afterHide = await counts(ep1);
       expect(afterHide.episode, '集级计数要减 1').toBe(before.episode - 1);
-      expect(afterHide.drama, '剧级计数要减 1（两级口径）').toBe(before.drama - 1);
+      expect(afterHide.drama, '剧级计数要减 1（两级口径）').toBe(
+        before.drama - 1,
+      );
       expect(await visibleCommentIds(userTokens[1]!)).not.toContain(target);
 
       // 幂等：再隐藏一次不双扣
@@ -486,7 +581,11 @@ describe('AdminInteraction (e2e)', { timeout: 30_000 }, () => {
       // 处置留痕（幂等那次不写）
       expect(
         await prisma.adminOperationLog.count({
-          where: { action: 'COMMENT_HIDE', targetType: 'comment', targetId: target },
+          where: {
+            action: 'COMMENT_HIDE',
+            targetType: 'comment',
+            targetId: target,
+          },
         }),
       ).toBe(1);
       expect(
@@ -507,23 +606,37 @@ describe('AdminInteraction (e2e)', { timeout: 30_000 }, () => {
     it('删除 → 软删 + comment_like 一并清理 + 计数 -1；重复删除幂等', async () => {
       expect(target).toBeGreaterThan(0);
       const before = await counts(ep1);
-      expect(await prisma.commentLike.count({ where: { commentId: target } })).toBe(1);
+      expect(
+        await prisma.commentLike.count({ where: { commentId: target } }),
+      ).toBe(1);
 
-      const del = await adm('delete', `/comments/${target}`, { token: adminToken });
+      const del = await adm('delete', `/comments/${target}`, {
+        token: adminToken,
+      });
       expect(del.code).toBe(0);
-      expect(del.data).toMatchObject({ id: target, status: 'DELETED', changed: true });
+      expect(del.data).toMatchObject({
+        id: target,
+        status: 'DELETED',
+        changed: true,
+      });
 
       // ⚠️ 软删：行还在（证据链），状态是 DELETED
-      const row = await prisma.comment.findUniqueOrThrow({ where: { id: target } });
+      const row = await prisma.comment.findUniqueOrThrow({
+        where: { id: target },
+      });
       expect(row.status).toBe('DELETED');
-      expect(await prisma.commentLike.count({ where: { commentId: target } })).toBe(0);
+      expect(
+        await prisma.commentLike.count({ where: { commentId: target } }),
+      ).toBe(0);
       expect(await visibleCommentIds(userTokens[1]!)).not.toContain(target);
 
       const afterDel = await counts(ep1);
       expect(afterDel.episode).toBe(before.episode - 1);
       expect(afterDel.drama).toBe(before.drama - 1);
 
-      const delAgain = await adm('delete', `/comments/${target}`, { token: adminToken });
+      const delAgain = await adm('delete', `/comments/${target}`, {
+        token: adminToken,
+      });
       expect(delAgain.code).toBe(0);
       expect(delAgain.data).toMatchObject({ changed: false });
       expect(await counts(ep1)).toEqual(afterDel);
@@ -536,30 +649,47 @@ describe('AdminInteraction (e2e)', { timeout: 30_000 }, () => {
     });
 
     it('评论列表按剧 / 集 / 用户 / 状态筛选，且后台能看到 HIDDEN', async () => {
-      const hidden = await postComment(userTokens[0]!, `b07 e2e 隐藏态评论 ${suffix}`);
+      const hidden = await postComment(
+        userTokens[0]!,
+        `b07 e2e 隐藏态评论 ${suffix}`,
+      );
       await adm('put', `/comments/${hidden}/status`, {
         token: adminToken,
         body: { status: 'HIDDEN' },
       });
 
-      const byDrama = await adm('get', `/comments?dramaId=${dramaId}&pageSize=100`, {
-        token: adminToken,
-      });
+      const byDrama = await adm(
+        'get',
+        `/comments?dramaId=${dramaId}&pageSize=100`,
+        {
+          token: adminToken,
+        },
+      );
       expect(byDrama.code).toBe(0);
-      expect((byDrama.data as { list: Array<{ id: number }> }).list.map((c) => c.id)).toContain(
-        hidden,
-      );
+      expect(
+        (byDrama.data as { list: Array<{ id: number }> }).list.map((c) => c.id),
+      ).toContain(hidden);
 
-      const byStatus = await adm('get', `/comments?episodeId=${ep1}&status=HIDDEN&pageSize=100`, {
-        token: adminToken,
-      });
-      expect((byStatus.data as { list: Array<{ id: number }> }).list.map((c) => c.id)).toContain(
-        hidden,
+      const byStatus = await adm(
+        'get',
+        `/comments?episodeId=${ep1}&status=HIDDEN&pageSize=100`,
+        {
+          token: adminToken,
+        },
       );
+      expect(
+        (byStatus.data as { list: Array<{ id: number }> }).list.map(
+          (c) => c.id,
+        ),
+      ).toContain(hidden);
 
-      const byUser = await adm('get', `/comments?userId=${userIds[0]}&pageSize=100`, {
-        token: adminToken,
-      });
+      const byUser = await adm(
+        'get',
+        `/comments?userId=${userIds[0]}&pageSize=100`,
+        {
+          token: adminToken,
+        },
+      );
       expect(byUser.code).toBe(0);
       expect(
         (byUser.data as { list: Array<{ userId: number }> }).list.every(
@@ -587,12 +717,18 @@ describe('AdminInteraction (e2e)', { timeout: 30_000 }, () => {
         select: { id: true, createdAt: true },
       });
 
-      const res = await adm('get', '/reports?status=PENDING&targetType=DRAMA&pageSize=50', {
-        token: adminToken,
-      });
+      const res = await adm(
+        'get',
+        '/reports?status=PENDING&targetType=DRAMA&pageSize=50',
+        {
+          token: adminToken,
+        },
+      );
       expect(res.code).toBe(0);
       const list = (
-        res.data as { list: Array<{ id: number; createdAt: string; waitingHours: number }> }
+        res.data as {
+          list: Array<{ id: number; createdAt: string; waitingHours: number }>;
+        }
       ).list;
       expect(list.length).toBeGreaterThanOrEqual(1);
 
@@ -606,25 +742,44 @@ describe('AdminInteraction (e2e)', { timeout: 30_000 }, () => {
       const mine = list[idx]!;
       expect(mine.waitingHours).toBeGreaterThanOrEqual(2);
       for (const before of list.slice(0, idx)) {
-        expect(new Date(before.createdAt).getTime()).toBeLessThanOrEqual(new Date(mine.createdAt).getTime());
+        expect(new Date(before.createdAt).getTime()).toBeLessThanOrEqual(
+          new Date(mine.createdAt).getTime(),
+        );
       }
     });
 
     it('一条评论被 5 人举报：处理一条后其余 4 条同态，且字段非空（§七第 4、5 条）', async () => {
-      target = await postComment(userTokens[0]!, `b07 e2e 被举报评论 ${suffix}`);
+      target = await postComment(
+        userTokens[0]!,
+        `b07 e2e 被举报评论 ${suffix}`,
+      );
 
       const reportIds: number[] = [];
       for (let i = 1; i <= 5; i += 1) {
-        reportIds.push(await postReport(userIds[i]!, userTokens[i]!, 'COMMENT', target, '含违规信息'));
+        reportIds.push(
+          await postReport(
+            userIds[i]!,
+            userTokens[i]!,
+            'COMMENT',
+            target,
+            '含违规信息',
+          ),
+        );
       }
-      expect(new Set(reportIds).size, '5 个不同用户对同一评论各有一条举报').toBe(5);
+      expect(
+        new Set(reportIds).size,
+        '5 个不同用户对同一评论各有一条举报',
+      ).toBe(5);
 
       const res = await adm('post', `/reports/${reportIds[0]!}/handle`, {
         token: adminToken,
         body: { action: 'HIDE_COMMENT', remark: '含违规信息' },
       });
       expect(res.code, JSON.stringify(res)).toBe(0);
-      expect(res.data).toMatchObject({ handledReports: 5, contentChanged: true });
+      expect(res.data).toMatchObject({
+        handledReports: 5,
+        contentChanged: true,
+      });
 
       const rows = await prisma.report.findMany({
         where: { id: { in: reportIds } },
@@ -639,13 +794,19 @@ describe('AdminInteraction (e2e)', { timeout: 30_000 }, () => {
         expect(row.handledAt).not.toBeNull();
       }
 
-      const comment = await prisma.comment.findUniqueOrThrow({ where: { id: target } });
+      const comment = await prisma.comment.findUniqueOrThrow({
+        where: { id: target },
+      });
       expect(comment.status).toBe('HIDDEN');
 
       // ⚠️ 5 条举报 → 只写 1 条日志（不是 5 条）
       expect(
         await prisma.adminOperationLog.count({
-          where: { action: 'REPORT_HANDLE', targetType: 'comment', targetId: target },
+          where: {
+            action: 'REPORT_HANDLE',
+            targetType: 'comment',
+            targetId: target,
+          },
         }),
       ).toBe(1);
 
@@ -655,18 +816,40 @@ describe('AdminInteraction (e2e)', { timeout: 30_000 }, () => {
         body: { action: 'HIDE_COMMENT', remark: '含违规信息' },
       });
       expect(again.code, '重复处置同一目标不得报错').toBe(0);
-      expect(again.data).toMatchObject({ handledReports: 0, contentChanged: false });
+      expect(again.data).toMatchObject({
+        handledReports: 0,
+        contentChanged: false,
+      });
       expect(
         await prisma.adminOperationLog.count({
-          where: { action: 'REPORT_HANDLE', targetType: 'comment', targetId: target },
+          where: {
+            action: 'REPORT_HANDLE',
+            targetType: 'comment',
+            targetId: target,
+          },
         }),
       ).toBe(1);
     });
 
     it('REJECT：同目标举报一起置 REJECTED，内容不动', async () => {
-      const commentId = await postComment(userTokens[0]!, `b07 e2e 被驳回举报 ${suffix}`);
-      const r1 = await postReport(userIds[2]!, userTokens[2]!, 'COMMENT', commentId, '疑似违规');
-      const r2 = await postReport(userIds[3]!, userTokens[3]!, 'COMMENT', commentId, '疑似违规');
+      const commentId = await postComment(
+        userTokens[0]!,
+        `b07 e2e 被驳回举报 ${suffix}`,
+      );
+      const r1 = await postReport(
+        userIds[2]!,
+        userTokens[2]!,
+        'COMMENT',
+        commentId,
+        '疑似违规',
+      );
+      const r2 = await postReport(
+        userIds[3]!,
+        userTokens[3]!,
+        'COMMENT',
+        commentId,
+        '疑似违规',
+      );
 
       const res = await adm('post', `/reports/${r1}/handle`, {
         token: adminToken,
@@ -675,10 +858,14 @@ describe('AdminInteraction (e2e)', { timeout: 30_000 }, () => {
       expect(res.code).toBe(0);
       expect(res.data).toMatchObject({ status: 'REJECTED', handledReports: 2 });
 
-      const rows = await prisma.report.findMany({ where: { id: { in: [r1, r2] } } });
+      const rows = await prisma.report.findMany({
+        where: { id: { in: [r1, r2] } },
+      });
       expect(rows).toHaveLength(2);
       expect(rows.every((r) => r.status === 'REJECTED')).toBe(true);
-      const comment = await prisma.comment.findUniqueOrThrow({ where: { id: commentId } });
+      const comment = await prisma.comment.findUniqueOrThrow({
+        where: { id: commentId },
+      });
       expect(comment.status, 'REJECT 不得改评论状态').toBe('NORMAL');
     });
 
@@ -689,7 +876,13 @@ describe('AdminInteraction (e2e)', { timeout: 30_000 }, () => {
       });
       expect(notFound.code).toBe(21402);
 
-      const dramaReport = await postReport(userIds[4]!, userTokens[4]!, 'DRAMA', dramaId, '整剧违规');
+      const dramaReport = await postReport(
+        userIds[4]!,
+        userTokens[4]!,
+        'DRAMA',
+        dramaId,
+        '整剧违规',
+      );
 
       const mismatch = await adm('post', `/reports/${dramaReport}/handle`, {
         token: adminToken,
@@ -709,15 +902,25 @@ describe('AdminInteraction (e2e)', { timeout: 30_000 }, () => {
     it('ADMIN 对 DRAMA 举报：OFFLINE_DRAMA 仅超管 → 20102；REJECT 可用', async () => {
       // ⚠️ 换一个举报人：`(reporterId, targetType, targetId)` 唯一，
       //    同一个人对同一部剧只能举报一次（e 在前面那条用例里已经举报过这部剧）
-      const dramaReport = await postReport(userIds[3]!, userTokens[3]!, 'DRAMA', dramaId, '整剧违规');
+      const dramaReport = await postReport(
+        userIds[3]!,
+        userTokens[3]!,
+        'DRAMA',
+        dramaId,
+        '整剧违规',
+      );
 
       const forbidden = await adm('post', `/reports/${dramaReport}/handle`, {
         token: adminToken,
         body: { action: 'OFFLINE_DRAMA', remark: '整剧下架' },
       });
-      expect(forbidden.code, '下架整剧仅超管（同 content:offline）').toBe(20102);
+      expect(forbidden.code, '下架整剧仅超管（同 content:offline）').toBe(
+        20102,
+      );
 
-      const drama = await prisma.drama.findUniqueOrThrow({ where: { id: dramaId } });
+      const drama = await prisma.drama.findUniqueOrThrow({
+        where: { id: dramaId },
+      });
       expect(drama.shelfStatus, '被拒后不得改剧状态').toBe('ONLINE');
 
       const rejected = await adm('post', `/reports/${dramaReport}/handle`, {
@@ -733,16 +936,27 @@ describe('AdminInteraction (e2e)', { timeout: 30_000 }, () => {
 
   describe('OFFLINE_EPISODE（契约 5.4 的专项说明）', () => {
     it('下架该集时**同时**把 auditStatus 置 REJECTED，写 drama_audit_log，且不碰剧状态', async () => {
-      const report = await postReport(userIds[2]!, userTokens[2]!, 'EPISODE', ep3, '这一集违规');
+      const report = await postReport(
+        userIds[2]!,
+        userTokens[2]!,
+        'EPISODE',
+        ep3,
+        '这一集违规',
+      );
 
       const res = await adm('post', `/reports/${report}/handle`, {
         token: superToken,
         body: { action: 'OFFLINE_EPISODE', remark: '含违规画面' },
       });
       expect(res.code, JSON.stringify(res)).toBe(0);
-      expect(res.data).toMatchObject({ handledReports: 1, contentChanged: true });
+      expect(res.data).toMatchObject({
+        handledReports: 1,
+        contentChanged: true,
+      });
 
-      const ep = await prisma.dramaEpisode.findUniqueOrThrow({ where: { id: ep3 } });
+      const ep = await prisma.dramaEpisode.findUniqueOrThrow({
+        where: { id: ep3 },
+      });
       expect(ep.shelfStatus).toBe('OFFLINE');
       // ⚠️ 关键：只改 shelfStatus 会被「重新上架」静默复活
       expect(ep.auditStatus).toBe('REJECTED');
@@ -759,8 +973,13 @@ describe('AdminInteraction (e2e)', { timeout: 30_000 }, () => {
         where: { id: dramaId },
         select: { auditStatus: true, auditRemark: true, shelfStatus: true },
       });
-      expect(drama.auditStatus, '举报处置不是审核结论，不得改写剧状态').toBe('APPROVED');
-      expect(drama.auditRemark, '「举报处置：…」不得混进审核驳回理由').toBeNull();
+      expect(drama.auditStatus, '举报处置不是审核结论，不得改写剧状态').toBe(
+        'APPROVED',
+      );
+      expect(
+        drama.auditRemark,
+        '「举报处置：…」不得混进审核驳回理由',
+      ).toBeNull();
 
       // 处置留痕
       expect(
@@ -786,10 +1005,17 @@ describe('AdminInteraction (e2e)', { timeout: 30_000 }, () => {
       const online = await shelf('ONLINE');
       expect(online.code, JSON.stringify(online)).toBe(0);
 
-      const ep3Row = await prisma.dramaEpisode.findUniqueOrThrow({ where: { id: ep3 } });
-      expect(ep3Row.shelfStatus, 'auditStatus=REJECTED 的集必须被重新上架排除在外').toBe('OFFLINE');
+      const ep3Row = await prisma.dramaEpisode.findUniqueOrThrow({
+        where: { id: ep3 },
+      });
+      expect(
+        ep3Row.shelfStatus,
+        'auditStatus=REJECTED 的集必须被重新上架排除在外',
+      ).toBe('OFFLINE');
       // 其余已过审的集正常回到 ONLINE（下架是联动全部，不是只动这一集）
-      const ep2Row = await prisma.dramaEpisode.findUniqueOrThrow({ where: { id: ep2 } });
+      const ep2Row = await prisma.dramaEpisode.findUniqueOrThrow({
+        where: { id: ep2 },
+      });
       expect(ep2Row.shelfStatus).toBe('ONLINE');
     });
   });
@@ -798,7 +1024,13 @@ describe('AdminInteraction (e2e)', { timeout: 30_000 }, () => {
 
   describe('OFFLINE_DRAMA（仅超管，复用 b03 5.10）', () => {
     it('下架整剧：剧 + 全部在线集一起 OFFLINE，DRAMA_OFFLINE 与 REPORT_HANDLE 都有记录', async () => {
-      const report = await postReport(userIds[5]!, userTokens[5]!, 'DRAMA', dramaId, '整剧违规');
+      const report = await postReport(
+        userIds[5]!,
+        userTokens[5]!,
+        'DRAMA',
+        dramaId,
+        '整剧违规',
+      );
 
       const res = await adm('post', `/reports/${report}/handle`, {
         token: superToken,
@@ -806,35 +1038,58 @@ describe('AdminInteraction (e2e)', { timeout: 30_000 }, () => {
       });
       expect(res.code, JSON.stringify(res)).toBe(0);
 
-      const drama = await prisma.drama.findUniqueOrThrow({ where: { id: dramaId } });
+      const drama = await prisma.drama.findUniqueOrThrow({
+        where: { id: dramaId },
+      });
       expect(drama.shelfStatus).toBe('OFFLINE');
       const eps = await prisma.dramaEpisode.findMany({
         where: { dramaId },
         select: { id: true, shelfStatus: true },
       });
       expect(eps.length).toBe(3);
-      expect(eps.every((e) => e.shelfStatus === 'OFFLINE'), '全部集一起下架').toBe(true);
+      expect(
+        eps.every((e) => e.shelfStatus === 'OFFLINE'),
+        '全部集一起下架',
+      ).toBe(true);
 
       // b03 的 updateShelf 写 DRAMA_OFFLINE；本模块写 REPORT_HANDLE（语义不同，各一条）
       expect(
         await prisma.adminOperationLog.count({
-          where: { action: 'DRAMA_OFFLINE', targetType: 'drama', targetId: dramaId },
+          where: {
+            action: 'DRAMA_OFFLINE',
+            targetType: 'drama',
+            targetId: dramaId,
+          },
         }),
       ).toBeGreaterThanOrEqual(1);
       expect(
         await prisma.adminOperationLog.count({
-          where: { action: 'REPORT_HANDLE', targetType: 'drama', targetId: dramaId },
+          where: {
+            action: 'REPORT_HANDLE',
+            targetType: 'drama',
+            targetId: dramaId,
+          },
         }),
       ).toBeGreaterThanOrEqual(1);
     });
 
     it('对已下线的剧再 OFFLINE_DRAMA：幂等（不报错、不再写 DRAMA_OFFLINE）', async () => {
       const before = await prisma.adminOperationLog.count({
-        where: { action: 'DRAMA_OFFLINE', targetType: 'drama', targetId: dramaId },
+        where: {
+          action: 'DRAMA_OFFLINE',
+          targetType: 'drama',
+          targetId: dramaId,
+        },
       });
 
       // b 之前只举报过评论 / 剧集，没举报过这部剧 —— 复合唯一键不冲突
-      const report = await postReport(userIds[1]!, userTokens[1]!, 'DRAMA', dramaId, '又一条整剧举报');
+      const report = await postReport(
+        userIds[1]!,
+        userTokens[1]!,
+        'DRAMA',
+        dramaId,
+        '又一条整剧举报',
+      );
 
       const res = await adm('post', `/reports/${report}/handle`, {
         token: superToken,
@@ -843,7 +1098,11 @@ describe('AdminInteraction (e2e)', { timeout: 30_000 }, () => {
       expect(res.code, '重复处置同一目标不得报错').toBe(0);
 
       const after = await prisma.adminOperationLog.count({
-        where: { action: 'DRAMA_OFFLINE', targetType: 'drama', targetId: dramaId },
+        where: {
+          action: 'DRAMA_OFFLINE',
+          targetType: 'drama',
+          targetId: dramaId,
+        },
       });
       expect(after, '已经下线的剧不得重复写 DRAMA_OFFLINE').toBe(before);
     });

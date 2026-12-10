@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { AppModule } from '../src/app.module.js';
 import { configureApp } from '../src/bootstrap.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
+import { ensureAnchorAdmin, randomPassword } from './support/fixtures.js';
 
 /**
  * c07-trade（`S2-1`）e2e —— 契约 `docs/c07-trade.md` **第七节 16 条验收清单**的机器化版本。
@@ -51,7 +52,7 @@ describe('UserTrade (e2e)', { timeout: 30_000 }, () => {
   const suffix = Date.now().toString(36);
 
   /** ⚠️ 只用于**本文件自建**的用户；不用于任何预置账号、也不从仓库外读 */
-  const password = 'TradeE2e!2026';
+  const password = randomPassword();
 
   /** 临时剧的单集定价（付费集用它，验「价格只信服务端」） */
   const PRICE_COIN = 38;
@@ -94,7 +95,10 @@ describe('UserTrade (e2e)', { timeout: 30_000 }, () => {
     if (opts.token) req.set(auth(opts.token));
     if (opts.body !== undefined) req.send(opts.body as object);
     const res = await req;
-    expect(res.status, `${method.toUpperCase()} ${path} → HTTP ${res.status}`).toBe(200);
+    expect(
+      res.status,
+      `${method.toUpperCase()} ${path} → HTTP ${res.status}`,
+    ).toBe(200);
     return res.body as { code: number; message: string; data: unknown };
   }
 
@@ -121,7 +125,10 @@ describe('UserTrade (e2e)', { timeout: 30_000 }, () => {
   }
 
   async function setVip(userId: number, at: Date | null): Promise<void> {
-    await prisma.user.update({ where: { id: userId }, data: { vipExpireAt: at } });
+    await prisma.user.update({
+      where: { id: userId },
+      data: { vipExpireAt: at },
+    });
   }
 
   /** 注册一个自建用户（注册接口会在同一事务里建好 `coin_account`，余额 0） */
@@ -178,7 +185,9 @@ describe('UserTrade (e2e)', { timeout: 30_000 }, () => {
     });
     expect(created.code).toBe(0);
     const orderNo = (created.data as { orderNo: string }).orderNo;
-    const paid = await trade('post', `/orders/${orderNo}/mock-pay`, { token: payToken });
+    const paid = await trade('post', `/orders/${orderNo}/mock-pay`, {
+      token: payToken,
+    });
     expect(paid.code).toBe(0);
     return plan.coinAmount + plan.bonusCoin;
   }
@@ -204,10 +213,7 @@ describe('UserTrade (e2e)', { timeout: 30_000 }, () => {
     prisma = app.get(PrismaService);
 
     // ── ① 自建剧 + 免费集 + 付费集（不依赖 S0-6 的 4485/7279/7280）──
-    const creator = await prisma.adminUser.findFirst({ select: { id: true } });
-    if (!creator) {
-      throw new Error('库里没有 admin_user（需先跑 seed），无法自建临时剧');
-    }
+    const creator = await ensureAnchorAdmin(prisma);
     const drama = await prisma.drama.create({
       data: {
         title: `c07 e2e 临时剧 ${suffix}`,
@@ -289,7 +295,9 @@ describe('UserTrade (e2e)', { timeout: 30_000 }, () => {
       await prisma.episodeUnlock.deleteMany({
         where: { episodeId: { in: tempEpisodeIds } },
       });
-      await prisma.dramaEpisode.deleteMany({ where: { id: { in: tempEpisodeIds } } });
+      await prisma.dramaEpisode.deleteMany({
+        where: { id: { in: tempEpisodeIds } },
+      });
     }
     if (tempDramaIds.length > 0) {
       await prisma.drama.deleteMany({ where: { id: { in: tempDramaIds } } });
@@ -304,10 +312,17 @@ describe('UserTrade (e2e)', { timeout: 30_000 }, () => {
       expect(res.code).toBe(0);
       const plans = res.data as Array<Record<string, unknown>>;
       expect(plans.length).toBeGreaterThan(0);
-      expect(Object.keys(plans[0]).sort()).toEqual(['days', 'id', 'name', 'priceCents']);
+      expect(Object.keys(plans[0]).sort()).toEqual([
+        'days',
+        'id',
+        'name',
+        'priceCents',
+      ]);
       // 下架 / 异常配置的套餐不该出现
       expect(
-        plans.every((p) => (p.days as number) > 0 && (p.priceCents as number) > 0),
+        plans.every(
+          (p) => (p.days as number) > 0 && (p.priceCents as number) > 0,
+        ),
       ).toBe(true);
     });
 
@@ -362,7 +377,9 @@ describe('UserTrade (e2e)', { timeout: 30_000 }, () => {
       });
       const orderNo = (created.data as { orderNo: string }).orderNo;
 
-      const paid = await trade('post', `/orders/${orderNo}/mock-pay`, { token: payToken });
+      const paid = await trade('post', `/orders/${orderNo}/mock-pay`, {
+        token: payToken,
+      });
       expect(paid.code).toBe(0);
       expect((paid.data as { status: string }).status).toBe('PAID');
 
@@ -387,10 +404,15 @@ describe('UserTrade (e2e)', { timeout: 30_000 }, () => {
       expect(ledger.refId).toBe(orderRow.id);
 
       // 接口侧形状
-      const ledgerApi = await trade('get', '/coin-ledger?type=RECHARGE&page=1&pageSize=100', {
-        token: payToken,
-      });
-      const rows = (ledgerApi.data as { list: Array<Record<string, unknown>> }).list;
+      const ledgerApi = await trade(
+        'get',
+        '/coin-ledger?type=RECHARGE&page=1&pageSize=100',
+        {
+          token: payToken,
+        },
+      );
+      const rows = (ledgerApi.data as { list: Array<Record<string, unknown>> })
+        .list;
       expect(rows.some((r) => r.change === expected)).toBe(true);
     });
 
@@ -405,8 +427,12 @@ describe('UserTrade (e2e)', { timeout: 30_000 }, () => {
       });
       const orderNo = (created.data as { orderNo: string }).orderNo;
 
-      const first = await trade('post', `/orders/${orderNo}/mock-pay`, { token: payToken });
-      const second = await trade('post', `/orders/${orderNo}/mock-pay`, { token: payToken });
+      const first = await trade('post', `/orders/${orderNo}/mock-pay`, {
+        token: payToken,
+      });
+      const second = await trade('post', `/orders/${orderNo}/mock-pay`, {
+        token: payToken,
+      });
 
       expect(first.code).toBe(0);
       // ⚠️ 第二次是**幂等成功返回**，不是 21007
@@ -449,11 +475,15 @@ describe('UserTrade (e2e)', { timeout: 30_000 }, () => {
       expect(created.code).toBe(0);
       const orderNo = (created.data as { orderNo: string }).orderNo;
 
-      const first = await trade('post', `/orders/${orderNo}/mock-pay`, { token: vipToken });
+      const first = await trade('post', `/orders/${orderNo}/mock-pay`, {
+        token: vipToken,
+      });
       expect(first.code).toBe(0);
       const afterFirst = await vipExpireOf(vipId);
 
-      const second = await trade('post', `/orders/${orderNo}/mock-pay`, { token: vipToken });
+      const second = await trade('post', `/orders/${orderNo}/mock-pay`, {
+        token: vipToken,
+      });
       expect(second.code).toBe(0);
       expect((second.data as { status: string }).status).toBe('PAID');
 
@@ -505,12 +535,16 @@ describe('UserTrade (e2e)', { timeout: 30_000 }, () => {
       ).toBeLessThan(10_000);
 
       // 订单里要记录本次生效区间（对账用）
-      const orders = await trade('get', '/orders?type=VIP&page=1&pageSize=100', {
-        token: vipToken,
-      });
-      const row = (orders.data as { list: Array<Record<string, unknown>> }).list.find(
-        (o) => o.orderNo === orderNo,
-      ) as Record<string, unknown>;
+      const orders = await trade(
+        'get',
+        '/orders?type=VIP&page=1&pageSize=100',
+        {
+          token: vipToken,
+        },
+      );
+      const row = (
+        orders.data as { list: Array<Record<string, unknown>> }
+      ).list.find((o) => o.orderNo === orderNo) as Record<string, unknown>;
       expect(row.startAt).not.toBeNull();
       expect(row.endAt).not.toBeNull();
       expect(row.days).toBe(plan.days);
@@ -523,8 +557,14 @@ describe('UserTrade (e2e)', { timeout: 30_000 }, () => {
       await setVip(vipId, base);
 
       const [o1, o2] = await Promise.all([
-        trade('post', '/vip-orders', { token: vipToken, body: { planId: plan.id } }),
-        trade('post', '/vip-orders', { token: vipToken, body: { planId: plan.id } }),
+        trade('post', '/vip-orders', {
+          token: vipToken,
+          body: { planId: plan.id },
+        }),
+        trade('post', '/vip-orders', {
+          token: vipToken,
+          body: { planId: plan.id },
+        }),
       ]);
       const no1 = (o1.data as { orderNo: string }).orderNo;
       const no2 = (o2.data as { orderNo: string }).orderNo;
@@ -547,7 +587,9 @@ describe('UserTrade (e2e)', { timeout: 30_000 }, () => {
       });
       const orderNo = (created.data as { orderNo: string }).orderNo;
 
-      const res = await trade('post', `/orders/${orderNo}/mock-pay`, { token: poorToken });
+      const res = await trade('post', `/orders/${orderNo}/mock-pay`, {
+        token: poorToken,
+      });
       expect(res.code).toBe(21006);
     });
 
@@ -580,7 +622,9 @@ describe('UserTrade (e2e)', { timeout: 30_000 }, () => {
     it('⚠️ 余额不足 → 21001，且余额**一分不变**（原子性）', async () => {
       // 零余额用户 + 无解锁记录 → 必然走到扣款那一支、且必然不足
       expect(await balanceOf(poorId), '这个用户必须没有钱').toBe(0);
-      expect(await prisma.episodeUnlock.count({ where: { userId: poorId } })).toBe(0);
+      expect(
+        await prisma.episodeUnlock.count({ where: { userId: poorId } }),
+      ).toBe(0);
 
       const res = await trade('post', '/unlock', {
         token: poorToken,
@@ -594,8 +638,12 @@ describe('UserTrade (e2e)', { timeout: 30_000 }, () => {
       });
       expect(after.balance, '余额不足时余额必须原样').toBe(0);
       expect(after.totalConsumed, '不能扣了钱没发货，也不能发货没扣钱').toBe(0);
-      expect(await prisma.coinLedger.count({ where: { userId: poorId } })).toBe(0);
-      expect(await prisma.episodeUnlock.count({ where: { userId: poorId } })).toBe(0);
+      expect(await prisma.coinLedger.count({ where: { userId: poorId } })).toBe(
+        0,
+      );
+      expect(
+        await prisma.episodeUnlock.count({ where: { userId: poorId } }),
+      ).toBe(0);
     });
 
     it('⚠️ 免费集 → 21003（不扣钱）', async () => {
@@ -618,11 +666,13 @@ describe('UserTrade (e2e)', { timeout: 30_000 }, () => {
 
       expect(res.code).toBe(21004);
       expect(await balanceOf(vipOnlyId)).toBe(0);
-      expect(await prisma.episodeUnlock.count({ where: { userId: vipOnlyId } })).toBe(0);
+      expect(
+        await prisma.episodeUnlock.count({ where: { userId: vipOnlyId } }),
+      ).toBe(0);
     });
 
     it('⚠️ 剧被下架（剧级 OFFLINE）→ 21005，且余额不变', async () => {
-      const creator = await prisma.adminUser.findFirstOrThrow({ select: { id: true } });
+      const creator = await ensureAnchorAdmin(prisma);
       const drama = await prisma.drama.create({
         data: {
           title: `c07 e2e 下架剧 ${suffix}`,
@@ -680,16 +730,27 @@ describe('UserTrade (e2e)', { timeout: 30_000 }, () => {
         },
       });
       expect(res.code).toBe(0);
-      const data = res.data as { unlocked: boolean; coinCost: number; balance: number };
+      const data = res.data as {
+        unlocked: boolean;
+        coinCost: number;
+        balance: number;
+      };
       expect(data.unlocked).toBe(true);
-      expect(data.coinCost, '价格只认服务端的 episodePriceCoin').toBe(PRICE_COIN);
+      expect(data.coinCost, '价格只认服务端的 episodePriceCoin').toBe(
+        PRICE_COIN,
+      );
       expect(data.balance).toBe(before - PRICE_COIN);
       expect(await balanceOf(payId)).toBe(before - PRICE_COIN);
 
       // 流水：UNLOCK + refType=episode + balanceAfter 对得上
       const unlockLedger = await prisma.coinLedger.findFirstOrThrow({
         where: { userId: payId, type: 'UNLOCK' },
-        select: { change: true, balanceAfter: true, refType: true, refId: true },
+        select: {
+          change: true,
+          balanceAfter: true,
+          refType: true,
+          refId: true,
+        },
       });
       expect(unlockLedger).toMatchObject({
         change: -PRICE_COIN,
@@ -699,18 +760,30 @@ describe('UserTrade (e2e)', { timeout: 30_000 }, () => {
       });
 
       // 接口侧不返回 userId
-      const ledgerApi = await trade('get', '/coin-ledger?type=UNLOCK&page=1&pageSize=20', {
-        token: payToken,
-      });
-      const row = ((ledgerApi.data as { list: Array<Record<string, unknown>> }).list)[0];
+      const ledgerApi = await trade(
+        'get',
+        '/coin-ledger?type=UNLOCK&page=1&pageSize=20',
+        {
+          token: payToken,
+        },
+      );
+      const row = (ledgerApi.data as { list: Array<Record<string, unknown>> })
+        .list[0];
       expect(Object.keys(row)).not.toContain('userId');
 
       // ⚠️ 与 c05 的衔接：闸门立刻放行
-      const credential = await api('get', `/api/user/play/episodes/${paidEpisodeId}`, {
-        token: payToken,
-      });
+      const credential = await api(
+        'get',
+        `/api/user/play/episodes/${paidEpisodeId}`,
+        {
+          token: payToken,
+        },
+      );
       expect(credential.code).toBe(0);
-      const cred = credential.data as { canPlay: boolean; playUrl: string | null };
+      const cred = credential.data as {
+        canPlay: boolean;
+        playUrl: string | null;
+      };
       expect(cred.canPlay, '解锁后 canPlay 必须立刻为 true').toBe(true);
       expect(cred.playUrl).not.toBeNull();
 
@@ -734,14 +807,21 @@ describe('UserTrade (e2e)', { timeout: 30_000 }, () => {
       const before = await balanceOf(payId);
       // ⚠️ 断言必须用**增量**：上一个用例已经写过一条同价的 UNLOCK 流水，
       //    用「绝对条数 == 1」会在首次真实运行时假红。
-      const ledgerBefore = await trade('get', '/coin-ledger?type=UNLOCK&page=1&pageSize=100', {
-        token: payToken,
-      });
+      const ledgerBefore = await trade(
+        'get',
+        '/coin-ledger?type=UNLOCK&page=1&pageSize=100',
+        {
+          token: payToken,
+        },
+      );
       const unlockRowsBefore = (ledgerBefore.data as { total: number }).total;
 
       const results = await Promise.all(
         Array.from({ length: 10 }, () =>
-          trade('post', '/unlock', { token: payToken, body: { episodeId: paidEpisodeId } }),
+          trade('post', '/unlock', {
+            token: payToken,
+            body: { episodeId: paidEpisodeId },
+          }),
         ),
       );
 
@@ -750,7 +830,9 @@ describe('UserTrade (e2e)', { timeout: 30_000 }, () => {
       //   · 晚于别人提交 → 预检发现"已经能播" → **幂等返回** `{coinCost:0}`
       // 真正的不变量是「只扣一次钱」，不是"其余必须是 21002"（那会偶发假红）。
       const paidOnce = results.filter(
-        (r) => r.code === 0 && (r.data as { coinCost: number }).coinCost === PRICE_COIN,
+        (r) =>
+          r.code === 0 &&
+          (r.data as { coinCost: number }).coinCost === PRICE_COIN,
       );
       const code0 = results.filter((r) => r.code === 0);
       const conflict = results.filter((r) => r.code === 21002);
@@ -763,16 +845,27 @@ describe('UserTrade (e2e)', { timeout: 30_000 }, () => {
       }
       expect(await balanceOf(payId), '只扣一次').toBe(before - PRICE_COIN);
 
-      const ledgerAfter = await trade('get', '/coin-ledger?type=UNLOCK&page=1&pageSize=100', {
-        token: payToken,
-      });
+      const ledgerAfter = await trade(
+        'get',
+        '/coin-ledger?type=UNLOCK&page=1&pageSize=100',
+        {
+          token: payToken,
+        },
+      );
       const unlockRowsAfter = (ledgerAfter.data as { total: number }).total;
-      expect(unlockRowsAfter - unlockRowsBefore, '并发下只能多一条 UNLOCK 流水').toBe(1);
+      expect(
+        unlockRowsAfter - unlockRowsBefore,
+        '并发下只能多一条 UNLOCK 流水',
+      ).toBe(1);
     });
 
     it('⚠️ 流水 balanceAfter 与余额对得上（倒序回放）', async () => {
-      const ledger = await trade('get', '/coin-ledger?page=1&pageSize=100', { token: payToken });
-      const rows = (ledger.data as { list: Array<{ change: number; balanceAfter: number }> }).list;
+      const ledger = await trade('get', '/coin-ledger?page=1&pageSize=100', {
+        token: payToken,
+      });
+      const rows = (
+        ledger.data as { list: Array<{ change: number; balanceAfter: number }> }
+      ).list;
       // 服务端按 createdAt DESC；倒过来回放：balanceAfter[i] 应随 change 累加
       const asc = [...rows].reverse();
       for (let i = 1; i < asc.length; i++) {
@@ -786,16 +879,29 @@ describe('UserTrade (e2e)', { timeout: 30_000 }, () => {
     });
 
     it('订单列表：type 过滤 + 混排 + 分页字段（无 totalPages）', async () => {
-      const all = await trade('get', '/orders?page=1&pageSize=100', { token: payToken });
-      expect(all.code).toBe(0);
-      const data = all.data as Record<string, unknown>;
-      expect(Object.keys(data).sort()).toEqual(['list', 'page', 'pageSize', 'total']);
-      expect(data).not.toHaveProperty('totalPages');
-
-      const vipOnlyOrders = await trade('get', '/orders?type=VIP&page=1&pageSize=100', {
+      const all = await trade('get', '/orders?page=1&pageSize=100', {
         token: payToken,
       });
-      const vipList = (vipOnlyOrders.data as { list: Array<{ orderType: string }> }).list;
+      expect(all.code).toBe(0);
+      const data = all.data as Record<string, unknown>;
+      expect(Object.keys(data).sort()).toEqual([
+        'list',
+        'page',
+        'pageSize',
+        'total',
+      ]);
+      expect(data).not.toHaveProperty('totalPages');
+
+      const vipOnlyOrders = await trade(
+        'get',
+        '/orders?type=VIP&page=1&pageSize=100',
+        {
+          token: payToken,
+        },
+      );
+      const vipList = (
+        vipOnlyOrders.data as { list: Array<{ orderType: string }> }
+      ).list;
       expect(vipList.every((o) => o.orderType === 'VIP')).toBe(true);
 
       // 混排：两类订单的专属字段互斥（不适用的显式 null）
@@ -839,9 +945,12 @@ describe('UserTrade (e2e)', { timeout: 30_000 }, () => {
       expect((await trade('get', '/coin-ledger')).code).toBe(20003);
       expect((await trade('get', '/orders')).code).toBe(20003);
       expect(
-        (await trade('post', '/unlock', { body: { episodeId: paidEpisodeId } })).code,
+        (await trade('post', '/unlock', { body: { episodeId: paidEpisodeId } }))
+          .code,
       ).toBe(20003);
-      expect((await trade('post', '/vip-orders', { body: { planId: 1 } })).code).toBe(20003);
+      expect(
+        (await trade('post', '/vip-orders', { body: { planId: 1 } })).code,
+      ).toBe(20003);
     });
   });
 
@@ -872,7 +981,9 @@ describe('UserTrade (e2e)', { timeout: 30_000 }, () => {
       });
       expect(created.code).toBe(0);
       const orderNo = (created.data as { orderNo: string }).orderNo;
-      const paid = await trade('post', `/orders/${orderNo}/mock-pay`, { token });
+      const paid = await trade('post', `/orders/${orderNo}/mock-pay`, {
+        token,
+      });
       expect(paid.code).toBe(0);
       return plan.coinAmount + plan.bonusCoin;
     }
@@ -883,7 +994,7 @@ describe('UserTrade (e2e)', { timeout: 30_000 }, () => {
       episodePriceCoin: number;
       vipDiscount: number;
     }): Promise<number> {
-      const creator = await prisma.adminUser.findFirstOrThrow({ select: { id: true } });
+      const creator = await ensureAnchorAdmin(prisma);
       const drama = await prisma.drama.create({
         data: {
           title: `${opts.title} ${suffix}`,
@@ -953,7 +1064,11 @@ describe('UserTrade (e2e)', { timeout: 30_000 }, () => {
       });
 
       expect(res.code).toBe(0);
-      const data = res.data as { unlocked: boolean; coinCost: number; balance: number };
+      const data = res.data as {
+        unlocked: boolean;
+        coinCost: number;
+        balance: number;
+      };
       expect(data.unlocked).toBe(true);
       expect(data.coinCost, '会员实付 = floor(38 × 9 / 10)').toBe(34);
       expect(data.balance).toBe(before - 34);

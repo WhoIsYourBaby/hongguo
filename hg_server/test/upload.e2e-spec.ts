@@ -1,7 +1,6 @@
 import { INestApplication } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { Test, TestingModule } from '@nestjs/testing';
-import bcrypt from 'bcryptjs';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
@@ -12,6 +11,7 @@ import { JwtKeyService } from '../src/common/auth/jwt-key.service.js';
 import { readCosConfig } from '../src/common/storage/cos.service.js';
 import { readStsConfig } from '../src/common/storage/sts.service.js';
 import type { UploadJwtPayload } from '../src/common/auth/jwt-payload.js';
+import { hashPassword, randomPassword } from './support/fixtures.js';
 
 /**
  * s01 上传模块 e2e。
@@ -46,7 +46,7 @@ describe('Upload (e2e)', () => {
   let keys: JwtKeyService;
 
   const suffix = Date.now().toString(36);
-  const password = 'e2ePass123';
+  const password = randomPassword();
 
   const API = '/api/admin/upload';
   const USER_API = '/api/user/upload';
@@ -80,11 +80,14 @@ describe('Upload (e2e)', () => {
    */
   let episodeForStatusId = 0;
 
-  async function makeAdmin(role: 'SUPER_ADMIN' | 'ADMIN' | 'CREATOR', tag: string) {
+  async function makeAdmin(
+    role: 'SUPER_ADMIN' | 'ADMIN' | 'CREATOR',
+    tag: string,
+  ) {
     const created = await prisma.adminUser.create({
       data: {
         username: `s01_${tag}_${suffix}`,
-        passwordHash: await bcrypt.hash(password, 10),
+        passwordHash: await hashPassword(password),
         nickname: `S01 ${tag}`,
         role,
         status: 'ACTIVE',
@@ -107,7 +110,10 @@ describe('Upload (e2e)', () => {
   /** 建一部剧 + 一集，返回 [dramaId, episodeId] */
   async function makeDramaWithEpisode(
     creatorId: number,
-    over: { dramaAudit?: 'DRAFT' | 'PENDING' | 'APPROVED'; epAudit?: 'DRAFT' | 'PENDING' | 'APPROVED' } = {},
+    over: {
+      dramaAudit?: 'DRAFT' | 'PENDING' | 'APPROVED';
+      epAudit?: 'DRAFT' | 'PENDING' | 'APPROVED';
+    } = {},
   ): Promise<[number, number]> {
     const drama = await prisma.drama.create({
       data: {
@@ -182,7 +188,7 @@ describe('Upload (e2e)', () => {
     const user = await prisma.user.create({
       data: {
         username: `s01_user_${suffix}`,
-        passwordHash: await bcrypt.hash(password, 10),
+        passwordHash: await hashPassword(password),
         nickname: 'S01 用户',
         status: 'ACTIVE',
       },
@@ -213,10 +219,12 @@ describe('Upload (e2e)', () => {
     });
     [, episodeForStatusId] = await makeDramaWithEpisode(creatorAId);
 
-    dramaAId = (await prisma.dramaEpisode.findUniqueOrThrow({
-      where: { id: episodeAId },
-      select: { dramaId: true },
-    })).dramaId;
+    dramaAId = (
+      await prisma.dramaEpisode.findUniqueOrThrow({
+        where: { id: episodeAId },
+        select: { dramaId: true },
+      })
+    ).dramaId;
   });
 
   afterAll(async () => {
@@ -224,7 +232,9 @@ describe('Upload (e2e)', () => {
     await prisma.adminOperationLog.deleteMany({
       where: { adminUserId: { in: adminIds } },
     });
-    await prisma.dramaEpisode.deleteMany({ where: { dramaId: { in: dramaIds } } });
+    await prisma.dramaEpisode.deleteMany({
+      where: { dramaId: { in: dramaIds } },
+    });
     await prisma.drama.deleteMany({ where: { id: { in: dramaIds } } });
     await prisma.user.deleteMany({ where: { id: { in: userIds } } });
     await prisma.adminUser.deleteMany({ where: { id: { in: adminIds } } });
@@ -239,7 +249,11 @@ describe('Upload (e2e)', () => {
         ['post', `${API}/episode/init`, { episodeId: episodeAId }],
         ['post', `${API}/episode/complete`, { uploadToken: 'x' }],
         ['get', `${API}/episode/${episodeAId}/status`],
-        ['post', `${API}/sts`, { scene: 'drama_cover', contentType: 'image/png', size: 1 }],
+        [
+          'post',
+          `${API}/sts`,
+          { scene: 'drama_cover', contentType: 'image/png', size: 1 },
+        ],
       ];
       for (const [method, path, body] of probes) {
         const res = await request(app.getHttpServer())
@@ -260,7 +274,11 @@ describe('Upload (e2e)', () => {
         ['post', `${API}/episode/init`, { episodeId: episodeAId }],
         ['post', `${API}/episode/complete`, { uploadToken: 'x' }],
         ['get', `${API}/episode/${episodeAId}/status`],
-        ['post', `${API}/sts`, { scene: 'drama_cover', contentType: 'image/png', size: 1 }],
+        [
+          'post',
+          `${API}/sts`,
+          { scene: 'drama_cover', contentType: 'image/png', size: 1 },
+        ],
       ];
       for (const [method, path, body] of probes) {
         const res = await request(app.getHttpServer())
@@ -456,25 +474,31 @@ describe('Upload (e2e)', () => {
       expect(res.body.code).toBe(10404);
     });
 
-    it.skipIf(!cosConfigured)('⚠️ 校验的是 **token 里的前缀**，不是客户端传的路径', async () => {
-      // 指向一个不存在的目录 → 清单为空 → 10405（而不是去 List 别的目录）
-      // ⚠️ 前缀形态必须合法（`\d+-6位hex`），否则先被令牌的形态校验拦成 10404，
-      //    测的就不是"去 List 了 token 里的前缀"这件事了
-      const emptyPrefix = `hls/${dramaAId}/${episodeAId}/1-000000/`;
-      const token = await signUploadToken({
-        eid: episodeAId,
-        prefix: emptyPrefix,
-        uid: creatorAId,
-      });
+    it.skipIf(!cosConfigured)(
+      '⚠️ 校验的是 **token 里的前缀**，不是客户端传的路径',
+      async () => {
+        // 指向一个不存在的目录 → 清单为空 → 10405（而不是去 List 别的目录）
+        // ⚠️ 前缀形态必须合法（`\d+-6位hex`），否则先被令牌的形态校验拦成 10404，
+        //    测的就不是"去 List 了 token 里的前缀"这件事了
+        const emptyPrefix = `hls/${dramaAId}/${episodeAId}/1-000000/`;
+        const token = await signUploadToken({
+          eid: episodeAId,
+          prefix: emptyPrefix,
+          uid: creatorAId,
+        });
 
-      const res = await request(app.getHttpServer())
-        .post(`${API}/episode/complete`)
-        .set('Authorization', `Bearer ${creatorAToken}`)
-        // 就算客户端额外塞一个 prefix 字段，也不该被采纳（DTO whitelist 会剥掉）
-        .send({ uploadToken: token, prefix: `hls/${dramaAId}/${episodeAId}/999/` });
+        const res = await request(app.getHttpServer())
+          .post(`${API}/episode/complete`)
+          .set('Authorization', `Bearer ${creatorAToken}`)
+          // 就算客户端额外塞一个 prefix 字段，也不该被采纳（DTO whitelist 会剥掉）
+          .send({
+            uploadToken: token,
+            prefix: `hls/${dramaAId}/${episodeAId}/999/`,
+          });
 
-      expect(res.body.code).toBe(10405);
-    });
+        expect(res.body.code).toBe(10405);
+      },
+    );
 
     it('prefix 形态非法 → 10404（纵深防御）', async () => {
       const token = await signUploadToken({
@@ -528,7 +552,11 @@ describe('Upload (e2e)', () => {
       const res = await request(app.getHttpServer())
         .post(`${API}/sts`)
         .set('Authorization', `Bearer ${creatorAToken}`)
-        .send({ scene: 'drama_cover', contentType: 'application/pdf', size: 1 });
+        .send({
+          scene: 'drama_cover',
+          contentType: 'application/pdf',
+          size: 1,
+        });
       expect(res.body.code).toBe(10401);
     });
 
@@ -536,7 +564,11 @@ describe('Upload (e2e)', () => {
       const res = await request(app.getHttpServer())
         .post(`${API}/sts`)
         .set('Authorization', `Bearer ${creatorAToken}`)
-        .send({ scene: 'drama_cover', contentType: 'image/png', size: 6 * 1024 * 1024 });
+        .send({
+          scene: 'drama_cover',
+          contentType: 'image/png',
+          size: 6 * 1024 * 1024,
+        });
       expect(res.body.code).toBe(10402);
     });
 
@@ -577,7 +609,9 @@ describe('Upload (e2e)', () => {
     });
 
     it('⚠️ 加密集的 hlsKey 是 base64 字符串，不是逗号分隔的字节串', async () => {
-      const bytes = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
+      const bytes = new Uint8Array([
+        1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
+      ]);
       await prisma.dramaEpisode.update({
         where: { id: episodeForStatusId },
         data: { hlsKey: bytes },

@@ -1,6 +1,5 @@
 import { INestApplication } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
-import bcrypt from 'bcryptjs';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
@@ -8,6 +7,7 @@ import { AppModule } from '../src/app.module.js';
 import { configureApp } from '../src/bootstrap.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
 import { CosService } from '../src/common/storage/cos.service.js';
+import { hashPassword, randomPassword } from './support/fixtures.js';
 
 /**
  * 分类 / 标签 / 运营位（`b03-content` 批 3）e2e。
@@ -40,7 +40,7 @@ describe('AdminTaxonomy (e2e)', { timeout: 30_000 }, () => {
 
   const API = '/api/admin/content';
   const suffix = Date.now().toString(36);
-  const password = 'e2ePass123';
+  const password = randomPassword();
 
   const adminIds: number[] = [];
   const dramaIds: number[] = [];
@@ -62,11 +62,14 @@ describe('AdminTaxonomy (e2e)', { timeout: 30_000 }, () => {
     return key;
   }
 
-  async function makeAccount(role: 'SUPER_ADMIN' | 'ADMIN' | 'CREATOR', tag: string) {
+  async function makeAccount(
+    role: 'SUPER_ADMIN' | 'ADMIN' | 'CREATOR',
+    tag: string,
+  ) {
     const created = await prisma.adminUser.create({
       data: {
         username: `b03t_${tag}_${suffix}`,
-        passwordHash: await bcrypt.hash(password, 10),
+        passwordHash: await hashPassword(password),
         nickname: `B03T ${tag}`,
         role,
         status: 'ACTIVE',
@@ -186,7 +189,9 @@ describe('AdminTaxonomy (e2e)', { timeout: 30_000 }, () => {
   }
 
   /** 直接写库造一部剧（不走接口，好控制状态） */
-  async function seedDrama(over: { categoryId?: number | null } = {}): Promise<number> {
+  async function seedDrama(
+    over: { categoryId?: number | null } = {},
+  ): Promise<number> {
     const d = await prisma.drama.create({
       data: {
         title: `E2E 分类剧 ${suffix}`,
@@ -316,7 +321,11 @@ describe('AdminTaxonomy (e2e)', { timeout: 30_000 }, () => {
       const banner = await request(app.getHttpServer())
         .post(`${API}/banners`)
         .set('Authorization', `Bearer ${superToken}`)
-        .send({ title: `越权探针运营位-${suffix}`, image: img, position: 'HOME' })
+        .send({
+          title: `越权探针运营位-${suffix}`,
+          image: img,
+          position: 'HOME',
+        })
         .expect(200);
       const bannerId = track(bannerIds, banner);
       // ⚠️ 必须紧跟 `expect(code)` —— `track` 在「没有 data.id」时返回 undefined，
@@ -332,7 +341,11 @@ describe('AdminTaxonomy (e2e)', { timeout: 30_000 }, () => {
         ['post', `${API}/tags`, { name: 'x' }],
         ['put', `${API}/tags/${tagId}`, { name: 'x' }],
         ['delete', `${API}/tags/${tagId}`],
-        ['post', `${API}/banners`, { title: 'x', image: img, position: 'HOME' }],
+        [
+          'post',
+          `${API}/banners`,
+          { title: 'x', image: img, position: 'HOME' },
+        ],
         ['put', `${API}/banners/${bannerId}`, { title: 'x' }],
         ['delete', `${API}/banners/${bannerId}`],
       ];
@@ -357,17 +370,25 @@ describe('AdminTaxonomy (e2e)', { timeout: 30_000 }, () => {
           bucket.push(createdId);
         }
 
-        expect(res.body.code, `${method.toUpperCase()} ${url} 应被拒`).toBe(20102);
+        expect(res.body.code, `${method.toUpperCase()} ${url} 应被拒`).toBe(
+          20102,
+        );
       }
 
       // ⚠️ 第二个断言才是重点：**拒绝之外还必须没有副作用**。
       //    只断言返回码的话，一个「先改再抛 20102」的实现也能骗过它
-      const catAfter = await prisma.category.findUnique({ where: { id: catId } });
+      const catAfter = await prisma.category.findUnique({
+        where: { id: catId },
+      });
       expect(catAfter?.name, '分类被改名了').toBe(`越权探针分类-${suffix}`);
       const tagAfter = await prisma.tag.findUnique({ where: { id: tagId } });
       expect(tagAfter?.name, '标签被改名了').toBe(`越权探针标签-${suffix}`);
-      const bannerAfter = await prisma.banner.findUnique({ where: { id: bannerId } });
-      expect(bannerAfter?.title, '运营位被改名了').toBe(`越权探针运营位-${suffix}`);
+      const bannerAfter = await prisma.banner.findUnique({
+        where: { id: bannerId },
+      });
+      expect(bannerAfter?.title, '运营位被改名了').toBe(
+        `越权探针运营位-${suffix}`,
+      );
     });
 
     it('⚠️ 创作者**能读**分类 / 标签（建剧时要选）', async () => {
@@ -425,7 +446,10 @@ describe('AdminTaxonomy (e2e)', { timeout: 30_000 }, () => {
           .set('Authorization', `Bearer ${superToken}`)
           .send(body);
 
-        expect(res.status, `应被 ValidationPipe 拦成 400，实际 ${res.status}`).toBe(400);
+        expect(
+          res.status,
+          `应被 ValidationPipe 拦成 400，实际 ${res.status}`,
+        ).toBe(400);
         expect(res.body.code).toBe(10001);
         // ⚠️ `data` 里必须有**字段名** —— 客户端要能直接定位到输入框
         const field = Object.keys(body)[0]!;
@@ -654,7 +678,13 @@ describe('AdminTaxonomy (e2e)', { timeout: 30_000 }, () => {
       const res = await request(app.getHttpServer())
         .post(`${API}/banners`)
         .set('Authorization', `Bearer ${superToken}`)
-        .send({ title: '死链', image: img, position: 'HOME', linkType: 'DRAMA', linkValue: '99999999' })
+        .send({
+          title: '死链',
+          image: img,
+          position: 'HOME',
+          linkType: 'DRAMA',
+          linkValue: '99999999',
+        })
         .expect(200);
       expect(res.body.code).toBe(20421);
     });
@@ -683,7 +713,13 @@ describe('AdminTaxonomy (e2e)', { timeout: 30_000 }, () => {
       const res = await request(app.getHttpServer())
         .post(`${API}/banners`)
         .set('Authorization', `Bearer ${superToken}`)
-        .send({ title: '矛盾', image: img, position: 'HOME', linkType: 'NONE', linkValue: 'https://x.com' })
+        .send({
+          title: '矛盾',
+          image: img,
+          position: 'HOME',
+          linkType: 'NONE',
+          linkValue: 'https://x.com',
+        })
         .expect(200);
       expect(res.body.code).toBe(20421);
     });
@@ -693,7 +729,13 @@ describe('AdminTaxonomy (e2e)', { timeout: 30_000 }, () => {
       const res = await request(app.getHttpServer())
         .post(`${API}/banners`)
         .set('Authorization', `Bearer ${superToken}`)
-        .send({ title: 'xss', image: img, position: 'HOME', linkType: 'URL', linkValue: 'javascript:alert(1)' })
+        .send({
+          title: 'xss',
+          image: img,
+          position: 'HOME',
+          linkType: 'URL',
+          linkValue: 'javascript:alert(1)',
+        })
         .expect(200);
       expect(res.body.code).toBe(20421);
     });
@@ -731,7 +773,11 @@ describe('AdminTaxonomy (e2e)', { timeout: 30_000 }, () => {
       const res = await request(app.getHttpServer())
         .post(`${API}/banners`)
         .set('Authorization', `Bearer ${superToken}`)
-        .send({ title: '外域', image: 'https://evil.example.com/x.jpg', position: 'HOME' })
+        .send({
+          title: '外域',
+          image: 'https://evil.example.com/x.jpg',
+          position: 'HOME',
+        })
         .expect(200);
       expect(res.body.code).toBe(20423);
     });
@@ -849,7 +895,10 @@ describe('AdminTaxonomy (e2e)', { timeout: 30_000 }, () => {
         .expect(200);
 
       const list = res.body.data.list as Array<{ id: number }>;
-      expect(list.some((c) => c.id === id), '禁用的分类仍应出现在管理端列表').toBe(true);
+      expect(
+        list.some((c) => c.id === id),
+        '禁用的分类仍应出现在管理端列表',
+      ).toBe(true);
     });
 
     it('⚠️ 列表带 `dramaCount` —— 运营点删除前就能看到会不会失败', async () => {
@@ -861,9 +910,9 @@ describe('AdminTaxonomy (e2e)', { timeout: 30_000 }, () => {
         .set('Authorization', `Bearer ${superToken}`)
         .expect(200);
 
-      const row = (res.body.data.list as Array<{ id: number; dramaCount: number }>).find(
-        (c) => c.id === catId,
-      );
+      const row = (
+        res.body.data.list as Array<{ id: number; dramaCount: number }>
+      ).find((c) => c.id === catId);
       expect(row?.dramaCount).toBe(1);
     });
   });
@@ -883,7 +932,10 @@ describe('AdminTaxonomy (e2e)', { timeout: 30_000 }, () => {
       );
       expect(catLog, '应有一条 CREATE_CATEGORY 日志').not.toBeNull();
       expect(catLog?.targetType).toBe('category');
-      expect(catLog?.detail).toMatchObject({ success: true, body: { name: catName } });
+      expect(catLog?.detail).toMatchObject({
+        success: true,
+        body: { name: catName },
+      });
 
       const img = await makeBannerImage();
       const banner = await request(app.getHttpServer())
@@ -941,7 +993,10 @@ describe('AdminTaxonomy (e2e)', { timeout: 30_000 }, () => {
         .set('Authorization', `Bearer ${superToken}`)
         .expect(200);
 
-      const log = await waitForLog({ action: 'DELETE_CATEGORY', targetId: catId });
+      const log = await waitForLog({
+        action: 'DELETE_CATEGORY',
+        targetId: catId,
+      });
       expect(log?.detail).toMatchObject({ success: false });
     });
   });

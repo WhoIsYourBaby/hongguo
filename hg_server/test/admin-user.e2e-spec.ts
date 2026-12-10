@@ -38,21 +38,21 @@
  */
 import { INestApplication } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
-import bcrypt from 'bcryptjs';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { AppModule } from '../src/app.module.js';
 import { configureApp } from '../src/bootstrap.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
+import { hashPassword, randomPassword } from './support/fixtures.js';
 
 describe('AdminUser · 重置密码 (e2e, b05 §5.11)', { timeout: 30_000 }, () => {
   let app: INestApplication;
   let prisma: PrismaService;
 
   const suffix = Date.now().toString(36);
-  const PWD_OLD = 'e2eOld123';
-  const PWD_NEW = 'e2eNew456';
+  const PWD_OLD = randomPassword();
+  const PWD_NEW = randomPassword();
   const ADMIN_API = '/api/admin/user';
   const USER_API = '/api/user/auth';
 
@@ -70,7 +70,7 @@ describe('AdminUser · 重置密码 (e2e, b05 §5.11)', { timeout: 30_000 }, () 
   let userToBanId = 0;
 
   async function upsertAdmin(role: 'SUPER_ADMIN' | 'ADMIN', username: string) {
-    const passwordHash = await bcrypt.hash(PWD_OLD, 10);
+    const passwordHash = await hashPassword(PWD_OLD);
     const row = await prisma.adminUser.upsert({
       where: { username },
       create: {
@@ -91,7 +91,7 @@ describe('AdminUser · 重置密码 (e2e, b05 §5.11)', { timeout: 30_000 }, () 
     const row = await prisma.user.create({
       data: {
         username: `b05v_${tag}_${suffix}`,
-        passwordHash: await bcrypt.hash(PWD_OLD, 10),
+        passwordHash: await hashPassword(PWD_OLD),
         nickname: `E2E ${tag}`,
       },
     });

@@ -11,6 +11,7 @@ import { SensitiveWordService } from '../src/common/config/sensitive-word.servic
 import { PrismaService } from '../src/prisma/prisma.service.js';
 import { SearchQueryDto } from '../src/modules/user/search/dto/search.dto.js';
 import { SearchService } from '../src/modules/user/search/search.service.js';
+import { ensureAnchorAdmin, randomPassword } from './support/fixtures.js';
 
 /**
  * `c08-search` e2e。
@@ -48,7 +49,7 @@ describe('UserSearch (e2e)', { timeout: 30_000 }, () => {
   const BLOCK_WORD = `屏蔽测${stamp}`;
 
   const USERNAME = `search_e2e_${stamp}`;
-  const PASSWORD = 'e2eSearch123';
+  const PASSWORD = randomPassword();
 
   /** 本文件建的所有剧 / 词 —— **先登记，跑完删净** */
   const createdDramaIds: number[] = [];
@@ -100,14 +101,8 @@ describe('UserSearch (e2e)', { timeout: 30_000 }, () => {
     sensitive = app.get(SensitiveWordService);
     search = app.get(SearchService);
 
-    // 剧的 `creatorId` 必填 → 借一个现有 admin 账号
-    const creator = await prisma.adminUser.findFirst({
-      orderBy: { id: 'asc' },
-      select: { id: true },
-    });
-    if (!creator) {
-      throw new Error('e2e 前置数据缺失：库里没有 admin_user，无法自建剧');
-    }
+    // 剧的 `creatorId` 必填 → 自建一个锚点 admin（seed 不再创建超管）
+    const creator = await ensureAnchorAdmin(prisma);
 
     // 四部用于排序断言的剧（关键词相同、档位/播放量刻意错开）
     await createDrama({
@@ -143,10 +138,9 @@ describe('UserSearch (e2e)', { timeout: 30_000 }, () => {
     const reg = await request(app.getHttpServer())
       .post('/api/user/auth/register')
       .send({ username: USERNAME, password: PASSWORD });
-    expect(
-      reg.body.code,
-      `注册测试账号失败：${JSON.stringify(reg.body)}`,
-    ).toBe(0);
+    expect(reg.body.code, `注册测试账号失败：${JSON.stringify(reg.body)}`).toBe(
+      0,
+    );
     token = reg.body.data.token as string;
     userId = reg.body.data.user.id as number;
 
@@ -192,7 +186,9 @@ describe('UserSearch (e2e)', { timeout: 30_000 }, () => {
 
   /** 取某关键词在结果里的 id 顺序 */
   async function searchIds(q: string, withToken = true): Promise<number[]> {
-    const req = request(app.getHttpServer()).get(API).query({ q, pageSize: 50 });
+    const req = request(app.getHttpServer())
+      .get(API)
+      .query({ q, pageSize: 50 });
     const res = await (withToken ? authed(req) : req);
     expect(res.body.code, JSON.stringify(res.body)).toBe(0);
     return res.body.data.list.map((d: { id: number }) => d.id);
@@ -354,9 +350,7 @@ describe('UserSearch (e2e)', { timeout: 30_000 }, () => {
     });
 
     it('⚠️ `q=%`（纯符号）→ 空结果，**不能变成全表匹配**', async () => {
-      const res = await request(app.getHttpServer())
-        .get(API)
-        .query({ q: '%' });
+      const res = await request(app.getHttpServer()).get(API).query({ q: '%' });
 
       expect(res.body.code).toBe(0);
       expect(res.body.data.list).toEqual([]);
@@ -413,7 +407,9 @@ describe('UserSearch (e2e)', { timeout: 30_000 }, () => {
     it('登录搜索 → 历史出现该词（字段 id/keyword/createdAt，**无 userId**）', async () => {
       await searchIds(KEYWORD, true);
 
-      const res = await authed(request(app.getHttpServer()).get(`${API}/history`));
+      const res = await authed(
+        request(app.getHttpServer()).get(`${API}/history`),
+      );
 
       expect(res.status).toBe(200);
       expect(res.body.code).toBe(0);
@@ -441,40 +437,49 @@ describe('UserSearch (e2e)', { timeout: 30_000 }, () => {
     // ⚠️ 这里给足超时：25 次串行「搜索 + 写历史 + 裁剪」在**远程** MySQL 上是
     //    上百次往返，30 秒（文件级默认）实测不够 —— 而且超时**不会取消已经发起的
     //    异步写入**，后台会继续插历史行、把 afterAll 的清理成果又破坏掉。
-    it('⚠️ 超过 20 条 → **删最旧的**，只保留最近 20（不是拒绝写入）', { timeout: 120_000 }, async () => {
-      // ⚠️ 这一段直接调 Service：25 次 HTTP 会把 30/min 的额度打光，
-      //    后面的用例会集体变 429。被验的是「写历史 + 裁剪」这条逻辑，
-      //    与限流无关（限流的 21101 另有独立 HTTP 验证）。
-      const query = plainToInstance(SearchQueryDto, {
-        q: KEYWORD,
-        page: 1,
-        pageSize: 20,
-      });
-      const words = Array.from({ length: 25 }, (_, i) => `批量词${stamp}_${i}`);
-      for (const w of words) {
-        await search.search(
-          w,
-          { id: userId } as unknown as CurrentUserEntity,
-          query,
+    it(
+      '⚠️ 超过 20 条 → **删最旧的**，只保留最近 20（不是拒绝写入）',
+      { timeout: 120_000 },
+      async () => {
+        // ⚠️ 这一段直接调 Service：25 次 HTTP 会把 30/min 的额度打光，
+        //    后面的用例会集体变 429。被验的是「写历史 + 裁剪」这条逻辑，
+        //    与限流无关（限流的 21101 另有独立 HTTP 验证）。
+        const query = plainToInstance(SearchQueryDto, {
+          q: KEYWORD,
+          page: 1,
+          pageSize: 20,
+        });
+        const words = Array.from(
+          { length: 25 },
+          (_, i) => `批量词${stamp}_${i}`,
         );
-      }
+        for (const w of words) {
+          await search.search(
+            w,
+            { id: userId } as unknown as CurrentUserEntity,
+            query,
+          );
+        }
 
-      const rows = await prisma.searchHistory.findMany({
-        where: { userId },
-        select: { keyword: true },
-      });
-      expect(rows.length).toBeLessThanOrEqual(20);
+        const rows = await prisma.searchHistory.findMany({
+          where: { userId },
+          select: { keyword: true },
+        });
+        expect(rows.length).toBeLessThanOrEqual(20);
 
-      const kept = new Set(rows.map((r) => r.keyword));
-      // 最近 20 个词都在
-      for (const w of words.slice(-20)) expect(kept.has(w), w).toBe(true);
-      // 最早的 5 个词已被删（「删最旧」而不是「拒绝写入」）
-      for (const w of words.slice(0, 5)) expect(kept.has(w), w).toBe(false);
+        const kept = new Set(rows.map((r) => r.keyword));
+        // 最近 20 个词都在
+        for (const w of words.slice(-20)) expect(kept.has(w), w).toBe(true);
+        // 最早的 5 个词已被删（「删最旧」而不是「拒绝写入」）
+        for (const w of words.slice(0, 5)) expect(kept.has(w), w).toBe(false);
 
-      // GET /history 也只返回 20 条
-      const res = await authed(request(app.getHttpServer()).get(`${API}/history`));
-      expect(res.body.data).toHaveLength(20);
-    });
+        // GET /history 也只返回 20 条
+        const res = await authed(
+          request(app.getHttpServer()).get(`${API}/history`),
+        );
+        expect(res.body.data).toHaveLength(20);
+      },
+    );
 
     it('⚠️ 命中 BLOCK 屏蔽词 → 空结果，且 `search_history` **没有**这个词', async () => {
       const res = await authed(
@@ -501,7 +506,9 @@ describe('UserSearch (e2e)', { timeout: 30_000 }, () => {
       expect(first.body.code).toBe(0);
       expect(first.body.data).toEqual({ ok: true });
 
-      const after = await authed(request(app.getHttpServer()).get(`${API}/history`));
+      const after = await authed(
+        request(app.getHttpServer()).get(`${API}/history`),
+      );
       expect(after.body.data).toEqual([]);
 
       // 再删一次（幂等）：没有历史也成功

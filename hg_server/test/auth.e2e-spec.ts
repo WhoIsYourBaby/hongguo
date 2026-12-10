@@ -1,6 +1,5 @@
 import { INestApplication } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
-import bcrypt from 'bcryptjs';
 import http from 'node:http';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -8,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { AppModule } from '../src/app.module.js';
 import { configureApp } from '../src/bootstrap.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
+import { hashPassword, randomPassword } from './support/fixtures.js';
 
 /**
  * 双 Auth 全链路 e2e。
@@ -21,7 +21,7 @@ describe('Auth (e2e)', () => {
 
   const suffix = Date.now().toString(36);
   const username = `e2e_${suffix}`;
-  const password = 'test1234';
+  const password = randomPassword();
   const createdUsernames: string[] = [];
 
   /** 请求路径前缀。测试与生产共用 configureApp，所以前缀一致 */
@@ -137,7 +137,9 @@ describe('Auth (e2e)', () => {
         .expect(200);
 
       expect(res.body.code).toBe(20007);
-      expect(await prisma.user.findUnique({ where: { username: ghost } })).toBeNull();
+      expect(
+        await prisma.user.findUnique({ where: { username: ghost } }),
+      ).toBeNull();
     });
 
     it('用已有用户的邀请码注册 → 记录邀请关系', async () => {
@@ -150,7 +152,9 @@ describe('Auth (e2e)', () => {
         .expect(200)
         .expect((res) => expect(res.body.code).toBe(0));
 
-      const inviter = await prisma.user.findUniqueOrThrow({ where: { username } });
+      const inviter = await prisma.user.findUniqueOrThrow({
+        where: { username },
+      });
       const invited = await prisma.user.findUniqueOrThrow({
         where: { username: invitee },
       });
@@ -252,20 +256,20 @@ describe('Auth (e2e)', () => {
     /**
      * ⚠️ **自带账号，不依赖 `npm run seed`**。
      *
-     * 早期版本直接登录 seed 出来的 `admin/admin123456`，于是这些断言
+     * 早期版本直接登录 seed 出来的遗留超管，于是这些断言
      * 会因为「有人跑过改密流程」「seed 没跑」「库里是另一份数据」
      * 而失败 —— 失败原因与被测代码无关，测试随即失去可信度。
      * 这里自己建一个已知状态的管理员，跑完删掉。
      */
     const adminUsername = `e2e_admin_${suffix}`;
-    const adminPassword = 'e2eAdmin123';
+    const adminPassword = randomPassword();
     let adminId = 0;
 
     beforeAll(async () => {
       const created = await prisma.adminUser.create({
         data: {
           username: adminUsername,
-          passwordHash: await bcrypt.hash(adminPassword, 10),
+          passwordHash: await hashPassword(adminPassword),
           nickname: 'E2E 管理员',
           role: 'SUPER_ADMIN',
           status: 'ACTIVE',
@@ -278,7 +282,9 @@ describe('Auth (e2e)', () => {
 
     afterAll(async () => {
       // 先删子表（外键是 Restrict）：改密等操作会留下审计日志
-      await prisma.adminOperationLog.deleteMany({ where: { adminUserId: adminId } });
+      await prisma.adminOperationLog.deleteMany({
+        where: { adminUserId: adminId },
+      });
       await prisma.adminUser.delete({ where: { id: adminId } });
     });
 
@@ -348,8 +354,10 @@ describe('Auth (e2e)', () => {
           [method](path)
           .set('Authorization', `Bearer ${userToken}`);
 
-        expect(res.body.code, `${method.toUpperCase()} ${path} 不应接受 C 端 token`)
-          .toBe(20003);
+        expect(
+          res.body.code,
+          `${method.toUpperCase()} ${path} 不应接受 C 端 token`,
+        ).toBe(20003);
       }
     });
 
@@ -397,7 +405,9 @@ describe('Auth (e2e)', () => {
         });
 
         expect(res.status, target).toBe(200); // 业务失败也是 200
-        expect(JSON.parse(res.body).code, `${target} 不应接受 C 端 token`).toBe(20003);
+        expect(JSON.parse(res.body).code, `${target} 不应接受 C 端 token`).toBe(
+          20003,
+        );
       }
     });
 

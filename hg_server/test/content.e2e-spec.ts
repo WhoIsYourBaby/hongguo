@@ -1,6 +1,5 @@
 import { INestApplication } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
-import bcrypt from 'bcryptjs';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
@@ -8,6 +7,7 @@ import { AppModule } from '../src/app.module.js';
 import { configureApp } from '../src/bootstrap.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
 import { CosService } from '../src/common/storage/cos.service.js';
+import { hashPassword, randomPassword } from './support/fixtures.js';
 
 /**
  * b03-content 批 1 的 e2e（剧 / 剧集 CRUD）。
@@ -48,7 +48,7 @@ describe('AdminContent (e2e)', { timeout: 30_000 }, () => {
    * 随便填一个路径会被判成「封面不存在」，那条用例就测不到它想测的东西。
    */
   const suffix = Date.now().toString(36);
-  const password = 'e2ePass123';
+  const password = randomPassword();
 
   /**
    * 造一个**真实存在**的封面对象，返回它的桶内相对路径。
@@ -85,7 +85,7 @@ describe('AdminContent (e2e)', { timeout: 30_000 }, () => {
     const created = await prisma.adminUser.create({
       data: {
         username: `b03_${tag}_${suffix}`,
-        passwordHash: await bcrypt.hash(password, 10),
+        passwordHash: await hashPassword(password),
         nickname: `B03 ${tag}`,
         role,
         status: 'ACTIVE',
@@ -235,10 +235,22 @@ describe('AdminContent (e2e)', { timeout: 30_000 }, () => {
         ['post', `${API}/dramas/${dramaAId}/submit`],
         ['post', `${API}/dramas/${dramaAId}/withdraw`],
         ['put', `${API}/dramas/${dramaAId}/shelf`, { shelfStatus: 'OFFLINE' }],
-        ['put', `${API}/dramas/${dramaAId}/finish`, { finishStatus: 'FINISHED' }],
-        ['put', `${API}/dramas/${dramaAId}/free-episodes`, { freeEpisodeCount: 0 }],
+        [
+          'put',
+          `${API}/dramas/${dramaAId}/finish`,
+          { finishStatus: 'FINISHED' },
+        ],
+        [
+          'put',
+          `${API}/dramas/${dramaAId}/free-episodes`,
+          { freeEpisodeCount: 0 },
+        ],
         ['post', `${API}/episodes/submit`, { ids: [1] }],
-        ['put', `${API}/dramas/${dramaAId}/episodes/reorder`, { episodeIds: [1] }],
+        [
+          'put',
+          `${API}/dramas/${dramaAId}/episodes/reorder`,
+          { episodeIds: [1] },
+        ],
       ];
 
       for (const [method, path, body] of probes) {
@@ -366,7 +378,9 @@ describe('AdminContent (e2e)', { timeout: 30_000 }, () => {
       const res = await request(app.getHttpServer())
         .get(`${API}/dramas?pageSize=100`)
         .set('Authorization', `Bearer ${creatorAToken}`);
-      const ids = (res.body.data.list as Array<{ id: number }>).map((d) => d.id);
+      const ids = (res.body.data.list as Array<{ id: number }>).map(
+        (d) => d.id,
+      );
       expect(ids).toContain(dramaAId);
       expect(ids).not.toContain(otherDrama);
     });
@@ -375,7 +389,9 @@ describe('AdminContent (e2e)', { timeout: 30_000 }, () => {
       const res = await request(app.getHttpServer())
         .get(`${API}/dramas?pageSize=100`)
         .set('Authorization', `Bearer ${superToken}`);
-      const ids = (res.body.data.list as Array<{ id: number }>).map((d) => d.id);
+      const ids = (res.body.data.list as Array<{ id: number }>).map(
+        (d) => d.id,
+      );
       expect(ids).toContain(dramaAId);
     });
   });
@@ -496,7 +512,9 @@ describe('AdminContent (e2e)', { timeout: 30_000 }, () => {
       const res = await request(app.getHttpServer())
         .put(`${API}/dramas/${id}`)
         .set('Authorization', `Bearer ${creatorAToken}`)
-        .send({ cover: `cover/${creatorAId}/definitely-not-exist-${suffix}.jpg` });
+        .send({
+          cover: `cover/${creatorAId}/definitely-not-exist-${suffix}.jpg`,
+        });
       expect(res.body.code).toBe(20403);
     });
   });
@@ -706,8 +724,12 @@ describe('AdminContent (e2e)', { timeout: 30_000 }, () => {
         .set('Authorization', `Bearer ${superToken}`)
         .send({ shelfStatus: 'ONLINE' });
 
-      const goodEp = await prisma.dramaEpisode.findUniqueOrThrow({ where: { id: good } });
-      const badEp = await prisma.dramaEpisode.findUniqueOrThrow({ where: { id: reported } });
+      const goodEp = await prisma.dramaEpisode.findUniqueOrThrow({
+        where: { id: good },
+      });
+      const badEp = await prisma.dramaEpisode.findUniqueOrThrow({
+        where: { id: reported },
+      });
       expect(goodEp.shelfStatus).toBe('ONLINE');
       expect(badEp.shelfStatus).toBe('OFFLINE'); // ← 举报处置没有被推翻
     });
@@ -1006,8 +1028,15 @@ describe('AdminContent (e2e)', { timeout: 30_000 }, () => {
     it('⚠️ **删掉最后一个被驳回的集，剧不会自动上线**', async () => {
       const id = await seedDrama(creatorAId, { auditStatus: 'REJECTED' });
       // 一集已过审、一集被驳回（b04 未实现，直接造库态）
-      await seedEpisode(id, { epNo: 1, auditStatus: 'APPROVED', approvedAt: new Date() });
-      const rejectedEp = await seedEpisode(id, { epNo: 2, auditStatus: 'REJECTED' });
+      await seedEpisode(id, {
+        epNo: 1,
+        auditStatus: 'APPROVED',
+        approvedAt: new Date(),
+      });
+      const rejectedEp = await seedEpisode(id, {
+        epNo: 2,
+        auditStatus: 'REJECTED',
+      });
 
       const res = await request(app.getHttpServer())
         .delete(`${API}/episodes/${rejectedEp}`)
