@@ -27,7 +27,7 @@
 ## 跨项目耦合（改动时必须一起考虑）
 
 - `hg_admin/tests/unit/password.test.ts` 直接读取 `../hg_server/src/common/constants/password-policy.ts`；路径失效时该测试是 `skipIf` **静默跳过**，不要把跳过当通过。
-- `hg_admin/tests/e2e/lib.mjs` 以 `../hg_server` 为 `SERVER_ROOT`，读取 `hg_server/.env`，并直接 import `hg_server/node_modules` 中的 `mariadb` / `cos-nodejs-sdk-v5` / `bcryptjs`。**不要移动项目目录、不要把 hg_server 迁入任何 workspace 布局**，否则 e2e 会失效。
+- `hg_admin/tests/e2e/lib.mjs` 以 `../hg_server` 为 `SERVER_ROOT`，读取 `hg_server/.env`（可用 `HG_SERVER_ENV_FILE` 指向 `.env.test`），并直接 import `hg_server/node_modules` 中的 `mariadb` / `cos-nodejs-sdk-v5` / `bcryptjs`。e2e 账号由脚本**运行期自建、口令每轮随机**，不再依赖仓库里的静态凭据；跑之前必须设置 `HG_ALLOW_TEST_DATA=1`（`run.sh` 已自动导出）。**不要移动项目目录、不要把 hg_server 迁入任何 workspace 布局**，否则 e2e 会失效。
 - 契约是人工镜像：`hg_server/docs/*` ↔ `hg_admin/src/api/*` / `hg_app/lib/core/network/*`（含 `error_code` / 枚举）。改接口的顺序应是 **server 文档与实现 → admin → app**，并同步三端测试。
 - 项目内文档存在互相引用：`hg_server/docs/*` 里的 `../../hg_app`、`../../hg_admin`，`hg_app/docs/*` 里的 `../hg_server` —— 平铺布局是这些链接成立的前提。
 

@@ -13,7 +13,8 @@
 
 ### T0-1 重置超管密码 ✅ 最高优先
 > **2026-11-02 已解决**：生产库 `admin_user`（id=2）的 `password_hash` 已直接更新，
-> 当前凭据为 `superadmin / Admin123456`，`password_changed_at = NULL`。
+> 当前口令由部署时的 `bootstrap-super-admin` / `restore-super-admin` 注入
+> （**不再写进仓库或文档**），`password_changed_at = NULL`。
 > 以下保留为历史记录。
 - **问题**：`ligun123` 的 seed 密码已失效（`passwordChangedAt=2026-10-02`），
   **上下架、账号管理、recompute、改免费集数目前无可用凭据**（实测 bcrypt 比对失败）。

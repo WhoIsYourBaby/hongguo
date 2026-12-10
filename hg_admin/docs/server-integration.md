@@ -338,18 +338,19 @@ cd hg_server && npm run start:dev
 cd hg_admin && pnpm dev
 ```
 
-浏览器打开 `http://localhost:8848`，用 seed 的初始超管登录：
+浏览器打开 `http://localhost:8848`，用超管登录（口令由
+`hg_server` 的 `pnpm bootstrap:super-admin` 注入，仓库里不保存默认值）：
 
 ```
-superadmin / Admin123456
+superadmin / <部署时设置的口令>
 ```
 
-> ⚠️ 早期 seed 建过 `admin / admin123456` 与 `ligun123 / Ligun5815`，**这两个账号已被 `seed` 禁用**
+> ⚠️ 早期 seed 建过 `admin` 与 `ligun123`，**这两个账号已被 `seed` 禁用**
 > （见 `hg_server/prisma/seed.ts` 的 `disableLegacySuperAdmins`）——
 > 旧凭据在跑过旧 seed 的环境里是一条活旁路。
 
 > 登录页**只预填了用户名**，密码需要自己敲 —— 见上文
 > 「不要预填登录凭据」。
 >
-> ⚠️ 这组凭据是**公开在仓库里**的（`hg_server/prisma/seed.ts`），
-> 部署到任何能被访问到的环境后**必须立刻改掉**。
+> ⚠️ 口令由 `bootstrap-super-admin` / `restore-super-admin` 在部署时注入，
+> **不要写回仓库或文档**。部署到任何能被访问到的环境后必须立刻改密。

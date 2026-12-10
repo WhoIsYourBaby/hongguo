@@ -456,7 +456,8 @@ canPlay(user, episode, unlockedIds, pricing):
 ```bash
 npm run start:dev     # 开发模式（watch）
 npm run db:generate   # 改完 schema 后重新生成客户端
-npm run seed          # 灌初始化数据（幂等）
+npm run seed          # 灌参考数据（幂等；不创建任何账号）
+BOOTSTRAP_SUPER_ADMIN_PASSWORD=<强密码> npm run bootstrap:super-admin -- --apply
 npm run test          # 单测
 ```
 

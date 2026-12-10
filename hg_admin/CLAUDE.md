@@ -37,8 +37,8 @@ pnpm clean:cache            # ⚠️ 会连 pnpm-lock.yaml 一起删掉，再全
 ### 端到端测试
 
 ```bash
-pnpm test:e2e               # 四个套件全跑
-pnpm test:e2e preview       # 只跑某一个（audit / preview / password / users-reset）
+pnpm test:e2e               # 五个套件全跑（audit / preview / password / users-reset / trade-plans）
+pnpm test:e2e preview       # 只跑某一个
 ```
 
 `tests/e2e/run.sh` 只负责编排**测试专用的** vite（8862）与无头 Chrome（CDP 9227）；**服务端与数据库由你自己起**（`cd hg_server && npm run start:dev` + 可达的 DATABASE_URL）。还需要 ffmpeg（生成 HLS 夹具）和 Chrome（可用 `CHROME_BIN` 覆盖）。断言纪律见 `tests/e2e/README.md` —— 最核心的两条：**业务失败是 HTTP 200，

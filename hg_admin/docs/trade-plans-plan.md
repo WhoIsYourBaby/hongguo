@@ -1427,7 +1427,7 @@ const VIP_NAME = `E2E会员_${suffix}`;
 const COIN_NAME = `E2E金币_${suffix}`;
 const SUPER_NAME = "e2e_trade_plans_super";
 const ADMIN_NAME = "e2e_trade_plans_admin";
-const FIXTURE_PASS = "TradePlan12345";
+const FIXTURE_PASS = randomPassword(); // 每轮随机，代码里不保存口令
 
 let db = null;
 let browser = null;

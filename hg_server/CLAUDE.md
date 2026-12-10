@@ -30,6 +30,12 @@ pnpm test:e2e          # vitest run --config ./vitest.config.e2e.ts（**连真�
 
 **e2e 会真写数据库**（`test/content.e2e-spec.ts` 连的是远程库，还需要真实 COS 对象），靠 `afterAll` 按登记的 id 列表清理；写用例时遵守「**先登记，后断言**」（`docs/s00-common.md` 10.1 有详细说明与 `track()` 写法）。`vitest.config.e2e.ts` 里 `fileParallelism: false` 且给注册/登录接口放宽了限流阈值。
 
+⚠️ 测试账号由各 spec 用 `test/support/fixtures.ts` **运行期自建**（口令每轮随机），不依赖任何预置账号；跑 e2e 必须指向测试库并显式声明测试环境：
+
+```bash
+DOTENV_CONFIG_PATH=.env.test pnpm test:e2e   # .env.test 里含 ALLOW_TEST_DATA=1
+```
+
 **部署打包**：
 
 - `pnpm build`：编译 + `postbuild`（`scripts/prepare-deploy-manifest.mjs`）在 `hg_server_dist/` 生成裁剪版 `package.json`（保留基础字段与 `dependencies`，`start` 直接是 `node main.js`；**没有** devDependencies 和 `postinstall: prisma generate`）并复制 `package-lock.json`。
@@ -43,7 +49,8 @@ pnpm test:e2e          # vitest run --config ./vitest.config.e2e.ts（**连真�
 pnpm db:generate       # 改完 schema 重新生成客户端（产物在 src/generated/prisma，已 gitignore）
 pnpm db:deploy         # prisma migrate deploy —— 应用迁移
 pnpm db:studio
-pnpm seed              # tsx prisma/seed.ts，幂等（全 upsert）
+pnpm seed              # tsx prisma/seed.ts，只灌参考数据（不创建任何账号）
+pnpm bootstrap:super-admin  # 首次部署/空库创建超管（口令必须外部注入）
 ```
 
 ⚠️ **`pnpm db:migrate`（`prisma migrate dev`）在本项目用不了** —— 远程 MySQL 账号 `hongguo` 无全局 `CREATE` 权限，建不了影子库。改 schema 的流程（`docs/00-OVERVIEW.md` 第八节）是：
@@ -70,6 +77,9 @@ pnpm db:generate
 - **COS 无本地降级模式**：生产环境 `assertProductionConfig()`（`src/bootstrap.ts`）断言 `COS_BUCKET` / `COS_REGION` / `COS_APP_ID` / `COS_SECRET_ID` / `COS_SECRET_KEY` / `PUBLIC_BASE_URL` 非空（判空口径是 `trim()`），配不齐进程起不来；非生产缺 COS 配置时上传模块全部接口返回 `10414`，没有"写到本地"的退路。
 - `CDN_BASE` / `CDN_AUTH_KEY` **可选**：不配时切片地址自动改走 COS 预签名 URL（见 `src/common/play/slice-url.ts`）。`STS_SECRET_ID` / `STS_SECRET_KEY` 也可选，缺省回退到 `COS_SECRET_ID` / `COS_SECRET_KEY`。
 - 三个密钥（`JWT_SECRET_C` / `JWT_SECRET_B` / `PLAYLIST_SECRET`）必须互不相同；只有 `development` 允许开发兜底密钥。
+- `pnpm seed` **不再创建超管**；首次部署/空库执行
+  `BOOTSTRAP_SUPER_ADMIN_PASSWORD=<强密码> pnpm bootstrap:super-admin --apply`，
+  重置密码用 `scripts/restore-super-admin.ts`。
 
 ## 架构大图
 
