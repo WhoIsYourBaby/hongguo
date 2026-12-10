@@ -25,14 +25,31 @@
 import {
   api,
   createChecker,
+  disableAdminFixture,
+  ensureAdminFixture,
+  envAdminCredentials,
   login,
   openBrowser,
-  ADMIN_USER,
-  ADMIN_PASS
+  openDb
 } from "./lib.mjs";
 
 const { check, summary } = createChecker();
 const { get } = api();
+
+// 自建一个「首登强制改密」的超管夹具（password_changed_at = NULL），
+// 不再依赖真实 superadmin 的初始密码。
+const db = await openDb();
+const envAdmin = envAdminCredentials();
+const fixture = envAdmin
+  ? null
+  : await ensureAdminFixture(db, {
+      username: "e2e_password_super",
+      role: "SUPER_ADMIN",
+      passwordChangedAtNull: true
+    });
+const credentials = envAdmin ?? fixture;
+const ADMIN_USER = credentials.username;
+const ADMIN_PASS = credentials.password;
 
 const admin = await login(ADMIN_USER, ADMIN_PASS);
 let browser = null;
@@ -314,6 +331,8 @@ try {
   );
 } finally {
   browser?.close();
+  if (fixture?.id) await disableAdminFixture(db, fixture.id);
+  await db.end();
 }
 
 process.exit(summary() ? 1 : 0);

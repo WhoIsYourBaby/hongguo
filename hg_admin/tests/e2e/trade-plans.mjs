@@ -26,13 +26,14 @@
  * 外键，审计表 append-only）—— 所以**不删账号**，按本目录既定做法
  * 「置为 DISABLED + 打乱密码」，用户名固定，反复跑不堆积。
  */
-import path from "node:path";
 import {
-  SERVER_ROOT,
   createChecker,
+  disableAdminFixture,
+  ensureAdminFixture,
   login,
   openBrowser,
-  openDb
+  openDb,
+  randomPassword
 } from "./lib.mjs";
 
 const { check, summary } = createChecker();
@@ -42,7 +43,7 @@ const VIP_NAME = `E2E会员_${suffix}`;
 const COIN_NAME = `E2E金币_${suffix}`;
 const SUPER_NAME = "e2e_trade_plans_super";
 const ADMIN_NAME = "e2e_trade_plans_admin";
-const FIXTURE_PASS = "TradePlan12345";
+const FIXTURE_PASS = randomPassword();
 
 let db = null;
 let browser = null;
@@ -199,24 +200,17 @@ try {
   // ────────────────────────── 夹具 ──────────────────────────
 
   db = await openDb();
-  const bcrypt = (
-    await import(path.join(SERVER_ROOT, "node_modules/bcryptjs/index.js"))
-  ).default;
 
   for (const [name, role, slot] of [
     [SUPER_NAME, "SUPER_ADMIN", superId],
     [ADMIN_NAME, "ADMIN", adminId]
   ]) {
-    const hash = await bcrypt.hash(FIXTURE_PASS, 10);
-    await db.query(
-      "INSERT INTO admin_user (username, password_hash, nickname, role, status) VALUES (?, ?, ?, ?, 'ACTIVE') ON DUPLICATE KEY UPDATE password_hash = VALUES(password_hash), role = VALUES(role), status = 'ACTIVE'",
-      [name, hash, `E2E trade fixture`, role]
-    );
-    const [row] = await db.query(
-      "SELECT id FROM admin_user WHERE username = ?",
-      [name]
-    );
-    slot.v = Number(row.id);
+    const fixture = await ensureAdminFixture(db, {
+      username: name,
+      role,
+      password: FIXTURE_PASS
+    });
+    slot.v = fixture.id;
   }
   check("夹具：超管与 ADMIN 账号已就绪", superId.v > 0 && adminId.v > 0);
 
@@ -513,14 +507,8 @@ try {
     }
     // ⚠️ 审计表 append-only：夹具管理员留下了 admin_operation_log 行
     //    （adminUserId 是 Restrict 外键），所以只能置 DISABLED + 打乱密码
-    for (const id of [superId.v, adminId.v]) {
-      if (id) {
-        await db.query(
-          "UPDATE admin_user SET status = 'DISABLED', password_hash = ? WHERE id = ?",
-          [`disabled-by-e2e-${Date.now()}`, id]
-        );
-      }
-    }
+    await disableAdminFixture(db, superId.v);
+    await disableAdminFixture(db, adminId.v);
     await db.end();
   }
 }

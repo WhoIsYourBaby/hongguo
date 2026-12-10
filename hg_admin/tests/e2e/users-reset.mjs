@@ -21,25 +21,26 @@
  * **自己造，不依赖仓库外的口令**：直接 `INSERT` 一个超管与一个 C 端用户
  * （不走注册接口 —— 不依赖 `register_enabled`、邀请码与限流），`finally` 里按 id 删净。
  *
- * ⚠️ `lib.mjs` 里 `ADMIN_USER/ADMIN_PASS` 的默认值是**过期的**（密码早改过），
- * 所以本文件默认自建超管；要用现成账号就设 `HG_ADMIN_USER` / `HG_ADMIN_PASS`。
+ * ⚠️ 默认自建超管夹具（随机口令）；要用现成账号就设
+ *    `HG_ADMIN_USER` / `HG_ADMIN_PASS`（两者必须同时提供）。
  *
  * ⚠️ **自建超管不能删**：它会留下 `admin_operation_log` 行，而
  * `adminUserId` 是 Restrict 外键；审计表 append-only，**绝不 DELETE**
  * （`README.md` 与工作区约定）。按本目录既定做法把它
  * **「恢复成 DISABLED」** 并打乱密码 —— 用户名固定，反复跑不堆积。
  */
-import path from "node:path";
 import {
-  ADMIN_PASS,
-  ADMIN_USER,
-  SERVER_ROOT,
   api,
   createChecker,
+  disableAdminFixture,
+  ensureAdminFixture,
+  envAdminCredentials,
+  hashPassword,
   login,
   openBrowser,
   openDb,
-  pickRequests
+  pickRequests,
+  randomPassword
 } from "./lib.mjs";
 
 const { check, summary } = createChecker();
@@ -47,13 +48,11 @@ const { post } = api();
 
 const suffix = Date.now().toString(36);
 const USERNAME = `ui_reset_${suffix}`;
-const OLD_PASS = "UiOld12345";
+const OLD_PASS = randomPassword();
 
-/** 自建超管（用环境变量给了现成账号时就不建） */
-const useEnvAdmin = Boolean(process.env.HG_ADMIN_USER);
 /** ⚠️ 固定用户名：与「置为 DISABLED 而非删除」配套，避免每次跑都堆一个账号 */
 const ADMIN_NAME = "e2e_users_reset_admin";
-const ADMIN_FIXTURE_PASS = "UiAdmin12345";
+const ADMIN_FIXTURE_PASS = randomPassword();
 
 let userId = 0;
 let adminId = 0;
@@ -72,31 +71,23 @@ try {
   // ────────────────────────── 前置 ──────────────────────────
 
   db = await openDb();
-  /**
-   * ⚠️ 跨仓取 bcrypt（与 `openDb` 取 mariadb 同一手法）：
-   *    本仓不依赖 bcryptjs，而夹具必须写一个**真能登录**的哈希。
-   */
-  const bcrypt = (
-    await import(path.join(SERVER_ROOT, "node_modules/bcryptjs/index.js"))
-  ).default;
+  const envAdmin = envAdminCredentials();
 
-  if (!useEnvAdmin) {
-    const hash = await bcrypt.hash(ADMIN_FIXTURE_PASS, 10);
-    await db.query(
-      "INSERT INTO admin_user (username, password_hash, nickname, role, status) VALUES (?, ?, ?, 'SUPER_ADMIN', 'ACTIVE') ON DUPLICATE KEY UPDATE password_hash = VALUES(password_hash), role = 'SUPER_ADMIN', status = 'ACTIVE'",
-      [ADMIN_NAME, hash, `UI admin fixture`]
-    );
-    const [row] = await db.query(
-      "SELECT id FROM admin_user WHERE username = ?",
-      [ADMIN_NAME]
-    );
-    adminId = Number(row.id);
+  if (envAdmin) {
+    check("夹具：使用 HG_ADMIN_USER 提供的现成超管", true, envAdmin.username);
+  } else {
+    const fixture = await ensureAdminFixture(db, {
+      username: ADMIN_NAME,
+      role: "SUPER_ADMIN",
+      password: ADMIN_FIXTURE_PASS
+    });
+    adminId = fixture.id;
     check("夹具：临时超管已就绪（upsert）", adminId > 0, String(adminId));
   }
 
   const admin = await login(
-    useEnvAdmin ? ADMIN_USER : ADMIN_NAME,
-    useEnvAdmin ? ADMIN_PASS : ADMIN_FIXTURE_PASS
+    envAdmin ? envAdmin.username : ADMIN_NAME,
+    envAdmin ? envAdmin.password : ADMIN_FIXTURE_PASS
   );
   check(
     "超管登录成功（前置）",
@@ -104,7 +95,7 @@ try {
     admin.role
   );
 
-  const userHash = await bcrypt.hash(OLD_PASS, 10);
+  const userHash = await hashPassword(OLD_PASS);
   const insertedUser = await db.query(
     "INSERT INTO user (username, password_hash, nickname, status, created_at) VALUES (?, ?, ?, 'ACTIVE', NOW())",
     [USERNAME, userHash, `UI ${suffix}`]
@@ -358,10 +349,7 @@ try {
     //    `admin_operation_log` 行（Restrict 外键），所以不能删账号 ——
     //    按本目录既定做法「恢复成 DISABLED」并把密码哈希打乱。
     if (adminId) {
-      await db.query(
-        "UPDATE admin_user SET status = 'DISABLED', password_hash = ? WHERE id = ?",
-        [`disabled-by-e2e-${Date.now()}`, adminId]
-      );
+      await disableAdminFixture(db, adminId);
     }
     // 自建 C 端用户没有审计外键，照常删净
     if (userId) {

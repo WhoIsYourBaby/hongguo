@@ -25,6 +25,8 @@ export HG_WEB_BASE="http://localhost:${WEB_PORT}"
 export HG_CDP_BASE="http://127.0.0.1:${CDP_PORT}"
 export HG_API_BASE="http://127.0.0.1:${API_PORT}"
 export HG_HLS_FIXTURE="${HLS_FIXTURE}"
+# 所有套件都会直连数据库写测试夹具；必须显式声明这是测试环境
+export HG_ALLOW_TEST_DATA=1
 
 VITE_PID=""
 CHROME_PID=""

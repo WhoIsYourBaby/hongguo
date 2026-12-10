@@ -5,10 +5,10 @@
 
 ## ⚠️ 测试体系现状（两个仓库不一样，别搞混）
 
-| 仓库 | 单元测试 | 端到端 |
-|---|---|---|
-| **hg_server** | ✅ `vitest`，33 个 spec，`npm test` | `npm run test:e2e` |
-| **hg_admin** | ✅ `vitest`，`tests/unit/`，`pnpm test` | ✅ 就是这个目录，`pnpm test:e2e` |
+| 仓库          | 单元测试                                | 端到端                           |
+| ------------- | --------------------------------------- | -------------------------------- |
+| **hg_server** | ✅ `vitest`，33 个 spec，`npm test`     | `npm run test:e2e`               |
+| **hg_admin**  | ✅ `vitest`，`tests/unit/`，`pnpm test` | ✅ 就是这个目录，`pnpm test:e2e` |
 
 **两边选的版本不同**（这边 5、那边 4），这是有意的：`hg_admin` 的 vite 7 是
 一等依赖，`vitest@5` 的 peer 明确覆盖它；`hg_server` 没有自己的 vite。
@@ -24,13 +24,13 @@ pnpm test:e2e preview      # 只跑某一个
 
 这个项目的 bug 历史上**不在类型里**，而在「几条链路拼起来」的地方：
 
-| 出过的事 | 类型检查能抓吗 |
-|---|---|
-| `v-perms` 加在 Fragment 根组件上是**空操作**，没权限的项照样可点 | ❌ |
-| 切 tab 只换了渲染的列，**请求恒为 `level=drama`** | ❌ |
-| 迟到的响应**覆盖新列表**（`usePagedList` 无请求序号） | ❌ |
-| 预览播放器**全绿但一个字节都没播出来** | ❌ |
-| 重算页把「不会推上线」写反了，而它会写 `publishedAt` **永久锁死定价** | ❌ |
+| 出过的事                                                              | 类型检查能抓吗 |
+| --------------------------------------------------------------------- | -------------- |
+| `v-perms` 加在 Fragment 根组件上是**空操作**，没权限的项照样可点      | ❌             |
+| 切 tab 只换了渲染的列，**请求恒为 `level=drama`**                     | ❌             |
+| 迟到的响应**覆盖新列表**（`usePagedList` 无请求序号）                 | ❌             |
+| 预览播放器**全绿但一个字节都没播出来**                                | ❌             |
+| 重算页把「不会推上线」写反了，而它会写 `publishedAt` **永久锁死定价** | ❌             |
 
 ## ⚠️⚠️ 写断言时的三条铁律
 
@@ -52,10 +52,13 @@ pnpm test:e2e preview      # 只跑某一个
 
 ```js
 // ❌ 数请求
-check('取了分片', requests.some(u => u.includes('.ts')));
+check(
+  "取了分片",
+  requests.some(u => u.includes(".ts"))
+);
 // ✅ 断结果
-check('数据真的进了播放器', mse.appendBuffer > 0);   // 挂钩 SourceBuffer.appendBuffer
-check('画面真的在动', video.currentTime > 0);
+check("数据真的进了播放器", mse.appendBuffer > 0); // 挂钩 SourceBuffer.appendBuffer
+check("画面真的在动", video.currentTime > 0);
 ```
 
 ### 3. 控制台错误要**计入 pass/fail**，不能只打印
@@ -75,22 +78,23 @@ fixtures/make-hls.sh 用 ffmpeg 生成**真实**的 MPEG-TS 素材
 run.sh               编排：起测试专用的 vite 与无头 Chrome，跑完收拾干净
 ```
 
-> ⚠️ `users-reset.mjs` **自建一个超管夹具**（`lib.mjs` 的 `ADMIN_USER`/`ADMIN_PASS`
-> 默认值可能已过期）。用户名固定 + upsert，跑完**置为 DISABLED 并打乱密码哈希**，
-> 按上面的规则不删账号、不删审计行。要用现成账号就设 `HG_ADMIN_USER` / `HG_ADMIN_PASS`。
-> 服务端那一半（真 MySQL 的密码往返与审计脱敏）在 `hg_server/test/admin-user.e2e-spec.ts`。
+> ⚠️ **所有套件默认自建临时后台账号**（`lib.mjs` 的 `ensureAdminFixture`）：
+> 用户名固定 + upsert，口令每轮随机（`randomPassword()`），跑完**置为 DISABLED
+> 并打乱密码哈希**（它们留下了 `admin_operation_log` 行，审计表 append-only 故不删账号）。
+> 不再依赖 `superadmin` / `PermTest_331244` / `AuditTest_621971` 等预置账号。
+> 只有显式提供 `HG_ADMIN_USER` + `HG_ADMIN_PASS` 时才使用现成超管；`password.mjs`
+> 需要一个 `password_changed_at = NULL` 的夹具，因此默认自建 `e2e_password_super`。
 >
-> ⚠️ `trade-plans.mjs` 同理：**自建超管与 ADMIN 两个夹具账号**（固定用户名
-> `e2e_trade_plans_super` / `e2e_trade_plans_admin`，upsert，跑完置 `DISABLED` 并打乱密码哈希
-> —— 它们留下了 `admin_operation_log` 行，审计表 append-only 故不删账号）。
+> ⚠️ `trade-plans.mjs` 会自建 `e2e_trade_plans_super` / `e2e_trade_plans_admin`；
 > 自建的套餐 / 档位行按 id 删净（无订单、无外键指进来；**这只是测试清理，平台没有删除套餐的接口**）。
 
 ## 前置条件
 
 1. **服务端**：`cd hg_server && npm run start:dev`（默认 3200）
-2. **数据库**：从 `hg_server/.env` 的 `DATABASE_URL` 读，需可达
-3. **ffmpeg**：生成 HLS 夹具用（`brew install ffmpeg`）；`run.sh` 会在缺失时自动生成
-4. **Chrome**：路径可用 `CHROME_BIN` 覆盖
+2. **数据库**：从 `hg_server/.env`（或 `HG_SERVER_ENV_FILE` 指向的 `.env.test`）读 `DATABASE_URL`，需可达
+3. **测试数据开关**：`run.sh` 会自动导出 `HG_ALLOW_TEST_DATA=1`；单独运行某个脚本时必须手动设置（否则 `openDb()` 拒绝连接）
+4. **ffmpeg**：生成 HLS 夹具用（`brew install ffmpeg`）；`run.sh` 会在缺失时自动生成
+5. **Chrome**：路径可用 `CHROME_BIN` 覆盖
 
 ### ⚠️ 桶的 CORS 必须放行测试的 origin
 
@@ -100,30 +104,31 @@ run.sh               编排：起测试专用的 vite 与无头 Chrome，跑完�
 
 在腾讯云控制台「存储桶 → 安全管理 → 跨域访问 CORS」加一条：
 
-| 项 | 值 |
-|---|---|
+| 项          | 值                                               |
+| ----------- | ------------------------------------------------ |
 | 来源 Origin | `http://localhost:8862`（与 `HG_WEB_PORT` 一致） |
-| 允许的方法 | `GET`、`HEAD` |
-| 允许的头部 | `*` |
-| 暴露的头部 | `ETag`、`Content-Length`、`Content-Range` |
-| 超时 | 600 |
+| 允许的方法  | `GET`、`HEAD`                                    |
+| 允许的头部  | `*`                                              |
+| 暴露的头部  | `ETag`、`Content-Length`、`Content-Range`        |
+| 超时        | 600                                              |
 
 > 换端口跑就要同步改这条规则 —— CORS 是**按 origin 匹配**的。
 > 生产环境同理，要放行后台真实的域名。
 
 ## 环境变量
 
-全部有默认值，一般不用设：
+除 `HG_ALLOW_TEST_DATA` 外都有默认值，一般不用设（`HG_ALLOW_TEST_DATA` 由 `run.sh`
+自动设为 `1`；单独跑某个脚本时必须手动导出）：
 
-| 变量 | 默认 | 说明 |
-|---|---|---|
-| `HG_API_BASE` | `http://127.0.0.1:3200` | 服务端 |
-| `HG_WEB_BASE` | `http://localhost:8862` | vite（**必须与桶 CORS 放行的 origin 一致**） |
-| `HG_CDP_BASE` | `http://127.0.0.1:9227` | 无头 Chrome 的 CDP |
-| `HG_ADMIN_USER` / `_PASS` | seed 里的初始超管 | 见 `hg_server/prisma/seed.ts` |
-| `HG_CREATOR_USER` / `_PASS` | `PermTest_331244` | 临时创作者，脚本会自行启用/禁用 |
-| `HG_AUDITOR_USER` / `_PASS` | `AuditTest_621971` | 临时审核员 |
-| `HG_HLS_FIXTURE` | `/tmp/hg_hls_fixture` | 真实 HLS 素材目录 |
+| 变量                      | 默认                        | 说明                                                |
+| ------------------------- | --------------------------- | --------------------------------------------------- |
+| `HG_API_BASE`             | `http://127.0.0.1:3200`     | 服务端                                              |
+| `HG_WEB_BASE`             | `http://localhost:8862`     | vite（**必须与桶 CORS 放行的 origin 一致**）        |
+| `HG_CDP_BASE`             | `http://127.0.0.1:9227`     | 无头 Chrome 的 CDP                                  |
+| `HG_SERVER_ENV_FILE`      | `hg_server/.env`            | 数据库/COS 配置来源；建议指向 `hg_server/.env.test` |
+| `HG_ALLOW_TEST_DATA`      | 无（`run.sh` 自动设为 `1`） | 直连数据库写夹具的显式开关；单独跑脚本时必填        |
+| `HG_ADMIN_USER` / `_PASS` | 无                          | **可选**：用现成超管；两者必须同时提供              |
+| `HG_HLS_FIXTURE`          | `/tmp/hg_hls_fixture`       | 真实 HLS 素材目录                                   |
 
 ## ⚠️ 这些测试会**写真实数据**
 

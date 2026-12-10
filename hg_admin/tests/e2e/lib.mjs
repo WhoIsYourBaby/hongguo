@@ -28,6 +28,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -42,20 +43,21 @@ export const WEB_BASE = process.env.HG_WEB_BASE ?? "http://localhost:8862";
 export const CDP_BASE = process.env.HG_CDP_BASE ?? "http://127.0.0.1:9227";
 
 /**
- * 超管凭据。
+ * 可选：用现成的超管账号跑。
  *
- * ⚠️ 默认值是 seed 里的初始超管（`hg_server/prisma/seed.ts`）——
- * 它**本来就是仓库内公开的开发凭据**，不是这里新引入的秘密。
- * 换个环境跑就覆盖环境变量。
+ * `HG_ADMIN_USER` 与 `HG_ADMIN_PASS` 必须同时提供；默认不读取任何静态凭据。
+ * 各套件默认通过 `ensureAdminFixture` 自建临时账号。
  */
-export const ADMIN_USER = process.env.HG_ADMIN_USER ?? "superadmin";
-export const ADMIN_PASS = process.env.HG_ADMIN_PASS ?? "Admin123456";
+export const ADMIN_USER = process.env.HG_ADMIN_USER ?? "";
+export const ADMIN_PASS = process.env.HG_ADMIN_PASS ?? "";
 
-/** 临时账号（由 `ensureFixtures` 按需创建/启用） */
-export const CREATOR_USER = process.env.HG_CREATOR_USER ?? "PermTest_331244";
-export const CREATOR_PASS = process.env.HG_CREATOR_PASS ?? "Test12345";
-export const AUDITOR_USER = process.env.HG_AUDITOR_USER ?? "AuditTest_621971";
-export const AUDITOR_PASS = process.env.HG_AUDITOR_PASS ?? "Test12345";
+export function envAdminCredentials() {
+  if (!ADMIN_USER) return null;
+  if (!ADMIN_PASS) {
+    throw new Error("设置了 HG_ADMIN_USER 但缺少 HG_ADMIN_PASS");
+  }
+  return { username: ADMIN_USER, password: ADMIN_PASS };
+}
 
 // ────────────────────────── 断言与结果 ──────────────────────────
 
@@ -80,12 +82,14 @@ export function createChecker() {
 // ────────────────────────── 环境 ──────────────────────────
 
 let _env = null;
-/** 读 `hg_server/.env`（测试要用库连接串与 COS 凭据） */
+/** 读 `hg_server` 的环境文件（默认 `.env`；可用 `HG_SERVER_ENV_FILE` 指向 `.env.test`） */
 export function serverEnv() {
   if (_env) return _env;
+  const envFile =
+    process.env.HG_SERVER_ENV_FILE ?? path.join(SERVER_ROOT, ".env");
   _env = Object.fromEntries(
     fs
-      .readFileSync(path.join(SERVER_ROOT, ".env"), "utf8")
+      .readFileSync(envFile, "utf8")
       .split("\n")
       .filter(l => l.includes("=") && !l.trim().startsWith("#"))
       .map(l => {
@@ -104,10 +108,20 @@ export function serverEnv() {
 
 /** 直连数据库。**用完必须 `close()`** */
 export async function openDb() {
+  const env = serverEnv();
+  if (env.NODE_ENV === "production") {
+    throw new Error("[e2e] 拒绝连接 NODE_ENV=production 的数据库");
+  }
+  if (process.env.HG_ALLOW_TEST_DATA !== "1") {
+    throw new Error(
+      "[e2e] 需要显式设置 HG_ALLOW_TEST_DATA=1（run.sh 已自动导出；单独运行脚本时请手动设置）"
+    );
+  }
+
   const mariadb = await import(
     path.join(SERVER_ROOT, "node_modules/mariadb/promise.js")
   );
-  const u = new URL(serverEnv().DATABASE_URL);
+  const u = new URL(env.DATABASE_URL);
   const conn = await mariadb.createConnection({
     host: u.hostname,
     port: +u.port || 3306,
@@ -178,6 +192,64 @@ export async function login(username, password) {
     permissions: me.data.permissions,
     role: me.data.role
   };
+}
+
+// ────────────────────────── 账号夹具 ──────────────────────────
+
+/** 每轮随机的后台账号口令（满足服务端密码策略：非全数字、8–64 位） */
+export function randomPassword() {
+  return `E2e${randomBytes(12).toString("hex")}9`;
+}
+
+/** 跨仓复用 hg_server 的 bcryptjs，避免 hg_admin 直接依赖 */
+let bcryptModule = null;
+
+export async function hashPassword(password) {
+  if (!bcryptModule) {
+    bcryptModule = (
+      await import(path.join(SERVER_ROOT, "node_modules/bcryptjs/index.js"))
+    ).default;
+  }
+  return bcryptModule.hash(password, 10);
+}
+
+/**
+ * 创建/重置一个后台夹具账号（固定用户名 + upsert，反复跑不堆积）。
+ *
+ * `passwordChangedAtNull` 只给「首登强制改密」场景（`password.mjs`）使用；
+ * 其余套件写入当前时间，避免改密提示干扰页面断言。
+ */
+export async function ensureAdminFixture(
+  db,
+  { username, role, password = randomPassword(), passwordChangedAtNull = false }
+) {
+  const hash = await hashPassword(password);
+  // 这里插值的是本文件写死的 SQL 片段（NULL/NOW()），不是外部输入
+  const changedAt = passwordChangedAtNull ? "NULL" : "NOW()";
+  await db.query(
+    `INSERT INTO admin_user
+       (username, password_hash, nickname, role, status, password_changed_at)
+     VALUES (?, ?, ?, ?, 'ACTIVE', ${changedAt})
+     ON DUPLICATE KEY UPDATE
+       password_hash = VALUES(password_hash),
+       role = VALUES(role),
+       status = 'ACTIVE',
+       password_changed_at = ${changedAt}`,
+    [username, hash, `E2E ${role} fixture`, role]
+  );
+  const [row] = await db.query("SELECT id FROM admin_user WHERE username = ?", [
+    username
+  ]);
+  return { id: Number(row.id), username, password, role };
+}
+
+/** 禁用夹具账号并打乱密码哈希（审计表 append-only，不能硬删） */
+export async function disableAdminFixture(db, id) {
+  if (!id) return;
+  await db.query(
+    "UPDATE admin_user SET status = 'DISABLED', password_hash = ? WHERE id = ?",
+    [`disabled-by-e2e-${Date.now()}`, id]
+  );
 }
 
 // ────────────────────────── 夹具 ──────────────────────────
@@ -327,10 +399,6 @@ export async function setAccountStatus(adminToken, username, status) {
   }
   throw new Error(`找不到账号 ${username}（先确认它存在）`);
 }
-
-/** 启用/禁用临时创作者 */
-export const setCreatorStatus = (adminToken, status) =>
-  setAccountStatus(adminToken, CREATOR_USER, status);
 
 // ────────────────────────── 无头浏览器（CDP）──────────────────────────
 

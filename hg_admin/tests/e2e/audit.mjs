@@ -15,20 +15,14 @@ import {
   api,
   createChecker,
   deleteDrama,
+  disableAdminFixture,
+  ensureAdminFixture,
   login,
   openBrowser,
   openCos,
   openDb,
-  setAccountStatus,
-  setCreatorStatus,
   uploadEpisode,
-  purgePrefix,
-  ADMIN_USER,
-  ADMIN_PASS,
-  CREATOR_USER,
-  CREATOR_PASS,
-  AUDITOR_USER,
-  AUDITOR_PASS
+  purgePrefix
 } from "./lib.mjs";
 
 const { check, summary } = createChecker();
@@ -36,16 +30,30 @@ const { get, post } = api();
 
 const db = await openDb();
 const cos = await openCos();
-const admin = await login(ADMIN_USER, ADMIN_PASS);
+
+// 自建本轮夹具（固定用户名 + 随机口令），不依赖 seed / 预置账号
+const adminFixture = await ensureAdminFixture(db, {
+  username: "e2e_audit_super",
+  role: "SUPER_ADMIN"
+});
+const creatorFixture = await ensureAdminFixture(db, {
+  username: "e2e_audit_creator",
+  role: "CREATOR"
+});
+const auditorFixture = await ensureAdminFixture(db, {
+  username: "e2e_audit_auditor",
+  role: "ADMIN"
+});
+
+const admin = await login(adminFixture.username, adminFixture.password);
+const creator = await login(creatorFixture.username, creatorFixture.password);
+const auditor = await login(auditorFixture.username, auditorFixture.password);
 
 let dramaId = null;
 let browser = null;
 const prefixes = [];
 
 try {
-  await setCreatorStatus(admin.token, "ACTIVE");
-  const creator = await login(CREATOR_USER, CREATOR_PASS);
-
   // ── 夹具：一部待审剧 + 3 集 ──
   dramaId = (
     await post(
@@ -237,10 +245,6 @@ try {
 
   // ══════════ 三、角色门控（服务端）══════════
   console.log("\n═══ 三、角色门控（服务端）═══");
-  await setCreatorStatus(admin.token, "ACTIVE");
-  // ⚠️ 审核员也要启用 —— 上一版只启用了创作者，这里直接 20103 挂掉
-  await setAccountStatus(admin.token, AUDITOR_USER, "ACTIVE");
-  const auditor = await login(AUDITOR_USER, AUDITOR_PASS);
 
   for (const [who, tok, expectOk] of [
     ["超管", admin.token, true],
@@ -286,7 +290,7 @@ try {
   browser = await openBrowser();
   await browser.visit(
     {
-      username: ADMIN_USER,
+      username: adminFixture.username,
       role: "SUPER_ADMIN",
       token: admin.token,
       permissions: admin.permissions
@@ -336,7 +340,7 @@ try {
   // 角色走查：审核员看不到「重算」，创作者整个进不去
   await browser.visit(
     {
-      username: AUDITOR_USER,
+      username: auditorFixture.username,
       role: "ADMIN",
       token: auditor.token,
       permissions: auditor.permissions
@@ -354,7 +358,7 @@ try {
 
   await browser.visit(
     {
-      username: CREATOR_USER,
+      username: creatorFixture.username,
       role: "CREATOR",
       token: creator.token,
       permissions: creator.permissions
@@ -382,8 +386,9 @@ try {
   browser?.close();
   if (dramaId) await deleteDrama({ db, dramaId, adminToken: admin.token });
   for (const p of prefixes) await purgePrefix(cos, p);
-  await setAccountStatus(admin.token, AUDITOR_USER, "DISABLED");
-  await setCreatorStatus(admin.token, "DISABLED");
+  await disableAdminFixture(db, adminFixture.id);
+  await disableAdminFixture(db, creatorFixture.id);
+  await disableAdminFixture(db, auditorFixture.id);
   await db.end();
 }
 

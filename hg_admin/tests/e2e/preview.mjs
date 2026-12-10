@@ -31,19 +31,16 @@ import { fileURLToPath } from "node:url";
 
 import {
   api,
-  ADMIN_USER,
-  ADMIN_PASS,
-  CREATOR_USER,
-  CREATOR_PASS,
   createChecker,
   deleteDrama,
+  disableAdminFixture,
+  ensureAdminFixture,
   login,
   openBrowser,
   openCos,
   openDb,
   pickResponses,
   purgePrefix,
-  setCreatorStatus,
   uploadEpisode
 } from "./lib.mjs";
 
@@ -66,16 +63,24 @@ const { post, get } = api();
 
 const db = await openDb();
 const cos = await openCos();
-const admin = await login(ADMIN_USER, ADMIN_PASS);
+
+// 自建本轮夹具（固定用户名 + 随机口令），不依赖 seed / 预置账号
+const adminFixture = await ensureAdminFixture(db, {
+  username: "e2e_preview_super",
+  role: "SUPER_ADMIN"
+});
+const creatorFixture = await ensureAdminFixture(db, {
+  username: "e2e_preview_creator",
+  role: "CREATOR"
+});
+const admin = await login(adminFixture.username, adminFixture.password);
+const creator = await login(creatorFixture.username, creatorFixture.password);
 
 const prefixes = [];
 let dramaId = null;
 let browser = null;
 
 try {
-  await setCreatorStatus(admin.token, "ACTIVE");
-  const creator = await login(CREATOR_USER, CREATOR_PASS);
-
   const FX = fixtureDir();
   const playlist = fs.readFileSync(path.join(FX, "index.m3u8"), "utf8");
   const assets = {};
@@ -239,7 +244,7 @@ try {
 
   await browser.visit(
     {
-      username: ADMIN_USER,
+      username: adminFixture.username,
       role: "SUPER_ADMIN",
       token: admin.token,
       permissions: admin.permissions
@@ -374,7 +379,8 @@ try {
   browser?.close();
   if (dramaId) await deleteDrama({ db, dramaId, adminToken: admin.token });
   for (const p of prefixes) await purgePrefix(cos, p);
-  await setCreatorStatus(admin.token, "DISABLED");
+  await disableAdminFixture(db, adminFixture.id);
+  await disableAdminFixture(db, creatorFixture.id);
   await db.end();
 }
 
