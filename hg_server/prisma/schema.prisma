@@ -1,0 +1,702 @@
+// 红果短剧 — MVP 数据模型
+// 共 29 张表：C端账号 2 / B端账号 2 / 内容 6 / 互动 6 / 交易 7 / 行为 3 / 平台 3
+//
+// 核心设计约定：
+//   1. C 端 (User) 与 B 端 (AdminUser) 物理分表，零交集
+//   2. 收藏 = 剧维度；点赞 = 集维度；评论 = 集维度（均为单态关联，可建真外键）
+//   3. 单集定价存在 Drama 上（整剧统一），上传时填写，上线后锁定
+//   4. VIP 观看不写 EpisodeUnlock，只实时校验 vipExpireAt
+//   5. 金额一律用「分」(Int)，金币一律用 Int
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "mysql"
+}
+
+// ==================== 枚举 ====================
+
+enum AccountStatus {
+  ACTIVE
+  DISABLED
+}
+
+enum EnabledStatus {
+  ENABLED
+  DISABLED
+}
+
+enum AdminRole {
+  SUPER_ADMIN
+  ADMIN
+  CREATOR
+}
+
+/// 审核状态：草稿 → 待审核 → 通过/驳回
+enum AuditStatus {
+  DRAFT
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum ShelfStatus {
+  ONLINE
+  OFFLINE
+}
+
+enum FinishStatus {
+  ONGOING
+  FINISHED
+}
+
+/// 剧集切片文件的就绪状态。
+/// 切片由创作者用离线工具（MP4 → m3u8 + ts）生成后整目录上传，服务端不做转码。
+enum MediaStatus {
+  PENDING
+  UPLOADING
+  READY
+  INVALID
+}
+
+enum CommentStatus {
+  NORMAL
+  HIDDEN
+  DELETED
+}
+
+enum ReportTargetType {
+  COMMENT
+  DRAMA
+  EPISODE
+}
+
+enum ReportStatus {
+  PENDING
+  HANDLED
+  REJECTED
+}
+
+enum SensitiveWordLevel {
+  REPLACE
+  BLOCK
+}
+
+enum OrderStatus {
+  CREATED
+  PAID
+  CANCELLED
+}
+
+enum PayChannel {
+  MOCK
+}
+
+enum UnlockType {
+  VIP
+  COIN
+}
+
+enum CoinLedgerType {
+  RECHARGE
+  UNLOCK
+  REFUND
+  ADMIN_ADJUST
+}
+
+enum BannerPosition {
+  SPLASH
+  HOME
+  POPUP
+}
+
+enum LinkType {
+  NONE
+  DRAMA
+  URL
+}
+
+enum FeedbackStatus {
+  PENDING
+  REPLIED
+  CLOSED
+}
+
+// ==================== C 端账号 ====================
+
+model User {
+  id           Int           @id @default(autoincrement())
+  username     String        @unique @db.VarChar(64)
+  passwordHash String        @map("password_hash") @db.VarChar(255)
+  nickname     String        @db.VarChar(64)
+  avatar       String?       @db.VarChar(512)
+  /// 会员到期时间；null = 从未开通；判定时与 now 比较
+  vipExpireAt  DateTime?     @map("vip_expire_at")
+  /// 自己的邀请码，注册时自动生成，用于分享拉新
+  inviteCode   String?       @unique @map("invite_code") @db.VarChar(16)
+  /// 邀请人 userId；通过注册时填写的邀请码解析得到，用于拉新归因
+  invitedBy    Int?          @map("invited_by")
+  status       AccountStatus @default(ACTIVE)
+  createdAt    DateTime      @default(now()) @map("created_at")
+  lastLoginAt  DateTime?     @map("last_login_at")
+
+  coinAccount     CoinAccount?
+  devices         UserDevice[]
+  favorites       UserFavorite[]
+  likes           UserLike[]
+  comments        Comment[]
+  commentLikes    CommentLike[]
+  reports         Report[]        @relation("ReportReporter")
+  playHistories   PlayHistory[]
+  vipOrders       VipOrder[]
+  coinOrders      CoinOrder[]
+  coinLedgers     CoinLedger[]
+  unlocks         EpisodeUnlock[]
+  searchHistories SearchHistory[]
+  feedbacks       Feedback[]
+
+  @@map("user")
+}
+
+model UserDevice {
+  id        Int      @id @default(autoincrement())
+  userId    Int      @map("user_id")
+  deviceId  String   @map("device_id") @db.VarChar(128)
+  platform  String   @db.VarChar(16)
+  model     String?  @db.VarChar(128)
+  pushToken String?  @map("push_token") @db.VarChar(255)
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id])
+
+  @@unique([userId, deviceId])
+  @@map("user_device")
+}
+
+// ==================== B 端账号 ====================
+
+model AdminUser {
+  id           Int           @id @default(autoincrement())
+  username     String        @unique @db.VarChar(64)
+  passwordHash String        @map("password_hash") @db.VarChar(255)
+  nickname     String        @db.VarChar(64)
+  avatar       String?       @db.VarChar(512)
+  role         AdminRole
+  status       AccountStatus @default(ACTIVE)
+  remark       String?       @db.VarChar(255)
+  createdBy    Int?          @map("created_by")
+  createdAt    DateTime      @default(now()) @map("created_at")
+  lastLoginAt  DateTime?     @map("last_login_at")
+  /// 首次改密时间。为空表示仍在用初始密码 —— seed 建的超管靠它提示强制改密
+  passwordChangedAt DateTime? @map("password_changed_at")
+
+  dramas         Drama[]             @relation("DramaCreator")
+  auditLogs      DramaAuditLog[]
+  operationLogs  AdminOperationLog[]
+  handledReports Report[]            @relation("ReportHandler")
+
+  @@index([role])
+  @@map("admin_user")
+}
+
+model AdminOperationLog {
+  id          Int      @id @default(autoincrement())
+  adminUserId Int      @map("admin_user_id")
+  /// 如 CREATE_CREATOR / AUDIT_APPROVE / AUDIT_REJECT / DRAMA_OFFLINE / UPDATE_PRICE
+  action      String   @db.VarChar(64)
+  targetType  String   @map("target_type") @db.VarChar(32)
+  targetId    Int?     @map("target_id")
+  detail      Json?
+  ip          String?  @db.VarChar(64)
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  adminUser AdminUser @relation(fields: [adminUserId], references: [id])
+
+  @@index([adminUserId, createdAt])
+  @@index([targetType, targetId])
+  @@map("admin_operation_log")
+}
+
+// ==================== 内容 ====================
+
+model Category {
+  id        Int           @id @default(autoincrement())
+  name      String        @db.VarChar(32)
+  icon      String?       @db.VarChar(512)
+  sort      Int           @default(0)
+  status    EnabledStatus @default(ENABLED)
+  createdAt DateTime      @default(now()) @map("created_at")
+
+  dramas Drama[]
+
+  @@map("category")
+}
+
+model Drama {
+  id               Int          @id @default(autoincrement())
+  title            String       @db.VarChar(128)
+  cover            String       @db.VarChar(512)
+  description      String?      @db.Text
+  categoryId       Int?         @map("category_id")
+  /// 上传者，指向 admin_user（官方自制 or 第三方创作者）
+  creatorId        Int          @map("creator_id")
+  auditStatus      AuditStatus  @default(DRAFT) @map("audit_status")
+  auditRemark      String?      @map("audit_remark") @db.VarChar(512)
+  shelfStatus      ShelfStatus  @default(OFFLINE) @map("shelf_status")
+  finishStatus     FinishStatus @default(ONGOING) @map("finish_status")
+  /// 免费试看集数，默认 2；上线后仍可由管理员调整
+  freeEpisodeCount Int          @default(2) @map("free_episode_count")
+  /// 整剧统一的单集售价（金币）；上线后锁定
+  episodePriceCoin Int          @map("episode_price_coin")
+  /// 会员折扣（折）：`0` = 会员免费，`10` = 会员全额付费。
+  ///
+  /// 会员实付单价 = `floor(episodePriceCoin * vipDiscount / 10)` —— 金币不接受小数，
+  /// **向下取整**（15 × 9 折 = 13.5 → 13）；算出 0 即「会员免费」。
+  /// 与定价同属「钱组」：`publishedAt` 非空后永久锁定（`20411`）。
+  vipDiscount      Int          @default(0) @map("vip_discount")
+  /// VIP 免费截止集数：**有效 VIP** 且 `epNo <= 本值` 的付费集对会员免费。
+  ///
+  /// 默认 `0` = 关闭该功能（与加字段前的行为逐字一致，存量剧无需回填）。
+  /// 判定排在「已解锁」之后、「会员折后价为 0」之前 —— 见 `common/access/can-play.ts`；
+  /// **只读不写** `episode_unlock`（VIP 到期立即失效）。
+  /// 与定价同属「钱组」：`publishedAt` 非空后永久锁定（`20411`）。
+  /// 校验 `0 <= 本值 <= totalEpisodes`（`20425`）；建剧时不校验（同 `freeEpisodeCount`）。
+  vipFreeEpisodeCount Int      @default(0) @map("vip_free_episode_count")
+  totalEpisodes    Int          @default(0) @map("total_episodes")
+  likeCount        Int          @default(0) @map("like_count")
+  favoriteCount    Int          @default(0) @map("favorite_count")
+  commentCount     Int          @default(0) @map("comment_count")
+  playCount        Int          @default(0) @map("play_count")
+  sort             Int          @default(0)
+  publishedAt      DateTime?    @map("published_at")
+  createdAt        DateTime     @default(now()) @map("created_at")
+  updatedAt        DateTime     @updatedAt @map("updated_at")
+
+  category      Category?        @relation(fields: [categoryId], references: [id])
+  creator       AdminUser        @relation("DramaCreator", fields: [creatorId], references: [id])
+  episodes      DramaEpisode[]
+  tags          DramaTag[]
+  auditLogs     DramaAuditLog[]
+  favorites     UserFavorite[]
+  unlocks       EpisodeUnlock[]
+  playHistories PlayHistory[]
+
+  @@index([creatorId])
+  @@index([auditStatus, shelfStatus])
+  @@index([categoryId, shelfStatus])
+  @@map("drama")
+}
+
+model DramaEpisode {
+  id           Int         @id @default(autoincrement())
+  dramaId      Int         @map("drama_id")
+  epNo         Int         @map("ep_no")
+  title        String?     @db.VarChar(128)
+  durationMs   Int         @default(0) @map("duration_ms")
+  /// m3u8 的相对路径，如 "hls/12/88/index.m3u8"；下发时再拼 CDN 域名与鉴权串
+  videoUrl     String?     @map("video_url") @db.VarChar(512)
+  /// 该集**当前版本**的 AES-128 密钥（16 字节裸字节）。
+  ///
+  /// ⚠️ 「是否加密」由本字段派生（`IS NOT NULL`），**不另设布尔字段** ——
+  /// 两个字段会漂移出「标记为加密但没有密钥」这种坏状态。
+  /// 写路径上 s01-upload 校验 #9 已保证「m3u8 有 EXT-X-KEY ⇔ 提交了密钥」。
+  ///
+  /// ⚠️ Prisma 的 `Bytes` 在 MySQL 上默认映射 LONGBLOB，必须显式定长。
+  hlsKey       Bytes?      @map("hls_key") @db.VarBinary(16)
+  /// 该集全部切片的字节总和
+  videoSize    BigInt?     @map("video_size")
+  /// 切片数量，由服务端解析 m3u8 得出
+  segmentCount Int         @default(0) @map("segment_count")
+  cover        String?     @db.VarChar(512)
+  /// 切片文件就绪状态，READY 才允许提交审核
+  mediaStatus  MediaStatus @default(PENDING) @map("media_status")
+  /// 免费试看标记，由 Drama.freeEpisodeCount 落库时生成，单集可覆写
+  isFree       Boolean     @default(false) @map("is_free")
+  auditStatus  AuditStatus @default(PENDING) @map("audit_status")
+  /// 该集的驳回理由。审核单元是剧集，所以理由必须逐集存，创作者才能知道改哪一集
+  auditRemark  String?     @map("audit_remark") @db.VarChar(512)
+  /// 该集**首次审核通过**的时间。只写一次，此后永不修改、永不回退。
+  ///
+  /// ⚠️ 存在的理由：`auditStatus` 会被举报处置改写（`OFFLINE_EPISODE` → `REJECTED`），
+  /// 于是「这一集曾经播出过」这个事实在 `auditStatus` 上**丢失了**。一个被举报下架、
+  /// 有用户付费和观看记录的集，会变得和「从未过审的增量集」一模一样。
+  ///
+  /// ⚠️ **它只用于「删除」保护，不用于「能否换片」。**
+  /// 换片的判据是集的 `auditStatus`（见 b03-content 5.1），而删除没有审核兜底
+  /// （用户付费拿到的集会直接消失），所以一律拒绝。**两个问题的答案故意不同。**
+  approvedAt   DateTime?   @map("approved_at")
+  shelfStatus  ShelfStatus @default(OFFLINE) @map("shelf_status")
+  likeCount    Int         @default(0) @map("like_count")
+  commentCount Int         @default(0) @map("comment_count")
+  playCount    Int         @default(0) @map("play_count")
+  createdAt    DateTime    @default(now()) @map("created_at")
+  updatedAt    DateTime    @updatedAt @map("updated_at")
+
+  drama         Drama            @relation(fields: [dramaId], references: [id])
+  likes         UserLike[]
+  comments      Comment[]
+  unlocks       EpisodeUnlock[]
+  playHistories PlayHistory[]
+  auditLogs     DramaAuditLog[]
+
+  @@unique([dramaId, epNo])
+  @@index([dramaId, shelfStatus])
+  @@map("drama_episode")
+}
+
+model DramaAuditLog {
+  id        Int         @id @default(autoincrement())
+  dramaId   Int         @map("drama_id")
+  /// 增量集审核时记录具体集；整剧审核为 null
+  episodeId Int?        @map("episode_id")
+  auditorId Int         @map("auditor_id")
+  action    AuditStatus
+  remark    String?     @db.VarChar(512)
+  createdAt DateTime    @default(now()) @map("created_at")
+
+  drama   Drama         @relation(fields: [dramaId], references: [id])
+  episode DramaEpisode? @relation(fields: [episodeId], references: [id])
+  auditor AdminUser     @relation(fields: [auditorId], references: [id])
+
+  @@index([dramaId, createdAt])
+  @@map("drama_audit_log")
+}
+
+model Tag {
+  id        Int           @id @default(autoincrement())
+  name      String        @unique @db.VarChar(32)
+  sort      Int           @default(0)
+  status    EnabledStatus @default(ENABLED)
+  createdAt DateTime      @default(now()) @map("created_at")
+
+  dramas DramaTag[]
+
+  @@map("tag")
+}
+
+model DramaTag {
+  dramaId Int @map("drama_id")
+  tagId   Int @map("tag_id")
+
+  drama Drama @relation(fields: [dramaId], references: [id])
+  tag   Tag   @relation(fields: [tagId], references: [id])
+
+  @@id([dramaId, tagId])
+  @@map("drama_tag")
+}
+
+// ==================== 互动 ====================
+
+/// 收藏：整剧维度
+model UserFavorite {
+  id        Int      @id @default(autoincrement())
+  userId    Int      @map("user_id")
+  dramaId   Int      @map("drama_id")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user  User  @relation(fields: [userId], references: [id])
+  drama Drama @relation(fields: [dramaId], references: [id])
+
+  @@unique([userId, dramaId])
+  @@index([userId, createdAt])
+  @@map("user_favorite")
+}
+
+/// 点赞：单集维度
+model UserLike {
+  id        Int      @id @default(autoincrement())
+  userId    Int      @map("user_id")
+  episodeId Int      @map("episode_id")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user    User         @relation(fields: [userId], references: [id])
+  episode DramaEpisode @relation(fields: [episodeId], references: [id])
+
+  @@unique([userId, episodeId])
+  @@index([episodeId])
+  @@map("user_like")
+}
+
+/// 评论：单集维度，各集评论区相互独立
+model Comment {
+  id        Int           @id @default(autoincrement())
+  userId    Int           @map("user_id")
+  episodeId Int           @map("episode_id")
+  content   String        @db.VarChar(1000)
+  parentId  Int?          @map("parent_id")
+  likeCount Int           @default(0) @map("like_count")
+  status    CommentStatus @default(NORMAL)
+  createdAt DateTime      @default(now()) @map("created_at")
+
+  user    User          @relation(fields: [userId], references: [id])
+  episode DramaEpisode  @relation(fields: [episodeId], references: [id])
+  parent  Comment?      @relation("CommentReplies", fields: [parentId], references: [id])
+  replies Comment[]     @relation("CommentReplies")
+  likes   CommentLike[]
+
+  @@index([episodeId, status, createdAt])
+  @@index([userId])
+  @@map("comment")
+}
+
+model CommentLike {
+  id        Int      @id @default(autoincrement())
+  userId    Int      @map("user_id")
+  commentId Int      @map("comment_id")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user    User    @relation(fields: [userId], references: [id])
+  comment Comment @relation(fields: [commentId], references: [id])
+
+  @@unique([userId, commentId])
+  @@map("comment_like")
+}
+
+model Report {
+  id           Int              @id @default(autoincrement())
+  reporterId   Int              @map("reporter_id")
+  targetType   ReportTargetType @map("target_type")
+  targetId     Int              @map("target_id")
+  reason       String           @db.VarChar(64)
+  description  String?          @db.VarChar(512)
+  status       ReportStatus     @default(PENDING)
+  handlerId    Int?             @map("handler_id")
+  handleRemark String?          @map("handle_remark") @db.VarChar(512)
+  handledAt    DateTime?        @map("handled_at")
+  createdAt    DateTime         @default(now()) @map("created_at")
+
+  reporter User       @relation("ReportReporter", fields: [reporterId], references: [id])
+  handler  AdminUser? @relation("ReportHandler", fields: [handlerId], references: [id])
+
+  /// 同一用户对同一目标只能举报一次，防止刷爆后台
+  @@unique([reporterId, targetType, targetId])
+  @@index([status, createdAt])
+  @@index([targetType, targetId])
+  @@map("report")
+}
+
+model SensitiveWord {
+  id        Int                @id @default(autoincrement())
+  word      String             @unique @db.VarChar(64)
+  /// REPLACE = 替换为 *；BLOCK = 直接拒绝发布
+  level     SensitiveWordLevel @default(REPLACE)
+  createdAt DateTime           @default(now()) @map("created_at")
+
+  @@map("sensitive_word")
+}
+
+// ==================== 交易 ====================
+
+model VipPlan {
+  id         Int           @id @default(autoincrement())
+  name       String        @db.VarChar(64)
+  days       Int
+  priceCents Int           @map("price_cents")
+  sort       Int           @default(0)
+  status     EnabledStatus @default(ENABLED)
+  createdAt  DateTime      @default(now()) @map("created_at")
+
+  orders VipOrder[]
+
+  @@map("vip_plan")
+}
+
+model VipOrder {
+  id          Int         @id @default(autoincrement())
+  orderNo     String      @unique @map("order_no") @db.VarChar(64)
+  userId      Int         @map("user_id")
+  planId      Int         @map("plan_id")
+  amountCents Int         @map("amount_cents")
+  /// 下单时的天数快照
+  days        Int
+  status      OrderStatus @default(CREATED)
+  payChannel  PayChannel  @default(MOCK) @map("pay_channel")
+  paidAt      DateTime?   @map("paid_at")
+  /// 本次生效区间（续费时在旧到期时间上叠加）
+  startAt     DateTime?   @map("start_at")
+  endAt       DateTime?   @map("end_at")
+  createdAt   DateTime    @default(now()) @map("created_at")
+
+  user User    @relation(fields: [userId], references: [id])
+  plan VipPlan @relation(fields: [planId], references: [id])
+
+  @@index([userId, createdAt])
+  @@map("vip_order")
+}
+
+model CoinPlan {
+  id         Int           @id @default(autoincrement())
+  name       String        @db.VarChar(64)
+  coinAmount Int           @map("coin_amount")
+  bonusCoin  Int           @default(0) @map("bonus_coin")
+  priceCents Int           @map("price_cents")
+  sort       Int           @default(0)
+  status     EnabledStatus @default(ENABLED)
+  createdAt  DateTime      @default(now()) @map("created_at")
+
+  orders CoinOrder[]
+
+  @@map("coin_plan")
+}
+
+model CoinOrder {
+  id          Int         @id @default(autoincrement())
+  orderNo     String      @unique @map("order_no") @db.VarChar(64)
+  userId      Int         @map("user_id")
+  planId      Int         @map("plan_id")
+  /// 实际到账金币（含赠送）
+  coinAmount  Int         @map("coin_amount")
+  amountCents Int         @map("amount_cents")
+  status      OrderStatus @default(CREATED)
+  payChannel  PayChannel  @default(MOCK) @map("pay_channel")
+  paidAt      DateTime?   @map("paid_at")
+  createdAt   DateTime    @default(now()) @map("created_at")
+
+  user User     @relation(fields: [userId], references: [id])
+  plan CoinPlan @relation(fields: [planId], references: [id])
+
+  @@index([userId, createdAt])
+  @@map("coin_order")
+}
+
+model CoinAccount {
+  userId         Int      @id @map("user_id")
+  balance        Int      @default(0)
+  totalRecharged Int      @default(0) @map("total_recharged")
+  totalConsumed  Int      @default(0) @map("total_consumed")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id])
+
+  @@map("coin_account")
+}
+
+/// 金币流水，只增不改
+model CoinLedger {
+  id           Int            @id @default(autoincrement())
+  userId       Int            @map("user_id")
+  /// 正数入账，负数出账
+  change       Int
+  balanceAfter Int            @map("balance_after")
+  type         CoinLedgerType
+  refType      String?        @map("ref_type") @db.VarChar(32)
+  refId        Int?           @map("ref_id")
+  remark       String?        @db.VarChar(255)
+  createdAt    DateTime       @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id])
+
+  @@index([userId, createdAt])
+  @@map("coin_ledger")
+}
+
+/// 单集解锁记录，永久有效；VIP 观看不写此表
+model EpisodeUnlock {
+  id         Int        @id @default(autoincrement())
+  userId     Int        @map("user_id")
+  dramaId    Int        @map("drama_id")
+  episodeId  Int        @map("episode_id")
+  unlockType UnlockType @map("unlock_type")
+  /// 解锁时的金币花费快照
+  coinCost   Int        @default(0) @map("coin_cost")
+  orderId    Int?       @map("order_id")
+  createdAt  DateTime   @default(now()) @map("created_at")
+
+  user    User         @relation(fields: [userId], references: [id])
+  drama   Drama        @relation(fields: [dramaId], references: [id])
+  episode DramaEpisode @relation(fields: [episodeId], references: [id])
+
+  @@unique([userId, episodeId])
+  @@index([userId, dramaId])
+  @@map("episode_unlock")
+}
+
+// ==================== 行为 ====================
+
+/// 观看历史，每部剧一条，记录最后观看的集与进度
+model PlayHistory {
+  id         Int      @id @default(autoincrement())
+  userId     Int      @map("user_id")
+  dramaId    Int      @map("drama_id")
+  episodeId  Int      @map("episode_id")
+  progressMs Int      @default(0) @map("progress_ms")
+  durationMs Int      @default(0) @map("duration_ms")
+  updatedAt  DateTime @updatedAt @map("updated_at")
+
+  user    User         @relation(fields: [userId], references: [id])
+  drama   Drama        @relation(fields: [dramaId], references: [id])
+  episode DramaEpisode @relation(fields: [episodeId], references: [id])
+
+  @@unique([userId, dramaId])
+  @@index([userId, updatedAt])
+  @@map("play_history")
+}
+
+model SearchHistory {
+  id        Int      @id @default(autoincrement())
+  userId    Int      @map("user_id")
+  keyword   String   @db.VarChar(64)
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id])
+
+  @@index([userId, createdAt])
+  @@map("search_history")
+}
+
+model SearchHotWord {
+  id        Int           @id @default(autoincrement())
+  word      String        @db.VarChar(64)
+  sort      Int           @default(0)
+  status    EnabledStatus @default(ENABLED)
+  createdAt DateTime      @default(now()) @map("created_at")
+
+  @@map("search_hot_word")
+}
+
+// ==================== 平台 ====================
+
+model SysConfig {
+  key         String   @id @db.VarChar(64)
+  value       String   @db.Text
+  description String?  @db.VarChar(255)
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@map("sys_config")
+}
+
+model Banner {
+  id        Int            @id @default(autoincrement())
+  title     String         @db.VarChar(128)
+  image     String         @db.VarChar(512)
+  position  BannerPosition
+  linkType  LinkType       @default(NONE) @map("link_type")
+  linkValue String?        @map("link_value") @db.VarChar(512)
+  sort      Int            @default(0)
+  status    EnabledStatus  @default(ENABLED)
+  startAt   DateTime?      @map("start_at")
+  endAt     DateTime?      @map("end_at")
+  createdAt DateTime       @default(now()) @map("created_at")
+
+  @@index([position, status])
+  @@map("banner")
+}
+
+model Feedback {
+  id        Int            @id @default(autoincrement())
+  userId    Int            @map("user_id")
+  content   String         @db.VarChar(1000)
+  images    Json?
+  contact   String?        @db.VarChar(128)
+  status    FeedbackStatus @default(PENDING)
+  reply     String?        @db.VarChar(1000)
+  createdAt DateTime       @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id])
+
+  @@index([status, createdAt])
+  @@map("feedback")
+}
