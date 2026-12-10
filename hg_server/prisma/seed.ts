@@ -5,15 +5,13 @@
  * 运行：npm run seed  （或 npx prisma db seed）
  */
 import 'dotenv/config';
-import bcrypt from 'bcryptjs';
 import { PrismaClient } from '../src/generated/prisma/client.js';
 import { createPrismaAdapter } from '../src/prisma/prisma.adapter.js';
 
 const prisma = new PrismaClient({ adapter: createPrismaAdapter() });
 
-/** 超级管理员初始账号 —— 首次登录后必须改密 */
+/** 当前超管用户名 —— 仅用于从遗留账号清理列表中排除 */
 const SUPER_ADMIN_USERNAME = 'superadmin';
-const SUPER_ADMIN_PASSWORD = 'Admin123456';
 
 async function seedSysConfig(): Promise<void> {
   const items = [
@@ -66,39 +64,14 @@ async function seedSysConfig(): Promise<void> {
 }
 
 /**
- * 遗留超管账号 —— 早期 seed 建过 `admin / admin123456` 与 `ligun123 / Ligun5815`。
+ * 遗留超管账号 —— 早期 seed 建过 `admin` 与 `ligun123`。
  *
  * 换账号后如果不清掉，旧凭据在跑过旧 seed 的环境里仍是一条可用的旁路：
- * 新 seed 只会「新增」superadmin；既有的 admin / ligun123 不改密码，但会被置为 DISABLED。
+ * 既有的 admin / ligun123 不改密码，但会被置为 DISABLED。
+ *
+ * ⚠️ seed 不再创建任何账号；超管由 `scripts/bootstrap-super-admin.ts` 创建。
  */
 const LEGACY_SUPER_ADMIN_USERNAMES = ['admin', 'ligun123'];
-
-async function seedSuperAdmin(): Promise<void> {
-  const existing = await prisma.adminUser.findUnique({
-    where: { username: SUPER_ADMIN_USERNAME },
-  });
-
-  if (existing) {
-    // 刻意不更新任何字段：保护用户已改过的密码。
-    // 代价是 role/status 被改坏时 seed 不会自愈，故日志如实说明「未写入」。
-    console.log(
-      `  = admin_user        超管 ${SUPER_ADMIN_USERNAME} 已存在，保持原样`,
-    );
-  } else {
-    await prisma.adminUser.create({
-      data: {
-        username: SUPER_ADMIN_USERNAME,
-        passwordHash: await bcrypt.hash(SUPER_ADMIN_PASSWORD, 10),
-        nickname: '超级管理员',
-        role: 'SUPER_ADMIN',
-        remark: '系统初始化创建',
-      },
-    });
-    console.log(`  ✓ admin_user        超管 ${SUPER_ADMIN_USERNAME}`);
-  }
-
-  await disableLegacySuperAdmins();
-}
 
 async function disableLegacySuperAdmins(): Promise<void> {
   for (const username of LEGACY_SUPER_ADMIN_USERNAMES) {
@@ -228,17 +201,16 @@ async function main(): Promise<void> {
   console.log('\n开始初始化数据...\n');
 
   await seedSysConfig();
-  await seedSuperAdmin();
+  await disableLegacySuperAdmins();
   await seedCategories();
   await seedPlans();
   await seedSensitiveWords();
   await seedHotWords();
 
-  console.log('\n初始化完成。');
+  console.log('\n参考数据初始化完成（不创建任何账号）。');
   console.log(
-    `\n⚠️  超级管理员初始账号：${SUPER_ADMIN_USERNAME} / ${SUPER_ADMIN_PASSWORD}`,
+    '\n首次部署 / 空库请另跑：BOOTSTRAP_SUPER_ADMIN_PASSWORD=*** pnpm bootstrap:super-admin --apply\n',
   );
-  console.log('   请首次登录后立即修改密码。\n');
 }
 
 main()

@@ -10,9 +10,12 @@
  *   → 标记完结 → 公开接口抽查（免费集/VIP 窗口/付费集）
  *
  * 前置条件：
- *   1. 服务端已起（默认 http://localhost:3200），数据库已执行 migrate + `pnpm seed`（超管/分类）；
+ *   1. 服务端已起（默认 http://localhost:3200），数据库已执行 migrate + `pnpm seed`（分类）；
+ *      超管通过 `pnpm bootstrap:super-admin` 创建，本脚本用 `SEED_ADMIN_PASSWORD` 登录；
  *   2. 假媒体素材已生成：`tmp/fake-media/`（见该目录 README / generate.py）；
  *   3. 当前 `.env` 指向的存储驱动是 `aliyun-oss`（或任何返回预签名 POST 的 S3 协议驱动）。
+ *
+ * ⚠️ 会写测试数据：必须显式 `ALLOW_TEST_DATA=1`，且 `NODE_ENV` 不能是 production。
  *
  * 用法：
  *   cd hg_server
@@ -28,18 +31,21 @@
  * 自动退避重试；直传 OSS 的请求不受该限流影响。
  */
 
+import 'dotenv/config';
+
 import { readFile, stat } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { assertTestDataAllowed } from './_test-data-guard.js';
+
 // ────────────────────────── 配置 ──────────────────────────
 
-const API_BASE = (process.env['SEED_API_BASE'] ?? 'http://localhost:3200/api').replace(
-  /\/+$/,
-  '',
-);
+const API_BASE = (
+  process.env['SEED_API_BASE'] ?? 'http://localhost:3200/api'
+).replace(/\/+$/, '');
 const ADMIN_USERNAME = process.env['SEED_ADMIN_USERNAME'] ?? 'superadmin';
-const ADMIN_PASSWORD = process.env['SEED_ADMIN_PASSWORD'] ?? 'Admin123456';
+const ADMIN_PASSWORD = process.env['SEED_ADMIN_PASSWORD'] ?? '';
 const SCRIPT_DIR = fileURLToPath(new URL('.', import.meta.url));
 const WORKSPACE = resolve(SCRIPT_DIR, '../..');
 const MEDIA_DIR = resolve(
@@ -392,9 +398,7 @@ async function uploadEpisode(
     { episodeId },
   );
   if (!init.post) {
-    throw new Error(
-      `episode/init 未返回预签名 POST（driver=${init.driver}）`,
-    );
+    throw new Error(`episode/init 未返回预签名 POST（driver=${init.driver}）`);
   }
 
   const files = [
@@ -406,7 +410,12 @@ async function uploadEpisode(
     const contentType = name.endsWith('.m3u8')
       ? 'application/vnd.apple.mpegurl'
       : 'video/mp2t';
-    await uploadToOss(init.post as PresignedPostVo, filePath, name, contentType);
+    await uploadToOss(
+      init.post as PresignedPostVo,
+      filePath,
+      name,
+      contentType,
+    );
   });
 
   await api('POST', '/admin/upload/episode/complete', {
@@ -430,32 +439,65 @@ async function verifyDrama(dramaId: number, dramaCode: string): Promise<void> {
   const expect = (ok: boolean, msg: string): void => {
     if (!ok) problems.push(msg);
   };
-  expect(detail.freeEpisodeCount === FREE_EPISODES, `freeEpisodeCount=${detail.freeEpisodeCount}`);
-  expect(detail.vipFreeEpisodeCount === VIP_FREE_EPISODES, `vipFreeEpisodeCount=${detail.vipFreeEpisodeCount}`);
-  expect(detail.episodePriceCoin === PRICE_COIN, `episodePriceCoin=${detail.episodePriceCoin}`);
+  expect(
+    detail.freeEpisodeCount === FREE_EPISODES,
+    `freeEpisodeCount=${detail.freeEpisodeCount}`,
+  );
+  expect(
+    detail.vipFreeEpisodeCount === VIP_FREE_EPISODES,
+    `vipFreeEpisodeCount=${detail.vipFreeEpisodeCount}`,
+  );
+  expect(
+    detail.episodePriceCoin === PRICE_COIN,
+    `episodePriceCoin=${detail.episodePriceCoin}`,
+  );
   expect(detail.vipDiscount === 10, `vipDiscount=${detail.vipDiscount}`);
-  expect(detail.vipPriceCoin === PRICE_COIN, `vipPriceCoin=${detail.vipPriceCoin}`);
-  expect(detail.episodes.length === EPISODES_PER_DRAMA, `集数=${detail.episodes.length}`);
+  expect(
+    detail.vipPriceCoin === PRICE_COIN,
+    `vipPriceCoin=${detail.vipPriceCoin}`,
+  );
+  expect(
+    detail.episodes.length === EPISODES_PER_DRAMA,
+    `集数=${detail.episodes.length}`,
+  );
 
   for (const ep of detail.episodes) {
     // 匿名视角：只有前 freeEpisodeCount 集能播；3-4 是「VIP 免费」，匿名仍被挡
     const shouldPlay = ep.epNo <= FREE_EPISODES;
-    expect(ep.isFree === (ep.epNo <= FREE_EPISODES), `ep${ep.epNo}.isFree=${ep.isFree}`);
-    expect(ep.canPlay === shouldPlay, `ep${ep.epNo}.canPlay=${ep.canPlay}（期望 ${shouldPlay}）`);
+    expect(
+      ep.isFree === ep.epNo <= FREE_EPISODES,
+      `ep${ep.epNo}.isFree=${ep.isFree}`,
+    );
+    expect(
+      ep.canPlay === shouldPlay,
+      `ep${ep.epNo}.canPlay=${ep.canPlay}（期望 ${shouldPlay}）`,
+    );
   }
 
   // 播放凭证接口抽查：第 1 集（免费）能拿 playUrl；第 3 集（VIP 窗口）匿名付费墙
   const freeEp = detail.episodes.find((e) => e.epNo === 1);
   if (freeEp) {
-    const play = await api<PlayCredentialVo>('GET', `/user/play/episodes/${freeEp.id}`);
+    const play = await api<PlayCredentialVo>(
+      'GET',
+      `/user/play/episodes/${freeEp.id}`,
+    );
     expect(play.canPlay === true, `ep1 播放凭证 canPlay=${play.canPlay}`);
     expect(typeof play.playUrl === 'string', 'ep1 播放凭证没有 playUrl');
   }
   const vipEp = detail.episodes.find((e) => e.epNo === 3);
   if (vipEp) {
-    const play = await api<PlayCredentialVo>('GET', `/user/play/episodes/${vipEp.id}`);
-    expect(play.canPlay === false, `ep3 匿名 canPlay 应为 false（VIP 窗口只对 VIP 生效），实际 ${play.canPlay}`);
-    expect(play.paywall?.priceCoin === PRICE_COIN, `ep3 paywall.priceCoin=${play.paywall?.priceCoin}`);
+    const play = await api<PlayCredentialVo>(
+      'GET',
+      `/user/play/episodes/${vipEp.id}`,
+    );
+    expect(
+      play.canPlay === false,
+      `ep3 匿名 canPlay 应为 false（VIP 窗口只对 VIP 生效），实际 ${play.canPlay}`,
+    );
+    expect(
+      play.paywall?.priceCoin === PRICE_COIN,
+      `ep3 paywall.priceCoin=${play.paywall?.priceCoin}`,
+    );
   }
 
   if (problems.length > 0) {
@@ -515,7 +557,10 @@ async function seedOneDrama(
   );
   if (current.auditStatus === 'DRAFT' || current.auditStatus === 'REJECTED') {
     await api('POST', `/admin/content/dramas/${dramaId}/submit`);
-    current = await api<AdminDramaVo>('GET', `/admin/content/dramas/${dramaId}`);
+    current = await api<AdminDramaVo>(
+      'GET',
+      `/admin/content/dramas/${dramaId}`,
+    );
   }
   if (current.auditStatus === 'PENDING') {
     const detail = await api<AuditDramaDetailVo>(
@@ -531,7 +576,10 @@ async function seedOneDrama(
         action: 'approve',
       });
     }
-    current = await api<AdminDramaVo>('GET', `/admin/content/dramas/${dramaId}`);
+    current = await api<AdminDramaVo>(
+      'GET',
+      `/admin/content/dramas/${dramaId}`,
+    );
   }
   if (current.auditStatus !== 'APPROVED' || current.publishedAt === null) {
     throw new Error(
@@ -569,12 +617,20 @@ async function seedOneDrama(
 // ────────────────────────── main ──────────────────────────
 
 async function main(): Promise<void> {
+  assertTestDataAllowed('seed-fake-dramas');
+  if (!ADMIN_PASSWORD) {
+    throw new Error(
+      '必须提供超管口令：SEED_ADMIN_PASSWORD（seed 不再创建默认超管，见 scripts/bootstrap-super-admin.ts）',
+    );
+  }
+
   const raw = await readFile(join(MEDIA_DIR, 'manifest.json'), 'utf8');
   const manifest = JSON.parse(raw) as Manifest;
   const dramas = manifest.dramas
     .filter((d) => (SEED_ONLY ? d.dramaCode === SEED_ONLY : true))
     .slice(0, Number.isNaN(SEED_LIMIT) ? undefined : SEED_LIMIT);
-  if (dramas.length === 0) throw new Error('没有可灌的剧（检查 SEED_ONLY / SEED_LIMIT）');
+  if (dramas.length === 0)
+    throw new Error('没有可灌的剧（检查 SEED_ONLY / SEED_LIMIT）');
 
   console.log(
     `素材：${MEDIA_DIR}，本次灌 ${dramas.length}/${manifest.dramaCount} 部，` +
@@ -605,7 +661,8 @@ async function main(): Promise<void> {
   console.log(`库里已有 ${existing.length} 部剧（同名剧会复用）`);
 
   const seeded: SeededDrama[] = [];
-  const failures: Array<{ dramaCode: string; title: string; error: string }> = [];
+  const failures: Array<{ dramaCode: string; title: string; error: string }> =
+    [];
   const startedAt = Date.now();
 
   let doneCount = 0;
@@ -653,7 +710,8 @@ async function main(): Promise<void> {
   console.log(`报告：${reportPath}`);
   if (failures.length > 0) {
     console.error('失败明细：');
-    for (const f of failures) console.error(`  - ${f.dramaCode} ${f.title}: ${f.error}`);
+    for (const f of failures)
+      console.error(`  - ${f.dramaCode} ${f.title}: ${f.error}`);
     process.exitCode = 1;
   }
 }

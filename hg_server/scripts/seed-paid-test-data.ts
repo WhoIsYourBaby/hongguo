@@ -1,9 +1,9 @@
 /**
  * S0-6 一次性脚本：为 c05-play（S1-3）的四步验收准备**最小付费测试数据**。
  *
- * ⚠️ **本脚本写腾讯云生产远程库**（`DATABASE_URL` 指向 124.222.x.x）。
+ * ⚠️ **本脚本会写 `DATABASE_URL` 指向的库**（默认本地/测试；生产禁止）。
  *   - **默认 dry-run**：只 SELECT + 打印将要写入的内容，**不做任何写入**；
- *   - 必须显式 `--apply` 才会写；
+ *   - 必须显式 `--apply` 才会写，且必须设置 `ALLOW_TEST_DATA=1`；
  *   - **绝不打印任何密码 hash 或明文口令**（`hls_key` 是 16 字节 AES 密钥，同样不回显）；
  *   - **绝不动** 剧 4485 的 `freeEpisodeCount`（必须保持 1）与 `episodePriceCoin`（38）。
  *
@@ -42,11 +42,15 @@ import 'dotenv/config';
 
 import bcrypt from 'bcryptjs';
 
-import { BCRYPT_ROUNDS, checkPassword } from '../src/common/constants/password-policy.js';
+import {
+  BCRYPT_ROUNDS,
+  checkPassword,
+} from '../src/common/constants/password-policy.js';
 import { generateInviteCode } from '../src/modules/user/auth/invite-code.js';
 import { PrismaClient } from '../src/generated/prisma/client.js';
 import type { Prisma } from '../src/generated/prisma/client.js';
 import { createPrismaAdapter } from '../src/prisma/prisma.adapter.js';
+import { assertTestDataAllowed } from './_test-data-guard.js';
 
 const prisma = new PrismaClient({ adapter: createPrismaAdapter() });
 
@@ -101,7 +105,8 @@ const USER_SPECS: UserSpec[] = [
     key: 'B',
     username: 'paid_test_b',
     nickname: '付费测试B(VIP过期)',
-    purpose: 'vipExpireAt 已过期：对同一付费集必须 canPlay:false（S1-3 第 3 步）',
+    purpose:
+      'vipExpireAt 已过期：对同一付费集必须 canPlay:false（S1-3 第 3 步）',
     vipExpireAt: new Date(Date.now() - EXPIRED_VIP_AGO_MS),
   },
   {
@@ -155,10 +160,13 @@ function sameBytes(a: Uint8Array | null, b: Uint8Array | null): boolean {
 
 async function main(): Promise<void> {
   const apply = process.argv.includes('--apply');
+  if (apply) assertTestDataAllowed('seed-paid-test-data');
   const password =
     readArg('password') ?? process.env['PAID_TEST_USER_PASSWORD'] ?? '';
 
-  console.log(`\n=== S0-6 最小付费测试数据（${apply ? '⚠️ APPLY 模式' : 'DRY-RUN 模式'}）===\n`);
+  console.log(
+    `\n=== S0-6 最小付费测试数据（${apply ? '⚠️ APPLY 模式' : 'DRY-RUN 模式'}）===\n`,
+  );
   console.log(`目标库：${redactDbUrl(process.env['DATABASE_URL'])}`);
   console.log(
     apply
@@ -223,7 +231,9 @@ async function main(): Promise<void> {
       `\n✗ 拒绝执行：剧 ${DRAMA_ID} 的 episodePriceCoin=${drama.episodePriceCoin}，` +
         `期望 ${EXPECTED_EPISODE_PRICE_COIN}。`,
     );
-    console.error('  解锁快照 coinCost 与剧定价必须一致，脚本绝不改写定价列 —— 请人工确认。');
+    console.error(
+      '  解锁快照 coinCost 与剧定价必须一致，脚本绝不改写定价列 —— 请人工确认。',
+    );
     process.exitCode = 1;
     return;
   }
@@ -267,7 +277,10 @@ async function main(): Promise<void> {
     segmentCount: source.segmentCount,
     videoSize: source.videoSize === null ? 'NULL' : String(source.videoSize),
     videoUrl: source.videoUrl ?? 'NULL',
-    hlsKey: source.hlsKey === null ? 'NULL' : `${source.hlsKey.byteLength} 字节（不回显）`,
+    hlsKey:
+      source.hlsKey === null
+        ? 'NULL'
+        : `${source.hlsKey.byteLength} 字节（不回显）`,
   });
 
   if (source.dramaId !== DRAMA_ID) {
@@ -351,7 +364,9 @@ async function main(): Promise<void> {
         `  segmentCount=${desiredEpisode.segmentCount}` +
         `  videoSize=${desiredEpisode.videoSize === null ? 'NULL' : String(desiredEpisode.videoSize)}`,
     );
-    console.log(`           videoUrl=${desiredEpisode.videoUrl}（复制自 ${SOURCE_EPISODE_ID}）`);
+    console.log(
+      `           videoUrl=${desiredEpisode.videoUrl}（复制自 ${SOURCE_EPISODE_ID}）`,
+    );
     console.log('           hlsKey  =16 字节（复制自源集，不回显）');
 
     steps.push({
@@ -375,7 +390,8 @@ async function main(): Promise<void> {
     // 幂等：已存在就**不重复插入**；但字段可能被上一次跑坏（或被人手工改过），
     // 所以做一次漂移比对 —— 有漂移只在 apply 模式下按目标值修复这几列。
     const drift: string[] = [];
-    if (existingEpisode.isFree !== false) drift.push(`isFree=${existingEpisode.isFree}≠false`);
+    if (existingEpisode.isFree !== false)
+      drift.push(`isFree=${existingEpisode.isFree}≠false`);
     if (existingEpisode.mediaStatus !== 'READY')
       drift.push(`mediaStatus=${existingEpisode.mediaStatus}≠READY`);
     if (existingEpisode.auditStatus !== 'APPROVED')
@@ -383,13 +399,19 @@ async function main(): Promise<void> {
     if (existingEpisode.shelfStatus !== 'ONLINE')
       drift.push(`shelfStatus=${existingEpisode.shelfStatus}≠ONLINE`);
     if (existingEpisode.durationMs !== source.durationMs)
-      drift.push(`durationMs=${existingEpisode.durationMs}≠${source.durationMs}`);
+      drift.push(
+        `durationMs=${existingEpisode.durationMs}≠${source.durationMs}`,
+      );
     if (existingEpisode.videoUrl !== source.videoUrl)
       drift.push(`videoUrl≠源集(${source.videoUrl})`);
-    if (!sameBytes(existingEpisode.hlsKey, source.hlsKey)) drift.push('hlsKey≠源集');
-    if (existingEpisode.videoSize !== source.videoSize) drift.push('videoSize≠源集');
+    if (!sameBytes(existingEpisode.hlsKey, source.hlsKey))
+      drift.push('hlsKey≠源集');
+    if (existingEpisode.videoSize !== source.videoSize)
+      drift.push('videoSize≠源集');
     if (existingEpisode.segmentCount !== source.segmentCount)
-      drift.push(`segmentCount=${existingEpisode.segmentCount}≠${source.segmentCount}`);
+      drift.push(
+        `segmentCount=${existingEpisode.segmentCount}≠${source.segmentCount}`,
+      );
 
     if (drift.length === 0) {
       console.log(
@@ -431,7 +453,9 @@ async function main(): Promise<void> {
   );
 
   if (drama.totalEpisodes === 2) {
-    console.log(`  [SKIP]   drama          id=${DRAMA_ID} totalEpisodes 已是 2`);
+    console.log(
+      `  [SKIP]   drama          id=${DRAMA_ID} totalEpisodes 已是 2`,
+    );
     steps.push({
       step: '②',
       table: 'drama',
@@ -480,7 +504,9 @@ async function main(): Promise<void> {
         nickname: true,
         vipExpireAt: true,
         status: true,
-        coinAccount: { select: { balance: true, totalRecharged: true, totalConsumed: true } },
+        coinAccount: {
+          select: { balance: true, totalRecharged: true, totalConsumed: true },
+        },
       },
     });
 
@@ -490,7 +516,9 @@ async function main(): Promise<void> {
           ` nickname=${spec.nickname} vipExpireAt=${fmtDate(spec.vipExpireAt)} balance=0`,
       );
       console.log(`           └ ${spec.purpose}`);
-      console.log(`           └ password_hash = bcrypt(密码, ${BCRYPT_ROUNDS})（不回显）`);
+      console.log(
+        `           └ password_hash = bcrypt(密码, ${BCRYPT_ROUNDS})（不回显）`,
+      );
 
       steps.push({
         step: '③',
@@ -543,7 +571,9 @@ async function main(): Promise<void> {
         detail: `${spec.key} 补建 coin_account`,
         expect: 1,
         run: async (tx) => {
-          await tx.coinAccount.create({ data: { userId: existing.id, balance: 0 } });
+          await tx.coinAccount.create({
+            data: { userId: existing.id, balance: 0 },
+          });
           return 1;
         },
       });
@@ -609,7 +639,8 @@ async function main(): Promise<void> {
   // C 的 id：dry-run 且 C 尚不存在时为 undefined（id 由 ③ 的 INSERT 生成）
   const userC = userIds.get('C') ?? null;
   /** 展示用：付费集尚未建出来时如实说明 id 由 ① 生成，不编造 */
-  const epLabel = paidEpisodeId === null ? '（新建，id 由 ① 生成）' : String(paidEpisodeId);
+  const epLabel =
+    paidEpisodeId === null ? '（新建，id 由 ① 生成）' : String(paidEpisodeId);
 
   // 防御性检查：解锁记录一旦挂在 A/B 上，S1-3 的第 b/c 步就被反证了。
   // 集还不存在时不可能有引用它的解锁行，跳过即可。
@@ -624,7 +655,9 @@ async function main(): Promise<void> {
         select: { id: true, userId: true },
       });
       for (const stray of strayUnlocks) {
-        const who = USER_SPECS.find((s) => userIds.get(s.key) === stray.userId)?.key ?? '?';
+        const who =
+          USER_SPECS.find((s) => userIds.get(s.key) === stray.userId)?.key ??
+          '?';
         console.log(
           `  [!WARN]  episode_unlock  id=${stray.id} 挂在用户 ${who} 上 —— 会反证 S1-3 验收，请人工处理（本脚本不删）。`,
         );
@@ -642,7 +675,9 @@ async function main(): Promise<void> {
     userC === null || paidEpisodeId === null
       ? null
       : await prisma.episodeUnlock.findUnique({
-          where: { userId_episodeId: { userId: userC, episodeId: paidEpisodeId } },
+          where: {
+            userId_episodeId: { userId: userC, episodeId: paidEpisodeId },
+          },
           select: {
             id: true,
             dramaId: true,
@@ -699,7 +734,9 @@ async function main(): Promise<void> {
         const epId = paidEpisodeId;
         const cId = userIds.get('C');
         if (epId === null || cId === undefined) {
-          throw new Error('内部错误：付费集 id 或 C 的 userId 未解析（①/③ 未按序执行）');
+          throw new Error(
+            '内部错误：付费集 id 或 C 的 userId 未解析（①/③ 未按序执行）',
+          );
         }
         return (
           await tx.episodeUnlock.createMany({
@@ -758,7 +795,9 @@ async function main(): Promise<void> {
   }
   const problem = checkPassword(password);
   if (problem) {
-    console.error(`\n✗ 口令不符合 c01 密码策略（${problem}）：至少 8 位、且不能全是数字。`);
+    console.error(
+      `\n✗ 口令不符合 c01 密码策略（${problem}）：至少 8 位、且不能全是数字。`,
+    );
     process.exitCode = 1;
     return;
   }
@@ -773,7 +812,9 @@ async function main(): Promise<void> {
     for (const step of steps) {
       if (!step.run) continue;
       const count = await step.run(tx, ctx);
-      console.log(`  ✓ ${step.step} ${step.table}  ${step.detail} → 影响行数 ${count}`);
+      console.log(
+        `  ✓ ${step.step} ${step.table}  ${step.detail} → 影响行数 ${count}`,
+      );
       if (step.expect !== undefined && count !== step.expect) {
         throw new Error(
           `${step.step} ${step.table} 影响行数 = ${count}，期望 ${step.expect} —— 已回滚`,
@@ -799,41 +840,46 @@ async function main(): Promise<void> {
     return;
   }
 
-  const [episodeAfter, dramaAfter, usersAfter, unlockAfter, unlockCount] = await Promise.all([
-    prisma.dramaEpisode.findUnique({
-      where: { dramaId_epNo: { dramaId: DRAMA_ID, epNo: PAID_EP_NO } },
-      select: {
-        id: true,
-        epNo: true,
-        isFree: true,
-        durationMs: true,
-        mediaStatus: true,
-        auditStatus: true,
-        shelfStatus: true,
-        videoUrl: true,
-        hlsKey: true,
-      },
-    }),
-    prisma.drama.findUnique({
-      where: { id: DRAMA_ID },
-      select: { totalEpisodes: true, freeEpisodeCount: true, episodePriceCoin: true },
-    }),
-    prisma.user.findMany({
-      where: { username: { in: USER_SPECS.map((s) => s.username) } },
-      select: {
-        id: true,
-        username: true,
-        vipExpireAt: true,
-        coinAccount: { select: { balance: true } },
-      },
-      orderBy: { username: 'asc' },
-    }),
-    prisma.episodeUnlock.findFirst({
-      where: { userId: finalUserC, episodeId: finalEpisodeId },
-      select: { id: true, dramaId: true, unlockType: true, coinCost: true },
-    }),
-    prisma.episodeUnlock.count({ where: { episodeId: finalEpisodeId } }),
-  ]);
+  const [episodeAfter, dramaAfter, usersAfter, unlockAfter, unlockCount] =
+    await Promise.all([
+      prisma.dramaEpisode.findUnique({
+        where: { dramaId_epNo: { dramaId: DRAMA_ID, epNo: PAID_EP_NO } },
+        select: {
+          id: true,
+          epNo: true,
+          isFree: true,
+          durationMs: true,
+          mediaStatus: true,
+          auditStatus: true,
+          shelfStatus: true,
+          videoUrl: true,
+          hlsKey: true,
+        },
+      }),
+      prisma.drama.findUnique({
+        where: { id: DRAMA_ID },
+        select: {
+          totalEpisodes: true,
+          freeEpisodeCount: true,
+          episodePriceCoin: true,
+        },
+      }),
+      prisma.user.findMany({
+        where: { username: { in: USER_SPECS.map((s) => s.username) } },
+        select: {
+          id: true,
+          username: true,
+          vipExpireAt: true,
+          coinAccount: { select: { balance: true } },
+        },
+        orderBy: { username: 'asc' },
+      }),
+      prisma.episodeUnlock.findFirst({
+        where: { userId: finalUserC, episodeId: finalEpisodeId },
+        select: { id: true, dramaId: true, unlockType: true, coinCost: true },
+      }),
+      prisma.episodeUnlock.count({ where: { episodeId: finalEpisodeId } }),
+    ]);
 
   console.log('付费集：');
   console.table({
@@ -845,7 +891,9 @@ async function main(): Promise<void> {
     shelfStatus: episodeAfter?.shelfStatus ?? '-',
     durationMs: episodeAfter?.durationMs ?? '-',
     videoUrl: episodeAfter?.videoUrl ?? '-',
-    hlsKey: episodeAfter?.hlsKey ? `${episodeAfter.hlsKey.byteLength} 字节` : 'NULL',
+    hlsKey: episodeAfter?.hlsKey
+      ? `${episodeAfter.hlsKey.byteLength} 字节`
+      : 'NULL',
   });
 
   console.log('剧 4485：');
@@ -861,7 +909,8 @@ async function main(): Promise<void> {
       id: u.id,
       username: u.username,
       vipExpireAt: fmtDate(u.vipExpireAt),
-      vipExpired: u.vipExpireAt !== null && u.vipExpireAt < new Date() ? 'YES' : 'NO',
+      vipExpired:
+        u.vipExpireAt !== null && u.vipExpireAt < new Date() ? 'YES' : 'NO',
       coinBalance: u.coinAccount?.balance ?? 'MISSING(孤儿用户!)',
     })),
   );
@@ -877,22 +926,29 @@ async function main(): Promise<void> {
   });
 
   const problems: string[] = [];
-  if (!episodeAfter || episodeAfter.isFree !== false) problems.push('付费集缺失或 isFree≠false');
+  if (!episodeAfter || episodeAfter.isFree !== false)
+    problems.push('付费集缺失或 isFree≠false');
   if (episodeAfter?.mediaStatus !== 'READY') problems.push('mediaStatus≠READY');
-  if (episodeAfter?.auditStatus !== 'APPROVED') problems.push('auditStatus≠APPROVED');
-  if (episodeAfter?.shelfStatus !== 'ONLINE') problems.push('shelfStatus≠ONLINE');
+  if (episodeAfter?.auditStatus !== 'APPROVED')
+    problems.push('auditStatus≠APPROVED');
+  if (episodeAfter?.shelfStatus !== 'ONLINE')
+    problems.push('shelfStatus≠ONLINE');
   if ((episodeAfter?.durationMs ?? 0) <= 0) problems.push('durationMs≤0');
   if (!episodeAfter?.videoUrl) problems.push('videoUrl 为空');
   if (!episodeAfter?.hlsKey) problems.push('hlsKey 为空');
   if (dramaAfter?.totalEpisodes !== 2) problems.push('totalEpisodes≠2');
   if (dramaAfter?.freeEpisodeCount !== EXPECTED_FREE_EPISODE_COUNT)
-    problems.push(`freeEpisodeCount≠${EXPECTED_FREE_EPISODE_COUNT}（免费集判据被破坏）`);
+    problems.push(
+      `freeEpisodeCount≠${EXPECTED_FREE_EPISODE_COUNT}（免费集判据被破坏）`,
+    );
   if (dramaAfter?.episodePriceCoin !== EXPECTED_EPISODE_PRICE_COIN)
     problems.push('episodePriceCoin 被改动');
   if (usersAfter.length !== 3) problems.push(`用户数 ${usersAfter.length}≠3`);
-  if (usersAfter.some((u) => !u.coinAccount)) problems.push('存在没有 coin_account 的孤儿用户');
+  if (usersAfter.some((u) => !u.coinAccount))
+    problems.push('存在没有 coin_account 的孤儿用户');
   if (!unlockAfter) problems.push('C 的解锁记录缺失');
-  if (unlockAfter && unlockAfter.coinCost !== UNLOCK_COIN_COST) problems.push('coinCost≠38');
+  if (unlockAfter && unlockAfter.coinCost !== UNLOCK_COIN_COST)
+    problems.push('coinCost≠38');
   if (unlockCount !== 1) problems.push(`该集解锁记录 ${unlockCount} 行 ≠ 1`);
 
   if (problems.length > 0) {

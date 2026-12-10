@@ -1,7 +1,8 @@
 /**
  * S5 验收数据一次性脚本：为后台「交易管理」与「评论与举报」两页准备**真实数据**。
  *
- * ⚠️ **写腾讯云生产远程库**（`DATABASE_URL`）。纪律同 `scripts/seed-paid-test-data.ts`：
+ * ⚠️ **会写 `DATABASE_URL` 指向的库**（默认本地/测试；生产禁止）。
+ *   纪律同 `scripts/seed-paid-test-data.ts`：
  *   - **默认 dry-run**：只查接口、打印将要写入的内容，**不做任何写入**；
  *   - 必须显式 `--apply` 才写；
  *   - **全部走真实 HTTP 接口**（c01 注册 / c07 下单与 mock 支付 / c06 评论与举报），
@@ -34,9 +35,18 @@
  *
  * 用法：
  *   npx tsx scripts/seed-s5-acceptance-data.ts              # dry-run 预览
- *   npx tsx scripts/seed-s5-acceptance-data.ts --apply      # 执行
+ *   S5_ACCEPTANCE_PASSWORD='<强口令>' npx tsx scripts/seed-s5-acceptance-data.ts --apply
+ *
+ * ⚠️ 会写测试数据：APPLY 时必须显式 `ALLOW_TEST_DATA=1`，且 `NODE_ENV` 不能是 production。
+ *    已存在的 `s5_*` 账号不会自动改密 —— 换口令前请先删除或重置它们。
  */
 import 'dotenv/config';
+
+import {
+  checkPassword,
+  passwordProblemMessage,
+} from '../src/common/constants/password-policy.js';
+import { assertTestDataAllowed } from './_test-data-guard.js';
 
 const APPLY = process.argv.includes('--apply');
 const BASE = process.env.S5_BASE_URL ?? 'http://127.0.0.1:3200';
@@ -46,10 +56,27 @@ const DRAMA_ID = 4485;
 /** 该剧第 1 集：APPROVED + ONLINE，评论挂它 */
 const EPISODE_ID = 7279;
 
-const PASSWORD = 'S5Accept!2026';
+/**
+ * 账号口令：必须由调用方注入，仓库里不留默认值。
+ *
+ * 已存在的 `s5_*` 账号不会被改密 —— 换口令前请先删除或重置这些账号。
+ */
+const PASSWORD =
+  process.argv
+    .find((a) => a.startsWith('--password='))
+    ?.slice('--password='.length) ??
+  process.env['S5_ACCEPTANCE_PASSWORD'] ??
+  '';
 const AUTHOR = 's5_author';
-const REPORTERS = ['s5_reporter_1', 's5_reporter_2', 's5_reporter_3', 's5_reporter_4', 's5_reporter_5'];
-const COMMENT_TEXT = 'S5 验收数据：这条评论用于验证举报处置（5 人举报，一并结案）。';
+const REPORTERS = [
+  's5_reporter_1',
+  's5_reporter_2',
+  's5_reporter_3',
+  's5_reporter_4',
+  's5_reporter_5',
+];
+const COMMENT_TEXT =
+  'S5 验收数据：这条评论用于验证举报处置（5 人举报，一并结案）。';
 
 let planned = 0;
 let doneSteps = 0;
@@ -90,13 +117,31 @@ async function call<T>(
 }
 
 function ok<T>(env: Envelope<T>, what: string): T {
-  if (env.code !== 0) throw new Error(`${what} 失败：code=${env.code} message=${env.message}`);
+  if (env.code !== 0)
+    throw new Error(`${what} 失败：code=${env.code} message=${env.message}`);
   return env.data;
 }
 
 async function main() {
   console.log(`目标服务：${BASE}`);
-  console.log(APPLY ? '== 执行模式（--apply）==' : '== DRY-RUN（只预览，不写）==');
+  console.log(
+    APPLY ? '== 执行模式（--apply）==' : '== DRY-RUN（只预览，不写）==',
+  );
+
+  if (APPLY) {
+    assertTestDataAllowed('seed-s5-acceptance-data');
+    if (!PASSWORD) {
+      throw new Error(
+        'APPLY 模式必须提供账号口令：--password=<口令> 或 S5_ACCEPTANCE_PASSWORD',
+      );
+    }
+    const problem = checkPassword(PASSWORD);
+    if (problem) {
+      throw new Error(
+        `S5_ACCEPTANCE_PASSWORD 强度不足：${passwordProblemMessage(problem)}`,
+      );
+    }
+  }
 
   // ① 账号
   console.log('\n① 账号（c01）');
@@ -105,14 +150,21 @@ async function main() {
     // ⚠️ **dry-run 一律不发注册请求** —— 注册是写操作。
     //    （第一版为了探测「是否已存在」在 dry-run 里也 register，结果真建了 5 个用户。）
     if (!APPLY) {
-      preview(`注册或复用 ${username}`, '已存在则改走登录；dry-run 不探测，避免写库');
+      preview(
+        `注册或复用 ${username}`,
+        '已存在则改走登录；dry-run 不探测，避免写库',
+      );
       continue;
     }
-    const reg = await call<{ token: string; user: { id: number } }>('POST', '/api/user/auth/register', {
-      username,
-      password: PASSWORD,
-      nickname: username,
-    });
+    const reg = await call<{ token: string; user: { id: number } }>(
+      'POST',
+      '/api/user/auth/register',
+      {
+        username,
+        password: PASSWORD,
+        nickname: username,
+      },
+    );
     if (reg.code === 0) {
       tokens[username] = reg.data.token;
       applied('注册', `${username} id=${reg.data.user.id}`);
@@ -123,14 +175,19 @@ async function main() {
     if (reg.code === 20001) {
       // 已存在 → 登录
       const login = ok(
-        await call<{ token: string }>('POST', '/api/user/auth/login', { username, password: PASSWORD }),
+        await call<{ token: string }>('POST', '/api/user/auth/login', {
+          username,
+          password: PASSWORD,
+        }),
         `登录 ${username}`,
       );
       tokens[username] = login.token;
       applied('复用（登录）', username);
       continue;
     }
-    throw new Error(`注册 ${username} 意外失败：code=${reg.code} message=${reg.message}`);
+    throw new Error(
+      `注册 ${username} 意外失败：code=${reg.code} message=${reg.message}`,
+    );
   }
 
   // ② PAID 订单
@@ -145,21 +202,37 @@ async function main() {
   }
   if (APPLY) {
     const vipPlan = ok(
-      await call<Array<{ id: number; name: string }>>('GET', '/api/user/trade/vip-plans', undefined, tokens[AUTHOR]),
+      await call<Array<{ id: number; name: string }>>(
+        'GET',
+        '/api/user/trade/vip-plans',
+        undefined,
+        tokens[AUTHOR],
+      ),
       'vip-plans',
     )[0];
     const coinPlan = ok(
-      await call<Array<{ id: number; name: string }>>('GET', '/api/user/trade/coin-plans', undefined, tokens[AUTHOR]),
+      await call<Array<{ id: number; name: string }>>(
+        'GET',
+        '/api/user/trade/coin-plans',
+        undefined,
+        tokens[AUTHOR],
+      ),
       'coin-plans',
     )[0];
-    if (!vipPlan || !coinPlan) throw new Error('库里没有可用套餐/档位，先跑 prisma seed');
+    if (!vipPlan || !coinPlan)
+      throw new Error('库里没有可用套餐/档位，先跑 prisma seed');
 
     for (const [label, createPath, plan] of [
       ['VIP', '/api/user/trade/vip-orders', vipPlan],
       ['金币', '/api/user/trade/coin-orders', coinPlan],
     ] as const) {
       const order = ok(
-        await call<{ orderNo: string }>('POST', createPath, { planId: plan.id }, tokens[AUTHOR]),
+        await call<{ orderNo: string }>(
+          'POST',
+          createPath,
+          { planId: plan.id },
+          tokens[AUTHOR],
+        ),
         `创建${label}订单`,
       );
       const paid = ok(
@@ -171,7 +244,10 @@ async function main() {
         ),
         `${label} mock-pay`,
       );
-      applied(`PAID ${label} 订单`, `orderNo=${order.orderNo} plan=${plan.name} status=${paid.status}`);
+      applied(
+        `PAID ${label} 订单`,
+        `orderNo=${order.orderNo} plan=${plan.name} status=${paid.status}`,
+      );
     }
   }
 
@@ -219,7 +295,8 @@ async function main() {
       { targetType: 'DRAMA', targetId: DRAMA_ID, reason: '内容违规' },
       tokens[REPORTERS[0]],
     );
-    if (res.code === 20903) applied('剧举报（已存在，跳过）', `drama=${DRAMA_ID}`);
+    if (res.code === 20903)
+      applied('剧举报（已存在，跳过）', `drama=${DRAMA_ID}`);
     else {
       ok(res, '举报剧');
       applied('剧举报', `${REPORTERS[0]} → drama=${DRAMA_ID}`);

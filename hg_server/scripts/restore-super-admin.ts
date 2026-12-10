@@ -23,16 +23,19 @@
  */
 import 'dotenv/config';
 import bcrypt from 'bcryptjs';
+
+import {
+  BCRYPT_ROUNDS,
+  checkPassword,
+  passwordProblemMessage,
+} from '../src/common/constants/password-policy.js';
 import { PrismaClient } from '../src/generated/prisma/client.js';
 import { createPrismaAdapter } from '../src/prisma/prisma.adapter.js';
 
 const prisma = new PrismaClient({ adapter: createPrismaAdapter() });
 
-/** 与 seed 保持一致 */
+/** 与 `bootstrap-super-admin.ts` 保持一致（用户名不是秘密） */
 const SUPER_ADMIN_USERNAME = 'superadmin';
-
-/** 密码最短长度。改密接口本身也有长度约束，这里对齐一个下限即可 */
-const MIN_PASSWORD_LENGTH = 8;
 
 function readArg(name: string): string | undefined {
   const hit = process.argv.find((a) => a.startsWith(`--${name}=`));
@@ -44,7 +47,9 @@ async function main(): Promise<void> {
   const password =
     readArg('password') ?? process.env['NEW_SUPER_ADMIN_PASSWORD'] ?? '';
 
-  console.log(`\n=== S0-1 恢复超管凭据（${apply ? '⚠️ APPLY 模式' : 'DRY-RUN 模式'}）===\n`);
+  console.log(
+    `\n=== S0-1 恢复超管凭据（${apply ? '⚠️ APPLY 模式' : 'DRY-RUN 模式'}）===\n`,
+  );
 
   // ① 预览：只读。打印前先确认确实是目标账号
   const target = await prisma.adminUser.findUnique({
@@ -62,7 +67,9 @@ async function main(): Promise<void> {
   });
 
   if (!target) {
-    console.error(`✗ 找不到超管 ${SUPER_ADMIN_USERNAME} —— 先跑 \`npm run seed\` 再回来。`);
+    console.error(
+      `✗ 找不到超管 ${SUPER_ADMIN_USERNAME} —— 先跑 \`npm run seed\` 再回来。`,
+    );
     process.exitCode = 1;
     return;
   }
@@ -86,30 +93,37 @@ async function main(): Promise<void> {
 
   // ② 安全闸门：非超管拒绝动（防止用户名被改成别的角色）
   if (target.role !== 'SUPER_ADMIN') {
-    console.error(`\n✗ 拒绝执行：该账号 role=${target.role}，不是 SUPER_ADMIN。`);
+    console.error(
+      `\n✗ 拒绝执行：该账号 role=${target.role}，不是 SUPER_ADMIN。`,
+    );
     process.exitCode = 1;
     return;
   }
 
   if (!apply) {
     console.log('\n✓ DRY-RUN 结束，未写入任何数据。');
-    console.log('  确认无误后执行：npx tsx scripts/restore-super-admin.ts --apply --password=<新密码>\n');
+    console.log(
+      '  确认无误后执行：npx tsx scripts/restore-super-admin.ts --apply --password=<新密码>\n',
+    );
     return;
   }
 
   // ③ 写入分支的校验
   if (!password) {
-    console.error('\n✗ APPLY 模式必须提供密码：--password=<新密码> 或 NEW_SUPER_ADMIN_PASSWORD。');
+    console.error(
+      '\n✗ APPLY 模式必须提供密码：--password=<新密码> 或 NEW_SUPER_ADMIN_PASSWORD。',
+    );
     process.exitCode = 1;
     return;
   }
-  if (password.length < MIN_PASSWORD_LENGTH) {
-    console.error(`\n✗ 密码太短（至少 ${MIN_PASSWORD_LENGTH} 位）。`);
+  const problem = checkPassword(password);
+  if (problem) {
+    console.error(`\n✗ 密码强度不足：${passwordProblemMessage(problem)}。`);
     process.exitCode = 1;
     return;
   }
 
-  const passwordHash = await bcrypt.hash(password, 10);
+  const passwordHash = await bcrypt.hash(password, BCRYPT_ROUNDS);
   const result = await prisma.adminUser.updateMany({
     where: { username: SUPER_ADMIN_USERNAME },
     // 刻意只写这两列：保护 role/status/nickname 不被脚本顺带改坏
@@ -125,8 +139,12 @@ async function main(): Promise<void> {
 
   console.log('\n下一步验证：');
   console.log('  1) POST /api/admin/auth/login 用新密码登录；');
-  console.log('  2) 首次登录会强制改密（password_changed_at 已置 NULL），这是**预期行为**；');
-  console.log('  3) 改密后用新密码调用 PUT /api/admin/content/dramas/4485/shelf（目标值 ONLINE，幂等）。\n');
+  console.log(
+    '  2) 首次登录会强制改密（password_changed_at 已置 NULL），这是**预期行为**；',
+  );
+  console.log(
+    '  3) 改密后用新密码调用 PUT /api/admin/content/dramas/4485/shelf（目标值 ONLINE，幂等）。\n',
+  );
 }
 
 main()

@@ -7,8 +7,10 @@
 import 'dotenv/config';
 import { PrismaClient } from '../src/generated/prisma/client.js';
 import { createPrismaAdapter } from '../src/prisma/prisma.adapter.js';
+import { assertTestDataAllowed } from './_test-data-guard.js';
 
 const apply = process.argv.includes('--apply');
+if (apply) assertTestDataAllowed('cleanup-e2e-leftovers');
 const prisma = new PrismaClient({ adapter: createPrismaAdapter() });
 
 // 只为这几个 spec 造过数据，命名可判别；**刻意不用「所有非 4485」这种宽条件**
@@ -29,13 +31,24 @@ const users = await prisma.user.findMany({
 const dramaIds = dramas.map((d) => d.id);
 const userIds = users.map((u) => u.id);
 const episodeIds = dramaIds.length
-  ? (await prisma.dramaEpisode.findMany({ where: { dramaId: { in: dramaIds } }, select: { id: true } })).map((e) => e.id)
+  ? (
+      await prisma.dramaEpisode.findMany({
+        where: { dramaId: { in: dramaIds } },
+        select: { id: true },
+      })
+    ).map((e) => e.id)
   : [];
 
-console.log(`\n=== e2e 残留清理（${apply ? 'APPLY · 真删' : 'DRY-RUN · 只预览'}）===\n`);
-console.log(`  自建剧 ${dramas.length} 部: ${dramas.map((d) => d.id).join(', ')}`);
+console.log(
+  `\n=== e2e 残留清理（${apply ? 'APPLY · 真删' : 'DRY-RUN · 只预览'}）===\n`,
+);
+console.log(
+  `  自建剧 ${dramas.length} 部: ${dramas.map((d) => d.id).join(', ')}`,
+);
 console.log(`  自建集 ${episodeIds.length} 个`);
-console.log(`  自建用户 ${users.length} 个: ${users.map((u) => u.id).join(', ')}\n`);
+console.log(
+  `  自建用户 ${users.length} 个: ${users.map((u) => u.id).join(', ')}\n`,
+);
 
 // 守卫：不认识的格局就中止（防条件写错误删生产数据）
 if (dramas.length === 0 && users.length === 0) {
@@ -43,28 +56,87 @@ if (dramas.length === 0 && users.length === 0) {
   await prisma.$disconnect();
   process.exit(0);
 }
-if (dramaIds.includes(4485)) throw new Error('守卫中止：命中生产剧 4485，条件写错了');
-if (userIds.some((id) => [301, 302, 303].includes(id))) throw new Error('守卫中止：命中 fixture 用户，条件写错了');
+if (dramaIds.includes(4485))
+  throw new Error('守卫中止：命中生产剧 4485，条件写错了');
+if (userIds.some((id) => [301, 302, 303].includes(id)))
+  throw new Error('守卫中止：命中 fixture 用户，条件写错了');
 
 const plan = [
-  ['commentLike（按用户）', () => prisma.commentLike.count({ where: { userId: { in: userIds } } })],
-  ['commentLike（按集）', () => prisma.commentLike.count({ where: { comment: { episodeId: { in: episodeIds } } } })],
-  ['comment（按用户）', () => prisma.comment.count({ where: { userId: { in: userIds } } })],
-  ['comment（按集）', () => prisma.comment.count({ where: { episodeId: { in: episodeIds } } })],
-  ['userLike（按用户）', () => prisma.userLike.count({ where: { userId: { in: userIds } } })],
-  ['userLike（按集）', () => prisma.userLike.count({ where: { episodeId: { in: episodeIds } } })],
-  ['userFavorite（按用户）', () => prisma.userFavorite.count({ where: { userId: { in: userIds } } })],
-  ['userFavorite（按剧）', () => prisma.userFavorite.count({ where: { dramaId: { in: dramaIds } } })],
-  ['report', () => prisma.report.count({ where: { reporterId: { in: userIds } } })],
-  ['coinLedger', () => prisma.coinLedger.count({ where: { userId: { in: userIds } } })],
-  ['episodeUnlock', () => prisma.episodeUnlock.count({ where: { userId: { in: userIds } } })],
-  ['vipOrder', () => prisma.vipOrder.count({ where: { userId: { in: userIds } } })],
-  ['coinOrder', () => prisma.coinOrder.count({ where: { userId: { in: userIds } } })],
-  ['coinAccount', () => prisma.coinAccount.count({ where: { userId: { in: userIds } } })],
-  ['userDevice', () => prisma.userDevice.count({ where: { userId: { in: userIds } } })],
-  ['searchHistory', () => prisma.searchHistory.count({ where: { userId: { in: userIds } } })],
-  ['playHistory', () => prisma.playHistory.count({ where: { userId: { in: userIds } } })],
-  ['dramaEpisode', () => prisma.dramaEpisode.count({ where: { id: { in: episodeIds } } })],
+  [
+    'commentLike（按用户）',
+    () => prisma.commentLike.count({ where: { userId: { in: userIds } } }),
+  ],
+  [
+    'commentLike（按集）',
+    () =>
+      prisma.commentLike.count({
+        where: { comment: { episodeId: { in: episodeIds } } },
+      }),
+  ],
+  [
+    'comment（按用户）',
+    () => prisma.comment.count({ where: { userId: { in: userIds } } }),
+  ],
+  [
+    'comment（按集）',
+    () => prisma.comment.count({ where: { episodeId: { in: episodeIds } } }),
+  ],
+  [
+    'userLike（按用户）',
+    () => prisma.userLike.count({ where: { userId: { in: userIds } } }),
+  ],
+  [
+    'userLike（按集）',
+    () => prisma.userLike.count({ where: { episodeId: { in: episodeIds } } }),
+  ],
+  [
+    'userFavorite（按用户）',
+    () => prisma.userFavorite.count({ where: { userId: { in: userIds } } }),
+  ],
+  [
+    'userFavorite（按剧）',
+    () => prisma.userFavorite.count({ where: { dramaId: { in: dramaIds } } }),
+  ],
+  [
+    'report',
+    () => prisma.report.count({ where: { reporterId: { in: userIds } } }),
+  ],
+  [
+    'coinLedger',
+    () => prisma.coinLedger.count({ where: { userId: { in: userIds } } }),
+  ],
+  [
+    'episodeUnlock',
+    () => prisma.episodeUnlock.count({ where: { userId: { in: userIds } } }),
+  ],
+  [
+    'vipOrder',
+    () => prisma.vipOrder.count({ where: { userId: { in: userIds } } }),
+  ],
+  [
+    'coinOrder',
+    () => prisma.coinOrder.count({ where: { userId: { in: userIds } } }),
+  ],
+  [
+    'coinAccount',
+    () => prisma.coinAccount.count({ where: { userId: { in: userIds } } }),
+  ],
+  [
+    'userDevice',
+    () => prisma.userDevice.count({ where: { userId: { in: userIds } } }),
+  ],
+  [
+    'searchHistory',
+    () => prisma.searchHistory.count({ where: { userId: { in: userIds } } }),
+  ],
+  [
+    'playHistory',
+    () => prisma.playHistory.count({ where: { userId: { in: userIds } } }),
+  ],
+  [
+    'dramaEpisode',
+    () => prisma.dramaEpisode.count({ where: { id: { in: episodeIds } } }),
+  ],
   ['drama', () => prisma.drama.count({ where: { id: { in: dramaIds } } })],
   ['user', () => prisma.user.count({ where: { id: { in: userIds } } })],
 ] as const;
@@ -84,7 +156,9 @@ if (!apply) {
 console.log('\n  执行中…');
 await prisma.$transaction(async (tx) => {
   await tx.commentLike.deleteMany({ where: { userId: { in: userIds } } });
-  await tx.commentLike.deleteMany({ where: { comment: { episodeId: { in: episodeIds } } } });
+  await tx.commentLike.deleteMany({
+    where: { comment: { episodeId: { in: episodeIds } } },
+  });
   await tx.comment.deleteMany({ where: { userId: { in: userIds } } });
   await tx.comment.deleteMany({ where: { episodeId: { in: episodeIds } } });
   await tx.userLike.deleteMany({ where: { userId: { in: userIds } } });
@@ -111,9 +185,13 @@ await prisma.$transaction(async (tx) => {
 });
 
 // 复核
-const leftDramas = await prisma.drama.count({ where: { id: { in: dramaIds } } });
+const leftDramas = await prisma.drama.count({
+  where: { id: { in: dramaIds } },
+});
 const leftUsers = await prisma.user.count({ where: { id: { in: userIds } } });
-const visible = await prisma.drama.count({ where: { shelfStatus: 'ONLINE', auditStatus: 'APPROVED' } });
+const visible = await prisma.drama.count({
+  where: { shelfStatus: 'ONLINE', auditStatus: 'APPROVED' },
+});
 console.log(`  复核：残留剧=${leftDramas} 残留用户=${leftUsers}（都应为 0）`);
 console.log(`  现网可见剧数 = ${visible}（应回到 1）`);
 if (leftDramas !== 0 || leftUsers !== 0) throw new Error('清理不彻底');
