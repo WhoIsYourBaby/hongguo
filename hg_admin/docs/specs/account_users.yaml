@@ -1,0 +1,456 @@
+document:
+  type: ui_page_spec
+  version: "1.3"
+  language: zh-CN
+  page_id: "account_users"
+  status: "已定（2026-10-13）：**查询 + 封禁/解封 + 超管重置密码**；「补偿」推迟到阶段 2"
+  implementation_status: >-
+    ✅ **前端已按本规格实现**（2026-10-13）：路由 `/account/users`、
+    `src/api/admin-user.ts`、`src/views/account/users/`（列表页 + 详情抽屉 + 重置密码弹窗 + `_shared/dict.ts`）、
+    `CAP.userManage`、`menus.pureUsers`（zh/en 双语）。
+    已在真实浏览器 + 真实 MySQL 下冒烟通过（列表渲染、详情抽屉、`?isVip=false` 刷新后筛选框不回空、封禁二次确认）。
+    **v1.2 追加**：重置密码弹窗（`components/ResetUserPasswordDialog.vue`，2026-10-13）。
+    **v1.3 追加**：新密码输入框**默认预填一个合规密码**（`utils/password.ts`，可改），
+    不再留空 —— 空框会诱导现场现编弱密码，提交才被 `21206` 拒。
+  server_status: >-
+    ✅ **服务端阶段一已交付并实测通过**（2026-10-13）：`hg_server/src/modules/admin/user/`，
+    **7 条路由**全部可用 —— 列表 / 详情 / 封禁解封 / **重置密码** / 订单 / 解锁记录 / 金币流水。
+    ⏳ 补偿两条（`PUT /users/:id/coin`、`/vip`）为阶段 2。
+    本规格里原先「等后端定字段」的空白**已在 `hg_server/docs/b05-user.md` §二 补齐**，
+    下面的 `data_model` 已按真实响应改写。
+  source_file: null
+  spec_source: >-
+    hg_server/docs/b05-user.md（接口清单 / 错误码 / 实现要点，重置密码见 §5.11）+
+    hg_server/prisma/schema.prisma（User / CoinAccount / CoinLedger / VipOrder / CoinOrder / EpisodeUnlock 字段）+
+    hg_server/src/common/constants/permissions.ts（PERM.USER_MANAGE）+
+    hg_admin/docs/account-management-plan.md（本仓列表页写法样板）
+  mvp_scope:
+    decision_date: "2026-10-13"
+    included:
+      - "用户列表查询（关键词 / 状态 / VIP 筛选 + 分页）"
+      - "用户详情（概览聚合）"
+      - "封禁 / 解封"
+      - "**重置密码**（超管为该用户指定一个新密码；v1.2 追加）"
+      - "只读历史：该用户的订单 / 解锁记录 / 金币流水（**已确认进 MVP**，服务端已交付）"
+    deferred_to_phase_2:
+      - "金币补偿（`PUT /users/:id/coin`）"
+      - "VIP 补偿（`PUT /users/:id/vip`）"
+    build_order:
+      - "**先落服务端 `b05-user`（`hg_server/src/modules/admin/user/`），再做前端本页** —— 已定，避免详情字段形状猜错返工"
+    rationale: >-
+      MVP 先交付「查得清 + 处置得了」这条最小闭环；补偿是最容易被内部人滥用、
+      且需要审计文案与事务语义双确认的写操作，放到服务端契约完全落地后再做。
+      重置密码属于「处置」，但它**不是止损手段**（旧 token 仍有效），
+      所以进入 MVP 的同时必须在界面上说清楚，避免超管误判事件已控制住。
+
+scope:
+  product: "红果短剧 · 后台运营端（hg_admin）"
+  flavor: "B 端运营后台"
+  platform: "web"
+  route: "/#/account/users（hash 模式，挂在既有 /account 分组下）"
+  page_name: "用户管理（C 端用户）"
+  design_system: "视觉表现由外部新设计系统决定；本规格只约束功能、信息、状态、交互与导航。"
+  note: >-
+    ⚠️ **本页与同分组的「创作者管理」/「管理员管理」是两张完全不同的表**
+    （`b05-user` §一 明确划界）：`/account/creators` 与 `/account/admins` 管的是
+    `admin_user`，本页管的是 C 端 `user` 表。
+    `hg_admin/docs/account-management-plan.md` 的「不做」清单里那条
+    「❌ C 端用户管理 —— 属于 b05-user，另一个前缀、另一张表」指的就是本页。
+
+redesign_principle:
+  goal: "让超管能查到一个 C 端用户的全貌，并完成封禁/解封与**重置密码**处置；补偿能力在阶段 2 接入。"
+  immutable:
+    - "**全模块仅 SUPER_ADMIN 可访问**（b05-user §一、§七）—— 权限串 `user:manage`，且它在 `PERMISSIONS_NEVER_FOR_ADMIN` 名单里。**重置密码不改变这条边界**，它是超管的补救入口，不是给 ADMIN 开的新一档权限"
+    - "**不做查看密码、不做找回密码、不做用户自助改密**（b05 §一）：库里只有 bcrypt 哈希，无法还原；C 端也没有手机号/邮箱等验证手段，所以忘记密码只能由**超管重置**（b05 §5.11）"
+    - "**重置密码 = 超管指定一个新密码并转告用户**：服务端不生成、不回显，审计日志里是 `***`（b05 §5.11）"
+    - "⚠️ **重置密码不是止损**：无状态 JWT 无法主动失效，该用户已签发的 token 仍可用（C 端 7 天，可续签到首次登录起 30 天）。账号疑似被盗要**封禁**（下一个请求即 `20004`）—— 弹窗文案必须说出来（b05 §5.11）"
+    - "**已封禁的用户不允许重置密码**（`21207`）：封禁状态下改了密码也登不进来，操作者却会以为已处理好 —— 按钮必须提前置灰（先解封）"
+    - "**不做删除用户**：封禁只改 `status`，用户的订单、解锁记录、金币**全部保留**（b05 §七）"
+    - "**不做踢下线**：无状态 JWT、没有会话表，封禁靠 `UserAuthGuard` 每次请求回查 `status` 生效（b05 §5.1）"
+    - "`isVip` 是服务端按 `vipExpireAt > now` 算出来的**计算字段**，数据库里没有这个列（b05 §5.6）"
+    - "列表默认按 `id DESC` 排序（走主键），`pageSize` 上限 100（b05 §5.5）"
+    - "**【阶段 2】**补偿金币不直接改余额：必须走事务 + 写 `coin_ledger`（`type=ADMIN_ADJUST`），`change` 可正可负但余额不得为负（b05 §5.2）"
+    - "**【阶段 2】**补偿 VIP 是原子叠加，不是覆盖（b05 §5.3）：剩余 10 天 + 补偿 7 天 = 17 天"
+    - "**【阶段 2】**`remark` 必填，且这条流水**用户在自己的金币明细里看得到**（b05 §5.2）"
+    - "**【阶段 2】**所有写操作记 `admin_operation_log`（`action: ADJUST_COIN | ADJUST_VIP`），含操作人 id（b05 §5.4、§七）"
+  allowed:
+    - "筛选项的排布、列的顺序与取舍、详情用抽屉还是独立页"
+    - "封禁 / 解封的二次确认文案与危险操作的视觉强调"
+    - "重置密码弹窗的措辞与错误落点（只要不低于「不说成止损」这条底线）"
+    - "详情内四块数据（概览/订单/解锁/流水）的分区与加载时机"
+
+user_goal:
+  primary: "按关键词/状态/VIP 查到某个 C 端用户，看清他的账号状态与历史，并完成封禁、解封或重置密码处置"
+  secondary:
+    - "核对某个用户的订单、解锁与金币流水，判断封禁/客诉是否成立"
+    - "为用户忘记密码的客诉兜底：指定一个新密码并转告他（**仅超管**）"
+    - "**【阶段 2】**对用户做金币 / VIP 补偿，并让补偿留得下审计痕迹"
+    - "**【阶段 2】**解封被误封的用户（解封本身在 MVP 内）"
+
+entry_and_context:
+  entry_points:
+    - "左侧菜单：账号管理（rank 1）→ 用户管理（`/account/users`）"
+    - "（待定，见 open_questions）交易管理订单号 / 评论与举报页的用户，反向跳进本页并带上关键词"
+  route_arguments: []
+  prerequisites:
+    - "已登录后台，且角色为 `SUPER_ADMIN` —— 非超管**菜单里看不到**，直接输 URL 会被路由守卫挡到 /error/403（`meta.roles` 写在叶子路由上）"
+    - "服务端 `AdminAuthGuard` + `@RequireRole(SUPER_ADMIN)` 通过，否则业务码 `20102`"
+    - "⚠️ 服务端 `/api/admin/user/*` 已交付（7 条路由，2026-10-13）；补偿两条仍是阶段 2，本页不提供入口"
+
+data_model:
+  inputs:
+    - name: "keyword"
+      note: "可选。对 `username` 或 `nickname` 模糊匹配，前缀匹配优先（b05 §5.5）"
+    - name: "status"
+      note: "可选。`ACTIVE` / `DISABLED`（服务端 `AccountStatus` 枚举只有这两个值）"
+    - name: "isVip"
+      note: "可选布尔。服务端按 `vip_expire_at > NOW()` 过滤，**不是** `IS NOT NULL`（b05 §5.6）"
+    - name: "page / pageSize"
+      note: "分页。请求侧是 `page`/`pageSize`，越界由服务端夹取不报错"
+    - name: "【阶段 2】补偿金币：change"
+      note: "整数，可正可负，**不得为 0**（`21204`）"
+    - name: "【阶段 2】补偿金币：remark"
+      note: "**必填**（`21203`），会展示给用户（b05 §5.2）"
+    - name: "【阶段 2】补偿 VIP：days"
+      note: "整数天数，可正可负（撤销误发），**不得为 0**（`21204`）"
+    - name: "【阶段 2】补偿 VIP：remark"
+      note: "**必填**（`21203`）"
+  displayed_data:
+    - name: "列表行（GET /users）"
+      note: "**已定字段**：id / username / nickname / isVip / vipExpireAt / coinBalance / status / createdAt / lastLoginAt（九项，无 avatar、无 passwordHash）"
+    - name: "详情概览（GET /users/:id）"
+      note: "**已定字段**：列表九项 + avatar / inviteCode / invitedBy / totalRecharged / totalConsumed / orderCount / favoriteCount / historyCount / unlockCount。⚠️ `orderCount` 是 VIP 单 + 金币单**之和**；`balance ≠ totalRecharged - totalConsumed`（补偿/退款会打破），不要画成对账等式"
+    - name: "该用户的订单（GET /users/:id/orders）"
+      note: "**已定**：VIP 单与金币单**合并**分页，行含 orderNo / orderType（VIP|COIN）/ planId / planName / amountCents / status / payChannel / paidAt / createdAt，外加类型专属的 days / startAt / endAt（VIP）与 coinAmount（COIN）；**不适用的显式 `null`**。`total` 为两表之和"
+    - name: "该用户的解锁记录（GET /users/:id/unlocks）"
+      note: "**已定**：id / dramaId / dramaTitle / episodeId / epNo / unlockType（VIP|COIN）/ coinCost（快照）/ createdAt。⚠️ VIP 观看**不写**此表，「会员用户这里为空」是正常的，不写成「没有观看记录」"
+    - name: "该用户的金币流水（GET /users/:id/ledger）"
+      note: "**已定**：id / change（正入负出）/ balanceAfter / type（RECHARGE|UNLOCK|REFUND|ADMIN_ADJUST）/ refType / refId / remark / createdAt。⚠️ 未知 `type` 取服务端原样透出，前端不做中文映射以外的推断"
+    - name: "操作日志（不出现在本页 UI）"
+      note: "封禁/解封由服务端记 `admin_operation_log`（`action: TOGGLE_STATUS`、`targetType: 'user'`，含操作人 id）；MVP 不在本页展示，需要时去 b08 的操作日志页查"
+  mutations:
+    - "PUT /api/admin/user/users/:id/status —— body `{ \"status\": \"DISABLED\" | \"ACTIVE\" }`（**已定形**，与 b02 的 `UpdateStatusDto` 一致）；**幂等**：重复封禁/解封返回 `{ok:true}` 且不翻转。响应 `{ ok: true }`"
+    - "PUT /api/admin/user/users/:id/password —— body `{ \"password\": \"...\" }`（新密码**由超管指定**，服务端不生成、不回显）；响应 `{ ok: true }`。失败：`21206` 强度不足（落到密码字段）/ `21207` 已封禁（先解封）/ `21202` 用户不存在"
+    - "【阶段 2】PUT /api/admin/user/users/:id/vip —— `{ days, remark }`，原子叠加"
+    - "【阶段 2】PUT /api/admin/user/users/:id/coin —— `{ change, remark }`，事务 + 必写流水"
+  non_mutations:
+    - "❌ 不修改 username / nickname / avatar"
+    - "❌ 不修改邀请关系（`invitedBy` / `inviteCode`）"
+    - "❌ **不查看密码、不找回密码**（库里只有 bcrypt 哈希；服务端任何响应里都搜不到 `passwordHash`）"
+    - "❌ 不清理任何数据（订单 / 解锁 / 流水三张表在本页**全只读**）"
+
+page_structure:
+  - id: "page_header"
+    purpose: "标明这是 C 端用户而不是后台账号，避免与同分组的创作者/管理员混淆"
+    visibility: "始终"
+    required_content:
+      - "页面标题「用户管理」"
+      - "口径说明：本页管的是 App 端用户；后台账号与创作者在另外两个页面"
+    required_actions: []
+  - id: "filter_area"
+    purpose: "把上百个用户收敛到目标那一个"
+    visibility: "始终"
+    required_content:
+      - "关键词输入框（用户名 / 昵称），可清空"
+      - "状态下拉：全部 / ACTIVE / DISABLED"
+      - "VIP 下拉：全部 / 是 / 否"
+      - "查询、重置两个按钮"
+    required_actions: ["按条件查询", "重置回初始筛选并回到第 1 页"]
+  - id: "user_table"
+    purpose: "浏览与定位用户，并提供处置入口"
+    visibility: "始终（有数据时）"
+    required_content:
+      - "ID、用户名、昵称"
+      - "VIP 标识（`isVip` 徽标 + `vipExpireAt` 到期时间；`null` 表示从未开通）"
+      - "金币余额 `coinBalance`"
+      - "状态 `status`（ACTIVE / DISABLED，两种取值必须可区分且文案明确）"
+      - "注册时间 `createdAt`、最后登录 `lastLoginAt`（可为 `null`）"
+      - "操作列：详情 / **重置密码** / 封禁或解封"
+    required_actions: ["查看详情", "重置密码", "封禁或解封", "翻页", "改变每页条数"]
+  - id: "pagination"
+    purpose: "翻页"
+    visibility: "总数大于 0 时"
+    required_content: ["总数", "当前页", "每页条数（受服务端 100 上限）"]
+    required_actions: ["翻页", "改 pageSize"]
+  - id: "detail_drawer"
+    purpose: "一屏看清该用户的账号与历史"
+    visibility: "点击「详情」后从右侧展开"
+    required_content:
+      - "概览区：账号基础字段 + 余额 + 收藏数 / 历史数 / 订单数 / 解锁数"
+      - "订单分区（只读，分页）"
+      - "解锁记录分区（只读，分页）"
+      - "金币流水分区（只读，分页）"
+    required_actions: ["切换分区", "关闭抽屉", "在分区内翻页"]
+  - id: "status_confirm"
+    purpose: "封禁/解封的二次确认"
+    visibility: "点击封禁或解封后"
+    required_content:
+      - "目标用户名与当前状态"
+      - "封禁说明：立即生效（下一个请求被拒）、数据全部保留、不需要也无法踢下线"
+      - "解封说明：恢复后可正常登录，数据完好"
+    required_actions: ["确认执行", "取消"]
+  - id: "reset_password_dialog"
+    purpose: "超管为该用户指定一个新密码（忘记密码客诉的兜底手段）"
+    visibility: "点击行内「重置密码」后；**行 `status !== 'ACTIVE'` 时入口置灰**并提示「请先解封」"
+    required_content:
+      - "目标用户（昵称）"
+      - "新密码输入（`show-password`，**由超管指定**）"
+      - "⚠️ **打开时默认已填入一个合规密码**（`utils/password.ts` 的 `generatePassword()`：12 位、含字母与数字、剔除易混字符），**可直接用也可改成自己的** —— 空输入框会让超管现场现编出 `12345678`，点了提交才被 `21206` 拒"
+      - "「请自行记下并转告该用户 —— 保存后系统不会再显示它」的提示"
+      - "⚠️ **必须写明**：重置**不会**让该用户已登录的会话失效（旧 token 到期前仍可用，7 天／续签总上限 30 天）；疑似被盗请改用**封禁**"
+      - "强度失败时在**密码字段**上标红（`21206`，如「密码至少 8 位」）"
+    required_actions: ["提交重置", "取消"]
+  - id: "coin_adjust_dialog"
+    purpose: "金币补偿（客诉补偿用）"
+    visibility: "**【阶段 2，本次不实现】**"
+    required_content:
+      - "目标用户与**当前余额**"
+      - "调整值 `change` 输入（正数入账 / 负数扣减）"
+      - "调整后余额的即时预览（负数时当场标红）"
+      - "理由 `remark`（**必填**，说明会展示给用户）"
+      - "「此操作会被记录」的提示"
+    required_actions: ["提交补偿", "取消"]
+  - id: "vip_adjust_dialog"
+    purpose: "VIP 补偿（客诉补偿用）"
+    visibility: "**【阶段 2，本次不实现】**"
+    required_content:
+      - "目标用户与**当前到期时间**（`null` 显示从未开通）"
+      - "补偿天数 `days` 输入（正数叠加 / 负数撤销误发）"
+      - "补偿后到期时间的即时预览（算成过去时当场标红）"
+      - "理由 `remark`（**必填**）"
+      - "「此操作会被记录」的提示"
+    required_actions: ["提交补偿", "取消"]
+  - id: "primary_actions"
+    purpose: "本页没有「新建用户」入口 —— 注册只发生在 C 端"
+    visibility: "不提供"
+    required_content: ["（无新增 / 无删除 / 无导入导出）"]
+    required_actions: []
+
+states:
+  - id: "initial"
+    trigger: "进入页面"
+    required_behavior:
+      - "自动拉第 1 页（`usePagedList` 的 `immediate`）"
+      - "筛选条件为空（keyword 空、status 全部、isVip 全部）"
+      - "建议开启 `syncQueryToUrl`，刷新后回到原筛选与页码；`page`/`pageSize` 要进 `numberKeys`"
+  - id: "loading"
+    trigger: "列表请求进行中"
+    required_behavior:
+      - "表格区展示加载态"
+      - "查询/重置按钮禁用，避免连点造出并发请求"
+  - id: "success"
+    trigger: "`code === 0` 且 `total > 0`"
+    required_behavior:
+      - "渲染列表"
+      - "分页器读 **`data.page`**（不是 `currentPage`），写错会永远停在第一页且不报错"
+  - id: "empty_database"
+    trigger: "`code === 0` 且 `total === 0` 且无筛选条件"
+    required_behavior: ["展示「暂无用户」空态，不展示分页器"]
+  - id: "empty_filtered"
+    trigger: "`code === 0` 且 `total === 0` 但存在筛选条件"
+    required_behavior:
+      - "展示「没有符合条件的用户」"
+      - "提供「清空筛选」入口 —— 与「库里就是没有用户」区分开"
+  - id: "list_error"
+    trigger: "业务失败（`success === false`）或框架级 HTTP 错误"
+    required_behavior:
+      - "优先展示服务端 `message`"
+      - "**两条路都要接**：业务失败是 HTTP 200 带非 0 `code`；框架失败走 `.catch` + `httpErrorMessage()`，漏接会表现为「点了没反应」"
+      - "保留上一次成功的数据或展示空态 + 重试入口，不留白屏"
+  - id: "no_permission"
+    trigger: "服务端返回 `20102`"
+    required_behavior:
+      - "整页提示无权限，不渲染任何数据与操作按钮"
+      - "这是**兜底**：正常情况下非超管的路由守卫已经挡在 /error/403"
+  - id: "detail_loading"
+    trigger: "打开详情抽屉"
+    required_behavior: ["概览区先 loading", "三个只读分区按需加载，切换时才发请求"]
+  - id: "detail_section_empty"
+    trigger: "订单 / 解锁 / 流水某一分区为空"
+    required_behavior:
+      - "分区内展示各自空态（如「该用户暂无解锁记录」）"
+      - "空态不影响其他分区与概览"
+  - id: "status_confirming"
+    trigger: "点击封禁或解封"
+    required_behavior:
+      - "弹二次确认，文案区分两种方向"
+      - "封禁文案不得写成「删除」，并说明记录会保留"
+      - "确认后按钮进入提交中态，防重复提交"
+  - id: "status_changed"
+    trigger: "封禁/解封返回 `code === 0`"
+    required_behavior: ["成功提示", "刷新列表当前页", "抽屉开着时同步刷新抽屉里的状态"]
+  - id: "user_vanished"
+    trigger: "服务端返回 `21202`（用户不存在）"
+    required_behavior:
+      - "提示后**刷新列表**（数据可能已被他人改动）"
+      - "关闭对应的弹窗/抽屉"
+  - id: "reset_password_submitting"
+    trigger: "重置密码弹窗提交中"
+    required_behavior:
+      - "禁用提交按钮，防重复提交"
+      - "成功后关闭弹窗并**重拉列表**（该行可能已过期）"
+  - id: "reset_password_weak"
+    trigger: "服务端返回 `21206`（密码强度不足）"
+    required_behavior:
+      - "文案落在**密码字段**上（不是一条转瞬即逝的 toast），弹窗**不关闭**，让超管当场改"
+      - "⚠️ 不要用「设一个 ref 再 `validateField`」的写法 —— 规则里只有 required 时非空密码会通过校验，错误**什么都不显示**"
+  - id: "reset_password_disabled"
+    trigger: "服务端返回 `21207`（该用户已被封禁）"
+    required_behavior:
+      - "提示「请先解封」+ 关闭弹窗 + **重拉列表**（该行状态已过期，按钮应变为置灰）"
+  - id: "submitting"
+    trigger: "封禁/解封进行中"
+    required_behavior:
+      - "禁用该操作入口，防重复提交"
+      - "**不做乐观更新** —— 用户状态一律以服务端返回为准后重拉"
+  - id: "session_expired"
+    trigger: "服务端返回 `20003`"
+    required_behavior: ["由 `http/index.ts` 拦截器统一登出跳登录页，本页不自行处理"]
+  - id: "coin_adjusting"
+    trigger: "**【阶段 2】**金币补偿弹窗提交"
+    required_behavior:
+      - "前端先做两道校验：`change` 不得为 0（`21204`）、`remark` 非空（`21203`），并在字段上标红"
+      - "提交中禁用提交按钮"
+  - id: "coin_negative_rejected"
+    trigger: "**【阶段 2】**服务端返回 `21201`（调整后余额不能为负数）"
+    required_behavior:
+      - "在 `change` 字段下展示服务端文案"
+      - "**余额必须未变**（服务端事务回滚，b05 §七）—— 前端不得乐观更新余额"
+  - id: "vip_adjusting"
+    trigger: "**【阶段 2】**VIP 补偿弹窗提交"
+    required_behavior:
+      - "前端先校验 `days` 不得为 0、`remark` 非空"
+      - "提交中禁用按钮"
+  - id: "vip_negative_rejected"
+    trigger: "**【阶段 2】**服务端返回 `21205`（调整后 VIP 到期时间不能为负数）"
+    required_behavior: ["字段级标红并展示服务端文案", "到期时间保持原值"]
+
+interactions:
+  - trigger: "输入关键词 / 选择状态 / 选择 VIP 后点「查询」"
+    preconditions: []
+    behavior: "回到第 1 页重新请求；空串必须被 `pruneEmpty` 去掉（`qs` 会把空串序列化成 `status=` 让服务端 400）"
+    feedback: "列表 loading → 渲染结果或空态"
+  - trigger: "点「重置」"
+    preconditions: []
+    behavior: "恢复 `initialQuery`（含 `page: 1`），**不只是清空输入框**"
+    feedback: "筛选控件回到初始值并重新请求"
+  - trigger: "翻页 / 改 pageSize"
+    preconditions: ["total > 0"]
+    behavior: "带上当前筛选请求对应页；只有最新一次响应允许写回列表（迟到响应不得覆盖）"
+    feedback: "分页器与表格同步更新"
+  - trigger: "点「详情」"
+    preconditions: ["列表已有该行"]
+    behavior: "打开抽屉，拉 `/users/:id` 概览；三个只读分区按需加载"
+    feedback: "抽屉展开 + 概览 loading → 渲染"
+  - trigger: "在详情里切换「订单 / 解锁记录 / 金币流水」"
+    preconditions: ["抽屉已打开"]
+    behavior: "首次切换才请求该分区，之后保留已加载结果；每个分区各自分页"
+    feedback: "分区内 loading → 列表或空态"
+  - trigger: "点「封禁」"
+    preconditions: ["当前 `status === ACTIVE`", "有 `user:manage` 权限"]
+    behavior: "二次确认 → `PUT /users/:id/status`；服务端只改 `status`，**不清任何关联数据**"
+    feedback: "成功提示 + 刷新列表；失败展示服务端 `message`"
+  - trigger: "点「解封」"
+    preconditions: ["当前 `status === DISABLED`"]
+    behavior: "二次确认 → `PUT /users/:id/status`"
+    feedback: "成功提示 + 刷新列表"
+  - trigger: "点「重置密码」"
+    preconditions: ["当前 `status === ACTIVE`", "有 `user:manage` 权限"]
+    behavior: "打开弹窗 → 超管输入新密码 → `PUT /users/:id/password`；服务端把强度校验、哈希与写入合成一条 `UPDATE ... WHERE status='ACTIVE'`"
+    feedback: "成功：提示「密码已重置，请把新密码转告该用户」+ 关弹窗 + 重拉列表；`21206` 落字段、`21207` 提示先解封、`21202` 提示后刷新"
+  - trigger: "关闭弹窗 / 抽屉"
+    preconditions: []
+    behavior: "丢弃未提交的输入，不影响列表数据"
+    feedback: "弹层关闭"
+  - trigger: "封禁 / 解封成功"
+    preconditions: []
+    behavior: "重新拉当前页列表（`status` 以服务端为准）"
+    feedback: "表格更新"
+  - trigger: "**【阶段 2】**提交金币补偿"
+    preconditions: ["`remark` 非空", "`change !== 0`"]
+    behavior: "`PUT /users/:id/coin` → 服务端事务内 `balance += change` 并写一条 `coin_ledger`（`type=ADMIN_ADJUST`）；余额为负则整体回滚"
+    feedback: "成功提示 + 刷新列表与抽屉；`21203`/`21204`/`21201` 分别落到对应字段"
+  - trigger: "**【阶段 2】**提交 VIP 补偿"
+    preconditions: ["`remark` 非空", "`days !== 0`"]
+    behavior: "`PUT /users/:id/vip` → 服务端**原子叠加**到 `vip_expire_at`（不是覆盖）；扣成过去时间则整体拒绝"
+    feedback: "成功提示 + 刷新列表与抽屉；`21203`/`21204`/`21205` 分别落到对应字段"
+
+navigation:
+  - action: "从菜单进入本页"
+    destination: "/#/account/users"
+    arguments: []
+    return_value: "无"
+  - action: "打开用户详情"
+    destination: "本页内的详情抽屉（**不新增路由**）"
+    arguments: ["userId"]
+    return_value: "无"
+  - action: "关闭详情抽屉"
+    destination: "回到列表（保持当前筛选与页码）"
+    arguments: []
+    return_value: "无"
+  - action: "非超管直接输 URL"
+    destination: "/error/403（`meta.roles` 在叶子路由上，拍平后仍生效）"
+    arguments: []
+    return_value: "无"
+
+acceptance_criteria:
+  - "菜单里只在 SUPER_ADMIN 登录时出现「用户管理」；ADMIN / CREATOR 看不到，且直接输 `/#/account/users` 落到 403"
+  - "非超管调用本页任意接口返回 `20102`，页面不出现可点但必失败的操作"
+  - "列表分页器读 `data.page` 而不是 `currentPage`，翻到第 2 页再查询能正确回到第 1 页"
+  - "关键词 / 状态 / VIP 三个筛选可组合，清空关键词后请求里**不出现空串参数**"
+  - "`isVip` 完全以服务端计算值为准；界面不得用「`vipExpireAt` 非 null」自己推 VIP"
+  - "封禁后该用户**下一个请求**即被拒（`20004`），无需等 token 过期"
+  - "封禁后该用户的订单、解锁记录、金币**全部保留**，页面上仍能查到"
+  - "解封后该用户可正常登录，数据完好"
+  - "封禁/解封都有二次确认，文案是「封禁」而不是「删除」，并说明数据会保留"
+  - "`21202`（用户不存在）提示后刷新列表"
+  - "操作列有「重置密码」，但**行 `status !== 'ACTIVE'` 时置灰**并提示「请先解封」（服务端 `21207` 是兜底）"
+  - "重置密码成功后有明确提示「请把新密码转告该用户」，且**页面上任何地方都不会再显示这个密码**"
+  - "重置密码弹窗打开时**输入框已预填一个合规密码**（≥8 位、非全数字）；不改任何内容直接点「确认重置」能一次成功（服务端不再回 `21206`）"
+  - "重置密码弹窗**明确写出**「不会让已登录会话失效（旧 token 到期前仍可用）」，并指向「疑似被盗请用封禁」"
+  - "密码强度不足（`21206`）时错误显示在**密码字段**上且弹窗不关闭 —— 不是一条一闪而过的 toast，更不是「点了没反应」"
+  - "页面不出现「新建用户」「删除用户」「查看密码」「找回密码」「批量封禁」「补偿」中的任何一个入口"
+  - "封禁/解封/重置密码三类写操作都在 `admin_operation_log` 有记录；重置密码的请求体里 `password` 已脱敏为 `***`"
+  - "列表请求失败时优先展示服务端 `message`；框架级 HTTP 错误也走 `.catch` 并给出可读提示，不出现「点了没反应」"
+  - "详情抽屉的四块数据（概览/订单/解锁/流水）各自有加载态、空态与错误态"
+  - "**【阶段 2 验收，本次不适用】**补偿 100 金币后余额 +100，且出现一条 `ADMIN_ADJUST` 流水；用户在自己的金币明细页能看到这条记录**和理由**"
+  - "**【阶段 2 验收，本次不适用】**`remark` 为空提交返回 `21203`，错误落在理由字段上"
+  - "**【阶段 2 验收，本次不适用】**`change` / `days` 为 0 返回 `21204`"
+  - "**【阶段 2 验收，本次不适用】**把余额扣成负数返回 `21201` 且**余额未变**（前端也不得乐观更新出负数）"
+  - "**【阶段 2 验收，本次不适用】**给剩余 10 天会员的用户补偿 7 天，到期时间变为 **17 天后**（叠加而非覆盖）"
+  - "**【阶段 2 验收，本次不适用】**把 VIP 到期时间扣成过去返回 `21205`，到期时间保持原值"
+  - "**【阶段 2 验收，本次不适用】**调整操作在 `admin_operation_log` 有记录并含操作人 id；界面上有「此操作会被记录」的提示"
+
+assumptions:
+  - "详情用**抽屉**而不是隐藏路由 —— 不新增 `/account/users/:id`，避免隐藏路由必须 `keepAlive: false` + `activePath` 的那套约束"
+  - "封禁 / 解封用同一个 `PUT /users/:id/status` 接口，body 带目标状态"
+  - "重置密码复用 b02 的交互形态（超管指定密码 + 不回显），但**独立成组件** `ResetUserPasswordDialog.vue`：两张表、两段错误码、两套会话时长文案，硬合并只会把差异藏进 `if`"
+  - "重置密码**不做二次确认弹窗**：表单本身就是显式动作，且失败可重试、无破坏性（不像封禁那样不可逆）"
+  - "列表页沿用 `usePagedList` + `pruneEmpty`，并开启 `syncQueryToUrl`"
+  - "金额/金币展示沿用本仓约定：`coinBalance` / `change` / `coinCost` 是**金币数**不是钱，不带 ¥ 单位；订单 `amountCents` 是分，用 `fmtYuan()`"
+  - "时间列统一用 `@/utils/format` 的 `fmtTime()`；`vipExpireAt` / `lastLoginAt` 为 `null` 时显示「—」"
+  - "权限能力项在 `src/utils/capability.ts` 新增 `userManage: { perms: [\"user:manage\"] }`，与 `PERM.USER_MANAGE` 对齐"
+  - "菜单 i18n 需要新增 `menus.pureUsers`（漏加会显示原始 key 且不报错）"
+  - "阶段 2 接入补偿时，沿用本规格 `page_structure` 里已写好的两个弹窗结构，无需重新设计"
+
+open_questions:
+  - "✅ **已解决**：服务端 b05 阶段一已交付（**7 条路由**，2026-10-13，含重置密码）。补偿两条为阶段 2 —— 前端本页**不要**预留金币/VIP 补偿入口"
+  - "✅ **已解决**：`GET /users/:id` 的逐字段形状已在 `b05-user.md` §二 定义（见上 `data_model`），不再是猜测"
+  - "✅ **已解决**：`GET /users/:id/orders` 是 **VIP 单 + 金币单合并**，带 `orderType` 判别字段；`total` 为两表之和"
+  - "✅ **已解决**：`/unlocks`、`/ledger` 均为标准页码分页（`page`/`pageSize`），响应字段已定义"
+  - "✅ **已解决**：封禁/解封的 body 形状定为 `{ status }`（幂等），不是 toggle"
+  - "✅ **已解决**：**不存在的用户访问任意 `:id` 路由（含 3 个只读子资源）返回 `21202`**，不是空列表 —— 前端要把它当错误提示 + 刷新列表，不能显示成「暂无记录」"
+  - "是否需要在评论/举报页（b07）与交易管理（b06）提供「跳到该用户」的入口？属于跨模块导航，b05 未定义"
+  - "详情分区内的订单号是否要链接到 b06 的交易管理订单详情？b06 有 `GET /orders/:orderNo`，但跨页跳转未定义"
+  - "MVP 是否需要**批量封禁**（清理批量注册号）？b05 §八.2 明确「MVP 只做单个」—— 本规格按不做处理，需产品确认"
+  - "补偿结果是否发站内信/推送？b05 §八.1 明确「MVP 不做，靠用户自己看流水」—— 阶段 2 落地时再确认"
+  - "重置密码后**如何通知用户**？当前只能由超管线下转告（界面已提示）。发短信/推送需要手机号或推送凭证，属产品决策，b05 §八.3 已登记"
+  - "详情里 `inviteCode` / `invitedBy`（拉新归因）与 `avatar` 服务端已返回，**前端是否展示**需产品定（b05 原接口清单没提这几个字段）"
+  - "数据量到十万级后需要给 `(status, createdAt)` 加索引（b05 §5.5）—— 什么时候需要，取决于线上量级"
+
+implementation_notes_for_frontend:
+  - "⚠️ 分页响应读 **`data.page`**，不是 `currentPage`；请求侧是 `page`/`pageSize`（服务端夹取：999→100、0→1、非数字→默认值）"
+  - "⚠️ `isVip` 三态：`true` 只返回未过期会员；`false` 含「从未开通」与「已过期」；**空串 = 不筛**。前端清空筛选项时必须发空串或省略该参数 —— 服务端已把 `isVip=false` 解析成真布尔 `false`（**不会**被错当成 `true`），但前端若自己拼出 `isVip=0` 之类也要能对上"
+  - "⚠️ `keyword` 与 `isVip` 是两个独立的 `OR` 条件，服务端已用 `AND` 汇合（不会互相覆盖）—— 前端可以放心组合"
+  - "封禁/解封成功后必须**重拉当前页列表**，不要乐观更新 `status`"
+  - "服务端只允许 `SUPER_ADMIN`；`ADMIN` / `CREATOR` 拿到 `20102`，路由守卫会先挡到 /error/403"

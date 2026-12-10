@@ -1,0 +1,63 @@
+@layer theme, base, components;
+@import "tailwindcss/theme.css" layer(theme);
+
+/*
+  ⚠️⚠️ utilities **故意不放进 `@layer`** —— 别「顺手修正」成
+  `@import "tailwindcss/utilities.css" layer(utilities);`。
+
+  CSS 级联规则：**未分层的普通声明永远压过任何 `@layer` 里的声明，比较层级时
+  完全跳过优先级（specificity）**。而 `element-plus/dist/index.css` 是未分层
+  的，所以只要 utilities 在 `@layer utilities` 里，`.w-[130px]` 这种工具类就
+  永远输给 EP 自带的 `.el-select { width: var(--el-select-width) }`（=100%）——
+  工具类**静默失效**：`el-select` 退回内容固有宽度（44px，只剩一个箭头），
+  选中的值被 `overflow: hidden` 裁掉，表现为「选了但框里看不到」。
+
+  所以这里必须让 utilities 保持未分层，并由 `main.ts` 把
+  `element-plus/dist/index.css` 放在 `./style/tailwind.css` **之前**导入，
+  用源码顺序压过 EP（同为未分层时，后出现者胜，且工具类的优先级 ≥ EP 的
+  单类选择器）。改动导入顺序前先看 `main.ts` 里的注释。
+*/
+@import "tailwindcss/utilities.css";
+
+@custom-variant dark (&:is(.dark *));
+
+@theme {
+  --color-bg_color: var(--el-bg-color);
+  --color-primary: var(--el-color-primary);
+  --color-text_color_primary: var(--el-text-color-primary);
+  --color-text_color_regular: var(--el-text-color-regular);
+}
+
+/*
+  The default border color has changed to `currentColor` in Tailwind CSS v4,
+  so we've added these compatibility styles to make sure everything still
+  looks the same as it did with Tailwind CSS v3.
+
+  If we ever want to remove these styles, we need to add an explicit border
+  color utility to any element that depends on these defaults.
+*/
+@layer base {
+  *,
+  ::after,
+  ::before,
+  ::backdrop,
+  ::file-selector-button {
+    border-color: var(--color-gray-200, currentColor);
+  }
+}
+
+@utility flex-c {
+  @apply flex justify-center items-center;
+}
+
+@utility flex-ac {
+  @apply flex justify-around items-center;
+}
+
+@utility flex-bc {
+  @apply flex justify-between items-center;
+}
+
+@utility navbar-bg-hover {
+  @apply dark:text-white dark:hover:bg-[#242424]!;
+}
