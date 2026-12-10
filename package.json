@@ -8,7 +8,7 @@
   },
   "scripts": {
     "prepare": "husky",
-    "install:admin": "pnpm --dir hg_admin install",
+    "install:admin": "pnpm --dir hg_admin install --frozen-lockfile",
     "install:server": "npm --prefix hg_server ci",
     "install:app": "cd hg_app && flutter pub get",
     "dev:admin": "pnpm --dir hg_admin dev",
